@@ -40,12 +40,14 @@ from homeassistant.components.media_player import (
     BrowseMedia,
     MediaClass,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CAST_APP_ID_HOMEASSISTANT_LOVELACE,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
@@ -1260,12 +1262,12 @@ async def test_entity_play_media(
     # Play_media
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "audio",
-            media_player.ATTR_MEDIA_CONTENT_ID: "http://example.com/best.mp3",
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/best.mp3",
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -1312,12 +1314,12 @@ async def test_entity_play_media_cast(
     # Play_media - cast with app name (quick play)
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "cast",
-            media_player.ATTR_MEDIA_CONTENT_ID: '{"app_name":"youtube"}',
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "cast",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: '{"app_name":"youtube"}',
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -2280,12 +2282,12 @@ async def test_cast_platform_play_media(
     # This will play using the cast platform
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "audio",
-            media_player.ATTR_MEDIA_CONTENT_ID: "best.mp3",
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "best.mp3",
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -2304,12 +2306,12 @@ async def test_cast_platform_play_media(
     cast_platform_mock.async_play_media.reset_mock()
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "audio",
-            media_player.ATTR_MEDIA_CONTENT_ID: "http://example.com/best.mp3",
-            media_player.ATTR_MEDIA_EXTRA: {"metadata": {"metadatatype": 3}},
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/best.mp3",
+            MediaPlayerServiceArgument.EXTRA: {"metadata": {"metadatatype": 3}},
         },
         blocking=True,
     )
@@ -2440,11 +2442,11 @@ async def test_cast_platform_play_media_local_media(
     # This will play using the cast platform
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-            media_player.ATTR_MEDIA_CONTENT_ID: "/api/hls/bla/master_playlist.m3u8",
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "/api/hls/bla/master_playlist.m3u8",
         },
         blocking=True,
     )
@@ -2467,11 +2469,11 @@ async def test_cast_platform_play_media_local_media(
     # Test not appending if we have a signature
     await hass.services.async_call(
         media_player.DOMAIN,
-        media_player.SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: entity_id,
-            media_player.ATTR_MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-            media_player.ATTR_MEDIA_CONTENT_ID: (
+            TargetKey.ENTITY_ID: entity_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: (
                 f"{network.get_url(hass)}/api/hls/bla/master_playlist.m3u8?token=bla"
             ),
         },

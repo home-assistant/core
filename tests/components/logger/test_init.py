@@ -3,6 +3,7 @@
 from collections import defaultdict
 import datetime as dt
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -11,6 +12,7 @@ from pytest_homeassistant.common import (
     MockUser,
     async_call_logger_set_level,
     async_fire_time_changed,
+    import_and_test_deprecated_constant_enum,
 )
 
 from homeassistant.components import logger
@@ -524,3 +526,25 @@ async def test_no_renamed_loggers_issue(
     assert await async_setup_component(hass, DOMAIN, {DOMAIN: logger_config})
 
     assert issue_registry.async_get_issue(DOMAIN, "renamed_loggers") is None
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(logger, id="logger"),
+        pytest.param(logger.const, id="logger.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [pytest.param(LoggerService.SET_LEVEL, id="SERVICE_SET_LEVEL")],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: LoggerService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )

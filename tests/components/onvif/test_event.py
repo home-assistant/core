@@ -8,14 +8,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from homeassistant.components.event import (
-    ATTR_EVENT_TYPE,
-    ATTR_EVENT_TYPES,
     DOMAIN as EVENT_DOMAIN,
+    EventEntityCapabilityAttribute,
+    EventEntityStateAttribute,
 )
 from homeassistant.components.onvif.const import CONF_SNAPSHOT_AUTH, DOMAIN
 from homeassistant.components.onvif.models import Capabilities
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     CONF_HOST,
     CONF_NAME,
     CONF_PASSWORD,
@@ -24,6 +23,7 @@ from homeassistant.const import (
     EVENT_STATE_CHANGED,
     HTTP_DIGEST_AUTHENTICATION,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -85,9 +85,9 @@ async def test_event_triggered(hass: HomeAssistant) -> None:
     state = hass.states.get(LINE_CROSSED_ENTITY_ID)
     assert state is not None
     assert state.state == dt_util.utcnow().isoformat(timespec="milliseconds")
-    assert state.attributes[ATTR_EVENT_TYPE] == "triggered"
-    assert state.attributes[ATTR_EVENT_TYPES] == ["triggered"]
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "triggered"
+    assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == ["triggered"]
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 async def test_event_initialized_not_triggered(
@@ -255,7 +255,7 @@ async def test_event_restored_from_registry(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
     event_manager = mock_device.events
     await async_parse_raw_events(event_manager, LINE_CROSSED_EVENTS)

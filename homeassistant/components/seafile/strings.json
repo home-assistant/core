@@ -114,6 +114,9 @@
       }
     },
     "number": {
+      "auto_delete_days": {
+        "name": "Auto-delete days"
+      },
       "history_days": {
         "name": "History days"
       }
@@ -142,6 +145,9 @@
     }
   },
   "exceptions": {
+    "account_not_loaded": {
+      "message": "The Seafile account {account} is not loaded."
+    },
     "api_error": {
       "message": "An error occurred while communicating with the Seafile server."
     },
@@ -151,8 +157,17 @@
     "invalid_auth": {
       "message": "The access token of the Seafile account is no longer valid."
     },
+    "library_not_configured": {
+      "message": "The library {library_id} is not added to the Seafile account."
+    },
     "library_not_found": {
       "message": "The library no longer exists on the Seafile server."
+    },
+    "media_not_found": {
+      "message": "{path} no longer exists in the library."
+    },
+    "not_a_media_file": {
+      "message": "{identifier} is not an audio, video or image file."
     },
     "permission_denied": {
       "message": "The Seafile account is not allowed to perform this action on the library."

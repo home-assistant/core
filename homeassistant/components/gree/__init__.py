@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 import logging
 
-from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
@@ -101,8 +101,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: GreeConfigEntry) -> Non
 
 @callback
 def _async_prepare_legacy_records(
-    hass: HomeAssistant, entry: ConfigEntry
-) -> tuple[ConfigEntry, dr.DeviceEntry] | None:
+    hass: HomeAssistant, entry: GreeConfigEntry
+) -> tuple[str, dr.DeviceEntry] | None:
     """Inherit legacy identity and preferences without changing registry ownership."""
     source = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, DOMAIN)
     if source is None:
@@ -128,14 +128,14 @@ def _async_prepare_legacy_records(
         pref_disable_polling=source.pref_disable_polling,
         pref_disable_new_entities=source.pref_disable_new_entities,
     )
-    return source, device
+    return source.entry_id, device
 
 
 @callback
 def _async_transfer_legacy_records(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    source: ConfigEntry,
+    entry: GreeConfigEntry,
+    source_entry_id: str,
     device: dr.DeviceEntry,
 ) -> None:
     """Transfer legacy registry ownership after device initialization succeeds."""
@@ -150,7 +150,7 @@ def _async_transfer_legacy_records(
         for entity in er.async_entries_for_device(
             entity_registry, device.id, include_disabled_entities=True
         )
-        if entity.config_entry_id == source.entry_id
+        if entity.config_entry_id == source_entry_id
     ]
     # Move entities first so the device update cannot remove old-owner entities.
     for entity in entities:
@@ -170,12 +170,12 @@ def _async_transfer_legacy_records(
     except HomeAssistantError:
         for entity in entities:
             entity_registry.async_update_entity(
-                entity.entity_id, config_entry_id=source.entry_id
+                entity.entity_id, config_entry_id=source_entry_id
             )
         raise
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_migrate_entry(hass: HomeAssistant, entry: GreeConfigEntry) -> None:
     """Retain legacy registry ownership while devices await confirmed enrollment."""
     if entry.version == 1:
         _LOGGER.debug("Migrating legacy Gree config entry %s", entry.entry_id)

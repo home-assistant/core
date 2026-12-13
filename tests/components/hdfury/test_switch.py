@@ -13,14 +13,8 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import homeassistant.helpers.entity_registry as er
@@ -44,26 +38,50 @@ async def test_switch_entities(
 @pytest.mark.parametrize(
     ("entity_id", "method", "service"),
     [
-        ("switch.hdfury_vrroom_02_cec", "set_cec", SERVICE_TURN_ON),
-        ("switch.hdfury_vrroom_02_cec", "set_cec", SERVICE_TURN_OFF),
+        ("switch.hdfury_vrroom_02_cec", "set_cec", SwitchService.TURN_ON),
+        ("switch.hdfury_vrroom_02_cec", "set_cec", SwitchService.TURN_OFF),
         (
             "switch.hdfury_vrroom_02_auto_switch_inputs",
             "set_auto_switch_inputs",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
         ),
         (
             "switch.hdfury_vrroom_02_auto_switch_inputs",
             "set_auto_switch_inputs",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
         ),
-        ("switch.hdfury_vrroom_02_oled_display", "set_oled", SERVICE_TURN_ON),
-        ("switch.hdfury_vrroom_02_oled_display", "set_oled", SERVICE_TURN_OFF),
-        ("switch.hdfury_vrroom_02_tx0_force_5v", "set_tx0_force_5v", SERVICE_TURN_ON),
-        ("switch.hdfury_vrroom_02_tx0_force_5v", "set_tx0_force_5v", SERVICE_TURN_OFF),
-        ("switch.hdfury_vrroom_02_tx1_force_5v", "set_tx1_force_5v", SERVICE_TURN_ON),
-        ("switch.hdfury_vrroom_02_tx1_force_5v", "set_tx1_force_5v", SERVICE_TURN_OFF),
-        ("switch.hdfury_vrroom_02_ip_interrupt", "set_ip_interrupt", SERVICE_TURN_ON),
-        ("switch.hdfury_vrroom_02_ip_interrupt", "set_ip_interrupt", SERVICE_TURN_OFF),
+        ("switch.hdfury_vrroom_02_oled_display", "set_oled", SwitchService.TURN_ON),
+        ("switch.hdfury_vrroom_02_oled_display", "set_oled", SwitchService.TURN_OFF),
+        (
+            "switch.hdfury_vrroom_02_tx0_force_5v",
+            "set_tx0_force_5v",
+            SwitchService.TURN_ON,
+        ),
+        (
+            "switch.hdfury_vrroom_02_tx0_force_5v",
+            "set_tx0_force_5v",
+            SwitchService.TURN_OFF,
+        ),
+        (
+            "switch.hdfury_vrroom_02_tx1_force_5v",
+            "set_tx1_force_5v",
+            SwitchService.TURN_ON,
+        ),
+        (
+            "switch.hdfury_vrroom_02_tx1_force_5v",
+            "set_tx1_force_5v",
+            SwitchService.TURN_OFF,
+        ),
+        (
+            "switch.hdfury_vrroom_02_ip_interrupt",
+            "set_ip_interrupt",
+            SwitchService.TURN_ON,
+        ),
+        (
+            "switch.hdfury_vrroom_02_ip_interrupt",
+            "set_ip_interrupt",
+            SwitchService.TURN_OFF,
+        ),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -82,7 +100,7 @@ async def test_switch_turn_on_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -92,8 +110,8 @@ async def test_switch_turn_on_off(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_TURN_ON, "set_auto_switch_inputs"),
-        (SERVICE_TURN_OFF, "set_auto_switch_inputs"),
+        (SwitchService.TURN_ON, "set_auto_switch_inputs"),
+        (SwitchService.TURN_OFF, "set_auto_switch_inputs"),
     ],
 )
 async def test_switch_turn_error(
@@ -116,7 +134,7 @@ async def test_switch_turn_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "switch.hdfury_vrroom_02_auto_switch_inputs"},
+            {TargetKey.ENTITY_ID: "switch.hdfury_vrroom_02_auto_switch_inputs"},
             blocking=True,
         )
 

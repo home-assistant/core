@@ -11,7 +11,6 @@ from homeassistant.components.gree.const import DOMAIN
 from homeassistant.components.gree.discovery import device_info_to_data
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from .common import async_setup_gree, build_device_info_mock
 
@@ -62,7 +61,7 @@ async def test_disabled_entry_diagnostics_without_coordinator(
         disabled_by=ConfigEntryDisabler.USER,
     )
     entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert await get_diagnostics_for_config_entry(hass, hass_client, entry) == {

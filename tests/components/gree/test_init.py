@@ -137,6 +137,7 @@ async def test_bare_setup_does_not_start_discovery(
     hass: HomeAssistant, discovery: MagicMock
 ) -> None:
     """Discovery scans are owned by the persistent discovery entry."""
+    # pylint: disable-next=home-assistant-tests-setup-component-config-entry
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not discovery.instances

@@ -10,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components import notify
+from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.components.slack import DOMAIN
 from homeassistant.components.slack.const import ATTR_FILE, ATTR_PATH
 from homeassistant.components.slack.notify import ATTR_ICON, ATTR_THREAD_TS
@@ -44,21 +45,24 @@ async def _async_setup_notify_service(
     [
         pytest.param(
             ":robot_face:",
-            {notify.ATTR_MESSAGE: "test"},
+            {NotifyServiceArgument.MESSAGE: "test"},
             "icon_emoji",
             ":robot_face:",
             id="default_emoji",
         ),
         pytest.param(
             "default_icon",
-            {notify.ATTR_MESSAGE: "test", notify.ATTR_DATA: {ATTR_ICON: ":new:"}},
+            {
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_ICON: ":new:"},
+            },
             "icon_emoji",
             ":new:",
             id="emoji_overrides_default",
         ),
         pytest.param(
             "https://example.com/hass.png",
-            {notify.ATTR_MESSAGE: "test"},
+            {NotifyServiceArgument.MESSAGE: "test"},
             "icon_url",
             "https://example.com/hass.png",
             id="default_icon_url",
@@ -66,8 +70,8 @@ async def _async_setup_notify_service(
         pytest.param(
             "default_icon",
             {
-                notify.ATTR_MESSAGE: "test",
-                notify.ATTR_DATA: {ATTR_ICON: "https://example.com/hass.png"},
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_ICON: "https://example.com/hass.png"},
             },
             "icon_url",
             "https://example.com/hass.png",
@@ -108,8 +112,8 @@ async def test_message_as_reply(
         notify.DOMAIN,
         SERVICE_NAME,
         {
-            notify.ATTR_MESSAGE: "test",
-            notify.ATTR_DATA: {ATTR_THREAD_TS: expected_ts},
+            NotifyServiceArgument.MESSAGE: "test",
+            NotifyServiceArgument.DATA: {ATTR_THREAD_TS: expected_ts},
         },
         blocking=True,
     )
@@ -130,8 +134,8 @@ async def test_invalid_message_data(
             notify.DOMAIN,
             SERVICE_NAME,
             {
-                notify.ATTR_MESSAGE: "test",
-                notify.ATTR_DATA: {"not_a_valid_key": "value"},
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {"not_a_valid_key": "value"},
             },
             blocking=True,
         )
@@ -179,8 +183,8 @@ async def test_local_file_read_error(
             notify.DOMAIN,
             SERVICE_NAME,
             {
-                notify.ATTR_MESSAGE: "test",
-                notify.ATTR_DATA: {ATTR_FILE: {ATTR_PATH: file_path}},
+                NotifyServiceArgument.MESSAGE: "test",
+                NotifyServiceArgument.DATA: {ATTR_FILE: {ATTR_PATH: file_path}},
             },
             blocking=True,
         )

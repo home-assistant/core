@@ -30,7 +30,6 @@ from homeassistant.const import CONF_DEVICE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from .common import build_device_mock
 
@@ -109,7 +108,7 @@ async def test_legacy_entry_becomes_persistent_discovery_owner(
             )
         )
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(source.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.config_entries.async_get_entry(source.entry_id) is source
@@ -146,7 +145,7 @@ async def test_disabled_legacy_entry_converts_when_enabled(
     discovery.mock_devices.clear()
     source = _add_legacy_entry(hass, ConfigEntryDisabler.USER)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert not await hass.config_entries.async_setup(source.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert source.state is ConfigEntryState.NOT_LOADED
     assert source.version == 1
@@ -229,7 +228,7 @@ async def test_late_enrollment_preserves_legacy_records(
         "switch", DOMAIN, "unmatched", config_entry=source
     )
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(source.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     freezer.tick(timedelta(days=31))
     async_fire_time_changed(hass)
@@ -337,7 +336,7 @@ async def test_partial_enrollment_survives_restart(
             device_id=waiting_device.id,
         )
 
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(source.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         (flow,) = hass.config_entries.flow.async_progress()
         result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
@@ -352,7 +351,7 @@ async def test_partial_enrollment_survives_restart(
         ),
     ]
     async with _async_boot_from_storage() as hass:
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(source.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         entries = hass.config_entries.async_entries(DOMAIN)
         assert {entry.entry_id: entry.state for entry in entries} == {
@@ -427,7 +426,7 @@ async def test_transfer_preserves_legacy_identifier_spelling(
     ]
     device.side_effect = lambda info: build_device_mock(identifier=info.mac)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(source.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     flow = hass.config_entries.flow.async_progress()[0]
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
@@ -480,7 +479,7 @@ async def test_manual_enrollment_preserves_disabled_device(
         config_entry=source,
         device_id=old_device.id,
     )
-    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.config_entries.async_setup(source.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     result = await hass.config_entries.flow.async_init(
@@ -544,7 +543,7 @@ async def test_failed_enrollment_removal_preserves_legacy_records(
     )
     target.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert not await hass.config_entries.async_setup(target.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert target.state is ConfigEntryState.SETUP_RETRY
@@ -603,7 +602,7 @@ async def test_conflicting_transfer_keeps_source_records(
         identifiers={(DOMAIN, conflict_identifier)},
     )
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert not await hass.config_entries.async_setup(target.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert target.state is ConfigEntryState.SETUP_ERROR
@@ -651,7 +650,7 @@ async def test_transfer_preserves_system_preferences(
         source, pref_disable_polling=True, pref_disable_new_entities=True
     )
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(source.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     flow = hass.config_entries.flow.async_progress()[0]
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})

@@ -108,11 +108,8 @@ async def async_validate_condition_config(
         return config
 
     if config[CONF_TYPE] == VALUE_TYPE:
-        try:
-            node = async_get_node_from_device_id(hass, config[CONF_DEVICE_ID])
-            get_zwave_value_from_config(node, config)
-        except probatio.Invalid as err:
-            raise InvalidDeviceAutomationConfig(err.msg) from err
+        node = async_get_node_from_device_id(hass, config[CONF_DEVICE_ID])
+        get_zwave_value_from_config(node, config)
 
     return config
 

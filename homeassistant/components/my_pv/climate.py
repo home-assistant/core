@@ -5,13 +5,12 @@ from typing import Any, override
 from my_pv import MyPVDeviceMainMode
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -101,11 +100,11 @@ class MyPVClimate(MyPVBaseEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             await self.async_handle_set_hvac_mode_service(hvac_mode)
 
         if not await self.coordinator.set_target_temperature(
-            float(kwargs[ATTR_TEMPERATURE])
+            float(kwargs[ClimateServiceArgument.TEMPERATURE])
         ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="unknown_error"

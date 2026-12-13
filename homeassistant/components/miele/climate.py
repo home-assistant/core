@@ -12,9 +12,10 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -250,7 +251,7 @@ class MieleClimate(MieleEntity, ClimateEntity):
         try:
             await self.api.set_target_temperature(
                 self._device_id,
-                cast(float, kwargs.get(ATTR_TEMPERATURE)),
+                cast(float, kwargs.get(ClimateServiceArgument.TEMPERATURE)),
                 self.entity_description.zone,
             )
         except ClientResponseError as err:

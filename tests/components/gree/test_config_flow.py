@@ -26,7 +26,6 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import discovery_flow, entity_registry as er
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from homeassistant.setup import async_setup_component
 
 from .common import build_device_mock
 
@@ -500,7 +499,7 @@ async def test_shutdown_during_selected_binding(
 ) -> None:
     """Shutdown cancels active and queued scans without waiting for replies."""
     await hass.async_start()
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(discovery_entry.entry_id)
 
     first_candidate = build_device_mock()
     second_candidate = build_device_mock("Other unit", "192.0.2.2", "AA:BB:CC:11:22:44")

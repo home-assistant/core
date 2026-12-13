@@ -20,11 +20,7 @@ from homeassistant.components.libre_hardware_monitor.recorder import (
     async_custom_equivalent_units,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfDataRate,
-    UnitOfInformation,
-)
+from homeassistant.const import EntityStateAttribute, UnitOfDataRate, UnitOfInformation
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -160,7 +156,7 @@ async def test_migration_to_sensor_device_classes(
 
     # the entity keeps reporting the migrated unit once it is set up
     state = hass.states.get(f"sensor.{object_id}")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == (
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == (
         UnitOfDataRate.KIBIBYTES_PER_SECOND
     )
 
@@ -279,7 +275,7 @@ async def test_migration_to_binary_data_size_units(
 
     # LHM always calculated binary sizes, so the value is relabelled, not converted
     state = hass.states.get(f"sensor.{object_id}")
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
     assert float(state.state) == expected_value
 
 

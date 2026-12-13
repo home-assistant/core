@@ -713,6 +713,76 @@ async def test_streaming_tool_call_arguments_in_final_chunk(
     ]
 
 
+@pytest.mark.parametrize(
+    ("config_entry_options"), [{CONF_STREAMING: True, **ASSIST_OPTIONS}]
+)
+async def test_streaming_several_tool_call_deltas_in_one_chunk(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test chunks that carry more than one tool call delta."""
+    mock_chat_log.mock_tool_results({"call_1": "value1", "call_2": "value2"})
+
+    def deltas(*tool_call_deltas: ChoiceDelta) -> ChoiceDelta:
+        return ChoiceDelta(
+            tool_calls=[
+                tool_call
+                for delta in tool_call_deltas
+                for tool_call in delta.tool_calls or []
+            ]
+        )
+
+    async def tool_call_stream() -> AsyncGenerator[ChatCompletionChunk]:
+        yield _chunk(ChoiceDelta(role="assistant"))
+        yield _chunk(
+            deltas(
+                _tool_call_delta(0, "", call_id="call_1", name="test_tool"),
+                _tool_call_delta(0, '{"param1": "call1"}'),
+                _tool_call_delta(1, "", call_id="call_2", name="test_tool"),
+            )
+        )
+        yield _chunk(_tool_call_delta(1, '{"param1": "call2'))
+        yield _chunk(
+            deltas(
+                _tool_call_delta(1, '"'),
+                ChoiceDelta(tool_calls=[ChoiceDeltaToolCall(index=1)]),
+                _tool_call_delta(1, "}"),
+            ),
+            finish_reason="tool_calls",
+        )
+
+    async def answer_stream() -> AsyncGenerator[ChatCompletionChunk]:
+        yield _chunk(ChoiceDelta(role="assistant", content="Done"))
+        yield _chunk(ChoiceDelta(), finish_reason="stop")
+
+    with patch(
+        "openai.resources.chat.completions.AsyncCompletions.create",
+        new_callable=AsyncMock,
+        side_effect=[tool_call_stream(), answer_stream()],
+    ):
+        result = await conversation.async_converse(
+            hass,
+            "Please call the test function twice",
+            mock_chat_log.conversation_id,
+            Context(),
+            agent_id="conversation.llama_cpp_conversation",
+        )
+
+    assert result.response.response_type == intent.IntentResponseType.ACTION_DONE
+    assert result.response.speech["plain"]["speech"] == "Done"
+    tool_calls = [
+        tool_call
+        for content in mock_chat_log.content
+        if content.role == "assistant" and content.tool_calls
+        for tool_call in content.tool_calls
+    ]
+    assert [(call.id, call.tool_args) for call in tool_calls] == [
+        ("call_1", {"param1": "call1"}),
+        ("call_2", {"param1": "call2"}),
+    ]
+
+
 @pytest.mark.parametrize(("config_entry_options"), [{CONF_STREAMING: True}])
 @pytest.mark.parametrize(
     ("error", "expected_speech"),
