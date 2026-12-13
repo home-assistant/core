@@ -2,7 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from pytest_homeassistant.common import (
@@ -1008,3 +1008,39 @@ async def test_session_with_server_device_id_skipped(
     )
     assert server_device
     assert server_device.model != "jellystat"
+
+
+async def test_admin_user_gets_all_sessions(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_api: MagicMock,
+) -> None:
+    """Test an admin user asks Jellyfin for every session."""
+    assert mock_api.sessions.mock_calls == [call(params=None)]
+    assert hass.states.get("media_player.jellyfin_device")
+
+
+async def test_non_admin_user_gets_controllable_sessions(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_jellyfin: MagicMock,
+    mock_api: MagicMock,
+) -> None:
+    """Test a non-admin user asks for the sessions it can control.
+
+    Without that filter, Jellyfin returns only the user's own sessions.
+    """
+    user = mock_api.get_user.return_value
+    mock_api.get_user.return_value = {
+        **user,
+        "Policy": {**user["Policy"], "IsAdministrator": False},
+    }
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_api.sessions.mock_calls == [
+        call(params={"ControllableByUserId": user["Id"]})
+    ]
+    assert hass.states.get("media_player.jellyfin_device")

@@ -1,6 +1,7 @@
 """Data update coordinator for the Jellyfin integration."""
 
 from datetime import timedelta
+from functools import partial
 from typing import Any, override
 
 from jellyfin_apiclient_python import JellyfinClient
@@ -50,25 +51,32 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
         self.session_ids: set[str] = set()
         self.remote_session_ids: set[str] = set()
         self.device_ids: set[str] = set()
+        self.sessions_params: dict[str, str] | None = None
+
+    @override
+    async def _async_setup(self) -> None:
+        """Find out which sessions the user is allowed to see."""
+        try:
+            user: dict[str, Any] = await self.hass.async_add_executor_job(
+                self.api_client.jellyfin.get_user
+            )
+        except HTTPException as err:
+            raise _update_failed(err) from err
+
+        if not user["Policy"]["IsAdministrator"]:
+            # Jellyfin limits a plain sessions request from a non-admin user to
+            # that user's own sessions, so ask for every session it can control.
+            self.sessions_params = {"ControllableByUserId": user["Id"]}
 
     @override
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
         """Get the latest data from Jellyfin."""
         try:
             sessions = await self.hass.async_add_executor_job(
-                self.api_client.jellyfin.sessions
+                partial(self.api_client.jellyfin.sessions, params=self.sessions_params)
             )
         except HTTPException as err:
-            if err.status == "ServerUnreachable":
-                raise UpdateFailedUnreachable(
-                    translation_domain=DOMAIN,
-                    translation_key="server_unreachable",
-                ) from err
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="update_failed",
-                translation_placeholders={"error": str(err.status)},
-            ) from err
+            raise _update_failed(err) from err
 
         if sessions is None:
             return {}
@@ -85,3 +93,17 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
         self.device_ids = {session["DeviceId"] for session in sessions_by_id.values()}
 
         return sessions_by_id
+
+
+def _update_failed(err: HTTPException) -> UpdateFailed:
+    """Turn a Jellyfin client error into an update failure."""
+    if err.status == "ServerUnreachable":
+        return UpdateFailedUnreachable(
+            translation_domain=DOMAIN,
+            translation_key="server_unreachable",
+        )
+    return UpdateFailed(
+        translation_domain=DOMAIN,
+        translation_key="update_failed",
+        translation_placeholders={"error": str(err.status)},
+    )
