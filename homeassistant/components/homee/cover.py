@@ -25,9 +25,12 @@ _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 0
 
 COVER_DEVICE_PROFILES = {
+    NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH: None,
+    NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH_WITHOUT_SLAT_POSITION: None,
     NodeProfile.GARAGE_DOOR_OPERATOR: CoverDeviceClass.GARAGE,
     NodeProfile.ENTRANCE_GATE_OPERATOR: CoverDeviceClass.GATE,
     NodeProfile.SHUTTER_POSITION_SWITCH: CoverDeviceClass.SHUTTER,
+    NodeProfile.WINDOW_MOTOR_SWITCH: CoverDeviceClass.WINDOW,
 }
 IS_CLOSED_ATTRIBUTES = [
     AttributeType.OPEN_CLOSE,
@@ -77,9 +80,8 @@ def get_cover_features(
 
     # Check for up/down position settable.
     attribute = node.get_attribute_by_type(AttributeType.POSITION)
-    if attribute is not None:
-        if attribute.editable:
-            features |= CoverEntityFeature.SET_POSITION
+    if attribute is not None and attribute.editable:
+        features |= CoverEntityFeature.SET_POSITION
 
     if node.get_attribute_by_type(AttributeType.SLAT_ROTATION_IMPULSE) is not None:
         features |= (
@@ -139,13 +141,7 @@ async def async_setup_entry(
 
 def is_cover_node(node: HomeeNode) -> bool:
     """Determine if a node is controllable as a homee cover."""
-    return node.profile in [
-        NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH,
-        NodeProfile.ELECTRIC_MOTOR_METERING_SWITCH_WITHOUT_SLAT_POSITION,
-        NodeProfile.ENTRANCE_GATE_OPERATOR,
-        NodeProfile.GARAGE_DOOR_OPERATOR,
-        NodeProfile.SHUTTER_POSITION_SWITCH,
-    ]
+    return node.profile in COVER_DEVICE_PROFILES
 
 
 class HomeeCover(HomeeNodeEntity, CoverEntity):
