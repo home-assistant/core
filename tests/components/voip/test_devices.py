@@ -250,15 +250,20 @@ async def test_device_registry_migration(
     )
 
 
+@pytest.mark.parametrize(
+    "account", ["sip:192.168.1.210:5060", "sip:phone@home-assistant"]
+)
 async def test_registered_phone_approval_is_per_peer(
     hass: HomeAssistant,
     voip_devices: VoIPDevices,
     call_info: CallInfo,
     entity_registry: er.EntityRegistry,
     config_entry: MockConfigEntry,
+    account: str,
 ) -> None:
     """A second peer needs its own approval even if its first request is a call."""
-    direct = (call_info.caller_endpoint.host, 5060)
+    call_info.caller_endpoint = SipEndpoint(account)
+    direct = ("192.168.1.210", 5060)
     registration = RegistrationInfo(call_info.caller_endpoint, None, {}, direct, 3600)
     protocol = HassVoipDatagramProtocol(hass, voip_devices)
     assert not protocol.is_valid_registration(registration)
@@ -270,6 +275,7 @@ async def test_registered_phone_approval_is_per_peer(
     )
     assert protocol.is_valid_call(replace(call_info, peer_address=direct))
 
+    assert not protocol.is_valid_call(replace(call_info, peer_address=None))
     other = ("192.168.1.99", 5060)
     other_call = replace(
         call_info,
@@ -280,6 +286,8 @@ async def test_registered_phone_approval_is_per_peer(
     await hass.config_entries.async_reload(config_entry.entry_id)
     devices = config_entry.runtime_data.domain_data.devices
     protocol = HassVoipDatagramProtocol(hass, devices)
+    assert protocol.is_valid_registration(registration)
+    assert protocol.is_valid_call(replace(call_info, peer_address=direct))
     other_device = devices.async_get_or_create(other_call)
     assert other_device.incoming_only
     assert other_device.contact is None

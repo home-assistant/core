@@ -121,6 +121,8 @@ class HassVoipDatagramProtocol(VoipDatagramProtocol):
     def is_valid_call(self, call_info: CallInfo) -> bool:
         """Filter calls."""
         device = self.devices.async_get_or_create(call_info)
+        if device.incoming_only and call_info.peer_address is None:
+            return False
         return device.async_allow_call(self.hass)
 
     def is_valid_registration(self, registration: RegistrationInfo) -> bool:

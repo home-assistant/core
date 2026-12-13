@@ -16,9 +16,9 @@ _LOGGER = logging.getLogger(__name__)
 class DeviceContact:
     """Device contact data."""
 
-    # An empty record marks a phone discovered by registration as incoming-only.
     contact: str | None
     call_peer_host: str | None = None
+    incoming_only: bool = False
 
 
 class DeviceContacts(dict[str, DeviceContact]):
@@ -35,27 +35,24 @@ class VoipStore(Store):
 
     async def async_load_devices(self) -> DeviceContacts:
         """Load data from store as DeviceContacts."""
-        raw_data: dict[str, dict[str, str | None]] = await self.async_load() or {}
-        return self._dict_to_devices(raw_data)
+        raw_data = await self.async_load() or {}
+        return DeviceContacts(
+            (key, DeviceContact(**value)) for key, value in raw_data.items()
+        )
 
     async def async_update_device(
         self,
         voip_id: str,
         contact_header: str | None,
         call_peer_host: str | None = None,
+        incoming_only: bool = False,
     ) -> None:
         """Update the device store with the contact information."""
         _LOGGER.debug("Saving new VOIP device %s contact %s", voip_id, contact_header)
         async with self._update_lock:
             devices_data = await self.async_load_devices()
-            devices_data[voip_id] = DeviceContact(contact_header, call_peer_host)
+            devices_data[voip_id] = DeviceContact(
+                contact_header, call_peer_host, incoming_only
+            )
             await self.async_save(devices_data)
         _LOGGER.debug("Saved new VOIP device contact")
-
-    def _dict_to_devices(
-        self, raw_data: dict[str, dict[str, str | None]]
-    ) -> DeviceContacts:
-        contacts = DeviceContacts()
-        for k, v in (raw_data or {}).items():
-            contacts[k] = DeviceContact(**v)
-        return contacts

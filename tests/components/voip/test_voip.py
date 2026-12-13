@@ -95,10 +95,10 @@ async def test_reload_waits_for_registration_save(
     config_entry.async_on_unload(unloading.set)
 
     async def save_during_unload(
-        voip_id: str, contact: str | None, peer_host: str | None
+        voip_id: str, contact: str | None, peer_host: str | None, incoming_only: bool
     ) -> None:
         await unloading.wait()
-        await save(voip_id, contact, peer_host)
+        await save(voip_id, contact, peer_host, incoming_only)
 
     with patch.object(store, "async_update_device", side_effect=save_during_unload):
         voip_devices.async_get_or_create(registration)
@@ -126,6 +126,7 @@ async def test_registered_phone_outbound_contact(
     voip_devices.async_get_or_create(registration)
     await hass.async_block_till_done()
     call_info.caller_endpoint = account
+    call_info.peer_address = registration.peer_address
     call_info.contact_endpoint = SipEndpoint("<sip:phone@192.168.1.210:5064>")
     assert not HassVoipDatagramProtocol(hass, voip_devices).is_valid_call(call_info)
     switch = entity_registry.async_get_entity_id(
@@ -220,10 +221,6 @@ async def test_register_then_call(
     assert entry is not None
     assert entry.name == peer[0]
     assert entry.configuration_url == f"http://{peer[0]}"
-    assert (
-        send("REGISTER", 2, account, contact, source=("192.168.1.211", 5062))
-        == b"SIP/2.0 403 Forbidden"
-    )
     assert device_registry.async_get(device.device_id) is entry
     switch_id = entity_registry.async_get_entity_id(
         "switch", voip.DOMAIN, f"{account}-allow_call"
@@ -234,6 +231,13 @@ async def test_register_then_call(
         "switch", "turn_on", {"entity_id": switch_id}, blocking=True
     )
     assert send("REGISTER", 3, account, contact) == b"SIP/2.0 200 OK"
+    assert (
+        send("REGISTER", 2, account, contact, source=("192.168.1.211", 5062))
+        == b"SIP/2.0 403 Forbidden"
+    )
+    other_device = voip_devices.devices[f"via/192.168.1.211/{account}"]
+    assert other_device.device_id != device.device_id
+
     assert device.contact is None
 
     call_contact = "sip:phone@192.168.1.210:5064"
@@ -263,7 +267,7 @@ async def test_register_then_call(
         )
         await hass.async_block_till_done()
     assert start_media.await_args.args[0] is protocol.valid_protocol_factory
-    assert list(voip_devices) == [device]
+    assert list(voip_devices) == [device, other_device]
     assert (
         device_registry.async_get(device.device_id).configuration_url
         == f"http://{peer[0]}"

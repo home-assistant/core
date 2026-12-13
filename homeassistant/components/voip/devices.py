@@ -119,7 +119,8 @@ class VoIPDevices:
                 contact=SipEndpoint(device_data.contact)
                 if device_data and device_data.contact
                 else None,
-                incoming_only=device_data == DeviceContact(None),
+                incoming_only=device_data is not None
+                and (device_data.incoming_only or device_data == DeviceContact(None)),
                 call_peer_host=device_data.call_peer_host if device_data else None,
             )
 
@@ -148,6 +149,47 @@ class VoIPDevices:
         """Add a new device listener."""
         self._new_device_listeners.append(listener)
 
+    def _resolve_device_id(
+        self, request: CallInfo | RegistrationInfo
+    ) -> tuple[str, str | None]:
+        """Match incoming traffic by account and source. Answers use the dialed account."""
+        endpoint = request.caller_endpoint
+        if endpoint is None:
+            raise RuntimeError("Could not identify VOIP caller")
+        uri = endpoint.uri
+        if not request.peer_address or (
+            isinstance(request, CallInfo) and request.local_rtp_port is not None
+        ):
+            return uri, None
+
+        peer = request.peer_address[0]
+        peer_id = f"via/{peer}/{uri}"
+        if peer_id in self.devices:
+            return peer_id, peer
+
+        known = self.devices.get(uri)
+        if known and known.incoming_only:
+            # A host-only registration without a stored peer is bound to its URI host.
+            approved_peer = known.call_peer_host
+            if approved_peer is None and endpoint.username is None:
+                approved_peer = endpoint.host
+            return (uri if peer == approved_peer else peer_id), peer
+
+        if endpoint.username is not None:
+            # Existing call-discovered accounts retain their URI-based routes.
+            return uri, peer if isinstance(request, RegistrationInfo) else None
+
+        if isinstance(request, RegistrationInfo):
+            if endpoint.host == peer and endpoint.host in self.devices:
+                return endpoint.host, peer
+            if peer != (
+                known.call_peer_host
+                if known and known.call_peer_host
+                else endpoint.host
+            ):
+                return peer_id, peer
+        return uri, peer
+
     @callback
     def async_get_or_create(self, call_info: CallInfo | RegistrationInfo) -> VoIPDevice:
         """Get or create a device."""
@@ -167,33 +209,8 @@ class VoIPDevices:
             fw_version = None
 
         dev_reg = dr.async_get(self.hass)
-        if call_info.caller_endpoint is None:
-            raise RuntimeError("Could not identify VOIP caller")
-        voip_id = call_info.caller_endpoint.uri
+        voip_id, peer_host = self._resolve_device_id(call_info)
         host = call_info.caller_endpoint.host
-        peer_host = None
-        if (
-            call_info.caller_endpoint.username is None
-            and call_info.peer_address
-            and (
-                isinstance(call_info, RegistrationInfo)
-                or call_info.local_rtp_port is None
-            )
-        ):
-            peer_host = call_info.peer_address[0]
-            proxy_id = f"via/{peer_host}/{voip_id}"
-            known = self.devices.get(voip_id)
-            if proxy_id in self.devices:
-                voip_id = proxy_id
-            elif isinstance(call_info, RegistrationInfo) or (
-                known and known.incoming_only
-            ):
-                if peer_host == host and host in self.devices:
-                    voip_id = host
-                elif peer_host != (
-                    known.call_peer_host if known and known.call_peer_host else host
-                ):
-                    voip_id = proxy_id
         voip_device = self.devices.get(voip_id)
         first_request_for_uri = voip_device is None
         peer_scoped = voip_id.startswith("via/")
@@ -275,7 +292,7 @@ class VoIPDevices:
             device_id=device.id,
             contact=None if incoming_only else contact,
             incoming_only=incoming_only,
-            call_peer_host=None if incoming_only else peer_host,
+            call_peer_host=peer_host,
         )
         self._async_save_device(voip_device)
 
@@ -298,6 +315,7 @@ class VoIPDevices:
                 device.voip_id,
                 device.contact.sip_header if device.contact else None,
                 device.call_peer_host,
+                device.incoming_only,
             ),
             "save VoIP device contact",
         )
