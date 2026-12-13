@@ -122,16 +122,6 @@ ZONE_SCHEMA = ZONE_AND_OUTPUT_SCHEMA.extend(
 
 SWITCHABLE_OUTPUT_SCHEMA = probatio.Schema({probatio.Required(CONF_NAME): cv.string})
 
-DISCOVER_SCHEMA = probatio.Schema(
-    {
-        probatio.Required("scan_partitions", default=True): (
-            selector.BooleanSelector()
-        ),
-        probatio.Required("scan_zones", default=True): (selector.BooleanSelector()),
-        probatio.Required("scan_outputs", default=True): (selector.BooleanSelector()),
-    }
-)
-
 
 def _scan_result_to_subentries(result: ScanResult) -> list[ConfigSubentryData]:
     """Convert eligible discovery results into initial configuration."""
@@ -274,32 +264,16 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_PORT: user_input[CONF_PORT],
                     CONF_ENCRYPTION_KEY: user_input.get(CONF_ENCRYPTION_KEY),
                 }
-                return await self.async_step_discover()
+                self._scan_task = self.hass.async_create_task(
+                    self._async_scan(), eager_start=False
+                )
+                return await self.async_step_scan()
 
         return self.async_show_form(
             step_id="user",
             data_schema=CONNECTION_SCHEMA,
             errors=errors,
         )
-
-    async def async_step_discover(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Choose which resources to discover before creating the entry."""
-        if user_input is not None:
-            if not any(user_input.values()):
-                return self._async_create_panel_entry()
-            self._scan_task = self.hass.async_create_task(
-                self._async_scan(
-                    scan_partitions=user_input["scan_partitions"],
-                    scan_zones=user_input["scan_zones"],
-                    scan_outputs=user_input["scan_outputs"],
-                ),
-                eager_start=False,
-            )
-            return await self.async_step_scan()
-
-        return self.async_show_form(step_id="discover", data_schema=DISCOVER_SCHEMA)
 
     async def async_step_scan(
         self, user_input: dict[str, Any] | None = None
@@ -315,43 +289,31 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             progress_task=self._scan_task,
         )
 
-    async def _async_scan(
-        self, *, scan_partitions: bool, scan_zones: bool, scan_outputs: bool
-    ) -> ScanResult | None:
-        """Discover selected resources using one temporary connection."""
+    async def _async_scan(self) -> ScanResult | None:
+        """Discover partitions, zones, and outputs using one temporary connection."""
         controller = AsyncSatel(
             self._connection_data[CONF_HOST],
             self._connection_data[CONF_PORT],
             integration_key=self._connection_data[CONF_ENCRYPTION_KEY],
         )
-        partitions: list[SatelPartitionInfo] = []
-        zones: list[SatelZoneInfo] = []
-        outputs: list[SatelOutputInfo] = []
-        stages = int(scan_partitions) + int(scan_zones) + int(scan_outputs)
         try:
             await controller.connect(raise_exceptions=True)
             await controller.start(enable_monitoring=False)
-            if scan_partitions:
-                partitions = await controller.scan_partitions(
-                    on_progress=lambda completed, total: self.async_update_progress(
-                        completed / total / stages
-                    )
+            partitions = await controller.scan_partitions(
+                on_progress=lambda completed, total: self.async_update_progress(
+                    completed / total / 3
                 )
-
-            if scan_zones:
-                zones = await controller.scan_zones(
-                    on_progress=lambda completed, total: self.async_update_progress(
-                        (int(scan_partitions) + completed / total) / stages
-                    )
+            )
+            zones = await controller.scan_zones(
+                on_progress=lambda completed, total: self.async_update_progress(
+                    (1 + completed / total) / 3
                 )
-
-            if scan_outputs:
-                outputs = await controller.scan_outputs(
-                    on_progress=lambda completed, total: self.async_update_progress(
-                        (int(scan_partitions) + int(scan_zones) + completed / total)
-                        / stages
-                    )
+            )
+            outputs = await controller.scan_outputs(
+                on_progress=lambda completed, total: self.async_update_progress(
+                    (2 + completed / total) / 3
                 )
+            )
         except SatelIntegraError as err:
             _LOGGER.debug("Discovery scan failed: %s", err)
             return None

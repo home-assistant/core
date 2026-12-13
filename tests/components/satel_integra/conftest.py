@@ -68,6 +68,9 @@ def mock_satel() -> Generator[AsyncMock]:
         ),
     ):
         client = mock_client.return_value
+        client.scan_partitions.return_value = []
+        client.scan_zones.return_value = []
+        client.scan_outputs.return_value = []
         client.add_connection_status_callback.return_value = MagicMock(
             return_value=None
         )
