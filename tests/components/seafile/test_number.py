@@ -3,7 +3,12 @@
 import dataclasses
 from unittest.mock import AsyncMock, patch
 
-from aioseafile import SeafileConnectionError
+from aioseafile import (
+    SeafileConnectionError,
+    SeafileError,
+    SeafileNotFoundError,
+    SeafilePermissionError,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -34,8 +39,10 @@ from .conftest import LIBRARY_ID
 
 HISTORY = "select.documents_history"
 HISTORY_DAYS = "number.documents_history_days"
+AUTO_DELETE_DAYS = "number.documents_auto_delete_days"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_all_entities(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -45,6 +52,7 @@ async def test_all_entities(
 ) -> None:
     """Test all number entities."""
     mock_seafile_client.get_library_history_limit.return_value = 45
+    mock_seafile_client.get_library_auto_delete_days.return_value = 60
     with patch("homeassistant.components.seafile.PLATFORMS", [Platform.NUMBER]):
         await setup_integration(hass, mock_config_entry)
 
@@ -156,6 +164,7 @@ async def test_follows_history_select(
     assert state.state == days_state
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_no_number_for_shared_library(
     hass: HomeAssistant,
     mock_seafile_client: AsyncMock,
@@ -169,8 +178,10 @@ async def test_no_number_for_shared_library(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get(HISTORY_DAYS) is None
+    assert hass.states.get(AUTO_DELETE_DAYS) is None
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_number_added_when_shared_as_admin(
     hass: HomeAssistant,
     mock_seafile_client: AsyncMock,
@@ -186,6 +197,7 @@ async def test_number_added_when_shared_as_admin(
     ]
     await setup_integration(hass, mock_config_entry)
     assert hass.states.get(HISTORY_DAYS) is None
+    assert hass.states.get(AUTO_DELETE_DAYS) is None
 
     mock_seafile_client.get_libraries.return_value = [
         dataclasses.replace(library, type="srepo", permission="admin")
@@ -197,3 +209,106 @@ async def test_number_added_when_shared_as_admin(
 
     assert (state := hass.states.get(HISTORY_DAYS))
     assert state.state == "45"
+    assert (state := hass.states.get(AUTO_DELETE_DAYS))
+    assert state.state == "0"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_set_auto_delete_days(
+    hass: HomeAssistant,
+    mock_seafile_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setting after how many days unchanged files are deleted."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: AUTO_DELETE_DAYS,
+            NumberServiceArgument.VALUE: 30,
+        },
+        blocking=True,
+    )
+
+    mock_seafile_client.set_library_auto_delete_days.assert_awaited_once_with(
+        LIBRARY_ID, 30
+    )
+    assert (state := hass.states.get(AUTO_DELETE_DAYS))
+    assert state.state == "30"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_set_auto_delete_days_error(
+    hass: HomeAssistant,
+    mock_seafile_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a failed change of the auto-delete days is raised as a translated error."""
+    await setup_integration(hass, mock_config_entry)
+    mock_seafile_client.set_library_auto_delete_days.side_effect = (
+        SeafileConnectionError
+    )
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: AUTO_DELETE_DAYS,
+                NumberServiceArgument.VALUE: 30,
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "api_error"
+    assert (state := hass.states.get(AUTO_DELETE_DAYS))
+    assert state.state == "0"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(SeafileNotFoundError("Not found"), id="not_found"),
+        pytest.param(SeafilePermissionError("Permission denied"), id="permission"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_no_auto_delete_days_without_setting(
+    hass: HomeAssistant,
+    mock_seafile_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    error: SeafileError,
+) -> None:
+    """Test a server without the auto-delete setting keeps the other entities."""
+    mock_seafile_client.get_library_history_limit.return_value = 45
+    mock_seafile_client.get_library_auto_delete_days.side_effect = error
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(AUTO_DELETE_DAYS) is None
+    assert (state := hass.states.get(HISTORY_DAYS))
+    assert state.state == "45"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_auto_delete_days_unavailable_when_no_longer_owned(
+    hass: HomeAssistant,
+    mock_seafile_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the auto-delete days become unavailable when the library is no longer owned."""
+    await setup_integration(hass, mock_config_entry)
+    assert (state := hass.states.get(AUTO_DELETE_DAYS))
+    assert state.state == "0"
+
+    mock_seafile_client.get_libraries.return_value = [
+        dataclasses.replace(library, type="srepo", permission="rw")
+        for library in mock_seafile_client.get_libraries.return_value
+    ]
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get(AUTO_DELETE_DAYS))
+    assert state.state == STATE_UNAVAILABLE

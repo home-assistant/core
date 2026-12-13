@@ -40,30 +40,13 @@ _LOGGER = logging.getLogger(__name__)
 CONF_SERVICES = "services"
 
 
-def _backward_compat_schema(value: Any | None) -> Any:
-    """Backward compatibility for notify service schemas."""
-
-    if not isinstance(value, dict):
-        return value
-
-    # `service` has been renamed to `action`
-    if CONF_SERVICE in value:
-        if CONF_ACTION in value:
-            raise probatio.Invalid(
-                "Cannot specify both 'service' and 'action'. Please use 'action' only."
-            )
-        value[CONF_ACTION] = value.pop(CONF_SERVICE)
-
-    return value
-
-
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
         probatio.Required(CONF_SERVICES): probatio.All(
             probatio.EnsureList(),
             [
                 probatio.All(
-                    _backward_compat_schema,
+                    cv.renamed(CONF_SERVICE, CONF_ACTION),
                     {
                         probatio.Required(CONF_ACTION): cv.slug,
                         probatio.Optional(NotifyServiceArgument.DATA): dict,

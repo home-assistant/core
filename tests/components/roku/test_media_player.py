@@ -10,18 +10,11 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from rokuecp import RokuConnectionError, RokuConnectionTimeoutError, RokuError
 
 from homeassistant.components.media_player import (
-    ATTR_APP_ID,
-    ATTR_APP_NAME,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
     MediaClass,
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -232,10 +225,12 @@ async def test_attributes(
     assert state
     assert state.state == STATE_IDLE
 
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) is None
-    assert state.attributes.get(ATTR_APP_ID) is None
-    assert state.attributes.get(ATTR_APP_NAME) == "Roku"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "Roku"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE) is None
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_ID) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_NAME) == "Roku"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "Roku"
 
 
 @pytest.mark.parametrize("mock_device", ["roku/roku3-app.json"], indirect=True)
@@ -249,10 +244,15 @@ async def test_attributes_app(
     assert state
     assert state.state == STATE_ON
 
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.APP
-    assert state.attributes.get(ATTR_APP_ID) == "12"
-    assert state.attributes.get(ATTR_APP_NAME) == "Netflix"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "Netflix"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MediaType.APP
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_ID) == "12"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_NAME) == "Netflix"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "Netflix"
+    )
 
 
 @pytest.mark.parametrize(
@@ -268,12 +268,21 @@ async def test_attributes_app_media_playing(
     assert state
     assert state.state == STATE_PLAYING
 
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.APP
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 6496
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 38
-    assert state.attributes.get(ATTR_APP_ID) == "74519"
-    assert state.attributes.get(ATTR_APP_NAME) == "Pluto TV - It's Free TV"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "Pluto TV - It's Free TV"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MediaType.APP
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_DURATION) == 6496
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION) == 38
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_ID) == "74519"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.APP_NAME)
+        == "Pluto TV - It's Free TV"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE)
+        == "Pluto TV - It's Free TV"
+    )
 
 
 @pytest.mark.parametrize("mock_device", ["roku/roku3-media-paused.json"], indirect=True)
@@ -287,12 +296,21 @@ async def test_attributes_app_media_paused(
     assert state
     assert state.state == STATE_PAUSED
 
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.APP
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 6496
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 313
-    assert state.attributes.get(ATTR_APP_ID) == "74519"
-    assert state.attributes.get(ATTR_APP_NAME) == "Pluto TV - It's Free TV"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "Pluto TV - It's Free TV"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MediaType.APP
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_DURATION) == 6496
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION) == 313
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_ID) == "74519"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.APP_NAME)
+        == "Pluto TV - It's Free TV"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE)
+        == "Pluto TV - It's Free TV"
+    )
 
 
 @pytest.mark.parametrize("mock_device", ["roku/roku3-screensaver.json"], indirect=True)
@@ -306,10 +324,12 @@ async def test_attributes_screensaver(
     assert state
     assert state.state == STATE_IDLE
 
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) is None
-    assert state.attributes.get(ATTR_APP_ID) is None
-    assert state.attributes.get(ATTR_APP_NAME) == "Roku"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "Roku"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE) is None
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_ID) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_NAME) == "Roku"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "Roku"
 
 
 @pytest.mark.parametrize("mock_device", ["roku/rokutv-7820x.json"], indirect=True)
@@ -321,12 +341,25 @@ async def test_tv_attributes(
     assert state
     assert state.state == STATE_ON
 
-    assert state.attributes.get(ATTR_APP_ID) == "tvinput.dtv"
-    assert state.attributes.get(ATTR_APP_NAME) == "Antenna TV"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "Antenna TV"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.CHANNEL
-    assert state.attributes.get(ATTR_MEDIA_CHANNEL) == "getTV (14.3)"
-    assert state.attributes.get(ATTR_MEDIA_TITLE) == "Airwolf"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.APP_ID) == "tvinput.dtv"
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.APP_NAME) == "Antenna TV"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE)
+        == "Antenna TV"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MediaType.CHANNEL
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CHANNEL)
+        == "getTV (14.3)"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) == "Airwolf"
+    )
 
 
 async def test_services(

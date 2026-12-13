@@ -337,14 +337,14 @@ class FFmpegProxyView(HomeAssistantView):
         self, request: web.Request, device_id: str, filename: str
     ) -> web.StreamResponse:
         """Start a get request."""
-        device_conversions = self.proxy_data.conversions[device_id]
+        device_conversions = self.proxy_data.conversions.get(device_id)
         if not device_conversions:
             return web.Response(
                 body="No proxy URL for device", status=HTTPStatus.NOT_FOUND
             )
 
         # {id}.mp3 -> id, mp3
-        convert_id, media_format = filename.rsplit(".")
+        convert_id, _, media_format = filename.rpartition(".")
 
         # Look up conversion info
         convert_info: FFmpegConversionInfo | None = None

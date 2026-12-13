@@ -5,41 +5,20 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import snapshot_platform
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.directv.const import DOMAIN
-from homeassistant.components.directv.media_player import (
-    ATTR_MEDIA_CURRENTLY_RECORDING,
-    ATTR_MEDIA_RATING,
-    ATTR_MEDIA_RECORDED,
-    ATTR_MEDIA_START_TIME,
-)
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_SERIES_TITLE,
-    ATTR_MEDIA_TITLE,
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
-    MediaType,
 )
-from homeassistant.const import (
-    STATE_OFF,
-    STATE_PAUSED,
-    STATE_PLAYING,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import STATE_PAUSED, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -216,111 +195,19 @@ async def test_supported_features(
     )
 
 
+@pytest.mark.freeze_time("2026-12-07 12:00:00+00:00")
 async def test_check_attributes(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     mock_now: dt_util.dt.datetime,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test attributes."""
-    await setup_integration(hass, aioclient_mock)
+    with patch("homeassistant.components.directv.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        entry = await setup_integration(hass, aioclient_mock)
 
-    state = hass.states.get(MAIN_ENTITY_ID)
-    assert state.state == STATE_PLAYING
-
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) == "17016356"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.MOVIE
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 7200
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 4437
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
-    assert state.attributes.get(ATTR_MEDIA_TITLE) == "Snow Bride"
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_CHANNEL) == "HALLHD (312)"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "312"
-    assert not state.attributes.get(ATTR_MEDIA_CURRENTLY_RECORDING)
-    assert state.attributes.get(ATTR_MEDIA_RATING) == "TV-G"
-    assert not state.attributes.get(ATTR_MEDIA_RECORDED)
-    assert state.attributes.get(ATTR_MEDIA_START_TIME) == datetime(
-        2020, 3, 21, 13, 0, tzinfo=dt_util.UTC
-    )
-
-    state = hass.states.get(CLIENT_ENTITY_ID)
-    assert state.state == STATE_PLAYING
-
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) == "4405732"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.TVSHOW
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 1791
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 263
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
-    assert state.attributes.get(ATTR_MEDIA_TITLE) == "Tyler's Ultimate"
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) == "Spaghetti and Clam Sauce"
-    assert state.attributes.get(ATTR_MEDIA_CHANNEL) == "FOODHD (231)"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "231"
-    assert not state.attributes.get(ATTR_MEDIA_CURRENTLY_RECORDING)
-    assert state.attributes.get(ATTR_MEDIA_RATING) == "No Rating"
-    assert state.attributes.get(ATTR_MEDIA_RECORDED)
-    assert state.attributes.get(ATTR_MEDIA_START_TIME) == datetime(
-        2010, 7, 5, 15, 0, 8, tzinfo=dt_util.UTC
-    )
-
-    state = hass.states.get(MUSIC_ENTITY_ID)
-    assert state.state == STATE_PLAYING
-
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) == "76917562"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.MUSIC
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 86400
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 15050
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
-    assert state.attributes.get(ATTR_MEDIA_TITLE) == "Sparkle In Your Eyes"
-    assert state.attributes.get(ATTR_MEDIA_ARTIST) == "Gerald Albright"
-    assert state.attributes.get(ATTR_MEDIA_ALBUM_NAME) == "Slam Dunk (2014)"
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_CHANNEL) == "MCSJ (851)"
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "851"
-    assert not state.attributes.get(ATTR_MEDIA_CURRENTLY_RECORDING)
-    assert state.attributes.get(ATTR_MEDIA_RATING) == "TV-PG"
-    assert not state.attributes.get(ATTR_MEDIA_RECORDED)
-    assert state.attributes.get(ATTR_MEDIA_START_TIME) == datetime(
-        2020, 3, 21, 10, 0, 0, tzinfo=dt_util.UTC
-    )
-
-    state = hass.states.get(STANDBY_ENTITY_ID)
-    assert state.state == STATE_OFF
-
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) is None
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) is None
-    assert state.attributes.get(ATTR_MEDIA_DURATION) is None
-    assert state.attributes.get(ATTR_MEDIA_POSITION) is None
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT) is None
-    assert state.attributes.get(ATTR_MEDIA_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_ARTIST) is None
-    assert state.attributes.get(ATTR_MEDIA_ALBUM_NAME) is None
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_CHANNEL) is None
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
-    assert not state.attributes.get(ATTR_MEDIA_CURRENTLY_RECORDING)
-    assert state.attributes.get(ATTR_MEDIA_RATING) is None
-    assert not state.attributes.get(ATTR_MEDIA_RECORDED)
-
-    state = hass.states.get(RESTRICTED_ENTITY_ID)
-    assert state.state == STATE_PLAYING
-
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) is None
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) is None
-    assert state.attributes.get(ATTR_MEDIA_DURATION) is None
-    assert state.attributes.get(ATTR_MEDIA_POSITION) is None
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT) is None
-    assert state.attributes.get(ATTR_MEDIA_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_ARTIST) is None
-    assert state.attributes.get(ATTR_MEDIA_ALBUM_NAME) is None
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_CHANNEL) is None
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
-    assert not state.attributes.get(ATTR_MEDIA_CURRENTLY_RECORDING)
-    assert state.attributes.get(ATTR_MEDIA_RATING) is None
-    assert not state.attributes.get(ATTR_MEDIA_RECORDED)
-
-    state = hass.states.get(UNAVAILABLE_ENTITY_ID)
-    assert state.state == STATE_UNAVAILABLE
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
 
 async def test_attributes_paused(
@@ -333,7 +220,9 @@ async def test_attributes_paused(
     await setup_integration(hass, aioclient_mock)
 
     state = hass.states.get(CLIENT_ENTITY_ID)
-    last_updated = state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
+    last_updated = state.attributes.get(
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    )
 
     # Test to make sure that ATTR_MEDIA_POSITION_UPDATED_AT is not
     # updated if TV is paused.
@@ -343,7 +232,10 @@ async def test_attributes_paused(
 
     state = hass.states.get(CLIENT_ENTITY_ID)
     assert state.state == STATE_PAUSED
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT) == last_updated
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT)
+        == last_updated
+    )
 
 
 async def test_main_services(

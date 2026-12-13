@@ -23,9 +23,10 @@ from .const import (
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
 )
+from .helpers import power_transform_sensors
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 6
+STORAGE_MINOR_VERSION = 8
 STORAGE_KEY = DOMAIN
 
 
@@ -245,6 +246,29 @@ class GasSourceType(TypedDict):
     name: NotRequired[str]
 
 
+class HeatSourceType(TypedDict):
+    """Dictionary holding the source of heat consumption."""
+
+    type: Literal["heat"]
+
+    stat_energy_from: str
+
+    # Instantaneous heat power
+    stat_rate: NotRequired[str]
+
+    # statistic_id of costs ($) incurred from the heat meter
+    # If set to None and entity_energy_price or number_energy_price are configured,
+    # an EnergyCostSensor will be automatically created
+    stat_cost: str | None
+
+    # Used to generate costs if stat_cost is set to None
+    entity_energy_price: str | None  # entity_id of an entity providing price ($/kWh)
+    number_energy_price: float | None  # Price for energy ($/kWh)
+
+    # An optional custom name for display in energy graphs
+    name: NotRequired[str]
+
+
 class WaterSourceType(TypedDict):
     """Dictionary holding the source of water consumption."""
 
@@ -275,6 +299,7 @@ type SourceType = (
     | BatterySourceType
     | GasSourceType
     | WaterSourceType
+    | HeatSourceType
 )
 
 
@@ -284,7 +309,7 @@ class DeviceConsumption(TypedDict):
     # This is an ever increasing value
     stat_consumption: str
 
-    # Instantaneous rate of flow: W, L/min or m³/h
+    # Instantaneous power or rate of flow: W, L/min or m³/h
     stat_rate: NotRequired[str]
 
     # An optional custom name for display in energy graphs
@@ -299,7 +324,7 @@ class FixedCostType(TypedDict):
     """Dictionary holding a fixed cost, like a standing charge."""
 
     id: str
-    type: Literal["grid", "gas", "water"]
+    type: Literal["grid", "gas", "water", "heat"]
     name: str
 
     # Charged at the start of each period, exactly one of these is set
@@ -316,6 +341,7 @@ class EnergyPreferences(TypedDict):
     device_consumption: list[DeviceConsumption]
     device_consumption_water: NotRequired[list[DeviceConsumption]]
     device_consumption_gas: NotRequired[list[DeviceConsumption]]
+    device_consumption_heat: NotRequired[list[DeviceConsumption]]
     fixed_costs: NotRequired[list[FixedCostType]]
 
 
@@ -429,27 +455,35 @@ def _validate_power_config(val: dict[str, Any]) -> dict[str, Any]:
     return val
 
 
-_POWER_CONFIG_METHODS: dict[probatio.Marker, type[str]] = {
+def _power_entity_id(value: str) -> str:
+    """Validate a power sensor is an entity, since its state is transformed."""
+    if not valid_entity_id(value):
+        raise probatio.Invalid("Power sensor must be an entity")
+    return value
+
+
+def _power_entity_id_any_case(value: str) -> str:
+    """Validate a power sensor is an entity, keeping a mixed case entity ID."""
+    _power_entity_id(value.lower())
+    return value
+
+
+_POWER_ENTITY_ID = probatio.All(str, _power_entity_id_any_case)
+
+_POWER_CONFIG_METHODS: dict[probatio.Marker, Any] = {
     probatio.Exclusive("stat_rate", "power_source"): str,
-    probatio.Exclusive("stat_rate_inverted", "power_source"): str,
+    probatio.Exclusive("stat_rate_inverted", "power_source"): _POWER_ENTITY_ID,
     # stat_rate_from/stat_rate_to: two sensors for bidirectional power
     # Battery: from=discharge (out), to=charge (in)
     # Grid: from=consumption, to=return
-    probatio.Inclusive("stat_rate_from", "two_sensors"): str,
-    probatio.Inclusive("stat_rate_to", "two_sensors"): str,
+    probatio.Inclusive("stat_rate_from", "two_sensors"): _POWER_ENTITY_ID,
+    probatio.Inclusive("stat_rate_to", "two_sensors"): _POWER_ENTITY_ID,
 }
 
 POWER_CONFIG_SCHEMA = probatio.All(
     probatio.Schema(_POWER_CONFIG_METHODS),
     _validate_power_config,
 )
-
-
-def _power_entity_id(value: str) -> str:
-    """Validate a power sensor is an entity, since its state is combined."""
-    if not valid_entity_id(value):
-        raise probatio.Invalid("Battery direction power must be an entity")
-    return value
 
 
 BATTERY_POWER_CONFIG_SCHEMA = probatio.All(
@@ -721,6 +755,24 @@ WATER_SOURCE_SCHEMA = probatio.All(
     ),
     _reject_price_for_external_stat(stat_key="stat_energy_from"),
 )
+HEAT_SOURCE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            probatio.Required("type"): "heat",
+            probatio.Required("stat_energy_from"): str,
+            probatio.Optional("stat_rate"): str,
+            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
+            probatio.Optional("entity_energy_price", default=None): probatio.Any(
+                str, None
+            ),
+            probatio.Optional("number_energy_price", default=None): probatio.Any(
+                probatio.Coerce(float), None
+            ),
+            probatio.Optional("name"): str,
+        }
+    ),
+    _reject_price_for_external_stat(stat_key="stat_energy_from"),
+)
 
 
 def check_type_limits(value: list[SourceType]) -> list[SourceType]:
@@ -829,6 +881,7 @@ ENERGY_SOURCE_SCHEMA = probatio.All(
                     "battery": BATTERY_SOURCE_SCHEMA,
                     "gas": GAS_SOURCE_SCHEMA,
                     "water": WATER_SOURCE_SCHEMA,
+                    "heat": HEAT_SOURCE_SCHEMA,
                 },
             )
         ]
@@ -875,7 +928,7 @@ FIXED_COST_SCHEMA = probatio.All(
     probatio.Schema(
         {
             probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
-            probatio.Required("type"): probatio.In(("grid", "gas", "water")),
+            probatio.Required("type"): probatio.In(("grid", "gas", "water", "heat")),
             probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
             probatio.Optional("number_amount", default=None): probatio.Any(
                 None, probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount)
@@ -1005,6 +1058,26 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         if old_major_version == 1 and old_minor_version < 6:
             data.setdefault("fixed_costs", [])
 
+        if old_major_version == 1 and old_minor_version < 7:
+            sources = []
+            for source in data.get("energy_sources", []):
+                power_config = source.get("power_config")
+                if power_config and not all(
+                    valid_entity_id(sensor.lower())
+                    for sensor in power_transform_sensors(power_config)
+                ):
+                    del source["power_config"]
+                    source.pop("stat_rate", None)
+                    if source["type"] == "grid" and not (
+                        source.get("stat_energy_from") or source.get("stat_energy_to")
+                    ):
+                        continue
+                sources.append(source)
+            data["energy_sources"] = sources
+
+        if old_major_version == 1 and old_minor_version < 8:
+            data.setdefault("device_consumption_heat", [])
+
         return data
 
 
@@ -1072,6 +1145,7 @@ class EnergyManager:
             "device_consumption": [],
             "device_consumption_water": [],
             "device_consumption_gas": [],
+            "device_consumption_heat": [],
             "fixed_costs": [],
         }
 
@@ -1087,6 +1161,7 @@ class EnergyManager:
             "device_consumption",
             "device_consumption_water",
             "device_consumption_gas",
+            "device_consumption_heat",
             "fixed_costs",
         ):
             if key in update:

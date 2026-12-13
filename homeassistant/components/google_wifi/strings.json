@@ -1,0 +1,49 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
+      "invalid_response": "[%key:component::google_wifi::config::error::invalid_response%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
+      "invalid_response": "The device did not return a Google Wifi status. Check that the host is a Google Wifi or OnHub device.",
+      "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Google Wifi device."
+        }
+      },
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Google Wifi device."
+        }
+      }
+    }
+  },
+  "issues": {
+    "deprecated_yaml_import_issue_invalid_host": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe host in your YAML is not a valid address, so the configuration could not be imported. Correct the host and restart Home Assistant, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "The {integration_title} YAML configuration import failed"
+    },
+    "deprecated_yaml_import_issue_invalid_response": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe device at the configured host did not return a Google Wifi status, so the configuration could not be imported. Correct the host and restart Home Assistant, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "[%key:component::google_wifi::issues::deprecated_yaml_import_issue_invalid_host::title%]"
+    },
+    "deprecated_yaml_import_issue_unknown": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe router status could not be read, so the configuration could not be imported. Restart Home Assistant to try again, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "[%key:component::google_wifi::issues::deprecated_yaml_import_issue_invalid_host::title%]"
+    }
+  }
+}
