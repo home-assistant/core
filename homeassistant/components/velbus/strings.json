@@ -97,6 +97,23 @@
       "counter": {
         "name": "{channel_name} counter"
       }
+    },
+    "switch": {
+      "forced_down": {
+        "name": "Forced down"
+      },
+      "forced_off": {
+        "name": "Forced off"
+      },
+      "forced_on": {
+        "name": "Forced on"
+      },
+      "forced_up": {
+        "name": "Forced up"
+      },
+      "inhibit": {
+        "name": "Inhibit"
+      }
     }
   },
   "exceptions": {

@@ -15,6 +15,7 @@ from velbusaio.channels import (
     SensorNumber,
     Temperature,
 )
+from velbusaio.config import ConfigParameter
 from velbusaio.module import Module
 from velbusaio.properties import (
     BusErrorTx,
@@ -32,6 +33,55 @@ from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 
 from .const import PORT_TCP
+
+
+def _mock_force_inhibit_params(
+    channel: AsyncMock,
+    *,
+    forced_on_key: str = "forced_on",
+    forced_off_key: str = "forced_off",
+) -> None:
+    """Attach inhibit / forced ConfigParameter mocks for switch platform tests."""
+    channel.is_inhibit.return_value = False
+    channel.is_forced_on.return_value = False
+    channel.is_forced_off.return_value = False
+
+    async def _get_inhibit() -> bool:
+        return channel.is_inhibit()
+
+    async def _get_forced_on() -> bool:
+        return channel.is_forced_on()
+
+    async def _get_forced_off() -> bool:
+        return channel.is_forced_off()
+
+    channel_num = channel.get_channel_number.return_value
+    channel.get_config_parameters.return_value = [
+        ConfigParameter(
+            key="inhibit",
+            label="Inhibit",
+            kind="bool",
+            getter=_get_inhibit,
+            setter=channel.set_inhibit,
+            channel=channel_num,
+        ),
+        ConfigParameter(
+            key=forced_on_key,
+            label="Forced on",
+            kind="bool",
+            getter=_get_forced_on,
+            setter=channel.set_forced_on,
+            channel=channel_num,
+        ),
+        ConfigParameter(
+            key=forced_off_key,
+            label="Forced off",
+            kind="bool",
+            getter=_get_forced_off,
+            setter=channel.set_forced_off,
+            channel=channel_num,
+        ),
+    ]
 
 
 @pytest.fixture(name="controller")
@@ -253,6 +303,7 @@ def mock_relay() -> AsyncMock:
     channel.get_module_type.return_value = 2
     channel.is_sub_device.return_value = True
     channel.is_on.return_value = True
+    _mock_force_inhibit_params(channel)
     return channel
 
 
@@ -522,6 +573,7 @@ def mock_dimmer() -> AsyncMock:
     channel.is_sub_device.return_value = True
     channel.is_on.return_value = False
     channel.get_dimmer_state.return_value = 33
+    _mock_force_inhibit_params(channel)
     return channel
 
 
@@ -545,6 +597,9 @@ def mock_cover() -> AsyncMock:
     channel.is_open.return_value = True
     channel.is_opening.return_value = False
     channel.is_closing.return_value = False
+    _mock_force_inhibit_params(
+        channel, forced_on_key="forced_up", forced_off_key="forced_down"
+    )
     return channel
 
 
@@ -568,6 +623,9 @@ def mock_cover_no_position() -> AsyncMock:
     channel.is_open.return_value = True
     channel.is_opening.return_value = True
     channel.is_closing.return_value = True
+    _mock_force_inhibit_params(
+        channel, forced_on_key="forced_up", forced_off_key="forced_down"
+    )
     return channel
 
 
