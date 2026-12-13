@@ -9,7 +9,7 @@ stay single-sourced in the libraries.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass, field as dc_field, fields, is_dataclass
+from dataclasses import asdict, fields, is_dataclass
 from datetime import date, time
 from enum import Enum
 from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
@@ -1172,44 +1172,17 @@ def _build_tools(knx: KNXModule) -> list[llm.Tool]:
     return [KNXTool(knx, spec) for spec in _tool_specs()]
 
 
-@dataclass(kw_only=True)
-class KNXLLMAPI(llm.API):
-    """LLM API exposing the KNX tools."""
-
-    knx: KNXModule
-    _tools: list[llm.Tool] = dc_field(init=False)
-
-    def __post_init__(self) -> None:
-        """Build the tools once.
-
-        Nothing about them depends on the request, and compiling the schemas on
-        every conversation turn and every MCP call is wasted work.
-        """
-        self._tools = _build_tools(self.knx)
-
-    @override
-    async def async_get_api_instance(
-        self, llm_context: llm.LLMContext
-    ) -> llm.APIInstance:
-        """Return the instance of the API."""
-        return llm.APIInstance(
-            api=self,
-            api_prompt=API_PROMPT,
-            llm_context=llm_context,
-            tools=self._tools,
-        )
-
-
 @callback
 def async_register_llm_api(hass: HomeAssistant, knx: KNXModule) -> CALLBACK_TYPE:
     """Register the KNX LLM API and return a callback to unregister it."""
     return llm.async_register_api(
         hass,
-        KNXLLMAPI(
+        llm.StaticAPI(
             hass=hass,
             id=LLM_API_ID,
             name=LLM_API_NAME,
             requires_admin=True,
-            knx=knx,
+            api_prompt=API_PROMPT,
+            tools=_build_tools(knx),
         ),
     )

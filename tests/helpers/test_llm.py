@@ -157,6 +157,37 @@ async def test_get_api_with_api_objects(
         await llm.async_get_api(hass, ["test-3", unregistered_api], llm_context)
 
 
+async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> None:
+    """Test an API made from a prompt and tools."""
+
+    class MyTool(llm.Tool):
+        name = "test_tool"
+        description = "Test tool"
+        parameters = probatio.Schema({})
+        integration = "test"
+
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: llm.ToolInput,
+            llm_context: llm.LLMContext,
+        ) -> llm.ToolResult:
+            return llm.ToolResult(data={"called": True})
+
+    api = llm.StaticAPI(
+        hass=hass, id="test", name="Test", api_prompt="Test prompt", tools=[MyTool()]
+    )
+    instance = await llm.async_get_api(hass, [api], llm_context)
+
+    assert instance.api is api
+    assert instance.api_prompt == "Test prompt"
+    assert [tool.name for tool in instance.tools] == ["test_tool"]
+    result = await instance.async_call_tool(
+        llm.ToolInput(tool_name="test_tool", tool_args={})
+    )
+    assert result.data == {"called": True}
+
+
 async def test_get_api_requires_admin(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
