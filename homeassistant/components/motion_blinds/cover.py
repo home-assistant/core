@@ -1,5 +1,6 @@
 """Support for Motionblinds using their WLAN API."""
 
+from collections.abc import Callable
 import logging
 from typing import Any, override
 
@@ -158,15 +159,48 @@ class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
         self._attr_unique_id = blind.mac
 
     @property
+    def _inverted(self) -> bool:
+        """Return if the position and open/close directions are inverted.
+
+        An awning is open when it is extended, which is the opposite direction
+        of a regular shade. The device class set by the user takes precedence.
+        """
+        device_class: str | None = self.device_class
+        if self.registry_entry is not None and self.registry_entry.device_class:
+            device_class = self.registry_entry.device_class
+        return device_class == CoverDeviceClass.AWNING
+
+    def _convert_position(self, position: int) -> int:
+        """Convert a position between the Motionblinds and Home Assistant scale.
+
+        Motionblinds uses 0 for fully up and 100 for fully down. In Home Assistant
+        0 is closed and 100 is open, where open is fully up for a regular cover
+        and fully down (extended) for an awning.
+        """
+        if self._inverted:
+            return position
+        return 100 - position
+
+    @property
+    def _open_command(self) -> Callable[..., None]:
+        """Return the Motionblinds command that opens the cover."""
+        return self._blind.Close if self._inverted else self._blind.Open
+
+    @property
+    def _close_command(self) -> Callable[..., None]:
+        """Return the Motionblinds command that closes the cover."""
+        return self._blind.Open if self._inverted else self._blind.Close
+
+    @property
     @override
     def current_cover_position(self) -> int | None:
         """Return current position of cover.
 
-        None is unknown, 0 is open, 100 is closed.
+        None is unknown, 0 is closed, 100 is open.
         """
         if self._blind.position is None:
             return None
-        return 100 - self._blind.position
+        return self._convert_position(self._blind.position)
 
     @property
     @override
@@ -174,20 +208,20 @@ class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
         """Return if the cover is closed or not."""
         if self._blind.position is None:
             return None
-        return self._blind.position == 100
+        return self._convert_position(self._blind.position) == 0
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         async with self._api_lock:
-            await self.hass.async_add_executor_job(self._blind.Open)
+            await self.hass.async_add_executor_job(self._open_command)
         await self.async_request_position_till_stop()
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close cover."""
         async with self._api_lock:
-            await self.hass.async_add_executor_job(self._blind.Close)
+            await self.hass.async_add_executor_job(self._close_command)
         await self.async_request_position_till_stop()
 
     @override
@@ -197,7 +231,7 @@ class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
         async with self._api_lock:
             await self.hass.async_add_executor_job(
                 self._blind.Set_position,
-                100 - position,
+                self._convert_position(position),
                 None,
                 self._restore_tilt,
             )
@@ -213,7 +247,7 @@ class MotionBaseDevice(MotionCoordinatorEntity, CoverEntity):
         async with self._api_lock:
             await self.hass.async_add_executor_job(
                 self._blind.Set_position,
-                100 - position,
+                self._convert_position(position),
                 angle,
                 self._restore_tilt,
             )
@@ -277,7 +311,7 @@ class MotionTiltDevice(MotionPositionDevice):
         """Return if the cover is closed or not."""
         if self._blind.position is None:
             return None
-        return self._blind.position >= 95
+        return self._convert_position(self._blind.position) <= 5
 
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
@@ -447,12 +481,12 @@ class MotionTDBUDevice(MotionBaseDevice):
     def current_cover_position(self) -> int | None:
         """Return current position of cover.
 
-        None is unknown, 0 is open, 100 is closed.
+        None is unknown, 0 is closed, 100 is open.
         """
         if self._blind.scaled_position is None:
             return None
 
-        return 100 - self._blind.scaled_position[self._motor_key]
+        return self._convert_position(self._blind.scaled_position[self._motor_key])
 
     @property
     @override
@@ -462,9 +496,9 @@ class MotionTDBUDevice(MotionBaseDevice):
             return None
 
         if self._motor == "Combined":
-            return self._blind.width == 100
+            return self._blind.width == (0 if self._inverted else 100)
 
-        return self._blind.position[self._motor_key] == 100
+        return self._convert_position(self._blind.position[self._motor_key]) == 0
 
     @property
     @override
@@ -472,8 +506,8 @@ class MotionTDBUDevice(MotionBaseDevice):
         """Return device specific state attributes."""
         attributes = {}
         if self._blind.position is not None:
-            attributes[ATTR_ABSOLUTE_POSITION] = (
-                100 - self._blind.position[self._motor_key]
+            attributes[ATTR_ABSOLUTE_POSITION] = self._convert_position(
+                self._blind.position[self._motor_key]
             )
         if self._blind.width is not None:
             attributes[ATTR_WIDTH] = self._blind.width
@@ -483,14 +517,14 @@ class MotionTDBUDevice(MotionBaseDevice):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         async with self._api_lock:
-            await self.hass.async_add_executor_job(self._blind.Open, self._motor_key)
+            await self.hass.async_add_executor_job(self._open_command, self._motor_key)
         await self.async_request_position_till_stop()
 
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close cover."""
         async with self._api_lock:
-            await self.hass.async_add_executor_job(self._blind.Close, self._motor_key)
+            await self.hass.async_add_executor_job(self._close_command, self._motor_key)
         await self.async_request_position_till_stop()
 
     @override
@@ -499,7 +533,9 @@ class MotionTDBUDevice(MotionBaseDevice):
         position = kwargs[CoverServiceArgument.POSITION]
         async with self._api_lock:
             await self.hass.async_add_executor_job(
-                self._blind.Set_scaled_position, 100 - position, self._motor_key
+                self._blind.Set_scaled_position,
+                self._convert_position(position),
+                self._motor_key,
             )
         await self.async_request_position_till_stop()
 
@@ -511,7 +547,10 @@ class MotionTDBUDevice(MotionBaseDevice):
 
         async with self._api_lock:
             await self.hass.async_add_executor_job(
-                self._blind.Set_position, 100 - position, self._motor_key, target_width
+                self._blind.Set_position,
+                self._convert_position(position),
+                self._motor_key,
+                target_width,
             )
 
         await self.async_request_position_till_stop()
