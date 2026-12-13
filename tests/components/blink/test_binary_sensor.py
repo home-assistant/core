@@ -172,7 +172,6 @@ async def test_camera_armed_issue_lifecycle(
     entity_registry.async_update_entity(
         ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
     )
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert entity_registry.async_get(ENTITY_ID) is None
