@@ -311,6 +311,7 @@ async def test_ws_update_requires_restart(
     "changes",
     [
         pytest.param({CONF_PURGE_KEEP_DAYS: 0}, id="purge_keep_days"),
+        pytest.param({"db_max_retries": 0}, id="db_max_retries"),
         pytest.param(
             {CONF_EXCLUDE: {"event_types": ["state_changed"]}}, id="state_changed"
         ),

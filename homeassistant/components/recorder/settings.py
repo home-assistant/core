@@ -222,6 +222,10 @@ def ws_get_settings(
     {
         probatio.Required("type"): "recorder/settings/update",
         **SETTINGS_SCHEMA_DICT,
+        # Zero retries would never commit, YAML allowed it so only the UI rejects it
+        probatio.Optional(CONF_DB_MAX_RETRIES): probatio.All(
+            probatio.Coerce(int), probatio.Range(min=1)
+        ),
         probatio.Optional(CONF_EXCLUDE): probatio.All(
             EXCLUDE_SCHEMA, _validate_exclude
         ),

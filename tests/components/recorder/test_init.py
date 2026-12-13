@@ -1081,6 +1081,30 @@ async def test_recorder_setup_failure(hass: HomeAssistant) -> None:
     hass.stop()
 
 
+async def test_commit_retry_limit_lowered_while_retrying(hass: HomeAssistant) -> None:
+    """Test a commit still raises when the retry limit is lowered while it retries."""
+    recorder_helper.async_initialize_recorder(hass)
+    rec = _default_recorder(hass)
+    rec._event_session_has_pending_writes = True
+
+    def lower_limit(seconds: float) -> None:
+        rec.db_max_retries = 1
+
+    with (
+        patch.object(
+            rec,
+            "_commit_event_session",
+            side_effect=OperationalError("statement", {}, Exception()),
+        ),
+        patch(
+            "homeassistant.components.recorder.core.time.sleep",
+            side_effect=lower_limit,
+        ),
+        pytest.raises(OperationalError),
+    ):
+        rec._commit_event_session_or_retry()
+
+
 @pytest.mark.parametrize(
     "function_to_patch", ["_get_current_schema_version", "_get_initial_schema_version"]
 )
