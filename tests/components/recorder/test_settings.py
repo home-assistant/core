@@ -148,12 +148,17 @@ async def test_no_yaml_settings_stores_nothing(
     issue_registry: ir.IssueRegistry,
     hass_storage: dict[str, Any],
 ) -> None:
-    """Test nothing is stored and no issue is created without YAML settings."""
+    """Test nothing is stored and no YAML issue is created without YAML settings."""
     await setup_recorder_from_yaml({})
 
     assert get_instance(hass).keep_days == 10
     assert DOMAIN not in hass_storage
-    assert not issue_registry.issues
+    # Older database engines get their own issues
+    assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml") is None
+    assert (
+        issue_registry.async_get_issue(DOMAIN, "yaml_still_present_after_migration")
+        is None
+    )
 
 
 async def test_yaml_ignored_after_migration(
