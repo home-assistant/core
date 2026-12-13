@@ -1,0 +1,77 @@
+# serializer version: 1
+# name: test_sensor[android]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Battery',
+      <LinuxBatteryEntityStateAttribute.HEALTH: 'health'>: 'Good',
+      <LinuxBatteryEntityStateAttribute.NAME: 'name'>: 'battery',
+      <LinuxBatteryEntityStateAttribute.STATUS: 'status'>: 'Charging',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.battery',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '60',
+  })
+# ---
+# name: test_sensor[linux]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <LinuxBatteryEntityStateAttribute.ALARM: 'alarm'>: 0,
+      <LinuxBatteryEntityStateAttribute.CAPACITY_LEVEL: 'capacity_level'>: 'Normal',
+      <LinuxBatteryEntityStateAttribute.CYCLE_COUNT: 'cycle_count'>: 42,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
+      <LinuxBatteryEntityStateAttribute.ENERGY_FULL: 'energy_full'>: 50000000,
+      <LinuxBatteryEntityStateAttribute.ENERGY_FULL_DESIGN: 'energy_full_design'>: 57000000,
+      <LinuxBatteryEntityStateAttribute.ENERGY_NOW: 'energy_now'>: 42500000,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Battery',
+      <LinuxBatteryEntityStateAttribute.MANUFACTURER: 'manufacturer'>: 'ACME',
+      <LinuxBatteryEntityStateAttribute.MODEL_NAME: 'model_name'>: '5B10W13930',
+      <LinuxBatteryEntityStateAttribute.NAME: 'name'>: 'BAT1',
+      <LinuxBatteryEntityStateAttribute.POWER_NOW: 'power_now'>: 8000000,
+      <LinuxBatteryEntityStateAttribute.SERIAL_NUMBER: 'serial_number'>: 1234,
+      <LinuxBatteryEntityStateAttribute.STATUS: 'status'>: 'Discharging',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+      <LinuxBatteryEntityStateAttribute.VOLTAGE_MIN_DESIGN: 'voltage_min_design'>: 11400000,
+      <LinuxBatteryEntityStateAttribute.VOLTAGE_NOW: 'voltage_now'>: 12300000,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.battery',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '85',
+  })
+# ---
+# name: test_sensor[linux_custom_name]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <LinuxBatteryEntityStateAttribute.ALARM: 'alarm'>: 0,
+      <LinuxBatteryEntityStateAttribute.CAPACITY_LEVEL: 'capacity_level'>: 'Normal',
+      <LinuxBatteryEntityStateAttribute.CYCLE_COUNT: 'cycle_count'>: 42,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'battery',
+      <LinuxBatteryEntityStateAttribute.ENERGY_FULL: 'energy_full'>: 50000000,
+      <LinuxBatteryEntityStateAttribute.ENERGY_FULL_DESIGN: 'energy_full_design'>: 57000000,
+      <LinuxBatteryEntityStateAttribute.ENERGY_NOW: 'energy_now'>: 42500000,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Laptop',
+      <LinuxBatteryEntityStateAttribute.MANUFACTURER: 'manufacturer'>: 'ACME',
+      <LinuxBatteryEntityStateAttribute.MODEL_NAME: 'model_name'>: '5B10W13930',
+      <LinuxBatteryEntityStateAttribute.NAME: 'name'>: 'BAT1',
+      <LinuxBatteryEntityStateAttribute.POWER_NOW: 'power_now'>: 8000000,
+      <LinuxBatteryEntityStateAttribute.SERIAL_NUMBER: 'serial_number'>: 1234,
+      <LinuxBatteryEntityStateAttribute.STATUS: 'status'>: 'Discharging',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: '%',
+      <LinuxBatteryEntityStateAttribute.VOLTAGE_MIN_DESIGN: 'voltage_min_design'>: 11400000,
+      <LinuxBatteryEntityStateAttribute.VOLTAGE_NOW: 'voltage_now'>: 12300000,
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.laptop',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '85',
+  })
+# ---

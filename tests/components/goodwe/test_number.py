@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 from goodwe import InverterError, SensorKind
 from goodwe.sensor import Current
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.goodwe.const import (
     CONF_MODEL_FAMILY,
@@ -14,26 +15,12 @@ from homeassistant.components.goodwe.const import (
     DOMAIN,
 )
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_MODE,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
-    NumberDeviceClass,
-    NumberMode,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONF_HOST,
-    CONF_PORT,
-    EntityCategory,
-    Platform,
-    TargetKey,
-    UnitOfElectricCurrent,
-)
+from homeassistant.const import CONF_HOST, CONF_PORT, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -97,30 +84,18 @@ async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None
 async def test_battery_charge_current_limit(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     mock_inverter: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the battery charge current limit entity is created from the setting."""
     configure_settings(mock_inverter, {BATTERY_CHARGE_CURRENT: 25.5})
-    await setup_integration(hass, mock_config_entry)
+    with patch("homeassistant.components.goodwe.PLATFORMS", [Platform.NUMBER]):
+        await setup_integration(hass, mock_config_entry)
 
     mock_inverter.read_setting.assert_any_call(BATTERY_CHARGE_CURRENT)
 
-    state = hass.states.get(BATTERY_CHARGE_CURRENT_ENTITY_ID)
-    assert state is not None
-    assert state.state == "25.5"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfElectricCurrent.AMPERE
-    assert state.attributes[ATTR_DEVICE_CLASS] == NumberDeviceClass.CURRENT
-    assert state.attributes[ATTR_MIN] == 0
-    assert state.attributes[ATTR_MAX] == 100
-    assert state.attributes[ATTR_STEP] == 0.1
-    assert state.attributes[ATTR_MODE] == NumberMode.BOX
-
-    entry = entity_registry.async_get(BATTERY_CHARGE_CURRENT_ENTITY_ID)
-    assert entry is not None
-    assert entry.unique_id == f"{DOMAIN}-{BATTERY_CHARGE_CURRENT}-{TEST_SERIAL}"
-    assert entry.entity_category is EntityCategory.CONFIG
-    assert entry.translation_key == BATTERY_CHARGE_CURRENT
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
 async def test_battery_charge_current_limit_not_advertised(
@@ -286,4 +261,4 @@ async def test_grid_export_limit_max(
     assert entity_id
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_MAX] == expected_max
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == expected_max

@@ -148,8 +148,16 @@ async def async_validate_device_automation_config(
         )
 
     if not await hass.config_entries.async_wait_component(config_entry):
-        # The component could not be loaded, skip the dynamic validation
-        return validated_config
+        # The dynamic validator may need the config entry, fall back to the static
+        # schema if it exists.
+        if (
+            static_validator := getattr(
+                platform, STATIC_VALIDATOR[automation_type], None
+            )
+        ) is None:
+            return validated_config
+        # Pass the unvalidated config to avoid mutating the raw config twice
+        return cast(ConfigType, static_validator(config))
 
     # Pass the unvalidated config to avoid mutating the raw config twice
     return cast(

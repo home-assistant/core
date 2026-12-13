@@ -1,0 +1,13 @@
+{
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to the Emby server."
+    },
+    "command_failed": {
+      "message": "The Emby server refused the command."
+    },
+    "invalid_auth": {
+      "message": "The Emby server rejected the API key."
+    }
+  }
+}
