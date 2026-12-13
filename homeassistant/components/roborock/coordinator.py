@@ -420,22 +420,47 @@ class RoborockMapUpdateCoordinator(DataUpdateCoordinator[datetime | None]):
         self.duid_slug = status_coordinator.duid_slug
         self.home_trait = status_coordinator.properties_api.home
         self._last_state: str | None = None
+        self._last_status_available = True
         self._last_update_attempt = dt_util.utcnow()
-        self._unsub_status: Callable[[], None] | None = None
+        self._updating = False
+        self._unsubs: list[Callable[[], None]] = []
+
+    @property
+    def status_available(self) -> bool:
+        """Return whether the status coordinator is available."""
+        return self._status_coordinator.last_update_success
 
     async def async_setup(self) -> None:
         """Perform initial map refresh and subscribe to status coordinator updates."""
+        self._last_status_available = self._status_coordinator.last_update_success
         if self._status_coordinator.last_update_success:
-            await self.async_refresh()
             self._last_state = self._status_coordinator.properties_api.status.state_name
-        self._unsub_status = self._status_coordinator.async_add_listener(
-            self._handle_status_update
+            await self.async_refresh()
+        self._unsubs.append(
+            self._status_coordinator.async_add_listener(self._handle_status_update)
         )
+        self._unsubs.append(
+            self.home_trait.add_update_listener(self._handle_home_update)
+        )
+        self._handle_status_update()
+
+    @callback
+    def _handle_home_update(self) -> None:
+        """Handle home trait updates triggered outside the map coordinator."""
+        if self._updating:
+            return
+        self.data = dt_util.utcnow()
+        self.async_update_listeners()
 
     @callback
     def _handle_status_update(self) -> None:
         """Trigger map refreshes on state changes or periodically while cleaning."""
-        if not self._status_coordinator.last_update_success:
+        status_available = self._status_coordinator.last_update_success
+        availability_changed = status_available != self._last_status_available
+        self._last_status_available = status_available
+        if availability_changed:
+            self.async_update_listeners()
+        if not status_available:
             return
         status = self._status_coordinator.properties_api.status
         state_changed = self._last_state != status.state_name
@@ -455,20 +480,23 @@ class RoborockMapUpdateCoordinator(DataUpdateCoordinator[datetime | None]):
     async def _async_update_data(self) -> datetime | None:
         """Update the currently selected map."""
         self._last_update_attempt = dt_util.utcnow()
+        self._updating = True
         try:
             await self.home_trait.discover_home()
             await self.home_trait.refresh()
         except RoborockException as err:
             _LOGGER.debug("Failed to update map: %s", err)
             return self.data
+        finally:
+            self._updating = False
         return dt_util.utcnow()
 
     @override
     async def async_shutdown(self) -> None:
         """Shutdown coordinator and unsubscribe from status updates."""
-        if self._unsub_status is not None:
-            self._unsub_status()
-            self._unsub_status = None
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
         await super().async_shutdown()
 
 

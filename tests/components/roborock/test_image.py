@@ -19,8 +19,9 @@ from homeassistant.components.roborock.const import (
     V1_LOCAL_IN_CLEANING_INTERVAL,
     V1_LOCAL_NOT_CLEANING_INTERVAL,
 )
+from homeassistant.components.roborock.coordinator import MIN_UNAVAILABLE_DURATION
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.util import dt as dt_util
@@ -581,3 +582,36 @@ async def test_map_update_does_not_block_state_updates(
     resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
     assert resp.status == HTTPStatus.OK
     assert await resp.read() == b"\x89PNG-updated-2"
+
+
+@pytest.mark.usefixtures("setup_entry")
+async def test_map_availability_follows_status_coordinator(
+    hass: HomeAssistant,
+    fake_vacuum: FakeDevice,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test map entity becomes unavailable when status polling fails and recovers."""
+    assert fake_vacuum.v1_properties is not None
+    entity_id = "image.roborock_s7_maxv_upstairs"
+
+    initial_state = hass.states.get(entity_id)
+    assert initial_state is not None
+    assert initial_state.state != STATE_UNAVAILABLE
+
+    fake_vacuum.v1_properties.status.refresh.side_effect = RoborockException("offline")
+    freezer.tick(MIN_UNAVAILABLE_DURATION + V1_LOCAL_NOT_CLEANING_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    fake_vacuum.v1_properties.status.refresh.side_effect = None
+    freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE

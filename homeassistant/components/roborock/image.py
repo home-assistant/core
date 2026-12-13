@@ -148,6 +148,12 @@ class RoborockMap(
         self.async_write_ha_state()
 
     @property
+    @override
+    def available(self) -> bool:
+        """Return whether the map entity is available."""
+        return super().available and self.coordinator.status_available
+
+    @property
     def _map_content(self) -> MapContent | None:
         if self._home_trait.home_map_content and (
             map_content := self._home_trait.home_map_content.get(self.map_flag)
@@ -162,9 +168,11 @@ class RoborockMap(
 
         If the coordinator has updated the map, we can update the image.
         """
-        if self.coordinator.data is None or (map_content := self._map_content) is None:
-            return
-        if self.cached_map != map_content.image_content:
+        if (
+            self.coordinator.data is not None
+            and (map_content := self._map_content) is not None
+            and self.cached_map != map_content.image_content
+        ):
             self.cached_map = map_content.image_content
             self._attr_image_last_updated = self.coordinator.data
         super()._handle_coordinator_update()
