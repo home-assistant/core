@@ -23,8 +23,8 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 from homeassistant import config as hass_config
 from homeassistant.components.recorder import Recorder, history
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.components.statistics import DOMAIN
@@ -39,14 +39,13 @@ from homeassistant.components.statistics.sensor import (
     StatisticsSensor,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_ENTITY_ID,
     CONF_NAME,
     DEGREE,
     SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfEnergy,
     UnitOfTemperature,
 )
@@ -132,15 +131,21 @@ async def test_sensor_defaults_numeric(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == str(round(sum(VALUES_NUMERIC) / len(VALUES_NUMERIC), 2))
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
     assert state.attributes.get(
         StatisticsEntityStateAttribute.BUFFER_USAGE_RATIO
     ) == round(9 / 20, 2)
@@ -166,7 +171,7 @@ async def test_sensor_defaults_numeric(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.test_monitored",
         "0",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
     new_state = hass.states.get("sensor.test")
@@ -174,7 +179,8 @@ async def test_sensor_defaults_numeric(hass: HomeAssistant) -> None:
     assert new_state is not None
     assert new_state.state == str(new_mean)
     assert (
-        new_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+        new_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
     )
     assert new_state.attributes.get(
         StatisticsEntityStateAttribute.BUFFER_USAGE_RATIO
@@ -192,7 +198,8 @@ async def test_sensor_defaults_numeric(hass: HomeAssistant) -> None:
     assert new_state is not None
     assert new_state.state == str(new_mean)
     assert (
-        new_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+        new_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
     )
     assert (
         new_state.attributes.get(StatisticsEntityStateAttribute.SOURCE_VALUE_VALID)
@@ -207,7 +214,8 @@ async def test_sensor_defaults_numeric(hass: HomeAssistant) -> None:
     assert new_state is not None
     assert new_state.state == str(new_mean)
     assert (
-        new_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+        new_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
     )
     assert (
         new_state.attributes.get(StatisticsEntityStateAttribute.SOURCE_VALUE_VALID)
@@ -222,7 +230,8 @@ async def test_sensor_defaults_numeric(hass: HomeAssistant) -> None:
     assert new_state is not None
     assert new_state.state == str(new_mean)
     assert (
-        new_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+        new_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
     )
     assert (
         new_state.attributes.get(StatisticsEntityStateAttribute.SOURCE_VALUE_VALID)
@@ -252,8 +261,14 @@ async def test_sensor_loaded_from_config_entry(
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == str(round(sum(VALUES_NUMERIC) / len(VALUES_NUMERIC), 2))
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
     assert state.attributes.get(
         StatisticsEntityStateAttribute.BUFFER_USAGE_RATIO
     ) == round(9 / 20, 2)
@@ -286,15 +301,18 @@ async def test_sensor_defaults_binary(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "binary_sensor.test_monitored",
             value,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == str(len(VALUES_BINARY))
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
     assert state.attributes.get(
         StatisticsEntityStateAttribute.BUFFER_USAGE_RATIO
     ) == round(9 / 20, 2)
@@ -350,7 +368,8 @@ async def test_sensor_state_updated_reported(
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS} | attribute,
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS}
+            | attribute,
             force_update=force_update,
         )
     await hass.async_block_till_done()
@@ -406,7 +425,7 @@ async def test_sampling_boundaries_given(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.test_monitored",
         str(VALUES_NUMERIC[0]),
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
 
@@ -467,7 +486,7 @@ async def test_keep_last_value_given(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.test_monitored",
         str(VALUES_NUMERIC[0]),
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
 
@@ -504,7 +523,7 @@ async def test_sampling_size_reduced(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
 
@@ -540,7 +559,7 @@ async def test_sampling_size_1(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
 
@@ -615,7 +634,7 @@ async def test_age_limit_expiry(hass: HomeAssistant) -> None:
             hass.states.async_set(
                 "sensor.test_monitored",
                 str(value),
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
             )
         await hass.async_block_till_done()
 
@@ -720,7 +739,7 @@ async def test_age_limit_expiry_with_keep_last_sample(hass: HomeAssistant) -> No
             hass.states.async_set(
                 "sensor.test_monitored",
                 str(value),
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
             )
         await hass.async_block_till_done()
 
@@ -817,7 +836,7 @@ async def test_age_limit_expiry_with_keep_last_sample(hass: HomeAssistant) -> No
         hass.states.async_set(
             "sensor.test_monitored",
             str(last_update_val),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
         await hass.async_block_till_done()
 
@@ -864,7 +883,7 @@ async def test_precision(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
 
@@ -916,7 +935,7 @@ async def test_percentile(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
 
@@ -983,34 +1002,40 @@ async def test_device_class(hass: HomeAssistant) -> None:
             "sensor.test_monitored",
             str(value),
             {
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-                ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-                ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
             },
         )
         hass.states.async_set(
             "sensor.test_monitored_total",
             str(value),
             {
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfEnergy.WATT_HOUR,
-                ATTR_DEVICE_CLASS: SensorDeviceClass.ENERGY,
-                ATTR_STATE_CLASS: SensorStateClass.TOTAL,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.WATT_HOUR,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.ENERGY,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
             },
         )
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test_retain_unit")
     assert state is not None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TEMPERATURE
+    )
     state = hass.states.get("sensor.test_none")
     assert state is not None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
     state = hass.states.get("sensor.test_timestamp")
     assert state is not None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
     state = hass.states.get("sensor.test_source_class_total")
     assert state is not None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
 
 
 async def test_state_class(hass: HomeAssistant) -> None:
@@ -1054,30 +1079,39 @@ async def test_state_class(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
         hass.states.async_set(
             "sensor.test_monitored_total",
             str(value),
             {
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-                ATTR_STATE_CLASS: SensorStateClass.TOTAL,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
             },
         )
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test_nan")
     assert state is not None
-    assert state.attributes.get(ATTR_STATE_CLASS) is None
+    assert state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS) is None
     state = hass.states.get("sensor.test_normal")
     assert state is not None
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
     state = hass.states.get("sensor.test_monitored_total")
     assert state is not None
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.TOTAL
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.TOTAL
+    )
     state = hass.states.get("sensor.test_total")
     assert state is not None
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_unitless_source_sensor(hass: HomeAssistant) -> None:
@@ -1140,15 +1174,25 @@ async def test_unitless_source_sensor(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.test_unitless_1")
-    assert state and state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert (
+        state and state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    )
     state = hass.states.get("sensor.test_unitless_2")
-    assert state and state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert (
+        state and state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    )
     state = hass.states.get("sensor.test_unitless_3")
-    assert state and state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert (
+        state and state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    )
     state = hass.states.get("sensor.test_unitless_4")
-    assert state and state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert (
+        state and state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    )
     state = hass.states.get("sensor.test_unitless_5")
-    assert state and state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "%"
+    assert (
+        state and state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "%"
+    )
 
 
 async def test_state_characteristics(hass: HomeAssistant) -> None:
@@ -1511,12 +1555,12 @@ async def test_state_characteristics(hass: HomeAssistant) -> None:
             hass.states.async_set(
                 "sensor.test_monitored",
                 str(value),
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
             )
             hass.states.async_set(
                 "binary_sensor.test_monitored",
                 str(VALUES_BINARY[i]),
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
             )
         await hass.async_block_till_done()
 
@@ -1536,7 +1580,8 @@ async def test_state_characteristics(hass: HomeAssistant) -> None:
                 f"assert {state.state} == {characteristic['value_9']!s}"
             )
             assert (
-                state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == characteristic["unit"]
+                state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+                == characteristic["unit"]
             ), f"unit mismatch for characteristic '{characteristic['name']}'"
 
         # With single value in buffer
@@ -1611,7 +1656,7 @@ async def test_state_characteristic_mean_circular(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(angle),
-            {ATTR_UNIT_OF_MEASUREMENT: DEGREE},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
         )
     await hass.async_block_till_done()
 
@@ -1652,7 +1697,7 @@ async def test_invalid_state_characteristic(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.test_monitored",
         str(VALUES_NUMERIC[0]),
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
 
@@ -1679,7 +1724,7 @@ async def test_initialize_from_database(
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
     await async_wait_recording_done(hass)
@@ -1710,7 +1755,10 @@ async def test_initialize_from_database(
             2,
         )
     )
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
 
 @pytest.mark.parametrize(
@@ -1750,7 +1798,7 @@ async def test_initialize_from_database_with_maxage(
             hass.states.async_set(
                 "sensor.test_monitored",
                 str(value),
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
             )
             await hass.async_block_till_done()
             current_time += timedelta(hours=1)
@@ -1940,7 +1988,7 @@ async def test_update_before_load(recorder_mock: Recorder, hass: HomeAssistant) 
             hass.states.async_set(
                 "sensor.test_monitored",
                 str(value),
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
             )
             await hass.async_block_till_done()
             current_time += timedelta(seconds=1)
@@ -1990,7 +2038,7 @@ async def test_update_before_load(recorder_mock: Recorder, hass: HomeAssistant) 
             hass.states.async_set(
                 "sensor.test_monitored",
                 "10",
-                {ATTR_UNIT_OF_MEASUREMENT: DEGREE},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE},
             )
             state_changes_during_period_stall_evt.set()
             await hass.async_block_till_done()
@@ -2070,7 +2118,7 @@ async def test_average_linear_unevenly_timed(
             hass.states.async_set(
                 "sensor.test_monitored",
                 str(value),
-                {ATTR_UNIT_OF_MEASUREMENT: DEGREE} | extra_attributes,
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: DEGREE} | extra_attributes,
                 force_update=force_update,
             )
             current_time += timedelta(seconds=time)
@@ -2138,7 +2186,7 @@ async def test_time_weighted_average_samples_with_same_timestamp(
             hass.states.async_set(
                 source_entity_id,
                 value,
-                {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+                {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
             )
             await hass.async_block_till_done()
 
@@ -2167,9 +2215,9 @@ async def test_sensor_unit_gets_removed(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     input_attributes = {
-        ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
-        ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+        EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
     }
 
     for value in VALUES_NUMERIC:
@@ -2183,16 +2231,25 @@ async def test_sensor_unit_gets_removed(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == str(round(sum(VALUES_NUMERIC) / len(VALUES_NUMERIC), 2))
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TEMPERATURE
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     hass.states.async_set(
         "sensor.test_monitored",
         str(VALUES_NUMERIC[0]),
         {
-            ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     )
     await hass.async_block_till_done()
@@ -2200,10 +2257,13 @@ async def test_sensor_unit_gets_removed(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == "11.39"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
     # Temperature device class is not valid with no unit of measurement
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     for value in VALUES_NUMERIC:
         hass.states.async_set(
@@ -2216,9 +2276,18 @@ async def test_sensor_unit_gets_removed(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == "11.39"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TEMPERATURE
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_sensor_device_class_gets_removed(hass: HomeAssistant) -> None:
@@ -2241,9 +2310,9 @@ async def test_sensor_device_class_gets_removed(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     input_attributes = {
-        ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
-        ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-        ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+        EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
     }
 
     for value in VALUES_NUMERIC:
@@ -2257,16 +2326,25 @@ async def test_sensor_device_class_gets_removed(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == str(round(sum(VALUES_NUMERIC) / len(VALUES_NUMERIC), 2))
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TEMPERATURE
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     hass.states.async_set(
         "sensor.test_monitored",
         str(VALUES_NUMERIC[0]),
         {
-            ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     await hass.async_block_till_done()
@@ -2274,9 +2352,15 @@ async def test_sensor_device_class_gets_removed(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == "11.39"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     for value in VALUES_NUMERIC:
         hass.states.async_set(
@@ -2289,9 +2373,18 @@ async def test_sensor_device_class_gets_removed(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == "11.39"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TEMPERATURE
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_not_valid_device_class(hass: HomeAssistant) -> None:
@@ -2318,7 +2411,7 @@ async def test_not_valid_device_class(hass: HomeAssistant) -> None:
             "sensor.test_monitored",
             str(value),
             {
-                ATTR_DEVICE_CLASS: SensorDeviceClass.DATE,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.DATE,
             },
         )
     await hass.async_block_till_done()
@@ -2326,15 +2419,18 @@ async def test_not_valid_device_class(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == str(round(sum(VALUES_NUMERIC) / len(VALUES_NUMERIC), 2))
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     hass.states.async_set(
         "sensor.test_monitored",
         str(10),
         {
-            ATTR_DEVICE_CLASS: "not_exist",
+            EntityStateAttribute.DEVICE_CLASS: "not_exist",
         },
     )
     await hass.async_block_till_done()
@@ -2342,9 +2438,12 @@ async def test_not_valid_device_class(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == "10.69"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_attributes_remains(recorder_mock: Recorder, hass: HomeAssistant) -> None:
@@ -2354,7 +2453,7 @@ async def test_attributes_remains(recorder_mock: Recorder, hass: HomeAssistant) 
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
     await async_wait_recording_done(hass)
@@ -2542,7 +2641,7 @@ async def test_initialize_from_database_equal_timestamps(
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
     await async_wait_recording_done(hass)
@@ -2568,7 +2667,10 @@ async def test_initialize_from_database_equal_timestamps(
     state = hass.states.get("sensor.test")
     assert state is not None
     assert state.state == expected
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
 
 STATISTICS_YAML_CONFIG = {
@@ -2595,8 +2697,8 @@ def _stored_data(**overrides: Any) -> dict[str, Any]:
         "ages": [now - 20, now - 10],
         "source_value_valid": True,
         "source_attributes": {
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
         },
     } | overrides
 
@@ -2609,7 +2711,7 @@ async def _async_record_source_history(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
     await async_wait_recording_done(hass)
@@ -2631,7 +2733,7 @@ async def test_new_sensor_not_primed_from_database(
     hass.states.async_set(
         "sensor.test_monitored",
         "5",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
 
@@ -2648,9 +2750,9 @@ async def test_new_sensor_not_primed_from_database(
             "mean",
             "15.0",
             {
-                ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-                ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
             },
             id="mean",
         ),
@@ -2658,7 +2760,7 @@ async def test_new_sensor_not_primed_from_database(
         pytest.param(
             "count",
             "2",
-            {ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT},
+            {SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT},
             id="characteristic_changed",
         ),
     ],
@@ -2863,7 +2965,7 @@ async def test_repeated_values_survive_restart(hass: HomeAssistant) -> None:
         hass.states.async_set(
             "sensor.test_monitored",
             str(value),
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
         )
     await hass.async_block_till_done()
 
@@ -2883,4 +2985,7 @@ async def test_repeated_values_survive_restart(hass: HomeAssistant) -> None:
     assert state.attributes[StatisticsEntityStateAttribute.BUFFER_USAGE_RATIO] == round(
         9 / 20, 2
     )
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )

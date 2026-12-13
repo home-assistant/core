@@ -19,18 +19,18 @@ from telegram import (
 from telegram.constants import ChatType
 
 from homeassistant.components.telegram_bot.const import (
-    ATTR_MEDIA,
     ATTR_PARSER,
-    CONF_ALLOWED_CHAT_IDS,
     CONF_API_ENDPOINT,
     CONF_CHAT_ID,
+    CONF_MESSAGE_THREAD_ID,
     CONF_TRUSTED_NETWORKS,
     DEFAULT_API_ENDPOINT,
     DOMAIN,
-    PARSER_MD,
     PLATFORM_BROADCAST,
     PLATFORM_POLLING,
     PLATFORM_WEBHOOKS,
+    SUBENTRY_TYPE_ALLOWED_CHAT_IDS,
+    TelegramBotParseMode,
 )
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import CONF_API_KEY, CONF_PLATFORM, CONF_URL
@@ -49,18 +49,18 @@ def mock_polling_config_entry() -> MockConfigEntry:
             CONF_API_KEY: "mock api key",
             CONF_API_ENDPOINT: DEFAULT_API_ENDPOINT,
         },
-        options={ATTR_PARSER: PARSER_MD},
+        options={ATTR_PARSER: TelegramBotParseMode.MARKDOWN},
         subentries_data=[
             ConfigSubentryData(
                 unique_id="1234567890",
                 data={CONF_CHAT_ID: 12345678},
-                subentry_type=CONF_ALLOWED_CHAT_IDS,
+                subentry_type=SUBENTRY_TYPE_ALLOWED_CHAT_IDS,
                 title="mock chat 1",
             ),
             ConfigSubentryData(
                 unique_id="1234567890",
                 data={CONF_CHAT_ID: -123456789},
-                subentry_type=CONF_ALLOWED_CHAT_IDS,
+                subentry_type=SUBENTRY_TYPE_ALLOWED_CHAT_IDS,
                 title="mock chat 2",
             ),
         ],
@@ -132,7 +132,7 @@ def mock_external_calls() -> Generator[None]:
                 date=dt_util.utcnow(),
                 chat=Chat(id=chat_id, type=ChatType.PRIVATE),
             )
-            for idx, _ in enumerate(kwargs[ATTR_MEDIA])
+            for idx, _ in enumerate(kwargs["media"])
         ]
 
     with (
@@ -320,18 +320,18 @@ def mock_broadcast_config_entry() -> MockConfigEntry:
             CONF_API_ENDPOINT: DEFAULT_API_ENDPOINT,
             CONF_API_KEY: "mock api key",
         },
-        options={ATTR_PARSER: PARSER_MD},
+        options={ATTR_PARSER: TelegramBotParseMode.MARKDOWN},
         subentries_data=[
             ConfigSubentryData(
                 unique_id="123456",
                 data={CONF_CHAT_ID: 123456},
-                subentry_type=CONF_ALLOWED_CHAT_IDS,
+                subentry_type=SUBENTRY_TYPE_ALLOWED_CHAT_IDS,
                 title="mock chat 1",
             ),
             ConfigSubentryData(
                 unique_id="654321",
                 data={CONF_CHAT_ID: 654321},
-                subentry_type=CONF_ALLOWED_CHAT_IDS,
+                subentry_type=SUBENTRY_TYPE_ALLOWED_CHAT_IDS,
                 title="mock chat 2",
             ),
         ],
@@ -342,6 +342,36 @@ def mock_broadcast_config_entry() -> MockConfigEntry:
 @pytest.fixture
 def mock_webhooks_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
+    return _mock_webhooks_config_entry()
+
+
+@pytest.fixture
+def mock_webhooks_config_entry_with_message_thread() -> MockConfigEntry:
+    """Return the default mocked config entry with a message thread."""
+    return _mock_webhooks_config_entry(message_thread_id=987)
+
+
+def _mock_chat_subentry(message_thread_id: int | None = None) -> ConfigSubentryData:
+    """Return an allowed chat subentry of the default chat."""
+    data = {CONF_CHAT_ID: 12345678}
+    unique_id = "12345678"
+    title = "mock chat"
+    if message_thread_id is not None:
+        data[CONF_MESSAGE_THREAD_ID] = message_thread_id
+        unique_id = f"12345678:{message_thread_id}"
+        title = f"mock chat #{message_thread_id}"
+    return ConfigSubentryData(
+        unique_id=unique_id,
+        data=data,
+        subentry_type=SUBENTRY_TYPE_ALLOWED_CHAT_IDS,
+        title=title,
+    )
+
+
+def _mock_webhooks_config_entry(
+    message_thread_id: int | None = None,
+) -> MockConfigEntry:
+    """Return a mocked webhooks config entry."""
     return MockConfigEntry(
         unique_id="mock api key",
         domain=DOMAIN,
@@ -352,15 +382,8 @@ def mock_webhooks_config_entry() -> MockConfigEntry:
             CONF_API_ENDPOINT: "http://mock/bot",
             CONF_TRUSTED_NETWORKS: ["127.0.0.1"],
         },
-        options={ATTR_PARSER: PARSER_MD},
-        subentries_data=[
-            ConfigSubentryData(
-                unique_id="12345678",
-                data={CONF_CHAT_ID: 12345678},
-                subentry_type=CONF_ALLOWED_CHAT_IDS,
-                title="mock chat",
-            )
-        ],
+        options={ATTR_PARSER: TelegramBotParseMode.MARKDOWN},
+        subentries_data=[_mock_chat_subentry(message_thread_id)],
         minor_version=2,
     )
 
@@ -376,6 +399,50 @@ async def webhook_bot(
     """Fixture for setting up a webhook telegram bot."""
     mock_webhooks_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_webhooks_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def webhook_bot_with_message_thread(
+    hass: HomeAssistant,
+    mock_webhooks_config_entry_with_message_thread: MockConfigEntry,
+    mock_register_webhook: None,
+    mock_external_calls: None,
+    mock_generate_secret_token: str,
+) -> None:
+    """Fixture for setting up a webhook telegram bot with a message thread."""
+    mock_webhooks_config_entry_with_message_thread.add_to_hass(hass)
+    await hass.config_entries.async_setup(
+        mock_webhooks_config_entry_with_message_thread.entry_id
+    )
+    await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def broadcast_bot_with_message_threads(
+    hass: HomeAssistant,
+    request: pytest.FixtureRequest,
+    mock_broadcast_config_entry: MockConfigEntry,
+    mock_external_calls: None,
+) -> None:
+    """Set up a broadcast bot with one subentry per requested message thread.
+
+    `request.param` holds the message thread IDs of the subentries of the
+    default chat, `None` for a subentry without a message thread.
+    """
+    mock_config_entry = MockConfigEntry(
+        unique_id="mock api key",
+        domain=DOMAIN,
+        data=mock_broadcast_config_entry.data,
+        options=mock_broadcast_config_entry.options,
+        subentries_data=[
+            _mock_chat_subentry(message_thread_id)
+            for message_thread_id in request.param
+        ],
+        minor_version=mock_broadcast_config_entry.minor_version,
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
 

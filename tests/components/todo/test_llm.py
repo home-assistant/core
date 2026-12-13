@@ -66,7 +66,7 @@ async def test_todo_get_items_tool(hass: HomeAssistant) -> None:
     calls = async_mock_service(
         hass,
         domain=todo.DOMAIN,
-        service=todo.TodoServices.GET_ITEMS,
+        service=todo.TodoService.GET_ITEMS,
         schema=cv.make_entity_service_schema(TODO_SERVICE_GET_ITEMS_SCHEMA),
         response={
             ENTITY_ID: {
@@ -112,7 +112,7 @@ async def test_todo_get_items_status_filter(
     calls = async_mock_service(
         hass,
         domain=todo.DOMAIN,
-        service=todo.TodoServices.GET_ITEMS,
+        service=todo.TodoService.GET_ITEMS,
         schema=cv.make_entity_service_schema(TODO_SERVICE_GET_ITEMS_SCHEMA),
         response={ENTITY_ID: {"items": []}},
     )
