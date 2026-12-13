@@ -57,6 +57,12 @@
     "calibration_error": {
       "message": "Error while sending the calibration request to the device."
     },
+    "cannot_remove_configured_device": {
+      "message": "This device cannot be removed because its MAC address matches the configured Slide. To remove it, delete the configuration entry instead."
+    },
+    "cannot_remove_device_without_mac": {
+      "message": "This device cannot be removed because it has no MAC address to compare with the configured Slide. Reload the integration, and report an issue if the problem persists. As a last resort, back up Home Assistant before removing and re-adding the device's configuration entry."
+    },
     "touchgo_error": {
       "message": "Error while sending the request setting Touch&Go to {state} to the device."
     },
