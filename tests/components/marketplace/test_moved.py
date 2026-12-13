@@ -156,6 +156,26 @@ async def test_moved_integration_issue(
     assert (issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is not None) is has_issue
 
 
+@pytest.mark.usefixtures("moved_entry")
+async def test_moved_integration_issue_installed_not_loaded(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+    repository: Repository,
+) -> None:
+    """Test there is no issue once the custom integration is installed."""
+    repository.data.installed = True
+
+    # The loader still finds the built-in one until a restart
+    with patch(
+        "homeassistant.components.marketplace.moved.async_get_integration",
+        return_value=_mock_integration(True),
+    ):
+        await async_update_moved_integration_issues(hass, _entry_id(marketplace))
+
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
 @pytest.mark.usefixtures("moved_issue")
 async def test_moved_integration_issue_follows_entries(
     hass: HomeAssistant,
@@ -342,6 +362,43 @@ async def test_moved_integration_fix_flow_abort(
     assert data["type"] == "abort"
     assert data["reason"] == reason
     mock_install.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("moved_issue")
+async def test_moved_integration_fix_flow_removed_repository(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    repository: Repository,
+    mock_install: AsyncMock,
+) -> None:
+    """Test the repair does not install a repository the catalog removed."""
+    repository.marketplace.repositories.removed_repository(repository.data.full_name)
+    client = await hass_client()
+
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "repository_not_found"
+    mock_install.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("moved_issue")
+async def test_moved_integration_fix_flow_already_installed(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    repository: Repository,
+    mock_install: AsyncMock,
+) -> None:
+    """Test the repair finishes without a reinstall, it could downgrade."""
+    repository.data.installed = True
+    client = await hass_client()
+
+    data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
+
+    assert data["type"] == "create_entry"
+    mock_install.assert_not_awaited()
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
 
 
 @pytest.mark.usefixtures("moved_issue")

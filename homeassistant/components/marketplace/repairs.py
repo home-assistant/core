@@ -177,6 +177,7 @@ class MovedIntegrationFixFlow(RepairsFlow):
             repository is None
             or repository.data.category != RepositoryCategory.INTEGRATION
             or not marketplace.repositories.is_default(repository.data.id)
+            or marketplace.repositories.is_removed(repository.data.full_name)
         ):
             return self.async_abort(
                 reason="repository_not_found", description_placeholders=placeholders
@@ -185,6 +186,9 @@ class MovedIntegrationFixFlow(RepairsFlow):
             return self.async_abort(
                 reason="domain_mismatch", description_placeholders=placeholders
             )
+        # Not loaded yet before a restart or in safe mode, a reinstall can downgrade it
+        if repository.data.installed:
+            return self.async_create_entry(title="", data={})
 
         if user_input is None:
             return self.async_show_form(
@@ -193,7 +197,6 @@ class MovedIntegrationFixFlow(RepairsFlow):
                 description_placeholders=placeholders,
             )
 
-        was_installed = repository.data.installed
         try:
             await repository.async_install_repository(
                 ref=self.moved.version,
@@ -203,8 +206,7 @@ class MovedIntegrationFixFlow(RepairsFlow):
             return self.async_abort(reason="rate_limited")
         except MarketplaceError:
             LOGGER.exception("%s Moving %s failed", repository.string, self.domain)
-            if not was_installed and repository.data.installed:
-                await self._async_remove_partial_install(repository)
+            await self._async_remove_partial_install(repository)
             return self.async_abort(
                 reason="install_failed", description_placeholders=placeholders
             )
@@ -216,6 +218,8 @@ class MovedIntegrationFixFlow(RepairsFlow):
 
         The built-in integration keeps running, so no restart is needed.
         """
+        if not repository.data.installed:
+            return
         try:
             await repository.uninstall()
         except MarketplaceError:

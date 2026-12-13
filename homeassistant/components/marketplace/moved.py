@@ -4,6 +4,8 @@ The custom integration has the same domain, so after a restart the loader
 loads it instead of the built-in one, with the same config entries.
 """
 
+from typing import TYPE_CHECKING
+
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
@@ -18,6 +20,7 @@ from homeassistant.loader import (
     async_get_integration,
 )
 
+from .base import MarketplaceConfigEntry
 from .const import DOMAIN
 
 MOVED_ISSUE_PREFIX = "moved_integration_"
@@ -56,6 +59,17 @@ async def _async_update_issue(hass: HomeAssistant, entry_id: str, domain: str) -
     issue_id = f"{MOVED_ISSUE_PREFIX}{domain}"
     # Checked first, resolving the integration keeps the built-in one cached
     if not hass.config_entries.async_has_entries(domain, include_ignore=False):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+
+    # Installed but not loaded yet, before a restart or in safe mode
+    entry: MarketplaceConfigEntry | None = hass.config_entries.async_get_entry(entry_id)
+    if TYPE_CHECKING:
+        assert entry is not None
+    repository = entry.runtime_data.repositories.get_by_full_name(
+        MOVED_INTEGRATIONS[domain].repository
+    )
+    if repository is not None and repository.data.installed:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
         return
 
