@@ -70,6 +70,7 @@ skills:
   - .claude/skills/ha-review
   - .claude/skills/ha-pr-comment-audit
   - .claude/skills/ha-integration-knowledge
+  - .claude/skills/ha-moved-integration-verify
 if: needs.prepare.outputs.skip != 'true'
 safe-outputs:
   # Post as github-actions[bot], which collect.py looks for, even if the
@@ -174,6 +175,7 @@ steps:
       # Only the skills from the frontmatter are in scope for the agent.
       find .claude/skills -mindepth 1 -maxdepth 1 \
         ! -name ha-pr-reviewer ! -name ha-review ! -name ha-pr-comment-audit ! -name ha-integration-knowledge \
+        ! -name ha-moved-integration-verify \
         -exec rm -rf {} +
       # The base branch's head, for `git show dev:<path>`.
       git fetch --depth=1 origin refs/heads/dev
