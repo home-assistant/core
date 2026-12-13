@@ -199,9 +199,7 @@ async def test_ambient_sensor_not_created_without_config(
             lambda seconds: 20 + seconds / 60,
             50.0,
             "heating",
-            pytest.approx(
-                datetime(2026, 1, 1, 12, 30, tzinfo=UTC), abs=timedelta(seconds=1)
-            ),
+            datetime(2026, 1, 1, 12, 30, tzinfo=UTC),
             id="heating_with_target",
         ),
         pytest.param(
@@ -227,7 +225,7 @@ async def test_estimate(
     temperature: Callable[[float], float],
     target: float | None,
     expected_phase: str,
-    expected_done: object,
+    expected_done: datetime | None,
 ) -> None:
     """Test the estimate sensors follow the probe temperature."""
     inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
@@ -266,7 +264,12 @@ async def test_estimate(
 
     state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
     assert state
-    assert dt_util.parse_datetime(state.state) == expected_done
+    if expected_done is None:
+        assert state.state == "unknown"
+    else:
+        done = dt_util.parse_datetime(state.state)
+        assert done
+        assert abs(done - expected_done) <= timedelta(seconds=1)
 
     state = hass.states.get("sensor.pro_05_probe_2_cook_phase")
     assert state
