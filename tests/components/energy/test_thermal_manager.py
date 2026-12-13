@@ -1,0 +1,423 @@
+"""Test thermal attachments through the Energy manager."""
+
+import asyncio
+from collections.abc import Iterator
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from pytest_homeassistant.common import flush_store
+
+from homeassistant.components.energy import data
+from homeassistant.components.energy.helpers import generate_power_sensor_unique_id
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er, storage
+from homeassistant.util.file import WriteError
+
+OUTPUT = "sensor.delivered_heat"
+REMOVED_OUTPUT = "sensor.removed_heat"
+INPUT = "external:heating_electricity"
+OTHER_INPUT = "external:other_electricity"
+THERMAL_INPUT: data.ThermalInput = {"type": "electricity", "stat_consumption": INPUT}
+HEAT_SOURCE = {"type": "heat", "stat_energy_from": OUTPUT}
+
+
+@pytest.fixture
+def thermal_metadata() -> Iterator[None]:
+    """Provide cumulative electrical energy metadata without starting Recorder."""
+    with patch(
+        "homeassistant.components.recorder.statistics.async_list_statistic_ids",
+        return_value=[
+            {
+                "statistic_id": INPUT,
+                "statistics_unit_of_measurement": "kWh",
+                "has_sum": True,
+            }
+        ],
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("thermal_metadata")
+@pytest.mark.parametrize(
+    "thermal_input", [THERMAL_INPUT, None], ids=["linked", "revision-only"]
+)
+async def test_native_storage_payload(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    thermal_input: data.ThermalInput | None,
+) -> None:
+    """Keep the saved preferences safe to round-trip through older Core."""
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    prefs = {
+        **manager.default_preferences(),
+        "energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE]),
+        "device_consumption": [{"stat_consumption": INPUT}],
+    }
+    await manager.async_update(prefs)
+    current = await manager.async_mutate_thermal_system(OUTPUT, None, THERMAL_INPUT)
+    updated = await manager.async_mutate_thermal_system(
+        OUTPUT, current["revision"], thermal_input
+    )
+
+    await flush_store(manager._store)
+    assert hass_storage[data.STORAGE_KEY]["data"] == prefs
+
+    reloaded = data.EnergyManager(hass)
+    await reloaded.async_initialize()
+    assert reloaded.data == prefs
+    assert await reloaded.async_get_thermal_systems() == {OUTPUT: updated}
+
+
+@pytest.mark.usefixtures("thermal_metadata")
+async def test_prune_orphan_on_load(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Persist an orphan as a revision-only entry before the output returns."""
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+        "key": data.STORAGE_KEY,
+        "data": {
+            **data.EnergyManager.default_preferences(),
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE]),
+            "device_consumption": [{"stat_consumption": INPUT}],
+        },
+    }
+    hass_storage[data.THERMAL_STORAGE_KEY] = {
+        "version": data.THERMAL_STORAGE_VERSION,
+        "minor_version": 1,
+        "key": data.THERMAL_STORAGE_KEY,
+        "data": {
+            REMOVED_OUTPUT: {
+                "revision": "stale",
+                "heating": {
+                    "input": THERMAL_INPUT,
+                    "effective_from": "2026-01-01T00:00:00+00:00",
+                },
+            },
+            OUTPUT: {"revision": "retained"},
+        },
+    }
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    assert await manager.async_get_thermal_systems() == {
+        OUTPUT: {"revision": "retained"}
+    }
+    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
+    revision = systems[REMOVED_OUTPUT]["revision"]
+    assert revision != "stale"
+    assert systems[REMOVED_OUTPUT] == {"revision": revision}
+
+    reloaded = data.EnergyManager(hass)
+    await reloaded.async_initialize()
+    await reloaded.async_update(
+        {
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA(
+                [HEAT_SOURCE, {**HEAT_SOURCE, "stat_energy_from": REMOVED_OUTPUT}]
+            )
+        }
+    )
+    assert await reloaded.async_get_thermal_systems() == {
+        OUTPUT: {"revision": "retained"},
+        REMOVED_OUTPUT: {"revision": revision},
+    }
+    with pytest.raises(data.ThermalSystemError) as err:
+        await reloaded.async_mutate_thermal_system(REMOVED_OUTPUT, "stale", None)
+    assert err.value.code == "conflict"
+    linked = await reloaded.async_mutate_thermal_system(
+        OUTPUT, "retained", THERMAL_INPUT
+    )
+    assert linked["heating"]["status"] == "available"
+
+
+@pytest.mark.usefixtures("thermal_metadata")
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param([], id="delete"),
+        pytest.param(
+            [{**HEAT_SOURCE, "stat_energy_from": REMOVED_OUTPUT}], id="retarget"
+        ),
+    ],
+)
+async def test_commit_prune_before_native_output_update(
+    hass: HomeAssistant, hass_storage: dict[str, Any], sources: list[dict[str, str]]
+) -> None:
+    """Restart safely even if only the thermal Store was written."""
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    native_sources = data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE])
+    await manager.async_update(
+        {
+            "energy_sources": native_sources,
+            "device_consumption": [{"stat_consumption": INPUT}],
+        }
+    )
+    await flush_store(manager._store)
+    linked = await manager.async_mutate_thermal_system(OUTPUT, None, THERMAL_INPUT)
+    await manager.async_update({"energy_sources": data.ENERGY_SOURCE_SCHEMA(sources)})
+
+    assert hass_storage[data.STORAGE_KEY]["data"]["energy_sources"] == native_sources
+    revision_only = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
+    assert revision_only == {"revision": revision_only["revision"]}
+    assert revision_only["revision"] != linked["revision"]
+
+    reloaded = data.EnergyManager(hass)
+    await reloaded.async_initialize()
+    assert await reloaded.async_get_thermal_systems() == {OUTPUT: revision_only}
+    with pytest.raises(data.ThermalSystemError) as err:
+        await reloaded.async_mutate_thermal_system(OUTPUT, linked["revision"], None)
+    assert err.value.code == "conflict"
+
+
+@pytest.mark.usefixtures("thermal_metadata")
+async def test_concurrent_mutations_use_persisted_revision(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Let only one writer use the current revision."""
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    await manager.async_update(
+        {
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE]),
+            "device_consumption": [{"stat_consumption": INPUT}],
+        }
+    )
+    linked = await manager.async_mutate_thermal_system(OUTPUT, None, THERMAL_INPUT)
+
+    succeeded, rejected = await asyncio.gather(
+        manager.async_mutate_thermal_system(OUTPUT, linked["revision"], None),
+        manager.async_mutate_thermal_system(OUTPUT, linked["revision"], None),
+        return_exceptions=True,
+    )
+    assert isinstance(rejected, data.ThermalSystemError)
+    assert rejected.code == "conflict"
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == {OUTPUT: succeeded}
+    assert await manager.async_get_thermal_systems() == {OUTPUT: succeeded}
+
+
+@pytest.mark.usefixtures("thermal_metadata")
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param({"type": "solar", "stat_energy_from": INPUT}, id="solar-from"),
+        pytest.param({"type": "water", "stat_energy_from": INPUT}, id="water-from"),
+        pytest.param(
+            {
+                "type": "battery",
+                "stat_energy_from": INPUT,
+                "stat_energy_to": OTHER_INPUT,
+            },
+            id="battery-from",
+        ),
+        pytest.param(
+            {
+                "type": "battery",
+                "stat_energy_from": OTHER_INPUT,
+                "stat_energy_to": INPUT,
+            },
+            id="battery-to",
+        ),
+        pytest.param(
+            {
+                "type": "battery",
+                "stat_energy_from_solar": OTHER_INPUT,
+                "stat_energy_to_home": INPUT,
+            },
+            id="battery-direction",
+        ),
+        pytest.param({"type": "home", "stat_energy_to": INPUT}, id="home-to"),
+    ],
+)
+async def test_reject_reused_source_meter(
+    hass: HomeAssistant, source: dict[str, str]
+) -> None:
+    """Reject a source meter also listed as an electrical device."""
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    await manager.async_update(
+        {
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE, source]),
+            "device_consumption": [{"stat_consumption": INPUT}],
+        }
+    )
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(OUTPUT, None, THERMAL_INPUT)
+    assert err.value.code == "ambiguous"
+
+
+@pytest.fixture
+async def linked_manager(
+    hass: HomeAssistant, thermal_metadata: None
+) -> data.EnergyManager:
+    """Set up a linked output alongside an unrelated grid power transform."""
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    await manager.async_update(
+        {
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA(
+                [
+                    HEAT_SOURCE,
+                    {
+                        "type": "grid",
+                        "stat_energy_from": "sensor.grid",
+                        "power_config": {"stat_rate_inverted": "sensor.grid_power"},
+                    },
+                ]
+            ),
+            "device_consumption": [{"stat_consumption": INPUT}],
+        }
+    )
+    await flush_store(manager._store)
+    await manager.async_mutate_thermal_system(OUTPUT, None, THERMAL_INPUT)
+    return manager
+
+
+async def test_registry_rename_during_prune(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+) -> None:
+    """Keep the renamed rate when a native update removes a Heat output."""
+    manager = linked_manager
+    assert manager.data is not None
+    _, grid = manager.data["energy_sources"]
+    assert grid["type"] == "grid"
+    unique_id = generate_power_sensor_unique_id("grid", grid["power_config"])
+    entry = entity_registry.async_get_or_create("sensor", "energy", unique_id)
+    await hass.async_block_till_done()
+    registered_grid = manager.data["energy_sources"][1]
+    assert registered_grid["type"] == "grid"
+    assert registered_grid["stat_rate"] == entry.entity_id
+
+    real_save = manager._thermal_store.async_save
+    pruning = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pause_save(systems: dict[str, data.ThermalSystem]) -> None:
+        pruning.set()
+        await release.wait()
+        await real_save(systems)
+
+    renamed = "sensor.renamed_grid_power"
+    with patch.object(manager._thermal_store, "async_save", side_effect=pause_save):
+        update = hass.async_create_background_task(
+            manager.async_update({"energy_sources": [grid]}), "remove heat output"
+        )
+        try:
+            await pruning.wait()
+            entity_registry.async_update_entity(entry.entity_id, new_entity_id=renamed)
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+            await update
+    await hass.async_block_till_done()
+
+    assert manager.data["energy_sources"] == [{**grid, "stat_rate": renamed}]
+    await flush_store(manager._store)
+    assert hass_storage[data.STORAGE_KEY]["data"] == manager.data
+
+
+async def test_startup_without_native_preferences(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+) -> None:
+    """Preserve attachments when native preferences fail to load."""
+    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
+    del hass_storage[data.STORAGE_KEY]
+    reloaded = data.EnergyManager(hass)
+    await reloaded.async_initialize()
+
+    assert reloaded.data is None
+    assert await reloaded.async_get_thermal_systems() == {}
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
+
+
+@pytest.mark.parametrize("error", [OSError, WriteError])
+async def test_startup_prune_write_failure(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+    error: type[Exception],
+) -> None:
+    """Keep native Energy usable and invalidate the orphan in memory."""
+    native = hass_storage[data.STORAGE_KEY]["data"]
+    heat, grid = native["energy_sources"]
+    native["energy_sources"] = [grid]
+    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
+    reloaded = data.EnergyManager(hass)
+    with patch.object(reloaded._thermal_store, "async_save", side_effect=error):
+        await reloaded.async_initialize()
+
+    assert reloaded.data == native
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
+    await reloaded.async_update({"energy_sources": [heat, grid]})
+    persisted = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
+    assert persisted == {"revision": persisted["revision"]}
+    assert persisted["revision"] != systems[OUTPUT]["revision"]
+    with pytest.raises(data.ThermalSystemError) as err:
+        await reloaded.async_mutate_thermal_system(
+            OUTPUT, systems[OUTPUT]["revision"], None
+        )
+    assert err.value.code == "conflict"
+
+
+@pytest.mark.parametrize(
+    ("target", "method", "error"),
+    [
+        pytest.param(
+            data.EnergyManager, "_process_energy_sources", RuntimeError, id="processing"
+        ),
+        pytest.param(storage.Store, "async_save", WriteError, id="pruning"),
+    ],
+)
+async def test_failed_output_update_keeps_link(
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+    target: type[data.EnergyManager | storage.Store],
+    method: str,
+    error: type[Exception],
+) -> None:
+    """Keep native and thermal state if source processing or pruning fails."""
+    manager = linked_manager
+    native = manager.data
+    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
+    with patch.object(target, method, side_effect=error), pytest.raises(error):
+        await manager.async_update({"energy_sources": []})
+
+    assert manager.data is native
+    await flush_store(manager._store)
+    assert hass_storage[data.STORAGE_KEY]["data"] == native
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
+    assert (await manager.async_get_thermal_systems())[OUTPUT]["heating"]["input"] == (
+        THERMAL_INPUT
+    )
+
+
+async def test_reject_aggregate_electricity_meter(
+    linked_manager: data.EnergyManager,
+) -> None:
+    """Require a dedicated input even if it is listed as an electrical device."""
+    manager = linked_manager
+    linked = (await manager.async_get_thermal_systems())[OUTPUT]
+    await manager.async_update(
+        {
+            "device_consumption": [
+                {"stat_consumption": INPUT},
+                {"stat_consumption": OTHER_INPUT, "included_in_stat": INPUT},
+            ]
+        }
+    )
+
+    assert (await manager.async_get_thermal_systems())[OUTPUT]["heating"]["status"] == (
+        "ambiguous"
+    )
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(
+            OUTPUT, linked["revision"], THERMAL_INPUT
+        )
+    assert err.value.code == "ambiguous"

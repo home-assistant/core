@@ -3,12 +3,22 @@
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from itertools import chain
+import logging
 import math
 from typing import Any, Literal, NotRequired, TypedDict, override
+from uuid import uuid4
 
 import probatio
 
-from homeassistant.const import Platform
+from homeassistant.components import recorder
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityStateAttribute,
+    Platform,
+    UnitOfEnergy,
+)
 from homeassistant.core import Event, HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import (
     config_validation as cv,
@@ -16,6 +26,8 @@ from homeassistant.helpers import (
     singleton,
     storage,
 )
+from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
 
 from .const import (
     BATTERY_CHARGE_DIRECTIONS,
@@ -25,9 +37,14 @@ from .const import (
 )
 from .helpers import power_transform_sensors
 
+_LOGGER = logging.getLogger(__name__)
+
 STORAGE_VERSION = 1
 STORAGE_MINOR_VERSION = 8
 STORAGE_KEY = DOMAIN
+# Keep attachments out of preferences that older Core reads and writes.
+THERMAL_STORAGE_KEY = f"{DOMAIN}.thermal_systems"
+THERMAL_STORAGE_VERSION = 1
 
 
 @singleton.singleton(f"{DOMAIN}_manager")
@@ -343,6 +360,54 @@ class EnergyPreferences(TypedDict):
     device_consumption_gas: NotRequired[list[DeviceConsumption]]
     device_consumption_heat: NotRequired[list[DeviceConsumption]]
     fixed_costs: NotRequired[list[FixedCostType]]
+
+
+class ThermalInput(TypedDict):
+    """Dedicated electrical input for a thermal service."""
+
+    type: Literal["electricity"]
+    stat_consumption: str
+
+
+class ThermalHeating(TypedDict):
+    """Heating input and the start of the active meter pairing."""
+
+    input: ThermalInput
+    effective_from: str
+
+
+class ThermalSystem(TypedDict):
+    """Thermal attachments for an output, or a revision after unlinking."""
+
+    revision: str
+    heating: NotRequired[ThermalHeating]
+
+
+type ThermalInputStatus = Literal[
+    "available", "not_configured", "ambiguous", "invalid", "unavailable"
+]
+
+
+class ThermalHeatingStatus(ThermalHeating):
+    """Heating attachment with live input diagnostics."""
+
+    status: ThermalInputStatus
+
+
+class ThermalSystemStatus(TypedDict):
+    """WebSocket representation of a thermal attachment."""
+
+    revision: str
+    heating: NotRequired[ThermalHeatingStatus]
+
+
+class ThermalSystemError(Exception):
+    """A thermal mutation could not be applied."""
+
+    def __init__(self, code: str, message: str) -> None:
+        """Store the error code for the client."""
+        super().__init__(message)
+        self.code = code
 
 
 class EnergyPreferencesUpdate(EnergyPreferences, total=False):
@@ -1090,12 +1155,33 @@ class EnergyManager:
         self._store = _EnergyPreferencesStore(
             hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_MINOR_VERSION
         )
+        self._thermal_store = storage.Store[dict[str, ThermalSystem]](
+            hass, THERMAL_STORAGE_VERSION, THERMAL_STORAGE_KEY, atomic_writes=True
+        )
+        self._update_lock = asyncio.Lock()
         self.data: EnergyPreferences | None = None
+        self._thermal_systems: dict[str, ThermalSystem] = {}
+        self._thermal_prune_pending = False
         self._update_listeners: list[Callable[[], Awaitable]] = []
 
     async def async_initialize(self) -> None:
         """Initialize the energy integration."""
         self.data = await self._store.async_load()
+        self._thermal_systems = await self._thermal_store.async_load() or {}
+        # A missing native store does not establish that its outputs were removed.
+        # We can only detect removals on older Core if the output is still absent.
+        if self.data is not None and (
+            pruned := self._orphaned_thermal_systems(self.data)
+        ):
+            try:
+                await self._async_save_thermal_systems(pruned)
+            except OSError, WriteError:
+                _LOGGER.warning(
+                    "Unable to persist orphaned thermal link cleanup", exc_info=True
+                )
+                self._thermal_systems.update(pruned)
+                # Retry before a native source update can put an orphan back on disk.
+                self._thermal_prune_pending = True
         # The power sensors may have been renamed while energy was not loaded
         self._async_refresh_power_stat_rates()
         self._hass.bus.async_listen(
@@ -1117,12 +1203,12 @@ class EnergyManager:
         entry = er.async_get(self._hass).async_get(event_data["entity_id"])
         return entry is not None and entry.platform == DOMAIN
 
-    @callback
-    def _async_entity_registry_updated(
+    async def _async_entity_registry_updated(
         self, event: Event[er.EventEntityRegistryUpdatedData]
     ) -> None:
         """Handle a power sensor being created or getting a new entity_id."""
-        self._async_refresh_power_stat_rates()
+        async with self._update_lock:
+            self._async_refresh_power_stat_rates()
 
     @callback
     def _async_refresh_power_stat_rates(self) -> None:
@@ -1134,8 +1220,7 @@ class EnergyManager:
             return
         data = self.data.copy()
         data["energy_sources"] = energy_sources
-        self.data = data
-        self._store.async_delay_save(lambda: data, 60)
+        self._async_save(data)
 
     @staticmethod
     def default_preferences() -> EnergyPreferences:
@@ -1151,35 +1236,258 @@ class EnergyManager:
 
     async def async_update(self, update: EnergyPreferencesUpdate) -> None:
         """Update the preferences."""
-        if self.data is None:
-            data = EnergyManager.default_preferences()
-        else:
-            data = self.data.copy()
+        async with self._update_lock:
+            if self.data is None:
+                data = EnergyManager.default_preferences()
+            else:
+                data = self.data.copy()
 
-        for key in (
-            "energy_sources",
-            "device_consumption",
-            "device_consumption_water",
-            "device_consumption_gas",
-            "device_consumption_heat",
-            "fixed_costs",
-        ):
-            if key in update:
-                data[key] = update[key]
+            for key in (
+                "energy_sources",
+                "device_consumption",
+                "device_consumption_water",
+                "device_consumption_gas",
+                "device_consumption_heat",
+                "fixed_costs",
+            ):
+                if key in update:
+                    data[key] = update[key]
 
-        # Process energy sources and set stat_rate for power configs
-        if "energy_sources" in update:
-            data["energy_sources"] = self._process_energy_sources(
-                data["energy_sources"]
-            )
+            # Process energy sources and set stat_rate for power configs
+            if "energy_sources" in update:
+                data["energy_sources"] = self._process_energy_sources(
+                    data["energy_sources"]
+                )
+                # Persist invalidation before the native output change can reach disk.
+                pruned = self._orphaned_thermal_systems(data)
+                if pruned or self._thermal_prune_pending:
+                    await self._async_save_thermal_systems(pruned)
 
+            self._async_save(data)
+        await self._async_notify_updates()
+
+    @callback
+    def _async_save(self, data: EnergyPreferences) -> None:
+        """Schedule a native preferences save."""
         self.data = data
         self._store.async_delay_save(lambda: data, 60)
 
-        if not self._update_listeners:
-            return
+    async def _async_notify_updates(self) -> None:
+        """Notify listeners after a preference update."""
+        if self._update_listeners:
+            await asyncio.gather(*(listener() for listener in self._update_listeners))
 
-        await asyncio.gather(*(listener() for listener in self._update_listeners))
+    @staticmethod
+    def _heat_outputs(data: EnergyPreferences) -> set[str]:
+        """Get the statistic IDs anchoring thermal attachments."""
+        return {
+            source["stat_energy_from"]
+            for source in data["energy_sources"]
+            if source["type"] == "heat"
+        }
+
+    def _orphaned_thermal_systems(
+        self, data: EnergyPreferences
+    ) -> dict[str, ThermalSystem]:
+        """Get revision-only entries for links whose outputs disappeared."""
+        outputs = self._heat_outputs(data)
+        return {
+            output: {"revision": uuid4().hex}
+            for output, system in self._thermal_systems.items()
+            if output not in outputs and "heating" in system
+        }
+
+    async def _async_save_thermal_systems(
+        self, changes: dict[str, ThermalSystem]
+    ) -> None:
+        """Persist thermal changes before publishing them."""
+        systems = {**self._thermal_systems, **changes}
+        await self._thermal_store.async_save(systems)
+        self._thermal_systems = systems
+        self._thermal_prune_pending = False
+
+    @staticmethod
+    def _thermal_input_config_status(
+        data: EnergyPreferences,
+        systems: dict[str, ThermalSystem],
+        output: str,
+        stat: str,
+    ) -> ThermalInputStatus:
+        """Check that the statistic belongs to a dedicated electrical device."""
+        if (
+            any(
+                (
+                    source["type"] in ("heat", "gas", "grid", "solar", "water")
+                    and source["stat_energy_from"] == stat
+                )
+                or (
+                    source["type"] in ("grid", "home")
+                    and source["stat_energy_to"] == stat
+                )
+                or (
+                    source["type"] == "battery"
+                    and (
+                        stat
+                        in (
+                            source.get("stat_energy_from"),
+                            source.get("stat_energy_to"),
+                        )
+                        or any(source.get(key) == stat for key, _ in BATTERY_DIRECTIONS)
+                    )
+                )
+                for source in data["energy_sources"]
+            )
+            or any(
+                device["stat_consumption"] == stat
+                for device in chain(
+                    data.get("device_consumption_heat", []),
+                    data.get("device_consumption_gas", []),
+                    data.get("device_consumption_water", []),
+                )
+            )
+            or any(
+                device.get("included_in_stat") == stat
+                for device in data["device_consumption"]
+            )
+            or any(
+                other != output
+                and "heating" in system
+                and system["heating"]["input"]["stat_consumption"] == stat
+                for other, system in systems.items()
+            )
+        ):
+            return "ambiguous"
+        if not any(
+            device["stat_consumption"] == stat for device in data["device_consumption"]
+        ):
+            return "not_configured"
+        return "available"
+
+    async def _async_thermal_statistics(
+        self, ids: set[str]
+    ) -> dict[str, ThermalInputStatus]:
+        """Check Recorder metadata for cumulative energy statistics."""
+        if not ids:
+            return {}
+        return {
+            metadata["statistic_id"]: (
+                "available"
+                if metadata["has_sum"]
+                and metadata["statistics_unit_of_measurement"] in UnitOfEnergy
+                else "invalid"
+            )
+            for metadata in await recorder.statistics.async_list_statistic_ids(
+                self._hass, ids
+            )
+        }
+
+    @callback
+    def _async_thermal_status(
+        self, stat: str, statistics: dict[str, ThermalInputStatus]
+    ) -> ThermalInputStatus:
+        """Check metadata and current entity availability."""
+        status = statistics.get(stat, "unavailable")
+        if status != "available" or not valid_entity_id(stat):
+            return status
+        if (
+            not recorder.is_entity_recorded(self._hass, stat)
+            or (state := self._hass.states.get(stat)) is None
+            or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+        ):
+            return "unavailable"
+        if (
+            state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+            not in UnitOfEnergy
+        ):
+            return "invalid"
+        return "available"
+
+    async def async_get_thermal_systems(self) -> dict[str, ThermalSystemStatus]:
+        """Read configured output attachments and their input status."""
+        if self.data is None:
+            return {}
+        data = self.data
+        systems = self._thermal_systems
+        outputs = self._heat_outputs(data)
+        statistics = await self._async_thermal_statistics(
+            {
+                system["heating"]["input"]["stat_consumption"]
+                for output, system in systems.items()
+                if output in outputs and "heating" in system
+            }
+        )
+        result: dict[str, ThermalSystemStatus] = {}
+        for output, system in systems.items():
+            if output not in outputs:
+                continue
+            entry: ThermalSystemStatus = {"revision": system["revision"]}
+            if "heating" in system:
+                heating = system["heating"]
+                stat = heating["input"]["stat_consumption"]
+                status = self._thermal_input_config_status(data, systems, output, stat)
+                if status == "available":
+                    status = self._async_thermal_status(stat, statistics)
+                entry["heating"] = {**heating, "status": status}
+            result[output] = entry
+        return result
+
+    async def async_mutate_thermal_system(
+        self, output: str, revision: str | None, thermal_input: ThermalInput | None
+    ) -> ThermalSystemStatus:
+        """Compare and set a heating attachment against the latest preferences."""
+        stat = thermal_input["stat_consumption"] if thermal_input is not None else None
+        statistics = await self._async_thermal_statistics({stat} if stat else set())
+
+        async with self._update_lock:
+            data = self.data
+            if data is None or output not in self._heat_outputs(data):
+                raise ThermalSystemError("not_found", "Heat output is not configured")
+
+            # Revision-only entries keep stale edits from relinking an unlinked output.
+            current = self._thermal_systems.get(output)
+            if revision != (current["revision"] if current else None):
+                raise ThermalSystemError(
+                    "conflict", "Thermal system revision has changed"
+                )
+
+            new_revision = uuid4().hex
+            system: ThermalSystem = {"revision": new_revision}
+            result: ThermalSystemStatus = {"revision": new_revision}
+
+            if thermal_input is not None and stat is not None:
+                status = self._thermal_input_config_status(
+                    data, self._thermal_systems, output, stat
+                )
+                if status == "available":
+                    status = statistics.get(stat, "unavailable")
+                if status != "available":
+                    raise ThermalSystemError(status, "Invalid heating input statistic")
+
+                # Valid recorded statistics can be linked while the entity is offline.
+                status = self._async_thermal_status(stat, statistics)
+                if status == "invalid":
+                    raise ThermalSystemError(status, "Invalid heating input statistic")
+
+                effective_from = dt_util.utcnow().isoformat()
+                if (
+                    current is not None
+                    and "heating" in current
+                    and current["heating"]["input"] == thermal_input
+                ):
+                    effective_from = current["heating"]["effective_from"]
+                heating: ThermalHeating = {
+                    "input": thermal_input,
+                    "effective_from": effective_from,
+                }
+                system["heating"] = heating
+                result["heating"] = {
+                    **heating,
+                    "status": status,
+                }
+
+            # A restart before the delayed native save can orphan a newly added link.
+            await self._async_save_thermal_systems({output: system})
+        return result
 
     def _power_sensor_entity_id(self, source_type: str, config: PowerConfig) -> str:
         """Return the entity_id of a power transform sensor.

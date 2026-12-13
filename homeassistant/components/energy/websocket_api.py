@@ -1,4 +1,4 @@
-"""The Energy websocket API."""
+"""The Energy WebSocket API."""
 
 import asyncio
 from collections import defaultdict
@@ -10,9 +10,13 @@ from typing import Any, cast
 import probatio
 
 from homeassistant.components import recorder, websocket_api
-from homeassistant.components.recorder.statistics import StatisticsRow
+from homeassistant.components.recorder.statistics import (
+    StatisticsRow,
+    validate_statistic_id,
+)
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.integration_platform import (
     async_process_integration_platforms,
 )
@@ -26,6 +30,7 @@ from .data import (
     FIXED_COSTS_SCHEMA,
     EnergyManager,
     EnergyPreferencesUpdate,
+    ThermalSystemError,
     async_get_manager,
 )
 from .types import EnergyPlatform, GetSolarForecastType, SolarForecastType
@@ -47,6 +52,8 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_prefs)
     websocket_api.async_register_command(hass, ws_save_prefs)
     websocket_api.async_register_command(hass, ws_info)
+    websocket_api.async_register_command(hass, ws_get_thermal_systems)
+    websocket_api.async_register_command(hass, ws_mutate_thermal_system)
     websocket_api.async_register_command(hass, ws_validate)
     websocket_api.async_register_command(hass, ws_solar_forecast)
     websocket_api.async_register_command(hass, ws_get_fossil_energy_consumption)
@@ -167,8 +174,69 @@ async def ws_info(
             "cost_sensors": hass.data[DOMAIN]["cost_sensors"],
             "fixed_cost_sensors": hass.data[DOMAIN]["fixed_cost_sensors"],
             "solar_forecast_domains": list(forecast_platforms),
+            "thermal_systems": True,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "energy/get_thermal_systems"}
+)
+@websocket_api.async_response
+@_ws_with_manager
+async def ws_get_thermal_systems(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: EnergyManager,
+) -> None:
+    """Return thermal attachments keyed by heat output statistic ID."""
+    connection.send_result(msg["id"], await manager.async_get_thermal_systems())
+
+
+_STATISTIC_ID_SCHEMA = probatio.All(
+    str, probatio.Any(cv.strict_entity_id, validate_statistic_id)
+)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "energy/mutate_thermal_system",
+        probatio.Required("output_statistic_id"): _STATISTIC_ID_SCHEMA,
+        probatio.Required("revision"): probatio.Any(str, None),
+        probatio.Required("action"): probatio.In(("set", "unlink")),
+        probatio.Optional("input"): {
+            probatio.Required("type"): "electricity",
+            probatio.Required("stat_consumption"): _STATISTIC_ID_SCHEMA,
+        },
+    }
+)
+@websocket_api.async_response
+@_ws_with_manager
+async def ws_mutate_thermal_system(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: EnergyManager,
+) -> None:
+    """Set or unlink the dedicated heating input using compare-and-set."""
+    if (msg["action"] == "set") != ("input" in msg):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            "Set requires input and unlink forbids it",
+        )
+        return
+
+    try:
+        result = await manager.async_mutate_thermal_system(
+            msg["output_statistic_id"], msg["revision"], msg.get("input")
+        )
+    except ThermalSystemError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+    else:
+        connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(

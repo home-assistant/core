@@ -255,6 +255,7 @@ async def test_save_preferences(
             "gas_standing_charge": "sensor.gas_standing_charge_fixed_cost",
         },
         "solar_forecast_domains": ["some_domain"],
+        "thermal_systems": True,
     }
 
     # Prefs with limited options (defaults will be applied by schema)
