@@ -8,10 +8,16 @@ from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.loader import MOVED_INTEGRATIONS
 
 from .base import async_get_marketplace
-from .const import CONF_PROFILE, DOMAIN, RESTART_ISSUE_PREFIX
+from .const import (
+    CONF_PROFILE,
+    DOMAIN,
+    RESTART_ISSUE_PREFIX,
+    SIGNAL_REPOSITORY_INSTALLED,
+)
 from .critical import CRITICAL_ISSUE_PREFIX, async_acknowledge_critical_repository
 from .enums import RepositoryCategory
 from .exceptions import GitHubAnonymousRateLimitError, MarketplaceError
@@ -211,6 +217,8 @@ class MovedIntegrationFixFlow(RepairsFlow):
                 reason="install_failed", description_placeholders=placeholders
             )
 
+        # Adds the update and switch entities of the repository
+        async_dispatcher_send(self.hass, SIGNAL_REPOSITORY_INSTALLED, repository)
         return self.async_create_entry(title="", data={})
 
     async def _async_remove_partial_install(self, repository: Repository) -> None:

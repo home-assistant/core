@@ -12,7 +12,10 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.marketplace.base import MarketplaceManager
-from homeassistant.components.marketplace.const import DOMAIN
+from homeassistant.components.marketplace.const import (
+    DOMAIN,
+    SIGNAL_REPOSITORY_INSTALLED,
+)
 from homeassistant.components.marketplace.enums import DisabledReason
 from homeassistant.components.marketplace.exceptions import (
     GitHubAnonymousRateLimitError,
@@ -25,6 +28,7 @@ from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.loader import (
     MOVED_INTEGRATIONS,
     IntegrationNotFound,
@@ -211,9 +215,12 @@ async def test_moved_integration_fix_flow(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     issue_registry: ir.IssueRegistry,
+    repository: Repository,
     mock_install: AsyncMock,
 ) -> None:
     """Test the repair installs the pinned version."""
+    installed = Mock()
+    async_dispatcher_connect(hass, SIGNAL_REPOSITORY_INSTALLED, installed)
     client = await hass_client()
 
     data = await start_repair_fix_flow(client, DOMAIN, ISSUE_ID)
@@ -228,6 +235,7 @@ async def test_moved_integration_fix_flow(
 
     assert data["type"] == "create_entry"
     mock_install.assert_awaited_once_with(ref=VERSION, confirm_replace_built_in=True)
+    installed.assert_called_once_with(repository)
     assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
 
 
