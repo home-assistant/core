@@ -75,13 +75,7 @@ def rest_client() -> Generator[AsyncMock]:
         yield client
 
 
-@pytest.fixture(
-    params=[
-        pytest.param("streams.list", id="list_streams"),
-        pytest.param("streams.add", id="add_stream"),
-        pytest.param("get_jpeg_snapshot", id="get_snapshot"),
-    ]
-)
+@pytest.fixture
 def snapshot_error(
     request: pytest.FixtureRequest, rest_client: AsyncMock
 ) -> Go2RtcClientError:

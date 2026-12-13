@@ -3,14 +3,18 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+import errno
 from http import HTTPStatus
 import logging
 from pathlib import Path
 import re
-from typing import NamedTuple
+import shutil
+import threading
+import traceback
+from typing import Any, NamedTuple
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
-from aiohttp import ClientResponseError, UnixConnector, encode_basic_auth
+from aiohttp import ClientResponseError, ClientSession, UnixConnector, encode_basic_auth
 from aiohttp.client_exceptions import ClientConnectionError, ServerConnectionError
 from awesomeversion import AwesomeVersion
 from freezegun.api import FrozenDateTimeFactory
@@ -1112,21 +1116,40 @@ async def test_stream_with_credentials_not_added_again(
     assert rest_client.streams.add.call_count == 3
 
 
+ERR_UPDATE_STREAM = "Unable to update the stream in go2rtc"
+ERR_GET_IMAGE = "Unable to get image from go2rtc"
+
+# Errors while updating the stream source are not chained, as they can
+# contain the stream source with its credentials
+SNAPSHOT_ERRORS = pytest.mark.parametrize(
+    ("snapshot_error", "expected_message", "expected_chained"),
+    [
+        pytest.param("streams.list", ERR_UPDATE_STREAM, False, id="list_streams"),
+        pytest.param("streams.add", ERR_UPDATE_STREAM, False, id="add_stream"),
+        pytest.param("get_jpeg_snapshot", ERR_GET_IMAGE, True, id="get_snapshot"),
+    ],
+    indirect=["snapshot_error"],
+)
+
+
+@SNAPSHOT_ERRORS
 @pytest.mark.usefixtures("init_integration")
 async def test_async_get_image_go2rtc_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     init_test_integration: MockCamera,
     snapshot_error: Go2RtcClientError,
+    expected_message: str,
+    expected_chained: bool,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test go2rtc snapshot failures are handled as Home Assistant errors."""
-    with pytest.raises(
-        HomeAssistantError, match="Unable to get image from go2rtc"
-    ) as exc_info:
+    with pytest.raises(HomeAssistantError, match=expected_message) as exc_info:
         await async_get_image(hass, init_test_integration.entity_id)
 
-    assert exc_info.value.__cause__ is snapshot_error
+    assert (exc_info.value.__cause__ is snapshot_error) is expected_chained
+    assert (exc_info.value.__cause__ is None) is not expected_chained
+    assert exc_info.value.__suppress_context__ is True
 
     client = await hass_client()
     response = await client.get(f"/api/camera_proxy/{init_test_integration.entity_id}")
@@ -1137,20 +1160,21 @@ async def test_async_get_image_go2rtc_error(
     assert init_test_integration.stream is None
 
 
+@SNAPSHOT_ERRORS
 @pytest.mark.usefixtures("init_integration")
 async def test_snapshot_service_go2rtc_error(
     hass: HomeAssistant,
     init_test_integration: MockCamera,
     snapshot_error: Go2RtcClientError,
+    expected_message: str,
+    expected_chained: bool,
     tmp_path: Path,
 ) -> None:
     """Test snapshot actions propagate go2rtc failures without writing a file."""
     hass.config.allowlist_external_dirs.add(str(tmp_path))
     snapshot_file = tmp_path / "snapshot.jpg"
 
-    with pytest.raises(
-        HomeAssistantError, match="Unable to get image from go2rtc"
-    ) as exc_info:
+    with pytest.raises(HomeAssistantError, match=expected_message) as exc_info:
         await hass.services.async_call(
             CAMERA_DOMAIN,
             CameraService.SNAPSHOT,
@@ -1161,9 +1185,37 @@ async def test_snapshot_service_go2rtc_error(
             blocking=True,
         )
 
-    assert exc_info.value.__cause__ is snapshot_error
+    assert (exc_info.value.__cause__ is snapshot_error) is expected_chained
+    assert (exc_info.value.__cause__ is None) is not expected_chained
+    assert exc_info.value.__suppress_context__ is True
     assert not snapshot_file.exists()
     assert init_test_integration.stream is None
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_snapshot_stream_error_hides_stream_source(
+    hass: HomeAssistant,
+    init_test_integration: MockCamera,
+    rest_client: AsyncMock,
+) -> None:
+    """Test a failed stream update on a snapshot doesn't chain the source."""
+    camera = init_test_integration
+    camera.set_stream_source("rtsp://user:secret@camera:554/stream1")
+    # Like the client's error for a rejected source: its URL holds the sources
+    go2rtc_error = Go2RtcClientError()
+    go2rtc_error.__cause__ = ClientResponseError(
+        Mock(real_url="http://localhost:11984/api/streams?src=rtsp://user:secret@"),
+        (),
+        status=400,
+        message="Bad Request",
+    )
+    rest_client.streams.add.side_effect = go2rtc_error
+
+    with pytest.raises(HomeAssistantError, match=ERR_UPDATE_STREAM) as exc_info:
+        await async_get_image(hass, camera.entity_id)
+
+    assert "secret" not in "".join(traceback.format_exception(exc_info.value))
+    rest_client.get_jpeg_snapshot.assert_not_called()
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -1443,6 +1495,347 @@ async def test_unix_socket_connection(hass: HomeAssistant, server_dir: Path) -> 
         mock_session.close.assert_called_once()
 
 
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+async def test_working_dir_removed_on_stop(
+    hass: HomeAssistant, server_dir: Path
+) -> None:
+    """Test the working directory of a HA-managed server is removed on stop."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert server_dir.exists()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+@pytest.mark.parametrize("ticks", range(8))
+async def test_server_killed_before_working_dir_removed_when_stop_cancelled(
+    hass: HomeAssistant,
+    server_dir: Path,
+    mock_create_subprocess: AsyncMock,
+    ticks: int,
+) -> None:
+    """Test the server is killed before its working directory is removed.
+
+    A second SIGINT during shutdown cancels every task, also while the stop
+    waits for the watchdog or for the process to exit, so the stop is
+    cancelled at several points.
+    """
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    process = mock_create_subprocess.return_value
+    exited = asyncio.Event()
+    exists_when_killed: list[bool] = []
+
+    async def wait() -> None:
+        await exited.wait()
+
+    process.wait.side_effect = wait
+    process.kill.side_effect = lambda: exists_when_killed.append(server_dir.exists())
+
+    before = asyncio.all_tasks()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    for _ in range(ticks):
+        await asyncio.sleep(0)
+    # The tasks the stop created, which the runner cancels with all others
+    tasks = asyncio.all_tasks() - before
+    assert tasks
+    for task in tasks:
+        task.cancel()
+    try:
+        await asyncio.wait(tasks, timeout=5)
+
+        assert exists_when_killed == [True]
+        assert not server_dir.exists()
+    finally:
+        exited.set()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+async def test_working_dir_removed_when_stop_fails(
+    hass: HomeAssistant, server_dir: Path, server_stop: AsyncMock
+) -> None:
+    """Test the working directory and session are cleaned up if stopping fails."""
+    with patch(
+        "homeassistant.components.go2rtc.ClientSession", return_value=AsyncMock()
+    ) as mock_session_cls:
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert (server_dir / "go2rtc.yaml").exists()
+
+    # Cancelled rather than another error, as an error raised by an event
+    # listener fails the test
+    server_stop.side_effect = asyncio.CancelledError
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    server_stop.assert_called_once()
+    mock_session_cls.return_value.close.assert_called_once()
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "server",
+)
+async def test_working_dir_removed_on_failed_start(
+    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path
+) -> None:
+    """Test the working directory is removed when the server fails to start."""
+    rest_client.validate_server_version.side_effect = Go2RtcClientError()
+
+    # Also when the server fails to remove its config file
+    with patch(
+        "homeassistant.components.go2rtc.server.os.remove",
+        side_effect=PermissionError,
+    ):
+        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+async def test_working_dir_removed_on_cancelled_start(
+    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path
+) -> None:
+    """Test the working directory is removed when the server start is cancelled."""
+    validating = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+
+    before = asyncio.all_tasks()
+    hass.async_create_task(async_setup_component(hass, DOMAIN, {DOMAIN: {}}))
+    async with asyncio.timeout(5):
+        await validating.wait()
+    assert server_dir.exists()
+    # The tasks of the setup, which the runner cancels with all others
+    tasks = asyncio.all_tasks() - before
+    assert tasks
+    for task in tasks:
+        task.cancel()
+    await asyncio.wait(tasks, timeout=5)
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+async def test_working_dir_removed_when_cancelled_while_session_closes(
+    hass: HomeAssistant, rest_client: AsyncMock, server_dir: Path
+) -> None:
+    """Test the working directory is removed when cancelled while the session closes."""
+    validating = asyncio.Event()
+    closing = asyncio.Event()
+
+    async def validate_server_version() -> None:
+        validating.set()
+        await asyncio.Event().wait()
+
+    async def close(_session: object) -> None:
+        closing.set()
+        await asyncio.Event().wait()
+
+    rest_client.validate_server_version.side_effect = validate_server_version
+
+    before = asyncio.all_tasks()
+    with patch("homeassistant.components.go2rtc.ClientSession.close", close):
+        hass.async_create_task(async_setup_component(hass, DOMAIN, {DOMAIN: {}}))
+        async with asyncio.timeout(5):
+            await validating.wait()
+        tasks = asyncio.all_tasks() - before
+        assert tasks
+        for task in tasks:
+            task.cancel()
+        async with asyncio.timeout(5):
+            await closing.wait()
+        # Cancelled again while the session closes, as when every task is
+        # cancelled on a second SIGINT
+        tasks = asyncio.all_tasks() - before
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks, timeout=5)
+        await hass.async_block_till_done()
+
+    assert not server_dir.exists()
+
+
+async def _close_never(_session: ClientSession) -> None:
+    """Fake a session close that never finishes."""
+    await asyncio.Event().wait()
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+@pytest.mark.parametrize(
+    "close",
+    [ClientSession.close, _close_never],
+    ids=["session_closes", "session_close_hangs"],
+)
+async def test_cancelled_setup_waits_for_working_dir_removal(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    server_dir: Path,
+    close: Callable[[ClientSession], Awaitable[None]],
+) -> None:
+    """Test a cancelled setup waits until the working directory is removed."""
+    removing = threading.Event()
+    release = threading.Event()
+    rmtree = shutil.rmtree
+
+    def blocked_rmtree(*args: Any, **kwargs: Any) -> None:
+        removing.set()
+        release.wait(5)
+        rmtree(*args, **kwargs)
+
+    rest_client.validate_server_version.side_effect = Go2RtcVersionError(
+        "1.9.4", "1.9.5", "2.0.0"
+    )
+
+    before = asyncio.all_tasks()
+    with (
+        patch("homeassistant.components.go2rtc.shutil.rmtree", blocked_rmtree),
+        patch("homeassistant.components.go2rtc.ClientSession.close", close),
+    ):
+        hass.async_create_task(async_setup_component(hass, DOMAIN, {DOMAIN: {}}))
+        assert await hass.async_add_executor_job(removing.wait, 5)
+        tasks = asyncio.all_tasks() - before
+        assert tasks
+        for task in tasks:
+            task.cancel()
+        try:
+            _, pending = await asyncio.wait(tasks, timeout=0.2)
+        finally:
+            release.set()
+        # Still running, so the runner's cancellation waits for the removal
+        assert pending
+        await asyncio.wait(tasks, timeout=5)
+        await hass.async_block_till_done()
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures(
+    "mock_get_binary",
+    "mock_is_docker_env",
+    "mock_go2rtc_entry",
+    "rest_client",
+    "server",
+)
+async def test_working_dir_removed_when_stop_cancelled_twice(
+    hass: HomeAssistant, server_dir: Path, mock_create_subprocess: AsyncMock
+) -> None:
+    """Test the working directory is removed when the stop is cancelled twice."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    process = mock_create_subprocess.return_value
+    waiting = asyncio.Event()
+    exited = asyncio.Event()
+    closing = asyncio.Event()
+
+    async def wait() -> None:
+        waiting.set()
+        await exited.wait()
+
+    async def close(_session: object) -> None:
+        closing.set()
+        await asyncio.Event().wait()
+
+    process.wait.side_effect = wait
+
+    before = asyncio.all_tasks()
+    with patch("homeassistant.components.go2rtc.ClientSession.close", close):
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        try:
+            async with asyncio.timeout(5):
+                await waiting.wait()
+            # Cancelled while the stop waits for the process to exit, and
+            # again while the session closes, as on a second SIGINT
+            for task in asyncio.all_tasks() - before:
+                task.cancel()
+            async with asyncio.timeout(5):
+                await closing.wait()
+            tasks = asyncio.all_tasks() - before
+            for task in tasks:
+                task.cancel()
+            await asyncio.wait(tasks, timeout=5)
+            await hass.async_block_till_done()
+        finally:
+            exited.set()
+
+    assert not server_dir.exists()
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+async def test_working_dir_removal_failure_logged(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    server_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failure to remove the working directory is logged."""
+    rest_client.validate_server_version.side_effect = Go2RtcVersionError(
+        "1.9.4", "1.9.5", "2.0.0"
+    )
+    with patch(
+        "homeassistant.components.go2rtc.shutil.os.rmdir",
+        side_effect=PermissionError(errno.EACCES, "Permission denied"),
+    ):
+        assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert server_dir.exists()
+    assert (
+        f"Could not remove {server_dir}: [Errno 13] Permission denied: '{server_dir}'"
+    ) in caplog.text
+
+
+@pytest.mark.usefixtures("mock_get_binary", "mock_is_docker_env", "server")
+async def test_missing_working_dir_not_logged(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    server_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a working directory that is already gone is not logged."""
+    rest_client.validate_server_version.side_effect = Go2RtcVersionError(
+        "1.9.4", "1.9.5", "2.0.0"
+    )
+    server_dir.rmdir()
+
+    assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Could not remove" not in caplog.text
+
+
 @pytest.mark.usefixtures("rest_client", "server")
 async def test_unix_socket_not_used_for_custom_server(hass: HomeAssistant) -> None:
     """Test Unix socket is not used for custom go2rtc instances."""
@@ -1692,6 +2085,85 @@ async def test_preload_no_change_when_already_disabled(
     # Verify preload enable/disable were not called
     rest_client.preload.enable.assert_not_called()
     rest_client.preload.disable.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration", "ws_client")
+async def test_preload_client_error_hides_stream_source(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a client error while updating preload doesn't chain the source."""
+    camera = init_test_integration
+    await _setup_camera_prefs(
+        hass,
+        camera.entity_id,
+        DynamicStreamSettings(
+            orientation=Orientation.NO_TRANSFORM, preload_stream=True
+        ),
+    )
+    rest_client.streams.add.side_effect = Go2RtcClientError(
+        "PUT /api/streams?src=rtsp://user:secret@stream failed"
+    )
+    provider = camera.webrtc_provider
+    with pytest.raises(HomeAssistantError, match=ERR_UPDATE_STREAM) as exc_info:
+        await provider.async_register_camera(camera)
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__ is True
+    assert "secret" not in str(exc_info.value)
+    rest_client.preload.enable.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration", "ws_client")
+async def test_preload_enable_client_error_is_not_wrapped(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test a client error from the credential-free preload request is kept."""
+    camera = init_test_integration
+    await _setup_camera_prefs(
+        hass,
+        camera.entity_id,
+        DynamicStreamSettings(
+            orientation=Orientation.NO_TRANSFORM, preload_stream=True
+        ),
+    )
+    error = Go2RtcClientError("preload failed")
+    rest_client.preload.enable.side_effect = error
+    with pytest.raises(Go2RtcClientError) as exc_info:
+        await camera.webrtc_provider.async_register_camera(camera)
+    assert exc_info.value is error
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_preload_pref_update_error_does_not_log_stream_source(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    rest_client: AsyncMock,
+    init_test_integration: MockCamera,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test enabling preload through the camera prefs doesn't log the source."""
+    camera = init_test_integration
+    rest_client.streams.add.side_effect = Go2RtcClientError(
+        "PUT /api/streams?src=rtsp://user:secret@stream failed"
+    )
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "camera/update_prefs",
+            "entity_id": camera.entity_id,
+            "preload_stream": True,
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    await hass.async_block_till_done()
+
+    assert ERR_UPDATE_STREAM in caplog.text
+    assert "secret" not in caplog.text
+    rest_client.preload.enable.assert_not_called()
 
 
 @pytest.mark.usefixtures("init_integration")
