@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock, call, patch
 
 import pytest
@@ -64,15 +65,15 @@ async def test_media_player(
     entry = entity_registry.async_get("media_player.jellyfin_device")
     assert entry
 
-    assert len(mock_api.sessions.mock_calls) == 1
+    assert len(mock_api.sessions.mock_calls) == 2
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
-    assert len(mock_api.sessions.mock_calls) == 2
+    assert len(mock_api.sessions.mock_calls) == 4
 
     mock_api.sessions.return_value = []
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=20))
     await hass.async_block_till_done()
-    assert len(mock_api.sessions.mock_calls) == 3
+    assert len(mock_api.sessions.mock_calls) == 6
 
     device = device_registry.async_get(entry.device_id)
     assert device
@@ -821,10 +822,10 @@ async def test_new_client_connected(
         "sessions-new-client.json",
     )
 
-    assert len(mock_api.sessions.mock_calls) == 1
+    assert len(mock_api.sessions.mock_calls) == 2
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
-    assert len(mock_api.sessions.mock_calls) == 2
+    assert len(mock_api.sessions.mock_calls) == 4
 
     state = hass.states.get("media_player.jellyfin_device_five")
     assert state
@@ -1010,40 +1011,39 @@ async def test_session_with_server_device_id_skipped(
     assert server_device.model != "jellystat"
 
 
-async def test_admin_user_gets_all_sessions(
-    hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+def _sessions_by_request(
     mock_api: MagicMock,
+    own_session_ids: list[str],
+    controllable_session_ids: list[str],
 ) -> None:
-    """Test an admin user asks Jellyfin for every session in one request."""
-    assert mock_api.sessions.mock_calls == [call(params=None)]
-    assert hass.states.get("media_player.jellyfin_device")
+    """Answer the plain and the controllable sessions requests differently."""
+    sessions_by_id = {
+        session["Id"]: session for session in mock_api.sessions.return_value
+    }
+
+    def sessions(params: dict[str, str] | None) -> list[dict[str, Any]]:
+        session_ids = own_session_ids if params is None else controllable_session_ids
+        return [sessions_by_id[session_id] for session_id in session_ids]
+
+    mock_api.sessions.side_effect = sessions
 
 
-async def test_non_admin_user_gets_own_and_controllable_sessions(
+async def test_own_and_controllable_sessions_are_merged(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_jellyfin: MagicMock,
     mock_api: MagicMock,
+    mock_config: MagicMock,
 ) -> None:
-    """Test a non-admin user that controls others gets both kinds of sessions.
+    """Test players come from both the plain and the controllable sessions.
 
-    A plain request returns only the user's own sessions, and a request for
-    controllable sessions leaves out sessions without remote control.
+    The plain request returns only the user's own sessions for a non-admin user,
+    and the controllable request leaves out sessions without remote control.
     """
-    user = mock_api.get_user.return_value
-    mock_api.get_user.return_value = {
-        **user,
-        "Policy": {**user["Policy"], "IsAdministrator": False},
-    }
-    sessions_by_id = {
-        session["Id"]: session for session in mock_api.sessions.return_value
-    }
-    own_sessions = [sessions_by_id["SESSION-UUID-THREE"]]
-    controllable_sessions = [sessions_by_id["SESSION-UUID-TWO"]]
-    controllable_params = {"ControllableByUserId": user["Id"]}
-    mock_api.sessions.side_effect = lambda params: (
-        controllable_sessions if params == controllable_params else own_sessions
+    _sessions_by_request(
+        mock_api,
+        own_session_ids=["SESSION-UUID-THREE", "SESSION-UUID-FIVE"],
+        controllable_session_ids=["SESSION-UUID-TWO", "SESSION-UUID-FIVE"],
     )
 
     mock_config_entry.add_to_hass(hass)
@@ -1052,31 +1052,38 @@ async def test_non_admin_user_gets_own_and_controllable_sessions(
 
     assert mock_api.sessions.mock_calls == [
         call(params=None),
-        call(params=controllable_params),
+        call(params={"ControllableByUserId": mock_config.data["auth.user_id"]}),
     ]
-    assert hass.states.get("media_player.jellyfin_device_three")
-    assert hass.states.get("media_player.jellyfin_device_two")
+    assert sorted(hass.states.async_entity_ids(MP_DOMAIN)) == [
+        "media_player.jellyfin_device_five",
+        "media_player.jellyfin_device_three",
+        "media_player.jellyfin_device_two",
+    ]
 
 
-async def test_non_admin_user_without_remote_control_gets_own_sessions(
+async def test_controllable_session_added_without_reload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_jellyfin: MagicMock,
     mock_api: MagicMock,
 ) -> None:
-    """Test a non-admin user that cannot control others makes one request."""
-    user = mock_api.get_user.return_value
-    mock_api.get_user.return_value = {
-        **user,
-        "Policy": {
-            **user["Policy"],
-            "IsAdministrator": False,
-            "EnableRemoteControlOfOtherUsers": False,
-        },
-    }
-
+    """Test a session the user may newly control shows up on the next poll."""
+    _sessions_by_request(
+        mock_api,
+        own_session_ids=["SESSION-UUID-THREE"],
+        controllable_session_ids=[],
+    )
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+    assert not hass.states.get("media_player.jellyfin_device_two")
 
-    assert mock_api.sessions.mock_calls == [call(params=None)]
+    _sessions_by_request(
+        mock_api,
+        own_session_ids=["SESSION-UUID-THREE"],
+        controllable_session_ids=["SESSION-UUID-TWO"],
+    )
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done()
+
+    assert hass.states.get("media_player.jellyfin_device_two")

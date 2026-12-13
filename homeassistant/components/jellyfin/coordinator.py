@@ -51,35 +51,21 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
         self.session_ids: set[str] = set()
         self.remote_session_ids: set[str] = set()
         self.device_ids: set[str] = set()
-        self.controllable_sessions_params: dict[str, str] | None = None
-
-    @override
-    async def _async_setup(self) -> None:
-        """Find out which sessions the user is allowed to see."""
-        try:
-            user: dict[str, Any] = await self.hass.async_add_executor_job(
-                self.api_client.jellyfin.get_user
-            )
-        except HTTPException as err:
-            raise _update_failed(err) from err
-
-        policy = user["Policy"]
-        if not policy["IsAdministrator"] and policy["EnableRemoteControlOfOtherUsers"]:
-            # Jellyfin limits a plain sessions request from a non-admin user to
-            # that user's own sessions, so also ask for every session it can
-            # control. That request leaves out sessions without remote control,
-            # which only the plain request returns.
-            self.controllable_sessions_params = {"ControllableByUserId": user["Id"]}
 
     @override
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
         """Get the latest data from Jellyfin."""
-        sessions = await self._async_get_sessions()
-        if self.controllable_sessions_params is not None:
-            sessions = [
-                *sessions,
-                *await self._async_get_sessions(self.controllable_sessions_params),
-            ]
+        # A plain request returns the user's own sessions, or every session for an
+        # admin. Other users' sessions the user may control only come with
+        # ControllableByUserId, which leaves out sessions without remote control.
+        # Jellyfin applies the user's permissions to each request, so permission
+        # changes take effect on the next poll.
+        sessions = [
+            *await self._async_get_sessions(),
+            *await self._async_get_sessions(
+                {"ControllableByUserId": self.api_client.config.data["auth.user_id"]}
+            ),
+        ]
 
         sessions_by_id: dict[str, dict[str, Any]] = {
             session["Id"]: session
@@ -105,20 +91,15 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
                 partial(self.api_client.jellyfin.sessions, params=params)
             )
         except HTTPException as err:
-            raise _update_failed(err) from err
+            if err.status == "ServerUnreachable":
+                raise UpdateFailedUnreachable(
+                    translation_domain=DOMAIN,
+                    translation_key="server_unreachable",
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err.status)},
+            ) from err
 
         return sessions or []
-
-
-def _update_failed(err: HTTPException) -> UpdateFailed:
-    """Turn a Jellyfin client error into an update failure."""
-    if err.status == "ServerUnreachable":
-        return UpdateFailedUnreachable(
-            translation_domain=DOMAIN,
-            translation_key="server_unreachable",
-        )
-    return UpdateFailed(
-        translation_domain=DOMAIN,
-        translation_key="update_failed",
-        translation_placeholders={"error": str(err.status)},
-    )

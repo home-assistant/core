@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock
 
-from jellyfin_apiclient_python.exceptions import HTTPException
-import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -153,22 +151,3 @@ async def test_device_remove_devices(
     )
     response = await client.remove_device(old_device_entry.id)
     assert response["success"]
-
-
-@pytest.mark.parametrize("status", ["ServerUnreachable", 503])
-async def test_user_lookup_failed(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_jellyfin: MagicMock,
-    mock_api: MagicMock,
-    status: str | int,
-) -> None:
-    """Test setup is retried when looking up the user fails."""
-    mock_api.get_user.side_effect = HTTPException(status, "error")
-
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    mock_api.sessions.assert_not_called()
