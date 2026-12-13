@@ -39,17 +39,20 @@ from pytest_homeassistant.components.mqtt.common import (
 from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
 from homeassistant.components import siren
-from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.components.siren import ATTR_VOLUME_LEVEL
+from homeassistant.components.mqtt.const import CONF_AVAILABLE_TONES, DOMAIN
+from homeassistant.components.mqtt.siren import MqttSirenStateAttribute
+from homeassistant.components.siren import (
+    SirenEntityCapabilityAttribute,
+    SirenService,
+    SirenServiceArgument,
+)
 from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 
@@ -62,19 +65,23 @@ async def async_turn_on(
     hass: HomeAssistant, entity_id: str, parameters: dict[str, Any]
 ) -> None:
     """Turn all or specified siren on."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
     data.update(parameters)
 
-    await hass.services.async_call(siren.DOMAIN, SERVICE_TURN_ON, data, blocking=True)
+    await hass.services.async_call(
+        siren.DOMAIN, SirenService.TURN_ON, data, blocking=True
+    )
 
 
 async def async_turn_off(
     hass: HomeAssistant, entity_id: str = ENTITY_MATCH_ALL
 ) -> None:
     """Turn all or specified siren off."""
-    data = {ATTR_ENTITY_ID: entity_id} if entity_id else {}
+    data = {TargetKey.ENTITY_ID: entity_id} if entity_id else {}
 
-    await hass.services.async_call(siren.DOMAIN, SERVICE_TURN_OFF, data, blocking=True)
+    await hass.services.async_call(
+        siren.DOMAIN, SirenService.TURN_OFF, data, blocking=True
+    )
 
 
 @pytest.mark.parametrize(
@@ -101,7 +108,7 @@ async def test_controlling_state_via_topic(
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "1")
 
@@ -139,7 +146,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(hass, entity_id="siren.test", parameters={})
 
@@ -227,9 +234,9 @@ async def test_controlling_state_and_attributes_with_json_message_without_templa
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(siren.ATTR_TONE) is None
-    assert state.attributes.get(siren.ATTR_DURATION) is None
-    assert state.attributes.get(siren.ATTR_VOLUME_LEVEL) is None
+    assert state.attributes.get(MqttSirenStateAttribute.TONE) is None
+    assert state.attributes.get(MqttSirenStateAttribute.DURATION) is None
+    assert state.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) is None
 
     async_fire_mqtt_message(
         hass,
@@ -239,9 +246,9 @@ async def test_controlling_state_and_attributes_with_json_message_without_templa
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_ON
-    assert state.attributes.get(siren.ATTR_TONE) == "bell"
-    assert state.attributes.get(siren.ATTR_DURATION) == 10
-    assert state.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.5
+    assert state.attributes.get(MqttSirenStateAttribute.TONE) == "bell"
+    assert state.attributes.get(MqttSirenStateAttribute.DURATION) == 10
+    assert state.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.5
 
     async_fire_mqtt_message(
         hass,
@@ -251,9 +258,9 @@ async def test_controlling_state_and_attributes_with_json_message_without_templa
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_OFF
-    assert state.attributes.get(siren.ATTR_TONE) == "bell"
-    assert state.attributes.get(siren.ATTR_DURATION) == 5
-    assert state.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.6
+    assert state.attributes.get(MqttSirenStateAttribute.TONE) == "bell"
+    assert state.attributes.get(MqttSirenStateAttribute.DURATION) == 5
+    assert state.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.6
 
     # Test validation of received attributes, invalid
     async_fire_mqtt_message(
@@ -270,9 +277,9 @@ async def test_controlling_state_and_attributes_with_json_message_without_templa
     )
     # Only the on/of state was updated, not the attributes
     assert state.state == STATE_ON
-    assert state.attributes.get(siren.ATTR_TONE) == "bell"
-    assert state.attributes.get(siren.ATTR_DURATION) == 5
-    assert state.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.6
+    assert state.attributes.get(MqttSirenStateAttribute.TONE) == "bell"
+    assert state.attributes.get(MqttSirenStateAttribute.DURATION) == 5
+    assert state.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.6
 
     async_fire_mqtt_message(
         hass,
@@ -280,9 +287,9 @@ async def test_controlling_state_and_attributes_with_json_message_without_templa
         "{}",
     )
     assert state.state == STATE_ON
-    assert state.attributes.get(siren.ATTR_TONE) == "bell"
-    assert state.attributes.get(siren.ATTR_DURATION) == 5
-    assert state.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.6
+    assert state.attributes.get(MqttSirenStateAttribute.TONE) == "bell"
+    assert state.attributes.get(MqttSirenStateAttribute.DURATION) == 5
+    assert state.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.6
 
 
 @pytest.mark.parametrize(
@@ -323,61 +330,61 @@ async def test_filtering_not_supported_attributes_optimistic(
 
     state1 = hass.states.get("siren.test1")
     assert state1.state == STATE_OFF
-    assert siren.ATTR_DURATION not in state1.attributes
-    assert siren.ATTR_AVAILABLE_TONES in state1.attributes
-    assert siren.ATTR_TONE in state1.attributes
-    assert siren.ATTR_VOLUME_LEVEL in state1.attributes
+    assert MqttSirenStateAttribute.DURATION not in state1.attributes
+    assert SirenEntityCapabilityAttribute.AVAILABLE_TONES in state1.attributes
+    assert MqttSirenStateAttribute.TONE in state1.attributes
+    assert MqttSirenStateAttribute.VOLUME_LEVEL in state1.attributes
     await async_turn_on(
         hass,
         entity_id="siren.test1",
         parameters={
-            siren.ATTR_DURATION: 22,
-            siren.ATTR_TONE: "ping",
-            ATTR_VOLUME_LEVEL: 0.88,
+            SirenServiceArgument.DURATION: 22,
+            SirenServiceArgument.TONE: "ping",
+            SirenServiceArgument.VOLUME_LEVEL: 0.88,
         },
     )
     state1 = hass.states.get("siren.test1")
-    assert state1.attributes.get(siren.ATTR_TONE) == "ping"
-    assert state1.attributes.get(siren.ATTR_DURATION) is None
-    assert state1.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.88
+    assert state1.attributes.get(MqttSirenStateAttribute.TONE) == "ping"
+    assert state1.attributes.get(MqttSirenStateAttribute.DURATION) is None
+    assert state1.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.88
 
     state2 = hass.states.get("siren.test2")
-    assert siren.ATTR_DURATION in state2.attributes
-    assert siren.ATTR_AVAILABLE_TONES in state2.attributes
-    assert siren.ATTR_TONE in state2.attributes
-    assert siren.ATTR_VOLUME_LEVEL not in state2.attributes
+    assert MqttSirenStateAttribute.DURATION in state2.attributes
+    assert SirenEntityCapabilityAttribute.AVAILABLE_TONES in state2.attributes
+    assert MqttSirenStateAttribute.TONE in state2.attributes
+    assert MqttSirenStateAttribute.VOLUME_LEVEL not in state2.attributes
     await async_turn_on(
         hass,
         entity_id="siren.test2",
         parameters={
-            siren.ATTR_DURATION: 22,
-            siren.ATTR_TONE: "ping",
-            ATTR_VOLUME_LEVEL: 0.88,
+            SirenServiceArgument.DURATION: 22,
+            SirenServiceArgument.TONE: "ping",
+            SirenServiceArgument.VOLUME_LEVEL: 0.88,
         },
     )
     state2 = hass.states.get("siren.test2")
-    assert state2.attributes.get(siren.ATTR_TONE) == "ping"
-    assert state2.attributes.get(siren.ATTR_DURATION) == 22
-    assert state2.attributes.get(siren.ATTR_VOLUME_LEVEL) is None
+    assert state2.attributes.get(MqttSirenStateAttribute.TONE) == "ping"
+    assert state2.attributes.get(MqttSirenStateAttribute.DURATION) == 22
+    assert state2.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) is None
 
     state3 = hass.states.get("siren.test3")
-    assert siren.ATTR_DURATION in state3.attributes
-    assert siren.ATTR_AVAILABLE_TONES not in state3.attributes
-    assert siren.ATTR_TONE not in state3.attributes
-    assert siren.ATTR_VOLUME_LEVEL in state3.attributes
+    assert MqttSirenStateAttribute.DURATION in state3.attributes
+    assert SirenEntityCapabilityAttribute.AVAILABLE_TONES not in state3.attributes
+    assert MqttSirenStateAttribute.TONE not in state3.attributes
+    assert MqttSirenStateAttribute.VOLUME_LEVEL in state3.attributes
     await async_turn_on(
         hass,
         entity_id="siren.test3",
         parameters={
-            siren.ATTR_DURATION: 22,
-            siren.ATTR_TONE: "ping",
-            ATTR_VOLUME_LEVEL: 0.88,
+            SirenServiceArgument.DURATION: 22,
+            SirenServiceArgument.TONE: "ping",
+            SirenServiceArgument.VOLUME_LEVEL: 0.88,
         },
     )
     state3 = hass.states.get("siren.test3")
-    assert state3.attributes.get(siren.ATTR_TONE) is None
-    assert state3.attributes.get(siren.ATTR_DURATION) == 22
-    assert state3.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.88
+    assert state3.attributes.get(MqttSirenStateAttribute.TONE) is None
+    assert state3.attributes.get(MqttSirenStateAttribute.DURATION) == 22
+    assert state3.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.88
 
 
 @pytest.mark.parametrize(
@@ -421,10 +428,10 @@ async def test_filtering_not_supported_attributes_via_state(
 
     state1 = hass.states.get("siren.test1")
     assert state1.state == STATE_UNKNOWN
-    assert siren.ATTR_DURATION not in state1.attributes
-    assert siren.ATTR_AVAILABLE_TONES in state1.attributes
-    assert siren.ATTR_TONE in state1.attributes
-    assert siren.ATTR_VOLUME_LEVEL in state1.attributes
+    assert MqttSirenStateAttribute.DURATION not in state1.attributes
+    assert SirenEntityCapabilityAttribute.AVAILABLE_TONES in state1.attributes
+    assert MqttSirenStateAttribute.TONE in state1.attributes
+    assert MqttSirenStateAttribute.VOLUME_LEVEL in state1.attributes
     async_fire_mqtt_message(
         hass,
         "state-topic1",
@@ -432,15 +439,15 @@ async def test_filtering_not_supported_attributes_via_state(
     )
     await hass.async_block_till_done()
     state1 = hass.states.get("siren.test1")
-    assert state1.attributes.get(siren.ATTR_TONE) == "ping"
-    assert state1.attributes.get(siren.ATTR_DURATION) is None
-    assert state1.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.88
+    assert state1.attributes.get(MqttSirenStateAttribute.TONE) == "ping"
+    assert state1.attributes.get(MqttSirenStateAttribute.DURATION) is None
+    assert state1.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.88
 
     state2 = hass.states.get("siren.test2")
-    assert siren.ATTR_DURATION in state2.attributes
-    assert siren.ATTR_AVAILABLE_TONES in state2.attributes
-    assert siren.ATTR_TONE in state2.attributes
-    assert siren.ATTR_VOLUME_LEVEL not in state2.attributes
+    assert MqttSirenStateAttribute.DURATION in state2.attributes
+    assert SirenEntityCapabilityAttribute.AVAILABLE_TONES in state2.attributes
+    assert MqttSirenStateAttribute.TONE in state2.attributes
+    assert MqttSirenStateAttribute.VOLUME_LEVEL not in state2.attributes
     async_fire_mqtt_message(
         hass,
         "state-topic2",
@@ -448,15 +455,15 @@ async def test_filtering_not_supported_attributes_via_state(
     )
     await hass.async_block_till_done()
     state2 = hass.states.get("siren.test2")
-    assert state2.attributes.get(siren.ATTR_TONE) == "ping"
-    assert state2.attributes.get(siren.ATTR_DURATION) == 22
-    assert state2.attributes.get(siren.ATTR_VOLUME_LEVEL) is None
+    assert state2.attributes.get(MqttSirenStateAttribute.TONE) == "ping"
+    assert state2.attributes.get(MqttSirenStateAttribute.DURATION) == 22
+    assert state2.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) is None
 
     state3 = hass.states.get("siren.test3")
-    assert siren.ATTR_DURATION in state3.attributes
-    assert siren.ATTR_AVAILABLE_TONES not in state3.attributes
-    assert siren.ATTR_TONE not in state3.attributes
-    assert siren.ATTR_VOLUME_LEVEL in state3.attributes
+    assert MqttSirenStateAttribute.DURATION in state3.attributes
+    assert SirenEntityCapabilityAttribute.AVAILABLE_TONES not in state3.attributes
+    assert MqttSirenStateAttribute.TONE not in state3.attributes
+    assert MqttSirenStateAttribute.VOLUME_LEVEL in state3.attributes
     async_fire_mqtt_message(
         hass,
         "state-topic3",
@@ -464,9 +471,9 @@ async def test_filtering_not_supported_attributes_via_state(
     )
     await hass.async_block_till_done()
     state3 = hass.states.get("siren.test3")
-    assert state3.attributes.get(siren.ATTR_TONE) is None
-    assert state3.attributes.get(siren.ATTR_DURATION) == 22
-    assert state3.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.88
+    assert state3.attributes.get(MqttSirenStateAttribute.TONE) is None
+    assert state3.attributes.get(MqttSirenStateAttribute.DURATION) == 22
+    assert state3.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.88
 
 
 @pytest.mark.parametrize("hass_config", [DEFAULT_CONFIG])
@@ -568,7 +575,7 @@ async def test_custom_state_payload(
 
     state = hass.states.get("siren.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "HIGH")
 
@@ -783,25 +790,25 @@ async def test_command_templates(
 
     state1 = hass.states.get("siren.beer")
     assert state1.state == STATE_OFF
-    assert state1.attributes.get(ATTR_ASSUMED_STATE)
+    assert state1.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     state2 = hass.states.get("siren.milk")
     assert state2.state == STATE_OFF
-    assert state1.attributes.get(ATTR_ASSUMED_STATE)
+    assert state2.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_turn_on(
         hass,
         entity_id="siren.beer",
         parameters={
-            siren.ATTR_DURATION: 22,
-            siren.ATTR_TONE: "ping",
-            ATTR_VOLUME_LEVEL: 0.88,
+            SirenServiceArgument.DURATION: 22,
+            SirenServiceArgument.TONE: "ping",
+            SirenServiceArgument.VOLUME_LEVEL: 0.88,
         },
     )
     state1 = hass.states.get("siren.beer")
-    assert state1.attributes.get(siren.ATTR_TONE) == "ping"
-    assert state1.attributes.get(siren.ATTR_DURATION) == 22
-    assert state1.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.88
+    assert state1.attributes.get(MqttSirenStateAttribute.TONE) == "ping"
+    assert state1.attributes.get(MqttSirenStateAttribute.DURATION) == 22
+    assert state1.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.88
 
     mqtt_mock.async_publish.assert_any_call(
         "test-topic",
@@ -830,15 +837,15 @@ async def test_command_templates(
         hass,
         entity_id="siren.milk",
         parameters={
-            siren.ATTR_DURATION: 22,
-            siren.ATTR_TONE: "ping",
-            ATTR_VOLUME_LEVEL: 0.88,
+            SirenServiceArgument.DURATION: 22,
+            SirenServiceArgument.TONE: "ping",
+            SirenServiceArgument.VOLUME_LEVEL: 0.88,
         },
     )
     state2 = hass.states.get("siren.milk")
-    assert state2.attributes.get(siren.ATTR_TONE) == "ping"
-    assert state2.attributes.get(siren.ATTR_DURATION) == 22
-    assert state2.attributes.get(siren.ATTR_VOLUME_LEVEL) == 0.88
+    assert state2.attributes.get(MqttSirenStateAttribute.TONE) == "ping"
+    assert state2.attributes.get(MqttSirenStateAttribute.DURATION) == 22
+    assert state2.attributes.get(MqttSirenStateAttribute.VOLUME_LEVEL) == 0.88
     await async_turn_off(
         hass,
         entity_id="siren.milk",
@@ -949,7 +956,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         siren.DOMAIN,
         DEFAULT_CONFIG,
-        siren.SERVICE_TURN_ON,
+        SirenService.TURN_ON,
         command_payload='{"state":"ON"}',
     )
 
@@ -958,14 +965,14 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            siren.SERVICE_TURN_ON,
+            SirenService.TURN_ON,
             "command_topic",
             None,
             '{"state":"ON"}',
             None,
         ),
         (
-            siren.SERVICE_TURN_OFF,
+            SirenService.TURN_OFF,
             "command_topic",
             None,
             '{"state":"OFF"}',
@@ -986,7 +993,7 @@ async def test_publishing_with_custom_encoding(
     """Test publishing MQTT payload with command templates and different encoding."""
     domain = siren.DOMAIN
     config: dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)
-    config[DOMAIN][domain][siren.ATTR_AVAILABLE_TONES] = ["siren", "xylophone"]
+    config[DOMAIN][domain][CONF_AVAILABLE_TONES] = ["siren", "xylophone"]
 
     await help_test_publishing_with_custom_encoding(
         hass,

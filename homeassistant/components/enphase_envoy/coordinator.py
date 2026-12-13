@@ -1,6 +1,8 @@
 """The enphase_envoy component."""
 
+from asyncio import Semaphore
 import contextlib
+from copy import deepcopy
 import datetime as dt
 from datetime import timedelta
 import logging
@@ -76,6 +78,10 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.token_lifetime = 0
         self._acb_sleep_soc_band: str | None = None
         self._client_session: ClientSession = session
+        # Serialize the generator schedule refresh/merge/write operation across every platform with a shared lock.
+        # PARALLEL_UPDATES = 1 creates a separate semaphore per entity platform, so concurrent number, select and
+        # time writes can both refresh the same document and the later full-document POST can undo the earlier change.
+        self.generator_schedule_semaphore = Semaphore(1)
         super().__init__(
             hass,
             _LOGGER,
@@ -140,15 +146,17 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             fresh,
             self.manual_token,
         )
-        if not fresh:
-            if not self.manual_token:
+        if not self.manual_token:
+            # The entry may have used manual token entry before
+            self._async_delete_token_repair_issue()
+            if not fresh:
                 self.config_entry.async_create_background_task(
                     self.hass,
                     self._async_try_refresh_token(),
                     f"{self.name} token refresh",
                 )
-                return
-
+            return
+        if not fresh:
             # User configured manual token entry, warn for upcoming expiry by issuing a repair
             _LOGGER.debug(
                 "Create repair issue for %s token expiry in %s days",
@@ -156,13 +164,11 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.token_lifetime,
             )
             # Force issue rering each day until resolved by user
-            ir.async_delete_issue(
-                self.hass, DOMAIN, f"{TOKEN_REPAIR_ID}_{self.envoy_serial_number}"
-            )
+            self._async_delete_token_repair_issue()
             ir.async_create_issue(
                 self.hass,
                 domain=DOMAIN,
-                issue_id=f"{TOKEN_REPAIR_ID}_{self.envoy_serial_number}",
+                issue_id=f"{TOKEN_REPAIR_ID}_{self.config_entry.entry_id}",
                 is_fixable=False,
                 is_persistent=True,
                 severity=ir.IssueSeverity.WARNING,
@@ -175,9 +181,16 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 config_entry_id=self.config_entry.entry_id,
             )
             return
-        if not self.manual_token:
-            return
         # remove any repair that warned user to refresh manual token
+        self._async_delete_token_repair_issue()
+
+    @callback
+    def _async_delete_token_repair_issue(self) -> None:
+        """Delete the token expiry repair issue."""
+        ir.async_delete_issue(
+            self.hass, DOMAIN, f"{TOKEN_REPAIR_ID}_{self.config_entry.entry_id}"
+        )
+        # Issues were previously keyed by the envoy serial number
         ir.async_delete_issue(
             self.hass, DOMAIN, f"{TOKEN_REPAIR_ID}_{self.envoy_serial_number}"
         )
@@ -475,7 +488,10 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # remember firmware version for next time
             self.envoy_firmware = envoy.firmware
             _LOGGER.debug("Envoy data: %s", envoy_data)
-            return envoy_data.raw
+            # use changes in raw data to signal data is updated
+            # break link between previous raw data and library raw data to prevent
+            # library action functions modifying raw data and changes not being recognized
+            return deepcopy(envoy_data.raw)
 
         raise RuntimeError("Unreachable code in _async_update_data")  # pragma: no cover
 

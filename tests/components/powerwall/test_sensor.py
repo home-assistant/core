@@ -4,21 +4,17 @@ from datetime import timedelta
 from unittest.mock import Mock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from syrupy.assertion import SnapshotAssertion
 from tesla_powerwall import MetersAggregatesResponse
 from tesla_powerwall.error import MissingAttributeError
 
 from homeassistant.components.powerwall.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONF_IP_ADDRESS,
-    PERCENTAGE,
-    STATE_UNKNOWN,
-    UnitOfPower,
-)
+from homeassistant.const import CONF_IP_ADDRESS, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -35,6 +31,7 @@ async def test_sensors(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test creation of the sensors."""
 
@@ -50,6 +47,7 @@ async def test_sensors(
         patch(
             "homeassistant.components.powerwall.Powerwall", return_value=mock_powerwall
         ),
+        patch("homeassistant.components.powerwall.PLATFORMS", [Platform.SENSOR]),
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
@@ -68,105 +66,7 @@ async def test_sensors(
     assert battery_device is not None
     assert battery_device.via_device_id == reg_device.id
 
-    state = hass.states.get("sensor.mysite_load_power")
-    assert state.state == "1.971"
-    attributes = state.attributes
-    assert attributes[ATTR_DEVICE_CLASS] == "power"
-    assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "kW"
-    assert attributes[ATTR_STATE_CLASS] == "measurement"
-    assert attributes[ATTR_FRIENDLY_NAME] == "MySite Load power"
-
-    state = hass.states.get("sensor.mysite_load_frequency")
-    assert state.state == "60"
-    attributes = state.attributes
-    assert attributes[ATTR_DEVICE_CLASS] == "frequency"
-    assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "Hz"
-    assert attributes[ATTR_STATE_CLASS] == "measurement"
-    assert attributes[ATTR_FRIENDLY_NAME] == "MySite Load frequency"
-
-    state = hass.states.get("sensor.mysite_load_voltage")
-    assert state.state == "120.7"
-    attributes = state.attributes
-    assert attributes[ATTR_DEVICE_CLASS] == "voltage"
-    assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "V"
-    assert attributes[ATTR_STATE_CLASS] == "measurement"
-    assert attributes[ATTR_FRIENDLY_NAME] == "MySite Load voltage"
-
-    state = hass.states.get("sensor.mysite_load_current")
-    assert state.state == "0"
-    attributes = state.attributes
-    assert attributes[ATTR_DEVICE_CLASS] == "current"
-    assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "A"
-    assert attributes[ATTR_STATE_CLASS] == "measurement"
-    assert attributes[ATTR_FRIENDLY_NAME] == "MySite Load current"
-
-    assert float(hass.states.get("sensor.mysite_load_export").state) == 1056.8
-    assert float(hass.states.get("sensor.mysite_load_import").state) == 4693.0
-
-    state = hass.states.get("sensor.mysite_battery_power")
-    assert state.state == "-8.55"
-
-    assert float(hass.states.get("sensor.mysite_battery_export").state) == 3620.0
-    assert float(hass.states.get("sensor.mysite_battery_import").state) == 4216.2
-
-    state = hass.states.get("sensor.mysite_solar_power")
-    assert state.state == "10.49"
-
-    assert float(hass.states.get("sensor.mysite_solar_export").state) == 9864.2
-    assert float(hass.states.get("sensor.mysite_solar_import").state) == 28.2
-
-    state = hass.states.get("sensor.mysite_charge")
-    assert state.state == "47.34587394586"
-    entity_entry = entity_registry.async_get("sensor.mysite_charge")
-    assert entity_entry is not None
-    assert entity_entry.options["sensor"]["suggested_display_precision"] == 0
-    expected_attributes = {
-        "unit_of_measurement": PERCENTAGE,
-        "friendly_name": "MySite Charge",
-        "device_class": "battery",
-    }
-    # Only test for a subset of attributes in case
-    # HA changes the implementation and a new one appears
-    for key, value in expected_attributes.items():
-        assert state.attributes[key] == value
-
-    state = hass.states.get("sensor.mysite_backup_reserve")
-    assert state.state == "15"
-    expected_attributes = {
-        "unit_of_measurement": PERCENTAGE,
-        "friendly_name": "MySite Backup reserve",
-    }
-    # Only test for a subset of attributes in case
-    # HA changes the implementation and a new one appears
-    for key, value in expected_attributes.items():
-        assert state.attributes[key] == value
-
-    state = hass.states.get("sensor.mysite_max_charge_power")
-    assert state.state == "7000"
-    expected_attributes = {
-        "unit_of_measurement": UnitOfPower.WATT,
-        "device_class": "power",
-        "state_class": "measurement",
-        "friendly_name": "MySite Max charge power",
-    }
-    for key, value in expected_attributes.items():
-        assert state.attributes[key] == value
-
-    state = hass.states.get("sensor.mysite_max_discharge_power")
-    assert state.state == "8380"
-    expected_attributes = {
-        "unit_of_measurement": UnitOfPower.WATT,
-        "device_class": "power",
-        "state_class": "measurement",
-        "friendly_name": "MySite Max discharge power",
-    }
-    for key, value in expected_attributes.items():
-        assert state.attributes[key] == value
-
-    state = hass.states.get("sensor.mysite_operation_mode")
-    assert state.state == "self_consumption"
-    assert state.attributes[ATTR_DEVICE_CLASS] == "enum"
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "MySite Operation mode"
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     mock_powerwall.get_meters.return_value = MetersAggregatesResponse.from_dict({})
     mock_powerwall.get_backup_reserve_percentage.return_value = None

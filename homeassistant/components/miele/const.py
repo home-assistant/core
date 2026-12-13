@@ -545,7 +545,7 @@ class TumbleDryerProgramId(MieleEnum, missing_to_none=True):
     cottons_eco = 9, 99003
     proofing = 12, 120, 10057
     denim = 13, 130, 10039
-    shirts = 14, 99004
+    shirts = 14, 99004, 10038
     sportswear = 15, 150, 10052
     outerwear = 16, 160, 10049
     silks_handcare = 17, 170, 10082
@@ -566,6 +566,7 @@ class TumbleDryerProgramId(MieleEnum, missing_to_none=True):
     automatic = 10044
     quick_hygiene = 10076
     hygiene = 10080
+    powerfresh = 10075
     pillows_sanitize = 10092
     custom_program_1 = 13901
     custom_program_2 = 13902
@@ -1169,6 +1170,7 @@ class OvenProgramId(MieleEnum, missing_to_none=True):
     sheyang_rapid_steam_cooking = 3408
     round_grain_rice_general_steam_cooking = 3410
     round_grain_rice_general_rapid_steam_cooking = 3411
+    seed_bread = 15003
 
 
 class DishWarmerProgramId(MieleEnum, missing_to_none=True):

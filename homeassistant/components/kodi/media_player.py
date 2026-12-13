@@ -1,7 +1,6 @@
 """Support for interfacing with the XBMC/Kodi JSON-RPC API."""
 
 from collections.abc import Awaitable, Callable, Coroutine
-from datetime import timedelta
 from functools import wraps
 import logging
 import re
@@ -20,18 +19,12 @@ from homeassistant.components.media_player import (
     MediaType,
     async_process_play_media_url,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_DEVICE_ID,
-    CONF_NAME,
-    CONF_TYPE,
-    EVENT_HOMEASSISTANT_STARTED,
-)
-from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.const import ATTR_ENTITY_ID, CONF_DEVICE_ID, CONF_NAME, CONF_TYPE
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.network import is_internal_request
 from homeassistant.util import dt as dt_util
 
@@ -42,13 +35,17 @@ from .browse_media import (
     library_payload,
     media_source_content_filter,
 )
-from .const import DOMAIN, EVENT_TURN_OFF, EVENT_TURN_ON
+from .const import (
+    DOMAIN,
+    EVENT_TURN_OFF,
+    EVENT_TURN_ON,
+    SIGNAL_WS_CONNECTED,
+    SIGNAL_WS_DISCONNECTED,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 EVENT_KODI_CALL_METHOD_RESULT = "kodi_call_method_result"
-
-WEBSOCKET_WATCHDOG_INTERVAL = timedelta(seconds=10)
 
 # https://github.com/xbmc/xbmc/blob/master/xbmc/media/MediaType.h
 MEDIA_TYPES = {
@@ -88,7 +85,7 @@ async def async_setup_entry(
     if (uid := config_entry.unique_id) is None:
         uid = config_entry.entry_id
 
-    entity = KodiEntity(data.connection, data.kodi, name, uid)
+    entity = KodiEntity(data.connection, data.kodi, name, uid, config_entry.entry_id)
     async_add_entities([entity])
 
 
@@ -141,19 +138,20 @@ class KodiEntity(MediaPlayerEntity):
         | MediaPlayerEntityFeature.VOLUME_STEP
     )
 
-    def __init__(self, connection, kodi, name, uid):
+    def __init__(self, connection, kodi, name, uid, entry_id):
         """Initialize the Kodi entity."""
         self._connection = connection
+        self._entry_id = entry_id
         self._kodi = kodi
         self._attr_unique_id = uid
         self._device_id = None
+        self._state_generation = 0
         self._players = None
         self._properties = {}
         self._item = {}
         self._app_properties = {}
         self._media_position_updated_at = None
         self._media_position = None
-        self._connect_error = False
 
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uid)},
@@ -162,6 +160,7 @@ class KodiEntity(MediaPlayerEntity):
         )
 
     def _reset_state(self, players=None):
+        self._state_generation += 1
         self._players = players
         self._properties = {}
         self._item = {}
@@ -249,34 +248,43 @@ class KodiEntity(MediaPlayerEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Connect the websocket if needed."""
+        """Follow the websocket connection if needed."""
         if not self._connection.can_subscribe:
             return
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_WS_CONNECTED.format(self._entry_id),
+                self._async_on_ws_connected,
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_WS_DISCONNECTED.format(self._entry_id),
+                self._async_on_ws_disconnected,
+            )
+        )
 
         if self._connection.connected:
             await self._on_ws_connected()
 
-        async def start_watchdog(event=None):
-            """Start websocket watchdog."""
-            await self._async_connect_websocket_if_disconnected()
-            self.async_on_remove(
-                async_track_time_interval(
-                    self.hass,
-                    self._async_connect_websocket_if_disconnected,
-                    WEBSOCKET_WATCHDOG_INTERVAL,
-                )
-            )
+    async def _async_on_ws_connected(self):
+        """Handle the websocket connecting."""
+        try:
+            await self._on_ws_connected()
+        except TransportError, CannotConnectError:
+            self._async_on_ws_disconnected()
 
-        # If Home Assistant is already in a running state, start the watchdog
-        # immediately, else trigger it after Home Assistant has finished starting.
-        if self.hass.state is CoreState.running:
-            await start_watchdog()
-        else:
-            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, start_watchdog)
+    @callback
+    def _async_on_ws_disconnected(self):
+        """Handle the websocket disconnecting."""
+        self._reset_state()
+        self.async_write_ha_state()
 
     async def _on_ws_connected(self):
         """Call after ws is connected."""
-        self._connect_error = False
         self._register_ws_callbacks()
 
         version = (await self._kodi.get_application_properties(["version"]))["version"]
@@ -288,37 +296,6 @@ class KodiEntity(MediaPlayerEntity):
             self._device_id = self.device_entry.id
 
         self.async_schedule_update_ha_state(True)
-
-    async def _async_ws_connect(self):
-        """Connect to Kodi via websocket protocol."""
-        try:
-            await self._connection.connect()
-            await self._on_ws_connected()
-        except TransportError, CannotConnectError:
-            if not self._connect_error:
-                self._connect_error = True
-                _LOGGER.warning("Unable to connect to Kodi via websocket")
-            await self._clear_connection(False)
-        else:
-            self._connect_error = False
-
-    async def _ping(self):
-        try:
-            await self._kodi.ping()
-        except TransportError, CannotConnectError:
-            if not self._connect_error:
-                self._connect_error = True
-                _LOGGER.warning("Unable to ping Kodi via websocket")
-            await self._clear_connection()
-        else:
-            self._connect_error = False
-
-    async def _async_connect_websocket_if_disconnected(self, *_):
-        """Reconnect the websocket if it fails."""
-        if not self._connection.connected:
-            await self._async_ws_connect()
-        else:
-            await self._ping()
 
     @callback
     def _register_ws_callbacks(self):
@@ -345,50 +322,65 @@ class KodiEntity(MediaPlayerEntity):
             self._reset_state()
             return
 
+        # A notification or the watchdog can reset the state while a request
+        # is pending.
+        # The replies of a refresh that started before the reset are dropped.
+        generation = self._state_generation
+
         try:
-            self._players = await self._kodi.get_players()
+            players = await self._kodi.get_players()
         except TransportError, ProtocolError:
             if not self._connection.can_subscribe:
                 self._reset_state()
                 return
             raise
 
-        if self._kodi_is_off:
-            self._reset_state()
+        if generation != self._state_generation:
             return
 
-        if self._players:
-            self._app_properties = await self._kodi.get_application_properties(
-                ["volume", "muted"]
-            )
+        if not players:
+            self._reset_state(players)
+            return
 
-            self._properties = await self._kodi.get_player_properties(
-                self._players[0], ["time", "totaltime", "speed", "live"]
-            )
+        self._players = players
 
-            position = self._properties["time"]
-            if self._media_position != position:
-                self._media_position_updated_at = dt_util.utcnow()
-                self._media_position = position
+        app_properties = await self._kodi.get_application_properties(
+            ["volume", "muted"]
+        )
+        if generation != self._state_generation:
+            return
+        self._app_properties = app_properties
 
-            self._item = await self._kodi.get_playing_item_properties(
-                self._players[0],
-                [
-                    "title",
-                    "file",
-                    "uniqueid",
-                    "thumbnail",
-                    "artist",
-                    "albumartist",
-                    "showtitle",
-                    "album",
-                    "season",
-                    "episode",
-                    "streamdetails",
-                ],
-            )
-        else:
-            self._reset_state([])
+        properties = await self._kodi.get_player_properties(
+            players[0], ["time", "totaltime", "speed", "live"]
+        )
+        if generation != self._state_generation:
+            return
+        self._properties = properties
+
+        position = properties["time"]
+        if self._media_position != position:
+            self._media_position_updated_at = dt_util.utcnow()
+            self._media_position = position
+
+        item = await self._kodi.get_playing_item_properties(
+            players[0],
+            [
+                "title",
+                "file",
+                "uniqueid",
+                "thumbnail",
+                "artist",
+                "albumartist",
+                "showtitle",
+                "album",
+                "season",
+                "episode",
+                "streamdetails",
+            ],
+        )
+        if generation == self._state_generation:
+            self._item = item
 
     @property
     @override
@@ -480,25 +472,33 @@ class KodiEntity(MediaPlayerEntity):
     @override
     def media_series_title(self):
         """Title of series of current playing media, TV show only."""
-        return self._item.get("showtitle")
+        # Kodi reports an empty string when the item has none
+        return self._item.get("showtitle") or None
 
     @property
     @override
     def media_season(self):
         """Season of current playing media, TV show only."""
-        return self._item.get("season")
+        # Kodi reports a negative number (-1) when the item has none
+        if (season := self._item.get("season", -1)) < 0:
+            return None
+        return season
 
     @property
     @override
     def media_episode(self):
         """Episode of current playing media, TV show only."""
-        return self._item.get("episode")
+        # Kodi reports a negative number (-1) when the item has none
+        if (episode := self._item.get("episode", -1)) < 0:
+            return None
+        return episode
 
     @property
     @override
     def media_album_name(self):
         """Album name of current playing media, music track only."""
-        return self._item.get("album")
+        # Kodi reports an empty string when the item has none
+        return self._item.get("album") or None
 
     @property
     @override

@@ -18,11 +18,11 @@ from spotifyaio.models import ProductType
 from yarl import URL
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ENQUEUE,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -144,6 +144,8 @@ class SpotifyMediaPlayer(SpotifyEntity, MediaPlayerEntity):
             return MediaPlayerEntityFeature(0)
         if not self.currently_playing or self.currently_playing.device.is_restricted:
             return MediaPlayerEntityFeature.SELECT_SOURCE
+        if not self.currently_playing.device.supports_volume:
+            return SUPPORT_SPOTIFY & ~MediaPlayerEntityFeature.VOLUME_SET
         return SUPPORT_SPOTIFY
 
     @property
@@ -354,7 +356,7 @@ class SpotifyMediaPlayer(SpotifyEntity, MediaPlayerEntity):
         media_type = media_type.removeprefix(MEDIA_PLAYER_PREFIX)
 
         enqueue: MediaPlayerEnqueue = kwargs.get(
-            ATTR_MEDIA_ENQUEUE, MediaPlayerEnqueue.REPLACE
+            MediaPlayerServiceArgument.ENQUEUE, MediaPlayerEnqueue.REPLACE
         )
 
         kwargs = {}

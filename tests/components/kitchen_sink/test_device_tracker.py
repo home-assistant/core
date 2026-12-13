@@ -6,20 +6,22 @@ from unittest.mock import patch
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.device_tracker import ATTR_SOURCE_TYPE, SourceType
+from homeassistant.components.device_tracker import (
+    DeviceTrackerEntityStateAttribute,
+    SourceType,
+    TrackerEntityStateAttribute,
+)
 from homeassistant.components.kitchen_sink import DOMAIN
 from homeassistant.components.kitchen_sink.services import (
     KitchenSinkService,
     KitchenSinkServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_GPS_ACCURACY,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     STATE_HOME,
     STATE_NOT_HOME,
-    CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -57,13 +59,16 @@ async def test_set_tracker_location(hass: HomeAssistant) -> None:
     """Test the set_tracker_location service updates tracker attributes."""
     state = hass.states.get(TRACKER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOURCE_TYPE] == SourceType.GPS
+    assert (
+        state.attributes[DeviceTrackerEntityStateAttribute.SOURCE_TYPE]
+        == SourceType.GPS
+    )
 
     await hass.services.async_call(
         DOMAIN,
         KitchenSinkService.SET_TRACKER_LOCATION,
         {
-            CommonServiceArgument.ENTITY_ID: TRACKER_ENTITY_ID,
+            TargetKey.ENTITY_ID: TRACKER_ENTITY_ID,
             KitchenSinkServiceArgument.LATITUDE: 12.34,
             KitchenSinkServiceArgument.LONGITUDE: 56.78,
             KitchenSinkServiceArgument.ACCURACY: 42,
@@ -72,9 +77,9 @@ async def test_set_tracker_location(hass: HomeAssistant) -> None:
     )
 
     state = hass.states.get(TRACKER_ENTITY_ID)
-    assert state.attributes[ATTR_LATITUDE] == 12.34
-    assert state.attributes[ATTR_LONGITUDE] == 56.78
-    assert state.attributes[ATTR_GPS_ACCURACY] == 42
+    assert state.attributes[EntityStateAttribute.LATITUDE] == 12.34
+    assert state.attributes[EntityStateAttribute.LONGITUDE] == 56.78
+    assert state.attributes[TrackerEntityStateAttribute.GPS_ACCURACY] == 42
     assert state.state == STATE_NOT_HOME
 
 
@@ -83,13 +88,16 @@ async def test_set_scanner_connected(hass: HomeAssistant) -> None:
     state = hass.states.get(SCANNER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_HOME
-    assert state.attributes[ATTR_SOURCE_TYPE] == SourceType.ROUTER
+    assert (
+        state.attributes[DeviceTrackerEntityStateAttribute.SOURCE_TYPE]
+        == SourceType.ROUTER
+    )
 
     await hass.services.async_call(
         DOMAIN,
         KitchenSinkService.SET_SCANNER_CONNECTED,
         {
-            CommonServiceArgument.ENTITY_ID: SCANNER_ENTITY_ID,
+            TargetKey.ENTITY_ID: SCANNER_ENTITY_ID,
             KitchenSinkServiceArgument.CONNECTED: False,
         },
         blocking=True,
@@ -102,7 +110,7 @@ async def test_set_scanner_connected(hass: HomeAssistant) -> None:
         DOMAIN,
         KitchenSinkService.SET_SCANNER_CONNECTED,
         {
-            CommonServiceArgument.ENTITY_ID: SCANNER_ENTITY_ID,
+            TargetKey.ENTITY_ID: SCANNER_ENTITY_ID,
             KitchenSinkServiceArgument.CONNECTED: True,
         },
         blocking=True,
@@ -127,7 +135,7 @@ async def test_set_tracker_location_on_scanner_raises(hass: HomeAssistant) -> No
             DOMAIN,
             KitchenSinkService.SET_TRACKER_LOCATION,
             {
-                CommonServiceArgument.ENTITY_ID: SCANNER_ENTITY_ID,
+                TargetKey.ENTITY_ID: SCANNER_ENTITY_ID,
                 KitchenSinkServiceArgument.LATITUDE: 12.34,
                 KitchenSinkServiceArgument.LONGITUDE: 56.78,
                 KitchenSinkServiceArgument.ACCURACY: 42,
@@ -146,7 +154,7 @@ async def test_set_scanner_connected_on_tracker_raises(hass: HomeAssistant) -> N
             DOMAIN,
             KitchenSinkService.SET_SCANNER_CONNECTED,
             {
-                CommonServiceArgument.ENTITY_ID: TRACKER_ENTITY_ID,
+                TargetKey.ENTITY_ID: TRACKER_ENTITY_ID,
                 KitchenSinkServiceArgument.CONNECTED: False,
             },
             blocking=True,

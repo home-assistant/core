@@ -5,19 +5,25 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockUser, mock_component, mock_restore_cache
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+    mock_component,
+    mock_restore_cache,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import input_button
 from homeassistant.components.input_button import (
     DOMAIN,
     InputButtonEntityStateAttribute,
     InputButtonService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_NAME,
     STATE_UNKNOWN,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import (
     Context,
@@ -133,7 +139,7 @@ async def test_input_button_context(
     await hass.services.async_call(
         DOMAIN,
         InputButtonService.PRESS,
-        {ATTR_ENTITY_ID: state.entity_id},
+        {TargetKey.ENTITY_ID: state.entity_id},
         True,
         Context(user_id=hass_admin_user.id),
     )
@@ -233,7 +239,7 @@ async def test_reload_not_changing_state(hass: HomeAssistant, storage_setup) -> 
     await hass.services.async_call(
         DOMAIN,
         InputButtonService.PRESS,
-        {ATTR_ENTITY_ID: state.entity_id},
+        {TargetKey.ENTITY_ID: state.entity_id},
         True,
     )
     await hass.async_block_till_done()
@@ -383,3 +389,10 @@ async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -
         )
 
     assert count_start == len(hass.states.async_entity_ids())
+
+
+def test_deprecated_constants(caplog: pytest.LogCaptureFixture) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, input_button, InputButtonService.PRESS, "SERVICE_", "2028.2.0"
+    )

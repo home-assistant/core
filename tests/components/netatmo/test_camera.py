@@ -1,12 +1,13 @@
 """The tests for Netatmo camera."""
+
 # Webhook push_types MUST follow exactly Netatmo's naming on products!
 # See https://dev.netatmo.com/apidocumentation
 # e.g. cameras: NACamera, NOC, etc.
-
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pyatmo
 import pytest
 from pytest_homeassistant.common import (
@@ -18,12 +19,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import camera
 from homeassistant.components.camera import CameraState
-from homeassistant.components.netatmo.const import (
-    NETATMO_EVENT,
-    SERVICE_SET_CAMERA_LIGHT,
-    SERVICE_SET_PERSON_AWAY,
-    SERVICE_SET_PERSONS_HOME,
-)
+from homeassistant.components.netatmo.const import NETATMO_EVENT, NetatmoService
+from homeassistant.components.stream import Stream
 from homeassistant.const import CONF_WEBHOOK_ID, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -200,6 +197,68 @@ async def test_camera_image_vpn(
     assert image.content == IMAGE_BYTES_FROM_STREAM
 
 
+async def test_camera_stream_moves_to_new_vpn_url(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a running stream is moved to the new vpn_url when the old one expires."""
+    old_url = "https://prodvpn-eu-6.netatmo.net/10.20.30.41/333333333333/444444444444,,"
+    new_url = "https://prodvpn-eu-11.netatmo.net/10.20.30.42/555555555555/666666,,"
+    vpn_url = old_url
+
+    def set_vpn_url(payload: dict[str, Any]) -> None:
+        """Set the vpn_url of the outdoor camera in the backend response."""
+        if not isinstance(payload.get("body"), dict):
+            return
+
+        for module in payload["body"].get("home", {}).get("modules", []):
+            if module["id"] == "12:34:56:10:b9:0e":
+                module["vpn_url"] = vpn_url
+
+    async def fake_post(*args: Any, **kwargs: Any):
+        """Return backend data with the outdoor camera's vpn_url."""
+        kwargs["msg_callback"] = set_vpn_url
+        return await fake_post_request(hass, *args, **kwargs)
+
+    with (
+        selected_platforms([Platform.CAMERA]),
+        patch(
+            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
+        ) as mock_auth,
+    ):
+        mock_auth.return_value.async_post_request.side_effect = fake_post
+        mock_auth.return_value.async_post_api_request.side_effect = fake_post
+        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
+        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    stream = MagicMock(spec=Stream)
+    stream.source = f"{old_url}/live/files/high/index.m3u8"
+    with patch(
+        "homeassistant.components.camera.entity.create_stream", return_value=stream
+    ):
+        entity = camera.get_camera_from_entity_id(hass, "camera.front")
+        assert await entity.async_create_stream() is stream
+
+    async def poll() -> None:
+        """Poll enough times so the coordinator's API throttling is passed."""
+        for _ in range(11):
+            freezer.tick(timedelta(seconds=30))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    await poll()
+    stream.update_source.assert_not_called()
+
+    vpn_url = new_url
+    await poll()
+    stream.update_source.assert_called_once_with(
+        f"{new_url}/live/files/high/index.m3u8"
+    )
+
+
 async def test_service_set_person_away(
     hass: HomeAssistant, config_entry: MockConfigEntry, netatmo_auth: AsyncMock
 ) -> None:
@@ -218,7 +277,7 @@ async def test_service_set_person_away(
 
     with patch("pyatmo.home.Home.async_set_persons_away") as mock_set_persons_away:
         await hass.services.async_call(
-            "netatmo", SERVICE_SET_PERSON_AWAY, service_data=data
+            "netatmo", NetatmoService.SET_PERSON_AWAY, service_data=data
         )
         await hass.async_block_till_done()
         mock_set_persons_away.assert_called_once_with(
@@ -231,7 +290,7 @@ async def test_service_set_person_away(
 
     with patch("pyatmo.home.Home.async_set_persons_away") as mock_set_persons_away:
         await hass.services.async_call(
-            "netatmo", SERVICE_SET_PERSON_AWAY, service_data=data
+            "netatmo", NetatmoService.SET_PERSON_AWAY, service_data=data
         )
         await hass.async_block_till_done()
         mock_set_persons_away.assert_called_once_with(
@@ -258,7 +317,7 @@ async def test_service_set_person_away_invalid_person(
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
             "netatmo",
-            SERVICE_SET_PERSON_AWAY,
+            NetatmoService.SET_PERSON_AWAY,
             service_data=data,
             blocking=True,
         )
@@ -286,7 +345,7 @@ async def test_service_set_persons_home_invalid_person(
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
             "netatmo",
-            SERVICE_SET_PERSONS_HOME,
+            NetatmoService.SET_PERSONS_HOME,
             service_data=data,
             blocking=True,
         )
@@ -313,7 +372,7 @@ async def test_service_set_persons_home(
 
     with patch("pyatmo.home.Home.async_set_persons_home") as mock_set_persons_home:
         await hass.services.async_call(
-            "netatmo", SERVICE_SET_PERSONS_HOME, service_data=data
+            "netatmo", NetatmoService.SET_PERSONS_HOME, service_data=data
         )
         await hass.async_block_till_done()
         mock_set_persons_home.assert_called_once_with(
@@ -410,7 +469,7 @@ async def test_service_set_camera_light(
     }
     with patch("pyatmo.home.Home.async_set_state") as mock_set_state:
         await hass.services.async_call(
-            "netatmo", SERVICE_SET_CAMERA_LIGHT, service_data=data
+            "netatmo", NetatmoService.SET_CAMERA_LIGHT, service_data=data
         )
         await hass.async_block_till_done()
         mock_set_state.assert_called_once_with(expected_data)
@@ -438,7 +497,7 @@ async def test_service_set_camera_light_invalid_type(
     ):
         await hass.services.async_call(
             "netatmo",
-            SERVICE_SET_CAMERA_LIGHT,
+            NetatmoService.SET_CAMERA_LIGHT,
             service_data=data,
             blocking=True,
         )
@@ -774,5 +833,5 @@ async def test_camera_image_raises_exception(
     with pytest.raises(Exception) as excinfo:
         await camera.async_get_image(hass, camera_entity_indoor)
 
-    assert excinfo.value.args == ("Unable to get image",)
+    assert excinfo.value.translation_key == "image_unavailable"
     assert fake_post_hits == 9

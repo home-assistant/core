@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from homeassistant.components.demo import DOMAIN
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
 )
 from homeassistant.components.tts import (
     DOMAIN as TTS_DOMAIN,
@@ -18,7 +18,7 @@ from homeassistant.components.tts import (
     TextToSpeechServiceArgument,
     async_get_media_source_audio,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -49,13 +49,13 @@ async def setup_config_entry(
 
 async def test_speak(hass: HomeAssistant) -> None:
     """Test the demo entity returns the demo audio."""
-    calls = async_mock_service(hass, MEDIA_PLAYER_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MEDIA_PLAYER_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         TTS_DOMAIN,
         TextToSpeechService.SPEAK,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
             TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
         },
