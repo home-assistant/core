@@ -5,8 +5,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.bosch_alarm.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
 
@@ -16,6 +18,23 @@ def disable_platform_only():
     """Disable platforms to speed up tests."""
     with patch("homeassistant.components.bosch_alarm.PLATFORMS", []):
         yield
+
+
+@pytest.mark.usefixtures("mock_panel")
+async def test_panel_configuration_url(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that the panel device links to its configuration page."""
+    await setup_integration(hass, mock_config_entry)
+
+    panel_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.unique_id or mock_config_entry.entry_id),
+        mock_config_entry.entry_id,
+    )
+    assert panel_device
+    assert panel_device.configuration_url == "https://0.0.0.0"
 
 
 @pytest.mark.parametrize("model", ["solution_3000"])
