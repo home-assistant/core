@@ -138,6 +138,25 @@ async def test_multiple_apis(hass: HomeAssistant, llm_context: llm.LLMContext) -
     assert await llm.async_get_api(hass, "test-2", llm_context)
 
 
+async def test_get_api_with_api_objects(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test getting an API from a list of ids and API objects."""
+    llm.async_register_api(hass, MyAPI(hass=hass, id="test-1", name="Test 1"))
+    unregistered_api = MyAPI(hass=hass, id="test-2", name="Test 2")
+
+    instance = await llm.async_get_api(hass, [unregistered_api], llm_context)
+    assert instance.api is unregistered_api
+
+    instance = await llm.async_get_api(hass, ["test-1", unregistered_api], llm_context)
+    assert isinstance(instance.api, llm.MergedAPI)
+    assert instance.api.id == "test-1|test-2"
+    assert instance.api.llm_apis[1] is unregistered_api
+
+    with pytest.raises(HomeAssistantError, match="API test-3 not found"):
+        await llm.async_get_api(hass, ["test-3", unregistered_api], llm_context)
+
+
 async def test_get_api_requires_admin(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
@@ -190,6 +209,15 @@ async def test_get_api_requires_admin(
 
     with pytest.raises(Unauthorized):
         await llm.async_get_api(hass, ["user-api", "admin-api"], read_only_context)
+
+    # An API object that is not registered also enforces the check
+    admin_api = MyAPI(
+        hass=hass, id="unregistered-admin-api", name="Admin", requires_admin=True
+    )
+    assert await llm.async_get_api(hass, ["user-api", admin_api], admin_context)
+
+    with pytest.raises(Unauthorized):
+        await llm.async_get_api(hass, ["user-api", admin_api], read_only_context)
 
 
 async def test_call_tool_no_existing(

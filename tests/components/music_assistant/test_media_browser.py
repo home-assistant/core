@@ -1,16 +1,29 @@
 """Test Music Assistant media browser implementation."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from music_assistant_client.helpers import LinkedUser
+from music_assistant_models.auth import AuthProviderType
 from music_assistant_models.enums import MediaType as MASSMediaType
-from music_assistant_models.media_items import SearchResults
+from music_assistant_models.media_items import (
+    AudioSource,
+    BrowseFolder,
+    Playlist,
+    ProviderMapping,
+    SearchResults,
+    Track,
+)
 import pytest
+from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.media_player import (
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
     BrowseError,
     BrowseMedia,
     MediaClass,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
     SearchError,
     SearchMedia,
@@ -26,11 +39,13 @@ from homeassistant.components.music_assistant.media_browser import (
     LIBRARY_RADIO,
     LIBRARY_TRACKS,
     MEDIA_TYPE_AUDIOBOOK,
+    MEDIA_TYPE_FOLDER,
     MEDIA_TYPE_RADIO,
     async_browse_media,
     async_search_media,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.const import TargetKey
+from homeassistant.core import Context, HomeAssistant
 
 from .common import setup_integration_from_fixtures
 
@@ -45,9 +60,9 @@ from .common import setup_integration_from_fixtures
         (LIBRARY_RADIO, DOMAIN, "library://radio/1"),
         (LIBRARY_PODCASTS, MediaType.PODCAST, "library://podcast/6"),
         (LIBRARY_AUDIOBOOKS, DOMAIN, "library://audiobook/1"),
-        ("artist", MediaType.ARTIST, "library://album/115"),
-        ("album", MediaType.ALBUM, "library://track/247"),
-        ("playlist", DOMAIN, "tidal--Ah76MuMg://track/77616130"),
+        ("library://artist/127", MediaType.ARTIST, "library://album/115"),
+        ("library://album/396", MediaType.ALBUM, "library://track/247"),
+        ("library://playlist/40", DOMAIN, "tidal--Ah76MuMg://track/77616130"),
         (None, None, "artists"),
     ],
 )
@@ -389,9 +404,9 @@ async def test_search_media_scoped_to_library(
         (LIBRARY_RADIO, DOMAIN),
         (LIBRARY_PODCASTS, MediaType.PODCAST),
         (LIBRARY_AUDIOBOOKS, DOMAIN),
-        ("artist", MediaType.ARTIST),
-        ("album", MediaType.ALBUM),
-        ("playlist", DOMAIN),
+        ("library://artist/127", MediaType.ARTIST),
+        ("library://album/396", MediaType.ALBUM),
+        ("library://playlist/40", DOMAIN),
     ],
 )
 async def test_browse_media_can_search(
@@ -468,7 +483,7 @@ async def test_browse_artist_search_media_classes(
     await setup_integration_from_fixtures(hass, music_assistant_client)
 
     browse_item = await async_browse_media(
-        hass, music_assistant_client, "artist", MediaType.ARTIST
+        hass, music_assistant_client, "library://artist/127", MediaType.ARTIST
     )
 
     assert browse_item.search_media_classes == [MediaClass.ALBUM, MediaClass.TRACK]
@@ -817,3 +832,325 @@ async def test_search_media_error(
         # Verify that the error is caught and a SearchError is raised
         with pytest.raises(SearchError, match="Error searching for error test"):
             await async_search_media(music_assistant_client, query)
+
+
+def _mapping(item_id: str, provider: str, available: bool = True) -> set:
+    """Return the provider mappings of an item the server sends."""
+    return {
+        ProviderMapping(
+            item_id=item_id,
+            provider_domain=provider,
+            provider_instance=provider,
+            available=available,
+        )
+    }
+
+
+SPOTIFY_ROOT = BrowseFolder(
+    item_id="root",
+    provider="spotify",
+    path="spotify://",
+    uri="spotify://",
+    name="Spotify",
+)
+BUILTIN_ROOT = BrowseFolder(
+    item_id="root",
+    provider="builtin",
+    path="builtin://",
+    uri="builtin://",
+    name="Music Assistant",
+)
+LIVE_SOURCES_ROOT = BrowseFolder(
+    item_id="root",
+    provider="live_sources",
+    path="live_sources://",
+    uri="live_sources://",
+    name="Live sources",
+)
+
+
+async def test_browse_root_lists_the_browse_tree(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """The root lists the browse tree of the server after the library folders."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.music.browse = AsyncMock(
+        return_value=[BUILTIN_ROOT, SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
+    )
+    client = await hass_ws_client()
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": "media_player.test_player_1",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    children = response["result"]["children"]
+    # the library folders already list the items of the builtin provider
+    assert "Music Assistant" not in [child["title"] for child in children]
+    assert [child["title"] for child in children][7:9] == ["Spotify", "Live sources"]
+    assert children[8] == {
+        "title": "Live sources",
+        "media_class": MediaClass.DIRECTORY,
+        "media_content_type": MEDIA_TYPE_FOLDER,
+        "media_content_id": '["live_sources://","Live sources"]',
+        "children_media_class": None,
+        "can_play": False,
+        "can_expand": True,
+        "can_search": False,
+        "search_media_classes": None,
+        "thumbnail": "/api/brands/integration/music_assistant/logo.png",
+    }
+    # the live sources are the ones this player can play
+    music_assistant_client.music.browse.assert_awaited_once()
+    assert (
+        music_assistant_client.music.browse.call_args.kwargs["player_id"]
+        == "00:00:00:00:00:01"
+    )
+
+
+async def test_browse_folder(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """A folder lists its subfolders and its playable items."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music_assistant_client.music.browse = AsyncMock(
+        return_value=[
+            BrowseFolder(item_id="back", provider="spotify", path="root", name=".."),
+            BrowseFolder(
+                item_id="new-releases",
+                provider="spotify",
+                path="spotify://new-releases",
+                name="New Releases",
+            ),
+            AudioSource(
+                item_id="line_in",
+                provider="sendspin",
+                name="Record player",
+                provider_mappings=_mapping("line_in", "sendspin"),
+            ),
+            Track(
+                item_id="1",
+                provider="spotify",
+                name="Track 1",
+                provider_mappings=_mapping("1", "spotify"),
+            ),
+            Track(
+                item_id="2",
+                provider="spotify",
+                name="Track 2",
+                provider_mappings=_mapping("2", "spotify", available=False),
+            ),
+        ]
+    )
+
+    result = await async_browse_media(
+        hass,
+        music_assistant_client,
+        '["spotify://","Spotify"]',
+        MEDIA_TYPE_FOLDER,
+        "00:00:00:00:00:01",
+    )
+
+    music_assistant_client.music.browse.assert_awaited_once_with(
+        "spotify://", player_id="00:00:00:00:00:01", user=None
+    )
+    assert result.title == "Spotify"
+    assert result.media_content_id == '["spotify://","Spotify"]'
+    assert [
+        (
+            child.title,
+            child.media_class,
+            child.media_content_type,
+            child.media_content_id,
+            child.can_play,
+            child.can_expand,
+        )
+        for child in result.children
+    ] == [
+        (
+            "New Releases",
+            MediaClass.DIRECTORY,
+            MEDIA_TYPE_FOLDER,
+            '["spotify://new-releases","New Releases"]',
+            False,
+            True,
+        ),
+        (
+            "Record player",
+            MediaClass.MUSIC,
+            MediaType.MUSIC,
+            "sendspin://audio_source/line_in",
+            True,
+            False,
+        ),
+        (
+            "Track 1",
+            MediaClass.TRACK,
+            MediaType.MUSIC,
+            "spotify://track/1",
+            True,
+            False,
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "media_content_id",
+    ["spotify://", '["spotify://"]', '[42,"Spotify"]', '"ab"'],
+)
+async def test_browse_folder_with_an_invalid_id(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    media_content_id: str,
+) -> None:
+    """A folder id that does not hold a path and a name is not found."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    with pytest.raises(BrowseError, match="Media not found"):
+        await async_browse_media(
+            hass, music_assistant_client, media_content_id, MEDIA_TYPE_FOLDER
+        )
+
+
+@pytest.mark.parametrize(
+    ("user_id", "expected_user"),
+    [
+        pytest.param(
+            "c7a700ca85784a458e210da573fab731",
+            LinkedUser(
+                provider=AuthProviderType.HOME_ASSISTANT,
+                user_id="c7a700ca85784a458e210da573fab731",
+                required=False,
+            ),
+            id="calling user",
+        ),
+        pytest.param(None, None, id="no calling user"),
+    ],
+)
+async def test_browse_folder_acts_as_calling_user(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    user_id: str | None,
+    expected_user: LinkedUser | None,
+) -> None:
+    """A folder lists the music sources of the user that browses it."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.BROWSE_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: '["spotify://","Spotify"]',
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MEDIA_TYPE_FOLDER,
+        },
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=user_id),
+    )
+
+    assert music_assistant_client.music.browse.call_args.kwargs["user"] == expected_user
+
+
+@pytest.mark.parametrize(
+    ("media_content_id", "listing"),
+    [
+        ("library://artist/127", "get_artist_albums"),
+        ("library://album/396", "get_album_tracks"),
+        ("library://playlist/40", "get_playlist_tracks"),
+    ],
+)
+async def test_expand_item_acts_as_calling_user(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    media_content_id: str,
+    listing: str,
+) -> None:
+    """An artist, album or playlist opens as the user that browses it."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.BROWSE_MEDIA,
+        {
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_content_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+        },
+        blocking=True,
+        return_response=True,
+        context=Context(user_id="c7a700ca85784a458e210da573fab731"),
+    )
+
+    expected_user = LinkedUser(
+        provider=AuthProviderType.HOME_ASSISTANT,
+        user_id="c7a700ca85784a458e210da573fab731",
+        required=False,
+    )
+    music = music_assistant_client.music
+    assert music.get_item_by_uri.call_args.kwargs["user"] == expected_user
+    assert getattr(music, listing).call_args.kwargs["user"] == expected_user
+
+
+@pytest.mark.parametrize(
+    ("media_content_id", "listing"),
+    [
+        ("library://album/396", "get_album_tracks"),
+        ("library://playlist/40", "get_playlist_tracks"),
+        ("library://artist/127", "search"),
+    ],
+)
+async def test_search_within_item_acts_as_user(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    media_content_id: str,
+    listing: str,
+) -> None:
+    """A search inside an album, playlist or artist runs as the searching user."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    music = music_assistant_client.music
+    music.search = AsyncMock(return_value=SearchResults())
+    user = LinkedUser(
+        provider=AuthProviderType.HOME_ASSISTANT,
+        user_id="c7a700ca85784a458e210da573fab731",
+        required=False,
+    )
+
+    await async_search_media(
+        music_assistant_client,
+        SearchMediaQuery(search_query="track", media_content_id=media_content_id),
+        user,
+    )
+
+    assert music.get_item_by_uri.call_args.kwargs["user"] == user
+    assert getattr(music, listing).call_args.kwargs["user"] == user
+
+
+async def test_playlist_with_album_in_its_path(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """A file playlist whose path holds "album" opens and searches as a playlist."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    uri = "filesystem_local://playlist/Playlists/Best album/mix.m3u"
+    music = music_assistant_client.music
+    music.get_item_by_uri.return_value = Playlist(
+        item_id="Playlists/Best album/mix.m3u",
+        provider="filesystem_local",
+        name="mix",
+        provider_mappings=set(),
+    )
+
+    result = await async_browse_media(hass, music_assistant_client, uri, DOMAIN)
+    await async_search_media(
+        music_assistant_client, SearchMediaQuery(search_query="x", media_content_id=uri)
+    )
+
+    assert result.media_class == MediaClass.PLAYLIST
+    assert music.get_playlist_tracks.await_count == 2
+    music.get_album_tracks.assert_not_awaited()

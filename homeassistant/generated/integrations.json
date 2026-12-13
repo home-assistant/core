@@ -1949,18 +1949,6 @@
       "config_flow": false,
       "iot_class": "local_push"
     },
-    "brunt": {
-      "name": "Brunt Blind Engine",
-      "integration_type": "hub",
-      "categories": [
-        "blinds_curtains"
-      ],
-      "connectivity": [
-        "cloud"
-      ],
-      "config_flow": true,
-      "iot_class": "cloud_polling"
-    },
     "bryant_evolution": {
       "name": "Bryant Evolution",
       "integration_type": "device",
@@ -2723,19 +2711,6 @@
       ],
       "config_flow": true,
       "iot_class": "assumed_state"
-    },
-    "crownstone": {
-      "name": "Crownstone",
-      "integration_type": "hub",
-      "categories": [
-        "plugs_switches"
-      ],
-      "connectivity": [
-        "cloud",
-        "serial"
-      ],
-      "config_flow": false,
-      "iot_class": "cloud_push"
     },
     "currencylayer": {
       "name": "currencylayer",
@@ -10409,7 +10384,7 @@
       "iot_class": "local_polling"
     },
     "nmbs": {
-      "name": "NMBS",
+      "name": "NMBS/SNCB",
       "integration_type": "service",
       "categories": [
         "vehicles_transport.public_transport"
@@ -14261,7 +14236,7 @@
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "snoo": {
@@ -17813,7 +17788,7 @@
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "zonneplan": {
