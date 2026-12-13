@@ -288,6 +288,12 @@ async def test_list_entities_for_display(
                 platform="test_platform",
                 unique_id="789A",
             ),
+            "test_domain.config_entry_disabled": RegistryEntryWithDefaults(
+                disabled_by=RegistryEntryDisabler.CONFIG_ENTRY,
+                entity_id="test_domain.config_entry_disabled",
+                platform="test_platform",
+                unique_id="7890",
+            ),
             "test_domain.hidden": RegistryEntryWithDefaults(
                 entity_id="test_domain.hidden",
                 hidden_by=RegistryEntryHider.USER,
@@ -365,6 +371,12 @@ async def test_list_entities_for_display(
             },
             {
                 "ei": "test_domain.boring",
+                "lb": [],
+                "pl": "test_platform",
+            },
+            {
+                "db": True,
+                "ei": "test_domain.config_entry_disabled",
                 "lb": [],
                 "pl": "test_platform",
             },
