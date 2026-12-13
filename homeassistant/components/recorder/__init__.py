@@ -22,6 +22,7 @@ from homeassistant.helpers.typing import ConfigType
 # startup
 from . import (
     backup,  # noqa: F401
+    database_usage,
     entity_options,
     entity_registry,
     settings as recorder_settings,
@@ -164,6 +165,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     get_instance.cache_clear()
     entity_registry.async_setup(hass)
+    database_usage.async_setup(hass)
     entity_options.async_setup(hass)
     recorder_settings.async_setup(hass)
     instance.async_initialize()

@@ -11,11 +11,10 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.const import ATTR_BATTERY_CHARGING, EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ATTR_POWER_SAVING
 from .coordinator import TractiveConfigEntry, TractiveCoordinator
 from .entity import TractiveEntity
 
@@ -54,13 +53,13 @@ class TractiveBinarySensorEntityDescription(BinarySensorEntityDescription):
 
 SENSOR_TYPES = [
     TractiveBinarySensorEntityDescription(
-        key=ATTR_BATTERY_CHARGING,
+        key="battery_charging",
         device_class=BinarySensorDeviceClass.BATTERY_CHARGING,
         entity_category=EntityCategory.DIAGNOSTIC,
         supported=lambda details: details.get("charging_state") is not None,
     ),
     TractiveBinarySensorEntityDescription(
-        key=ATTR_POWER_SAVING,
+        key="power_saving",
         translation_key="tracker_power_saving",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -76,9 +75,24 @@ async def async_setup_entry(
     """Set up Tractive binary sensors."""
     coordinator = entry.runtime_data
 
-    async_add_entities(
-        TractiveBinarySensor(coordinator, trackable, description)
-        for description in SENSOR_TYPES
-        for trackable in coordinator.trackables
-        if description.supported(trackable.tracker_details)
-    )
+    known_pet_ids: set[str] = set()
+
+    @callback
+    def _async_add_new_trackables() -> None:
+        new_trackables = [
+            trackable
+            for trackable in coordinator.trackables
+            if trackable.pet_id not in known_pet_ids
+        ]
+        if not new_trackables:
+            return
+        known_pet_ids.update(trackable.pet_id for trackable in new_trackables)
+        async_add_entities(
+            TractiveBinarySensor(coordinator, trackable, description)
+            for description in SENSOR_TYPES
+            for trackable in new_trackables
+            if description.supported(trackable.tracker_details)
+        )
+
+    _async_add_new_trackables()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_trackables))

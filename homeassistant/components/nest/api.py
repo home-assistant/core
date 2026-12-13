@@ -1,6 +1,5 @@
 """API for Google Nest Device Access bound to Home Assistant OAuth."""
 
-import datetime as dt
 import logging
 from typing import cast, override
 
@@ -13,6 +12,7 @@ from google_nest_sdm.google_nest_subscriber import GoogleNestSubscriber
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import aiohttp_client, config_entry_oauth2_flow
+from homeassistant.util import dt as dt_util
 
 from .const import (
     API_URL,
@@ -69,7 +69,10 @@ class AsyncConfigEntryAuth(AbstractAuth):
             client_secret=self._client_secret,
             scopes=SDM_SCOPES,
         )
-        creds.expiry = dt.datetime.fromtimestamp(token["expires_at"])
+        # google-auth expects a naive datetime in UTC
+        creds.expiry = dt_util.utc_from_timestamp(token["expires_at"]).replace(
+            tzinfo=None
+        )
         return creds
 
 

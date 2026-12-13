@@ -17,7 +17,7 @@ from pytest_homeassistant.typing import MqttMockHAClient, MqttMockPahoClient
 
 from homeassistant.components import cover
 from homeassistant.components.tasmota.const import DEFAULT_PREFIX
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 
 from .test_common import (
@@ -144,14 +144,14 @@ async def test_controlling_state_via_mqtt_tilt(
 
     state = hass.states.get("cover.tasmota_cover_1")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
     await hass.async_block_till_done()
     state = hass.states.get("cover.tasmota_cover_1")
     assert state.state == STATE_UNKNOWN
     assert state.attributes["supported_features"] == COVER_SUPPORT | TILT_SUPPORT
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # Periodic updates
     async_fire_mqtt_message(
@@ -317,7 +317,7 @@ async def test_controlling_state_via_mqtt_inverted(
 
     state = hass.states.get("cover.tasmota_cover_1")
     assert state.state == "unavailable"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "tasmota_49A3BC/tele/LWT", "Online")
     await hass.async_block_till_done()

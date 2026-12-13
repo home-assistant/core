@@ -4,7 +4,7 @@ from typing import Any, override
 
 from pydeako import Deako
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -77,8 +77,8 @@ class DeakoLightEntity(LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
         dim = None
-        if ATTR_BRIGHTNESS in kwargs:
-            dim = round(kwargs[ATTR_BRIGHTNESS] / 2.55, 0)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            dim = round(kwargs[LightServiceArgument.BRIGHTNESS] / 2.55, 0)
         await self.control_device(True, dim)
 
     @override

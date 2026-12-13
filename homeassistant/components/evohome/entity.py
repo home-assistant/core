@@ -19,7 +19,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import NEXT_SP_FROM, THIS_SP_FROM
-from .coordinator import EvoDataUpdateCoordinator
+from .coordinator import EvoLocationCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ def unique_zone_id(evo_device: evo.Zone) -> str:
     return evo_device.id
 
 
-class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
+class EvoEntity(CoordinatorEntity[EvoLocationCoordinator]):
     """Base for Evohome's Climate & WaterHeater entities."""
 
     _evo_device: evo.ControlSystem | evo.HotWater | evo.Zone
@@ -65,7 +65,7 @@ class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
 
     def __init__(
         self,
-        coordinator: EvoDataUpdateCoordinator,
+        coordinator: EvoLocationCoordinator,
         evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
     ) -> None:
         """Initialize an evohome-compatible entity (TCS, DHW, zone)."""
@@ -80,10 +80,14 @@ class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
         """Return the evohome-specific state attributes."""
         return {"status": self._device_state_attrs}
 
-    @callback
     @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    async def async_added_to_hass(self) -> None:
+        """When entity is added to hass, set its extra state attrs."""
+        await super().async_added_to_hass()
+        self._update_state_attrs()
+
+    def _update_state_attrs(self) -> None:
+        """Update the entity's extra state attrs."""
 
         self._device_state_attrs[self._evo_id_attr] = self._evo_device.id
 
@@ -92,11 +96,12 @@ class EvoEntity(CoordinatorEntity[EvoDataUpdateCoordinator]):
 
         self._device_state_attrs = _recurse_and_revert(self._device_state_attrs)
 
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._update_state_attrs()
         super()._handle_coordinator_update()
-
-    async def update_attrs(self) -> None:
-        """Update the entity's extra state attrs."""
-        self._handle_coordinator_update()
 
 
 class EvoChild(EvoEntity):
@@ -109,7 +114,7 @@ class EvoChild(EvoEntity):
     _evo_id: str
 
     def __init__(
-        self, coordinator: EvoDataUpdateCoordinator, evo_device: evo.HotWater | evo.Zone
+        self, coordinator: EvoLocationCoordinator, evo_device: evo.HotWater | evo.Zone
     ) -> None:
         """Initialize an evohome-compatible child entity (DHW, zone)."""
         super().__init__(coordinator, evo_device)
@@ -119,13 +124,21 @@ class EvoChild(EvoEntity):
 
         self._setpoints: dict[str, Any] = {}
 
+    @override
+    async def async_added_to_hass(self) -> None:
+        """When entity is added to hass, also listen for high-precision temps."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.account.async_add_listener(self._handle_coordinator_update)
+        )
+
     @property
     def native_current_temperature(self) -> float | None:
         """Return the current temperature of a Zone."""
 
         assert isinstance(self._evo_device, evo.HotWater | evo.Zone)  # mypy check
 
-        if (temp := self.coordinator.temps.get(self._evo_id)) is not None:
+        if (temp := self.coordinator.account.data.get(self._evo_id)) is not None:
             # use high-precision temps if available
             return temp
         return self._evo_device.temperature
@@ -140,7 +153,7 @@ class EvoChild(EvoEntity):
         try:
             this_sp = self._evo_device.this_switchpoint
             next_sp = self._evo_device.next_switchpoint
-        except evo.NotFetchedError, evo.InvalidScheduleError:
+        except evo.NotFetchedError, evo.InvalidGetScheduleError:
             return self._setpoints  # the coordinator has yet to fetch a valid schedule
 
         if this_sp is None or next_sp is None:  # there is no schedule
@@ -160,14 +173,13 @@ class EvoChild(EvoEntity):
 
         return self._setpoints
 
-    @callback
     @override
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _update_state_attrs(self) -> None:
+        """Update the entity's extra state attrs."""
 
         self._device_state_attrs = {
             "activeFaults": self._evo_device.active_faults,
             "setpoints": self.setpoints,
         }
 
-        super()._handle_coordinator_update()
+        super()._update_state_attrs()

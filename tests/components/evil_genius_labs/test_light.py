@@ -3,27 +3,23 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ColorMode,
-    LightEntityFeature,
-)
-from homeassistant.const import ATTR_SUPPORTED_FEATURES
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
 @pytest.mark.parametrize("platforms", [("light",)])
-async def test_works(hass: HomeAssistant, setup_evil_genius_labs) -> None:
+@pytest.mark.usefixtures("setup_evil_genius_labs")
+async def test_works(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+) -> None:
     """Test it works."""
-    state = hass.states.get("light.fibonacci256_23d4")
-    assert state is not None
-    assert state.state == "on"
-    assert state.attributes["brightness"] == 128
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGB]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.EFFECT
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 @pytest.mark.parametrize("platforms", [("light",)])

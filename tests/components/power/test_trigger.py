@@ -19,10 +19,10 @@ from pytest_homeassistant.components.common import (
 
 from homeassistant.components.power.trigger import TRIGGERS
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfPower
+from homeassistant.const import EntityStateAttribute, UnitOfPower
 from homeassistant.core import HomeAssistant
 
-_POWER_UNIT_ATTRIBUTES = {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+_POWER_UNIT_ATTRIBUTES = {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
 
 
 @pytest.fixture

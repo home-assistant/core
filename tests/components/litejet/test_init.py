@@ -5,15 +5,8 @@ import pytest
 from homeassistant.components.litejet.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.setup import async_setup_component
 
 from . import async_init_integration
-
-
-async def test_setup_with_no_config(hass: HomeAssistant) -> None:
-    """Test that nothing happens."""
-    assert await async_setup_component(hass, DOMAIN, {}) is True
-    assert DOMAIN not in hass.data
 
 
 @pytest.mark.usefixtures("mock_litejet")

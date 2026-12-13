@@ -99,8 +99,9 @@ from .const import (
     RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
     RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
     RECOMMENDED_WEB_SEARCH_USER_LOCATION,
+    SUPPORTED_FLEX_SERVICE_TIERS_MODELS,
+    ULTRAFAST_SERVICE_TIERS_MODELS,
     UNSUPPORTED_CODE_INTERPRETER_MODELS,
-    UNSUPPORTED_FLEX_SERVICE_TIERS_MODELS,
     UNSUPPORTED_IMAGE_MODELS,
     UNSUPPORTED_MODELS,
     UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS,
@@ -433,7 +434,8 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         elif CONF_CODE_INTERPRETER in options:
             options.pop(CONF_CODE_INTERPRETER)
 
-        if reasoning_options := self._get_reasoning_options(model):
+        reasoning_options = self._get_reasoning_options(model)
+        if reasoning_options:
             step_schema.update(
                 {
                     probatio.Optional(
@@ -448,10 +450,12 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     ),
                 }
             )
-        elif CONF_REASONING_EFFORT in options:
-            options.pop(CONF_REASONING_EFFORT)
+        if options.get(CONF_REASONING_EFFORT) not in reasoning_options:
+            options.pop(CONF_REASONING_EFFORT, None)
 
-        if model.startswith(("gpt-5.6", "gpt-6")):
+        if model.startswith(("gpt-5.6", "gpt-6")) and not model.startswith(
+            "gpt-6.3-astra"
+        ):
             step_schema.update(
                 {
                     probatio.Optional(
@@ -509,7 +513,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             options.pop(CONF_REASONING_SUMMARY)
 
         service_tiers = self._get_service_tiers(model)
-        if "flex" in service_tiers or "priority" in service_tiers:
+        if service_tiers != ["auto", "default"]:
             step_schema[
                 probatio.Optional(
                     CONF_SERVICE_TIER,
@@ -579,6 +583,8 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             ] = SelectSelector(
                 SelectSelectorConfig(
                     options=[
+                        "gpt-image-2.6-sunburst",
+                        "gpt-image-2.6-flare",
                         "gpt-image-2.5-sunburst",
                         "gpt-image-2.5-flare",
                         "gpt-image-2",
@@ -667,13 +673,16 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         """Get service tier options based on model."""
         service_tiers = ["auto"]
 
-        if not model.startswith(tuple(UNSUPPORTED_FLEX_SERVICE_TIERS_MODELS)):
+        if model in SUPPORTED_FLEX_SERVICE_TIERS_MODELS:
             service_tiers.append("flex")
 
         service_tiers.append("default")
 
         if not model.startswith(tuple(UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS)):
             service_tiers.append("priority")
+
+        if model.startswith(tuple(ULTRAFAST_SERVICE_TIERS_MODELS)):
+            service_tiers.append("ultrafast")
 
         return service_tiers
 

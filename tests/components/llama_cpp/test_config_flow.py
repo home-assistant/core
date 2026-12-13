@@ -291,7 +291,9 @@ async def test_creating_conversation_subentry_error(
     """Test creating a conversation subentry handles connection errors."""
     with patch(
         "homeassistant.components.llama_cpp.config_flow.openai.resources.models.AsyncModels.list",
-        side_effect=openai.APIConnectionError(request=None),
+        side_effect=openai.APIConnectionError(
+            request=httpx2.Request(method="GET", url="test")
+        ),
     ):
         result = await hass.config_entries.subentries.async_init(
             (mock_config_entry.entry_id, "conversation"),
@@ -545,7 +547,9 @@ async def test_reconfiguring_conversation_subentry_connection_error(
 
     with patch(
         "openai.resources.models.AsyncModels.list",
-        side_effect=openai.APIConnectionError(request=None),
+        side_effect=openai.APIConnectionError(
+            request=httpx2.Request(method="GET", url="test")
+        ),
     ):
         result = await hass.config_entries.subentries.async_init(
             (mock_config_entry.entry_id, "conversation"),

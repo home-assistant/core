@@ -1,6 +1,7 @@
 """Recorder constants."""
 
 from enum import StrEnum
+import logging
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.const import (
@@ -15,6 +16,8 @@ if TYPE_CHECKING:
 
 
 DOMAIN = "recorder"
+
+LOGGER: Final = logging.getLogger(__package__)
 
 CONF_AUTO_PURGE: Final = "auto_purge"
 CONF_AUTO_REPACK: Final = "auto_repack"
