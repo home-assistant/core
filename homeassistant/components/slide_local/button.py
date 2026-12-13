@@ -14,9 +14,10 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import DOMAIN
-from .coordinator import SlideConfigEntry, SlideCoordinator
+from .coordinator import SlideConfigEntry, SlideCoordinator, SlideMacMismatch
 from .entity import SlideEntity
 
 PARALLEL_UPDATES = 1
@@ -48,7 +49,15 @@ class SlideButton(SlideEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Send out a calibrate command."""
-        await self.coordinator.async_validate_mac()
+        try:
+            await self.coordinator.async_validate_mac()
+        except SlideMacMismatch:
+            raise
+        except UpdateFailed as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="calibration_error",
+            ) from ex
         try:
             await self.coordinator.slide.slide_calibrate(self.coordinator.host)
         except (

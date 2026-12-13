@@ -14,9 +14,10 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import DOMAIN
-from .coordinator import SlideConfigEntry, SlideCoordinator
+from .coordinator import SlideConfigEntry, SlideCoordinator, SlideMacMismatch
 from .entity import SlideEntity
 
 PARALLEL_UPDATES = 1
@@ -55,7 +56,16 @@ class SlideSwitch(SlideEntity, SwitchEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off touchgo."""
-        await self.coordinator.async_validate_mac()
+        try:
+            await self.coordinator.async_validate_mac()
+        except SlideMacMismatch:
+            raise
+        except UpdateFailed as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="touchgo_error",
+                translation_placeholders={"state": "off"},
+            ) from ex
         try:
             await self.coordinator.slide.slide_set_touchgo(self.coordinator.host, False)
         except (
@@ -76,7 +86,16 @@ class SlideSwitch(SlideEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on touchgo."""
-        await self.coordinator.async_validate_mac()
+        try:
+            await self.coordinator.async_validate_mac()
+        except SlideMacMismatch:
+            raise
+        except UpdateFailed as ex:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="touchgo_error",
+                translation_placeholders={"state": "on"},
+            ) from ex
         try:
             await self.coordinator.slide.slide_set_touchgo(self.coordinator.host, True)
         except (

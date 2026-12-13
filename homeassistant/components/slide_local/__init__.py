@@ -17,6 +17,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SlideConfigEntry) -> Non
     coordinator = SlideCoordinator(hass, entry)
 
     await coordinator.async_config_entry_first_refresh()
+    if entry.data[CONF_MAC] != coordinator.mac:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_MAC: coordinator.mac}
+        )
 
     entry.runtime_data = coordinator
 

@@ -1,5 +1,6 @@
 """Config flow for slide_local integration."""
 
+from asyncio import sleep
 import logging
 from typing import Any, override
 
@@ -13,6 +14,7 @@ from goslideapi.goslideapi import (
 import probatio
 
 from homeassistant.config_entries import (
+    SOURCE_IGNORE,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -21,11 +23,16 @@ from homeassistant.const import CONF_API_VERSION, CONF_HOST, CONF_MAC, CONF_PASS
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_INVERT_POSITION, DOMAIN
 from .coordinator import SlideConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+DISCOVERY_RETRY_DELAY = 5
+DISCOVERY_ATTEMPTS = 3
+DISCOVERY_PROBES: HassKey[dict[str, str]] = HassKey("slide_local_discovery_probes")
 
 
 class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -34,6 +41,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
     _mac: str = ""
     _host: str = ""
     _api_version: int | None = None
+    _retry_connection = False
 
     VERSION = 1
     MINOR_VERSION = 1
@@ -51,6 +59,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, str | int]
     ) -> dict[str, str]:
         """Reusable Auth Helper."""
+        self._retry_connection = False
         slide = SlideLocalApi()
 
         # first test, if API version 2 is working
@@ -63,6 +72,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             result = await slide.slide_info(user_input[CONF_HOST])
         except ClientConnectionError, ClientTimeoutError:
+            self._retry_connection = True
             return {"base": "cannot_connect"}
         except AuthenticationFailed, DigestAuthCalcError:
             return {"base": "invalid_auth"}
@@ -85,6 +95,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             result = await slide.slide_info(user_input[CONF_HOST])
         except ClientConnectionError, ClientTimeoutError:
+            self._retry_connection = True
             return {"base": "cannot_connect"}
         except AuthenticationFailed, DigestAuthCalcError:
             return {"base": "invalid_auth"}
@@ -94,6 +105,7 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if result is None:
             # API version 1 isn't working either
+            self._retry_connection = True
             return {"base": "unknown"}
 
         self._api_version = 1
@@ -209,15 +221,43 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_handle_discovery(self, mac: str, ip: str) -> ConfigFlowResult:
         """Handle a discovered Slide device."""
         discovered_mac = format_mac(mac)
+        probes = self.hass.data.setdefault(DISCOVERY_PROBES, {})
+        probes[discovered_mac] = self.flow_id
+        try:
+            return await self._async_probe_discovery(discovered_mac, ip, probes)
+        finally:
+            if probes.get(discovered_mac) == self.flow_id:
+                del probes[discovered_mac]
 
-        entry = await self.async_set_unique_id(discovered_mac)
+    async def _async_probe_discovery(
+        self, discovered_mac: str, ip: str, probes: dict[str, str]
+    ) -> ConfigFlowResult:
+        """Verify a discovered address before updating its entry."""
+        entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, discovered_mac
+        )
+        if entry and (entry.source == SOURCE_IGNORE or entry.data[CONF_HOST] == ip):
+            await self.async_set_unique_id(discovered_mac)
+            self._abort_if_unique_id_configured()
 
         _LOGGER.debug("Slide device discovered, ip %s", ip)
 
+        original_host = entry.data[CONF_HOST] if entry else None
         connection_data: dict[str, str | int] = {CONF_HOST: ip}
         if entry and CONF_PASSWORD in entry.data:
             connection_data[CONF_PASSWORD] = entry.data[CONF_PASSWORD]
-        if errors := await self.async_test_connection(connection_data):
+        attempts = DISCOVERY_ATTEMPTS if entry else 1
+        for attempt in range(attempts):
+            if not (errors := await self.async_test_connection(connection_data)):
+                break
+            if not self._retry_connection or attempt == attempts - 1:
+                break
+            await sleep(DISCOVERY_RETRY_DELAY)
+            if probes.get(discovered_mac) != self.flow_id or (
+                entry and entry.data[CONF_HOST] != original_host
+            ):
+                return self.async_abort(reason="already_configured")
+        if errors:
             return self.async_abort(
                 reason="discovery_connection_failed",
                 description_placeholders={
@@ -234,6 +274,15 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
                     "mac": self._mac,
                 },
             )
+
+        if probes.get(discovered_mac) != self.flow_id:
+            return self.async_abort(reason="already_configured")
+
+        current_entry = await self.async_set_unique_id(discovered_mac)
+        if current_entry and (
+            entry is not current_entry or current_entry.data[CONF_HOST] != original_host
+        ):
+            return self.async_abort(reason="already_configured")
 
         self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
 

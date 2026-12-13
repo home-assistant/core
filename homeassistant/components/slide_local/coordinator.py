@@ -34,6 +34,10 @@ _LOGGER = logging.getLogger(__name__)
 type SlideConfigEntry = ConfigEntry[SlideCoordinator]
 
 
+class SlideMacMismatch(UpdateFailed):
+    """The configured host belongs to a different Slide."""
+
+
 class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Get and update the latest data."""
 
@@ -50,7 +54,7 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.slide = SlideLocalApi()
         self.api_version = config_entry.data[CONF_API_VERSION]
-        self.mac = config_entry.data[CONF_MAC]
+        self.mac = format_mac(config_entry.unique_id or config_entry.data[CONF_MAC])
         self.host = config_entry.data[CONF_HOST]
         self.password = (
             config_entry.data[CONF_PASSWORD] if self.api_version == 1 else ""
@@ -86,7 +90,7 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         if (mac := format_mac(str(data["mac"]))) != self.mac:
-            raise UpdateFailed(
+            raise SlideMacMismatch(
                 translation_domain=DOMAIN,
                 translation_key="update_error_mac_mismatch",
                 translation_placeholders={

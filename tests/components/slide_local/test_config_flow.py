@@ -1,9 +1,11 @@
 """Test the slide_local config flow."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 from ipaddress import ip_address
-from unittest.mock import AsyncMock
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from goslideapi.goslideapi import (
@@ -19,6 +21,7 @@ from homeassistant.components.cover import CoverState
 from homeassistant.components.slide_local.const import CONF_INVERT_POSITION, DOMAIN
 from homeassistant.config_entries import (
     SOURCE_HOMEKIT,
+    SOURCE_IGNORE,
     SOURCE_USER,
     SOURCE_ZEROCONF,
     ConfigEntryState,
@@ -535,9 +538,30 @@ async def test_zeroconf_duplicate_entry(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    mock_slide_api.slide_info.assert_not_awaited()
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].data[CONF_HOST] == HOST
+
+
+@DISCOVERY_PARAMS
+async def test_discovery_ignored_without_probe(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Test ignored entries are not probed during discovery."""
+    MockConfigEntry(
+        domain=DOMAIN, unique_id="12:34:56:78:90:ab", source=SOURCE_IGNORE
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source}, data=discovery_info
+    )
+
+    assert result["reason"] == "already_configured"
+    mock_slide_api.slide_info.assert_not_awaited()
 
 
 @DISCOVERY_PARAMS
@@ -593,6 +617,150 @@ async def test_discovery_updates_api_v1_entry(
     assert result["reason"] == "already_configured"
     assert entry.data[CONF_HOST] == HOST
     mock_slide_api.slide_add.assert_awaited_with(HOST, "device-code", 1)
+
+
+@DISCOVERY_PARAMS
+@pytest.mark.parametrize(
+    ("responses", "expected_calls"),
+    [
+        pytest.param([ClientConnectionError, get_data()], 2, id="connection-error"),
+        pytest.param([None, None, get_data()], 3, id="empty-response"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_discovery_retries_transient_failure(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+    responses: list[Any],
+    expected_calls: int,
+) -> None:
+    """Test a discovered address is updated only after a successful retry."""
+    mock_config_entry.add_to_hass(hass)
+    discovery_info = replace(
+        discovery_info,
+        ip_address=ip_address("127.0.0.3"),
+        ip_addresses=[ip_address("127.0.0.3")],
+    )
+    mock_slide_api.slide_info.side_effect = responses
+
+    async def wait_for_retry(delay: float) -> None:
+        assert mock_config_entry.data[CONF_HOST] == HOST
+
+    with patch(
+        "homeassistant.components.slide_local.config_flow.sleep",
+        side_effect=wait_for_retry,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=discovery_info
+        )
+
+    assert result["reason"] == "already_configured"
+    assert mock_slide_api.slide_info.await_count == expected_calls
+    assert mock_config_entry.data[CONF_HOST] == "127.0.0.3"
+
+
+@DISCOVERY_PARAMS
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_discovery_retries_are_bounded(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Test a failed candidate is never saved after all retries."""
+    mock_config_entry.add_to_hass(hass)
+    discovery_info = replace(
+        discovery_info,
+        ip_address=ip_address("127.0.0.3"),
+        ip_addresses=[ip_address("127.0.0.3")],
+    )
+    mock_slide_api.slide_info.side_effect = ClientConnectionError
+
+    with patch(
+        "homeassistant.components.slide_local.config_flow.sleep",
+        new_callable=AsyncMock,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=discovery_info
+        )
+
+    assert result["reason"] == "discovery_connection_failed"
+    assert mock_slide_api.slide_info.await_count == 3
+    assert mock_config_entry.data[CONF_HOST] == HOST
+
+
+@DISCOVERY_PARAMS
+@pytest.mark.parametrize(
+    ("first", "second", "expected_host"),
+    [
+        pytest.param("older", "newer", HOST, id="older-completes-first"),
+        pytest.param("newer", "older", "127.0.0.4", id="newer-completes-first"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_newer_discovery_supersedes_older_probe(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+    first: str,
+    second: str,
+    expected_host: str,
+) -> None:
+    """Test a newer candidate supersedes an older probe in either completion order."""
+    mock_config_entry.add_to_hass(hass)
+    older_started = asyncio.Event()
+    newer_started = asyncio.Event()
+    release_older = asyncio.Event()
+    release_newer = asyncio.Event()
+    events = {
+        "127.0.0.3": (older_started, release_older),
+        "127.0.0.4": (newer_started, release_newer),
+    }
+
+    async def slide_info(host: str) -> dict[str, Any]:
+        start, unblock = events[host]
+        start.set()
+        await unblock.wait()
+        return get_data()
+
+    mock_slide_api.slide_info.side_effect = slide_info
+    older_info = replace(
+        discovery_info,
+        ip_address=ip_address("127.0.0.3"),
+        ip_addresses=[ip_address("127.0.0.3")],
+    )
+    newer_info = replace(
+        discovery_info,
+        ip_address=ip_address("127.0.0.4"),
+        ip_addresses=[ip_address("127.0.0.4")],
+    )
+    older = asyncio.create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=older_info
+        )
+    )
+    await older_started.wait()
+    newer = asyncio.create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=newer_info
+        )
+    )
+    await newer_started.wait()
+    releases = {"older": release_older, "newer": release_newer}
+    flows = {"older": older, "newer": newer}
+    releases[first].set()
+    assert (await flows[first])["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == expected_host
+
+    releases[second].set()
+    assert (await flows[second])["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "127.0.0.4"
 
 
 @DISCOVERY_PARAMS

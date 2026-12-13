@@ -11,12 +11,32 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.config import DOMAIN as CONFIG_DOMAIN
 from homeassistant.components.slide_local.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import CONF_MAC, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_platform
+
+
+async def test_entry_uses_unique_id_when_stored_mac_differs(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test recovery of an entry with conflicting stored MAC addresses."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=mock_config_entry.unique_id,
+        data={**mock_config_entry.data, CONF_MAC: "11:22:33:44:55:66"},
+        options=dict(mock_config_entry.options),
+    )
+
+    await setup_platform(hass, entry, [Platform.COVER])
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_MAC] == "12:34:56:78:90:ab"
+    assert hass.states.get("cover.slide_bedroom") is not None
 
 
 @pytest.mark.parametrize(
