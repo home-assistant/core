@@ -22,14 +22,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -71,17 +66,25 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_codes"),
     [
-        (SERVICE_TURN_ON, {}, [BenQProjectorCode.POWER_ON]),
+        (MediaPlayerService.TURN_ON, {}, [BenQProjectorCode.POWER_ON]),
         # The projector only powers off when the command is confirmed.
         (
-            SERVICE_TURN_OFF,
+            MediaPlayerService.TURN_OFF,
             {},
             [BenQProjectorCode.POWER_OFF, BenQProjectorCode.POWER_OFF],
         ),
-        (SERVICE_VOLUME_UP, {}, [BenQProjectorCode.VOLUME_UP]),
-        (SERVICE_VOLUME_DOWN, {}, [BenQProjectorCode.VOLUME_DOWN]),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, [BenQProjectorCode.MUTE]),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": False}, [BenQProjectorCode.MUTE]),
+        (MediaPlayerService.VOLUME_UP, {}, [BenQProjectorCode.VOLUME_UP]),
+        (MediaPlayerService.VOLUME_DOWN, {}, [BenQProjectorCode.VOLUME_DOWN]),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": True},
+            [BenQProjectorCode.MUTE],
+        ),
+        (
+            MediaPlayerService.VOLUME_MUTE,
+            {"is_volume_muted": False},
+            [BenQProjectorCode.MUTE],
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -96,7 +99,7 @@ async def test_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -138,8 +141,8 @@ async def test_media_player_select_source(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "hdmi_1",
         "hdmi_2",
         "pc_1",
@@ -235,7 +238,7 @@ async def test_initial_state_unknown_when_no_restore(hass: HomeAssistant) -> Non
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 @pytest.mark.parametrize(
@@ -274,7 +277,7 @@ async def test_restores_state_and_source(
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi_2"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi_2"
 
 
 @pytest.mark.usefixtures("mock_infrared_emitter_entity", "mock_benq_to_command")
@@ -373,6 +376,7 @@ def _receive(
         ),
     ],
 )
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("mock_infrared_emitter_entity", "mock_benq_to_command")
 async def test_receiver_power_codes_update_state(
@@ -407,6 +411,9 @@ async def test_receiver_power_codes_update_state(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == expected_state
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize(
@@ -493,6 +500,7 @@ async def test_receiver_power_off_confirmation_expires(
     assert state.state == MediaPlayerState.OFF
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_power_toggle_ignored_when_state_unknown(
@@ -506,6 +514,9 @@ async def test_receiver_power_toggle_ignored_when_state_unknown(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -529,13 +540,13 @@ async def test_receiver_source_codes_update_source(
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi_2"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi_2"
 
     _receive(mock_infrared_receiver_entity, 0x04)
     await hass.async_block_till_done()
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert ATTR_INPUT_SOURCE not in state.attributes
+    assert MediaPlayerEntityStateAttribute.INPUT_SOURCE not in state.attributes
 
     # Receiving only updates the state; nothing is sent back.
     assert mock_infrared_emitter_entity.send_command_calls == [
@@ -544,29 +555,34 @@ async def test_receiver_source_codes_update_source(
 
 
 @pytest.mark.parametrize(
-    "timings",
+    ("timings", "expected_receiver_state"),
     [
         pytest.param(
             NECCommand(address=0x7C87, command=0x4F).get_raw_timings(),
+            STATE_UNKNOWN,
             id="other_address",
         ),
         pytest.param(
             NECCommand(address=0x3000, command=0x01).get_raw_timings(),
+            "2026-01-01T12:00:00.000+00:00",
             id="unknown_command",
         ),
         pytest.param(
             NECCommand(address=0x3000, command=0x82).get_raw_timings(),
+            "2026-01-01T12:00:00.000+00:00",
             id="untracked_command",
         ),
-        pytest.param([1, 2, 3, 4], id="not_nec"),
+        pytest.param([1, 2, 3, 4], STATE_UNKNOWN, id="not_nec"),
     ],
 )
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_ignores_other_signals(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
     timings: list[int],
+    expected_receiver_state: str,
 ) -> None:
     """Signals that are not BenQ power or source codes leave the state alone."""
     mock_infrared_receiver_entity._handle_received_signal(
@@ -577,7 +593,10 @@ async def test_receiver_ignores_other_signals(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == expected_receiver_state
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])
@@ -637,7 +656,7 @@ async def test_commands_refused_while_warming_up(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.ON
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -742,6 +761,7 @@ async def test_turn_on_when_on_does_not_start_warm_up(
     ]
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 @pytest.mark.parametrize("has_receiver_entity", [True])
 @pytest.mark.usefixtures("init_integration")
 async def test_receiver_ignored_while_warming_up(
@@ -760,7 +780,10 @@ async def test_receiver_ignored_while_warming_up(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == MediaPlayerState.ON
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
+    receiver_state = hass.states.get(MOCK_INFRARED_RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == "2026-01-01T12:00:00.000+00:00"
 
     freezer.tick(timedelta(seconds=60))
     _receive(mock_infrared_receiver_entity, 0x58)
@@ -768,7 +791,7 @@ async def test_receiver_ignored_while_warming_up(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "hdmi_1"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi_1"
 
 
 @pytest.mark.parametrize("has_receiver_entity", [True])

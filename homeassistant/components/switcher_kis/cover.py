@@ -5,10 +5,10 @@ from typing import Any, cast, override
 from aioswitcher.device import DeviceCategory, ShutterDirection, SwitcherShutter
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -96,7 +96,7 @@ class SwitcherBaseCoverEntity(SwitcherEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self._async_call_api(
-            API_SET_POSITION, kwargs[ATTR_POSITION], self._cover_id
+            API_SET_POSITION, kwargs[CoverServiceArgument.POSITION], self._cover_id
         )
 
     @override

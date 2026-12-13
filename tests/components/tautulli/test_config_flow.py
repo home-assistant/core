@@ -209,7 +209,9 @@ async def test_flow_reauth(
     CONF_DATA[CONF_API_KEY] = "efgh"
     with (
         patch_config_flow_tautulli(AsyncMock()),
-        patch("homeassistant.components.tautulli.async_setup_entry") as mock_entry,
+        patch(
+            "homeassistant.components.tautulli.async_setup_entry", return_value=None
+        ) as mock_entry,
     ):
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],

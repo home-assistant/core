@@ -53,7 +53,6 @@ class AirOSUpdateEntity(AirOSEntity, UpdateEntity):
     ) -> None:
         """Initialize the AirOS update entity."""
         super().__init__(status)
-        self.status = status
         self.firmware = firmware
 
         # Legacy format, kept as migrating existing unique IDs is not worth the risk
@@ -63,14 +62,14 @@ class AirOSUpdateEntity(AirOSEntity, UpdateEntity):
     @override
     def installed_version(self) -> str | None:
         """Return the installed firmware version."""
-        return self.status.data.host.fwversion
+        return self.coordinator.data.host.fwversion
 
     @property
     @override
     def latest_version(self) -> str | None:
         """Return the latest firmware version."""
         if not self.firmware.data.get("update", False):
-            return self.status.data.host.fwversion
+            return self.coordinator.data.host.fwversion
         return self.firmware.data.get("version")
 
     @property
@@ -89,9 +88,9 @@ class AirOSUpdateEntity(AirOSEntity, UpdateEntity):
         """Handle the firmware update installation."""
         _LOGGER.debug("Starting firmware update")
         try:
-            await self.status.airos_device.login()
-            await self.status.airos_device.download()
-            await self.status.airos_device.install()
+            await self.coordinator.airos_device.login()
+            await self.coordinator.airos_device.download()
+            await self.coordinator.airos_device.install()
         except AirOSConnectionAuthenticationError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

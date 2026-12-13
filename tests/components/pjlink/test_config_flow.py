@@ -2,6 +2,13 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+from aiopjlink2 import (
+    PJLinkAuthenticationError,
+    PJLinkConnectionClosedError,
+    PJLinkNoConnectionError,
+    PJLinkProtocolError,
+    PJLinkUnexpectedValueError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -16,7 +23,7 @@ from .const import DEFAULT_DATA
 async def test_user_flow_creates_entry(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
-    mock_projector: MagicMock,
+    mock_pjlink: MagicMock,
 ) -> None:
     """Test that the user flow creates an entry."""
     result = await hass.config_entries.flow.async_init(
@@ -32,12 +39,13 @@ async def test_user_flow_creates_entry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "test name"
     assert result["data"] == DEFAULT_DATA
+    mock_pjlink.close.assert_awaited_once()
     assert len(mock_setup_entry.mock_calls) == 1
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_flow_aborts_if_already_configured(
-    hass: HomeAssistant, mock_projector: MagicMock, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant, mock_pjlink: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test user flow aborts if already configured."""
 
@@ -60,15 +68,18 @@ async def test_user_flow_aborts_if_already_configured(
 @pytest.mark.parametrize(
     ("side_effect", "error_str"),
     [
-        (RuntimeError, "invalid_auth"),
-        (TimeoutError, "cannot_connect"),
+        (PJLinkAuthenticationError, "invalid_auth"),
+        (PJLinkNoConnectionError, "cannot_connect"),
+        (PJLinkConnectionClosedError, "cannot_connect"),
+        (PJLinkProtocolError, "unknown"),
+        (PJLinkUnexpectedValueError, "unknown"),
         (Exception, "unknown"),
     ],
 )
 async def test_form_invalid_inputs(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
-    mock_projector: MagicMock,
+    mock_pjlink: MagicMock,
     side_effect: type[Exception],
     error_str: str,
 ) -> None:
@@ -77,16 +88,16 @@ async def test_form_invalid_inputs(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
-    mock_instance = mock_projector.from_address.return_value
-    mock_instance.authenticate.side_effect = side_effect
+    mock_pjlink.info.projector_name.side_effect = side_effect
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], DEFAULT_DATA
     )
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error_str}
+    mock_pjlink.close.assert_awaited_once()
 
-    mock_instance.authenticate.side_effect = None
+    mock_pjlink.info.projector_name.side_effect = None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], DEFAULT_DATA
     )
@@ -94,4 +105,5 @@ async def test_form_invalid_inputs(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "test name"
     assert result["data"] == DEFAULT_DATA
+    assert mock_pjlink.close.await_count == 2
     assert len(mock_setup_entry.mock_calls) == 1

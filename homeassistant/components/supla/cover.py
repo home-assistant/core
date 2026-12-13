@@ -4,7 +4,11 @@ import logging
 from pprint import pformat
 from typing import Any, override
 
-from homeassistant.components.cover import ATTR_POSITION, CoverDeviceClass, CoverEntity
+from homeassistant.components.cover import (
+    CoverDeviceClass,
+    CoverEntity,
+    CoverServiceArgument,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -72,7 +76,7 @@ class SuplaCoverEntity(SuplaEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self.async_action(
-            "REVEAL_PARTIALLY", percentage=kwargs.get(ATTR_POSITION)
+            "REVEAL_PARTIALLY", percentage=kwargs.get(CoverServiceArgument.POSITION)
         )
 
     @property

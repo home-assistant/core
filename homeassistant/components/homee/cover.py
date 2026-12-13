@@ -8,11 +8,10 @@ from pyHomee.const import AttributeType, NodeProfile
 from pyHomee.model import HomeeAttribute, HomeeNode
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -288,7 +287,7 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         if CoverEntityFeature.SET_POSITION in self.supported_features:
-            position = 100 - cast(int, kwargs[ATTR_POSITION])
+            position = 100 - cast(int, kwargs[CoverServiceArgument.POSITION])
 
             # Convert position to range of our entity.
             if (
@@ -348,7 +347,7 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
         if CoverEntityFeature.SET_TILT_POSITION in self.supported_features:
-            position = 100 - cast(int, kwargs[ATTR_TILT_POSITION])
+            position = 100 - cast(int, kwargs[CoverServiceArgument.TILT_POSITION])
 
             # Convert position to range of our entity.
             if (
