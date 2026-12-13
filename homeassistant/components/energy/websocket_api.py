@@ -149,10 +149,10 @@ async def ws_save_prefs(
     manager: EnergyManager,
 ) -> None:
     """Handle save prefs command."""
-    msg_id = msg.pop("id")
-    msg.pop("type")
+    msg_id = msg["id"]
+    update = {key: value for key, value in msg.items() if key not in ("id", "type")}
     try:
-        await manager.async_update(cast(EnergyPreferencesUpdate, msg))
+        await manager.async_update(cast(EnergyPreferencesUpdate, update))
     except ThermalSystemError as err:
         connection.send_error(msg_id, err.code, str(err))
     else:

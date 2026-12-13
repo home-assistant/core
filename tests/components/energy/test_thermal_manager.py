@@ -525,6 +525,58 @@ async def test_startup_without_native_preferences(
     assert await reloaded.async_get_thermal_systems() == {}
     assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
 
+    await reloaded.async_update({"device_consumption": [{"stat_consumption": INPUT}]})
+    persisted = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
+    await flush_store(reloaded._store)
+    await reloaded.async_update(
+        {"energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE])}
+    )
+    with pytest.raises(data.ThermalSystemError) as err:
+        await reloaded.async_mutate_thermal_system(
+            OUTPUT, systems[OUTPUT]["revision"], THERMAL_INPUT
+        )
+    assert err.value.code == "conflict"
+    assert persisted == {"revision": persisted["revision"]}
+
+
+@pytest.mark.parametrize(
+    "output", [OUTPUT, REMOVED_OUTPUT], ids=["unlinked", "never-linked"]
+)
+async def test_unattached_output_removal_invalidates_revision(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+    output: str,
+) -> None:
+    """Reject stale edits after removal, restart, and re-addition."""
+    manager = linked_manager
+    sources = data.ENERGY_SOURCE_SCHEMA(
+        [HEAT_SOURCE, {**HEAT_SOURCE, "stat_energy_from": REMOVED_OUTPUT}]
+    )
+    await manager.async_update({"energy_sources": sources})
+    linked = (await manager.async_get_thermal_systems())[OUTPUT]
+    unlinked = await manager.async_mutate_thermal_system(
+        OUTPUT, linked["revision"], None
+    )
+    stale_revision = {OUTPUT: unlinked["revision"], REMOVED_OUTPUT: None}[output]
+    await manager.async_update({"energy_sources": []})
+    persisted = hass_storage[data.THERMAL_STORAGE_KEY]["data"].get(output)
+    await flush_store(manager._store)
+
+    restarted = data.EnergyManager(hass)
+    await restarted.async_initialize()
+    await restarted.async_update({"energy_sources": sources})
+    with pytest.raises(data.ThermalSystemError) as err:
+        await restarted.async_mutate_thermal_system(
+            output, stale_revision, THERMAL_INPUT
+        )
+    assert err.value.code == "conflict"
+    assert persisted is not None
+    assert persisted == {"revision": persisted["revision"]}
+    assert persisted["revision"] != stale_revision
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"][output] == persisted
+    assert (await restarted.async_get_thermal_systems())[output] == persisted
+
 
 @pytest.mark.parametrize("error", [OSError, WriteError])
 async def test_startup_prune_write_failure(

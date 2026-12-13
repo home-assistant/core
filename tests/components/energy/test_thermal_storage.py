@@ -10,17 +10,73 @@ import pytest
 from pytest_homeassistant.common import MockUser, flush_store
 
 from homeassistant.components import websocket_api
-from homeassistant.components.energy import DOMAIN, data
+from homeassistant.components.energy import DOMAIN, data, websocket_api as energy_ws
 from homeassistant.components.energy.llm import UpdatePreferencesTool
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.llm import LLMContext, ToolInput
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
+from homeassistant.util.file import WriteError
 from homeassistant.util.json import json_loads
 
 OUTPUT = "sensor.delivered_heat"
 INPUT = "sensor.heating_electricity"
+
+
+async def test_save_prefs_thermal_write_error(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Send a dispatcher error with the original native save request ID."""
+    hass_storage[data.THERMAL_STORAGE_KEY] = {
+        "version": data.THERMAL_STORAGE_VERSION,
+        "minor_version": 1,
+        "key": data.THERMAL_STORAGE_KEY,
+        "data": {
+            OUTPUT: {
+                "revision": "stored",
+                "heating": {
+                    "input": {"type": "electricity", "stat_consumption": INPUT},
+                    "effective_from": "2026-01-01T00:00:00+00:00",
+                },
+            }
+        },
+    }
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA(
+                [{"type": "heat", "stat_energy_from": OUTPUT}]
+            )
+        }
+    )
+    energy_ws.async_setup(hass)
+    responses: list[bytes | str | dict[str, Any]] = []
+    connection = websocket_api.ActiveConnection(
+        logging.getLogger(__name__),
+        hass,
+        responses.append,
+        MockUser(is_owner=True),
+        None,
+        remote=None,
+    )
+
+    with patch.object(
+        manager._thermal_store, "async_save", side_effect=WriteError("Write failed")
+    ):
+        connection.async_handle(
+            {"id": 42, "type": "energy/save_prefs", "energy_sources": []}
+        )
+        await hass.async_block_till_done()
+
+    assert responses == [
+        {
+            "id": 42,
+            "type": "result",
+            "success": False,
+            "error": {"code": "home_assistant_error", "message": "Write failed"},
+        }
+    ]
 
 
 @pytest.mark.usefixtures("recorder_mock")

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from itertools import chain
 import logging
 import math
@@ -1181,7 +1181,11 @@ class EnergyManager:
         if (
             self._thermal_storage_available
             and self.data is not None
-            and (pruned := self._orphaned_thermal_systems(self.data))
+            and (
+                pruned := self._invalidated_thermal_systems(
+                    self._heat_outputs(self.data)
+                )
+            )
         ):
             try:
                 await self._async_save_thermal_systems(pruned)
@@ -1190,7 +1194,7 @@ class EnergyManager:
                     "Unable to persist orphaned thermal link cleanup", exc_info=True
                 )
                 self._thermal_systems.update(pruned)
-                # Retry before a native source update can put an orphan back on disk.
+                # Retry before saving native preferences.
                 self._thermal_prune_pending = True
         # The power sensors may have been renamed while energy was not loaded
         self._async_refresh_power_stat_rates()
@@ -1275,14 +1279,20 @@ class EnergyManager:
                 data["energy_sources"] = self._process_energy_sources(
                     data["energy_sources"]
                 )
+
+            if self.data is None or "energy_sources" in update:
+                outputs = self._heat_outputs(data)
+                removed = (
+                    self._heat_outputs(self.data) - outputs
+                    if self.data is not None
+                    else set()
+                )
                 if self._thermal_storage_available:
-                    # Persist invalidation before the native output change can reach disk.
-                    pruned = self._orphaned_thermal_systems(data)
+                    pruned = self._invalidated_thermal_systems(outputs, removed)
                     if pruned or self._thermal_prune_pending:
+                        # Persist invalidation before the native update can reach disk.
                         await self._async_save_thermal_systems(pruned)
-                elif self.data is not None and (
-                    self._heat_outputs(self.data) - self._heat_outputs(data)
-                ):
+                elif removed:
                     self._require_thermal_storage()
 
             self._async_save(data)
@@ -1308,16 +1318,16 @@ class EnergyManager:
             if source["type"] == "heat"
         }
 
-    def _orphaned_thermal_systems(
-        self, data: EnergyPreferences
+    def _invalidated_thermal_systems(
+        self, outputs: set[str], removed: Iterable[str] = ()
     ) -> dict[str, ThermalSystem]:
-        """Get revision-only entries for links whose outputs disappeared."""
-        outputs = self._heat_outputs(data)
-        return {
-            output: {"revision": uuid4().hex}
+        """Invalidate removed outputs and orphaned links."""
+        orphaned = {
+            output
             for output, system in self._thermal_systems.items()
             if output not in outputs and "heating" in system
         }
+        return {output: {"revision": uuid4().hex} for output in orphaned.union(removed)}
 
     async def _async_save_thermal_systems(
         self, changes: dict[str, ThermalSystem]
