@@ -1230,3 +1230,21 @@ async def test_a_device_gone_while_hass_was_stopped_is_removed(
         is not None
     )
     assert entity_registry.async_get("sensor.iphone_battery") is not None
+
+
+@pytest.mark.usefixtures("icloud_client")
+async def test_unload_without_runtime_data(hass: HomeAssistant) -> None:
+    """Test that unloading an entry whose setup never completed does not raise.
+
+    An entry can be unloaded without runtime_data, for example when setup did
+    not finish; the account cleanup must be skipped instead of raising.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    del entry.runtime_data
+
+    assert await hass.config_entries.async_unload(entry.entry_id)

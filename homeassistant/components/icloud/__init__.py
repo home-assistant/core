@@ -92,8 +92,11 @@ async def _async_first_refresh(account: IcloudAccount) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
     """Unload a config entry."""
-    account = entry.runtime_data
+    account = getattr(entry, "runtime_data", None)
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    if account is None:
+        # The entry never finished setup, so there is nothing to stop.
+        return
     for unsub in account.listeners:
         unsub()
     account.listeners.clear()
