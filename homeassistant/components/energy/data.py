@@ -1764,7 +1764,7 @@ class EnergyManager:
                 ):
                     try:
                         await self._store.async_save_immediately(flush_preferences)
-                    except OSError, WriteError:
+                    except OSError, WriteError, SerializationError, RuntimeError:
                         # A timer may already have consumed the pending save.
                         self._async_save(flush_preferences)
                         raise

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Coroutine, Iterator
+from datetime import timedelta
 import json
 from pathlib import Path
 import shutil
@@ -10,7 +11,11 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import async_test_home_assistant, flush_store
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    async_test_home_assistant,
+    flush_store,
+)
 
 from homeassistant.components.energy import data
 from homeassistant.components.energy.helpers import generate_power_sensor_unique_id
@@ -28,6 +33,7 @@ from homeassistant.const import (
 from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError, write_utf8_file_atomic
 from homeassistant.util.json import SerializationError, json_loads, load_json
 
@@ -596,6 +602,83 @@ async def disk_linked_manager(
             yield hass, await _async_linked_manager(hass)
         finally:
             await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize(
+    ("error", "target"),
+    [
+        pytest.param(
+            SerializationError,
+            "homeassistant.helpers.storage.json_helper.prepare_save_json",
+            id="serialization",
+        ),
+        pytest.param(
+            RuntimeError,
+            "asyncio.base_events.BaseEventLoop.run_in_executor",
+            id="executor",
+        ),
+    ],
+)
+async def test_failed_native_flush_retries_consumed_snapshot_at_shutdown(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+    error: type[Exception],
+    target: str,
+) -> None:
+    """Retry accepted native preferences after both writes fail."""
+    hass, manager = disk_linked_manager
+    directory = tmp_path / ".storage"
+    native_file = directory / data.STORAGE_KEY
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    linked = (await manager.async_get_thermal_systems())[OUTPUT]
+    unlinked = await manager.async_mutate_thermal_system(
+        OUTPUT, linked["revision"], None
+    )
+    original_native = native_file.read_bytes()
+    original_thermal = thermal_file.read_bytes()
+
+    await manager.async_update(
+        {
+            "device_consumption": [
+                {"stat_consumption": INPUT},
+                {"stat_consumption": OTHER_INPUT},
+            ]
+        }
+    )
+    accepted = manager.data
+    with patch(
+        "homeassistant.helpers.storage.write_utf8_file_atomic",
+        side_effect=WriteError("Timer write failed"),
+    ) as write:
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+        await hass.async_block_till_done()
+    assert write.call_count == 1
+    assert write.call_args.args[0] == str(native_file)
+    assert native_file.read_bytes() == original_native
+
+    failure = error("Immediate flush failed")
+    with (
+        patch(target, side_effect=failure),
+        patch.object(
+            manager._thermal_store,
+            "async_save",
+            wraps=manager._thermal_store.async_save,
+        ) as thermal_save,
+        pytest.raises(error) as err,
+    ):
+        await manager.async_mutate_thermal_system(
+            OUTPUT, unlinked["revision"], THERMAL_INPUT
+        )
+    assert err.value is failure
+    thermal_save.assert_not_awaited()
+    assert manager.data is accepted
+    assert await manager.async_get_thermal_systems() == {OUTPUT: unlinked}
+    assert native_file.read_bytes() == original_native
+
+    await hass.async_stop(force=True)
+
+    assert thermal_file.read_bytes() == original_thermal
+    assert load_json(str(native_file))["data"] == accepted
 
 
 async def _cancel_blocked_thermal_write(
