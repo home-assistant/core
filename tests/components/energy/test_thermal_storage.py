@@ -238,6 +238,7 @@ async def test_repair_after_thermal_store_restored(
         issue_id = "thermal_storage_corrupt"
         flows = repairs.repairs_flow_manager(hass)
         form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
+        stale_form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
         real_open = data.AtomicWriter.open
 
         def restore_before_commit(writer: data.AtomicWriter) -> Any:
@@ -260,6 +261,9 @@ async def test_repair_after_thermal_store_restored(
                 result = await flows.async_configure(form["flow_id"], {})
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "no_longer_quarantined"
+            stale_result = await flows.async_configure(stale_form["flow_id"], {})
+            assert stale_result["type"] is FlowResultType.ABORT
+            assert stale_result["reason"] == "no_longer_quarantined"
             # pylint: disable-next=home-assistant-tests-registry-fixtures
             registry = ir.async_get(hass)
             assert registry.async_get_issue(DOMAIN, issue_id) is None
