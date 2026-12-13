@@ -17,8 +17,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.entity import get_supported_features
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
-from . import ATTR_POSITION, CoverEntityFeature
-from .const import DOMAIN, CoverService, CoverServiceArgument
+from .const import DOMAIN, CoverEntityFeature, CoverService, CoverServiceArgument
 
 CMD_ACTION_TYPES = {"open", "close", "stop", "open_tilt", "close_tilt"}
 POSITION_ACTION_TYPES = {"set_position", "set_tilt_position"}
@@ -111,7 +110,7 @@ async def async_get_action_capabilities(
     return {
         "extra_fields": probatio.Schema(
             {
-                probatio.Optional(ATTR_POSITION, default=0): probatio.All(
+                probatio.Optional("position", default=0): probatio.All(
                     probatio.Coerce(int), probatio.Percentage()
                 )
             }

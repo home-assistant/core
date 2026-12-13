@@ -28,6 +28,7 @@ from homeassistant.components.anthropic.const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_THINKING_BUDGET,
     CONF_THINKING_TYPE,
@@ -728,6 +729,37 @@ async def test_repair_flow_no_deprecated_models(
             {CONF_TOOL_SEARCH: True},
             {CONF_THINKING_TYPE: "adaptive", CONF_EFFORT: "low"},
             id="unsupported_tool_search",
+        ),
+        pytest.param(
+            "claude-opus-5-5",
+            _copy_model_info("claude-opus-5-5"),
+            {CONF_FAST_MODE: True},
+            {
+                CONF_THINKING_TYPE: "adaptive",
+                CONF_EFFORT: "low",
+                CONF_FAST_MODE: True,
+            },
+            id="supported_fast_mode",
+        ),
+        pytest.param(
+            "claude-opus-5-5-20260921",
+            _copy_model_info("claude-opus-5-5").model_copy(
+                update={"id": "claude-opus-5-5-20260921"}
+            ),
+            {CONF_FAST_MODE: True},
+            {
+                CONF_THINKING_TYPE: "adaptive",
+                CONF_EFFORT: "low",
+                CONF_FAST_MODE: True,
+            },
+            id="versioned_supported_fast_mode",
+        ),
+        pytest.param(
+            "claude-sonnet-5-5",
+            _copy_model_info("claude-sonnet-5-5"),
+            {CONF_FAST_MODE: True},
+            {CONF_THINKING_TYPE: "adaptive", CONF_EFFORT: "low"},
+            id="unsupported_fast_mode",
         ),
         pytest.param(
             "claude-opus-5-5",

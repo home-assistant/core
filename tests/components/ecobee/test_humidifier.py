@@ -3,59 +3,34 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.ecobee.humidifier import MODE_MANUAL, MODE_OFF
+from homeassistant.components.ecobee.humidifier import MODE_MANUAL
 from homeassistant.components.humidifier import (
-    ATTR_ACTION,
-    ATTR_AVAILABLE_MODES,
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_HUMIDITY,
-    ATTR_MAX_HUMIDITY,
-    ATTR_MIN_HUMIDITY,
-    DEFAULT_MAX_HUMIDITY,
-    DEFAULT_MIN_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
     MODE_AUTO,
-    HumidifierAction,
-    HumidifierDeviceClass,
-    HumidifierEntityFeature,
     HumidifierService,
     HumidifierServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_OFF,
-    STATE_ON,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .common import setup_platform
 
 DEVICE_ID = "humidifier.ecobee"
 
 
-async def test_attributes(hass: HomeAssistant) -> None:
+async def test_attributes(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test the humidifier attributes are correct."""
-    await setup_platform(hass, HUMIDIFIER_DOMAIN)
+    config_entry = await setup_platform(hass, HUMIDIFIER_DOMAIN)
 
-    state = hass.states.get(DEVICE_ID)
-    assert state.state == STATE_ON
-    assert state.attributes[ATTR_ACTION] == HumidifierAction.HUMIDIFYING
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 15
-    assert state.attributes[ATTR_MIN_HUMIDITY] == DEFAULT_MIN_HUMIDITY
-    assert state.attributes[ATTR_MAX_HUMIDITY] == DEFAULT_MAX_HUMIDITY
-    assert state.attributes[ATTR_HUMIDITY] == 40
-    assert state.attributes[ATTR_AVAILABLE_MODES] == [
-        MODE_OFF,
-        MODE_AUTO,
-        MODE_MANUAL,
-    ]
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "ecobee"
-    assert state.attributes[ATTR_DEVICE_CLASS] == HumidifierDeviceClass.HUMIDIFIER
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == HumidifierEntityFeature.MODES
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_turn_on(hass: HomeAssistant) -> None:

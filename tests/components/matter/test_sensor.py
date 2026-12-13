@@ -32,6 +32,7 @@ def platform() -> Platform:
     return Platform.SENSOR
 
 
+@pytest.mark.timeout(30)  # sets up every node fixture and snapshots all sensors
 @pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "matter_devices")
 async def test_sensors(
@@ -1354,6 +1355,168 @@ async def test_general_diagnostics_sensors_disabled_by_default(
         entry = entity_registry.async_get(entity_id)
         assert entry, f"Expected {entity_id} to be registered"
         assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.parametrize(
+    "node_fixture",
+    ["mock_meter_identification"],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("entity_id", "attribute", "initial", "new_value", "expected"),
+    [
+        pytest.param(
+            "sensor.mock_meter_identification_meter_serial_number",
+            clusters.MeterIdentification.Attributes.MeterSerialNumber,
+            "METER_001",
+            "987654321",
+            "987654321",
+            id="meter_serial_number",
+        ),
+        pytest.param(
+            "sensor.mock_meter_identification_meter_serial_number",
+            clusters.MeterIdentification.Attributes.MeterSerialNumber,
+            "METER_001",
+            None,
+            "unknown",
+            id="meter_serial_number_null",
+        ),
+        pytest.param(
+            "sensor.mock_meter_identification_point_of_delivery",
+            clusters.MeterIdentification.Attributes.PointOfDelivery,
+            "12345678901234",
+            "12345678904321",
+            "12345678904321",
+            id="point_of_delivery",
+        ),
+        pytest.param(
+            "sensor.mock_meter_identification_meter_protocol_version",
+            clusters.MeterIdentification.Attributes.ProtocolVersion,
+            "IEC 62056-21",
+            "1",
+            "1",
+            id="meter_protocol_version",
+        ),
+        pytest.param(
+            "sensor.mock_meter_identification_meter_type",
+            clusters.MeterIdentification.Attributes.MeterType,
+            "utility",
+            1,
+            "private",
+            id="meter_type_private",
+        ),
+        pytest.param(
+            "sensor.mock_meter_identification_meter_type",
+            clusters.MeterIdentification.Attributes.MeterType,
+            "utility",
+            2,
+            "generic",
+            id="meter_type_generic",
+        ),
+        pytest.param(
+            "sensor.mock_meter_identification_meter_type",
+            clusters.MeterIdentification.Attributes.MeterType,
+            "utility",
+            3,
+            "unknown",
+            id="meter_type_unknown_value",
+        ),
+    ],
+)
+async def test_meter_identification_attributes(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    attribute: ClusterAttributeDescriptor,
+    initial: str,
+    new_value: str | int | None,
+    expected: str,
+) -> None:
+    """Test meter identification attributes update their sensors."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial
+
+    set_node_attribute(
+        matter_node,
+        1,
+        attribute.cluster_id,
+        attribute.attribute_id,
+        new_value,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_meter_identification"])
+@pytest.mark.parametrize(
+    "attributes",
+    [{"1/2822/0": None, "1/2822/1": None, "1/2822/2": None, "1/2822/3": None}],
+)
+async def test_meter_identification_discovered_with_null_value_at_startup(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test meter identification sensors are still discovered when null at startup.
+
+    All four MeterIdentification attributes are nullable per the Matter spec.
+    This test helps prevent regressions if allow_none_value=True is removed
+    from their discovery schemas.
+    """
+    meter_type_state = hass.states.get("sensor.mock_meter_identification_meter_type")
+    assert meter_type_state
+    assert meter_type_state.state == "unknown"
+
+    point_of_delivery_state = hass.states.get(
+        "sensor.mock_meter_identification_point_of_delivery"
+    )
+    assert point_of_delivery_state
+    assert point_of_delivery_state.state == "unknown"
+
+    meter_serial_number_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_serial_number"
+    )
+    assert meter_serial_number_state
+    assert meter_serial_number_state.state == "unknown"
+
+    protocol_version_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_protocol_version"
+    )
+    assert protocol_version_state
+    assert protocol_version_state.state == "unknown"
+
+    set_node_attribute(matter_node, 1, 2822, 0, 0)
+    set_node_attribute(matter_node, 1, 2822, 1, "12345678901234")
+    set_node_attribute(matter_node, 1, 2822, 2, "METER_001")
+    set_node_attribute(matter_node, 1, 2822, 3, "IEC 62056-21")
+    await trigger_subscription_callback(hass, matter_client)
+
+    meter_type_state = hass.states.get("sensor.mock_meter_identification_meter_type")
+    assert meter_type_state
+    assert meter_type_state.state == "utility"
+
+    point_of_delivery_state = hass.states.get(
+        "sensor.mock_meter_identification_point_of_delivery"
+    )
+    assert point_of_delivery_state
+    assert point_of_delivery_state.state == "12345678901234"
+
+    meter_serial_number_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_serial_number"
+    )
+    assert meter_serial_number_state
+    assert meter_serial_number_state.state == "METER_001"
+
+    protocol_version_state = hass.states.get(
+        "sensor.mock_meter_identification_meter_protocol_version"
+    )
+    assert protocol_version_state
+    assert protocol_version_state.state == "IEC 62056-21"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_electrical_utility_meter"])

@@ -73,5 +73,9 @@ This repository contains the core of Home Assistant, a Python 3 based home autom
 This project follows the [Open Home Foundation AI Policy](AI_POLICY.md).
 Autonomous contributions are not accepted: a human must review, understand,
 and be able to explain every change before it is submitted. Do not open
-issues or pull requests autonomously, and do not post comments on behalf of
-a user without their review.
+issues or pull requests autonomously.
+
+Do not comment on the user's behalf. Do not post issue comments, pull
+request comments, reviews, or replies unless the user explicitly asks you
+to send that text. Write the proposed comment in your reply and leave
+sending it to the user.

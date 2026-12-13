@@ -4,7 +4,8 @@ from datetime import timedelta
 import logging
 from typing import Any, override
 
-from meteoalarmapi import Meteoalert, ServerError, UnexpectedError, WrongCountry
+from meteoalarmapi import ServerError, UnexpectedError, WrongCountry
+from meteoalarmapi.aio import AsyncMeteoalert
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -50,7 +51,7 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self,
         hass: HomeAssistant,
         config_entry: MeteoAlarmConfigEntry,
-        api: Meteoalert,
+        api: AsyncMeteoalert,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -66,12 +67,12 @@ class MeteoAlarmCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the most severe alert, or an empty dict when there is none."""
         try:
-            alert = await self.hass.async_add_executor_job(self.api.get_alert)
+            alert = await self.api.async_get_alert()
             if self.api.partial and self.api.province_matched:
                 # The name is a whole area name or a code: fetch again without
                 # the areas whose names contain it
                 self._confirm_province()
-                alert = await self.hass.async_add_executor_job(self.api.get_alert)
+                alert = await self.api.async_get_alert()
         except (ServerError, UnexpectedError, WrongCountry) as err:
             raise UpdateFailedUnreachable(
                 f"Error fetching MeteoAlarm data: {err}"
