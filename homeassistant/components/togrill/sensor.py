@@ -2,8 +2,10 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, cast, override
 
+from togrill_bluetooth.estimator import Estimate, Phase
 from togrill_bluetooth.packets import Packet, PacketA0Notify, PacketA1Notify
 
 from homeassistant.components.sensor import (
@@ -13,7 +15,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -110,6 +112,43 @@ ENTITY_DESCRIPTIONS = (
 )
 
 
+PHASE_STATES = {
+    Phase.STEADY: "steady",
+    Phase.COOLING: "cooling",
+    Phase.WARMING_UP: "warming_up",
+    Phase.HEATING: "heating",
+    Phase.STALL: "stall",
+    Phase.DONE: "done",
+}
+
+
+@dataclass(kw_only=True, frozen=True)
+class ToGrillEstimateSensorEntityDescription(SensorEntityDescription):
+    """Description of a sensor based on the estimate of a probe."""
+
+    value_fn: Callable[[Estimate], StateType | datetime]
+    is_significant: Callable[[Any, Any], bool] = lambda old, new: True
+
+
+ESTIMATE_DESCRIPTIONS = (
+    ToGrillEstimateSensorEntityDescription(
+        key="estimated_done",
+        translation_key="estimated_done",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda estimate: estimate.done,
+        # Estimates jitter from sample to sample
+        is_significant=lambda old, new: abs(new - old) > timedelta(minutes=1),
+    ),
+    ToGrillEstimateSensorEntityDescription(
+        key="cook_phase",
+        translation_key="cook_phase",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(PHASE_STATES.values()),
+        value_fn=lambda estimate: PHASE_STATES[estimate.phase],
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ToGrillConfigEntry,
@@ -123,6 +162,11 @@ async def async_setup_entry(
         ToGrillSensor(coordinator, entity_description)
         for entity_description in ENTITY_DESCRIPTIONS
         if entity_description.entity_supported(entry.data)
+    )
+    async_add_entities(
+        ToGrillEstimateSensor(coordinator, entity_description, probe_number)
+        for probe_number in range(1, entry.data[CONF_PROBE_COUNT] + 1)
+        for entity_description in ESTIMATE_DESCRIPTIONS
     )
 
 
@@ -157,3 +201,43 @@ class ToGrillSensor(ToGrillEntity, SensorEntity):
         ):
             return self.entity_description.packet_extract(packet)
         return None
+
+
+class ToGrillEstimateSensor(ToGrillEntity, SensorEntity):
+    """Representation of a sensor based on the estimate of a probe."""
+
+    entity_description: ToGrillEstimateSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: ToGrillCoordinator,
+        entity_description: ToGrillEstimateSensorEntityDescription,
+        probe_number: int,
+    ) -> None:
+        """Initialize sensor."""
+
+        super().__init__(coordinator, probe_number)
+        self.entity_description = entity_description
+        self._probe_number = probe_number
+        self._attr_unique_id = (
+            f"{coordinator.address}_{entity_description.key}_{probe_number}"
+        )
+        self._attr_native_value = self._get_value()
+
+    def _get_value(self) -> StateType | datetime:
+        if estimate := self.coordinator.estimator.estimate(self._probe_number):
+            return self.entity_description.value_fn(estimate)
+        return None
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        value = self._get_value()
+        current = self._attr_native_value
+        if (
+            value is None
+            or current is None
+            or self.entity_description.is_significant(current, value)
+        ):
+            self._attr_native_value = value
+        super()._handle_coordinator_update()
