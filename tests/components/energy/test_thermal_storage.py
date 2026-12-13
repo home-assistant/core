@@ -348,12 +348,12 @@ async def test_save_prefs_disk_write_failure(
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         energy_ws.async_setup(hass)
-        responses: list[dict[str, Any]] = []
+        responses: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
         def send(message: bytes | str | dict[str, Any]) -> None:
-            responses.append(
-                message if isinstance(message, dict) else json_loads(message)
-            )
+            response = message if isinstance(message, dict) else json_loads(message)
+            assert isinstance(response, dict)
+            responses.put_nowait(response)
 
         connection = websocket_api.ActiveConnection(
             logging.getLogger(__name__),
@@ -365,12 +365,12 @@ async def test_save_prefs_disk_write_failure(
         )
 
         async def command(name: str, **fields: Any) -> dict[str, Any]:
+            message_id = connection.last_id + 1
             connection.async_handle(
-                {"id": connection.last_id + 1, "type": f"energy/{name}", **fields}
+                {"id": message_id, "type": f"energy/{name}", **fields}
             )
-            await hass.async_block_till_done()
-            (response,) = responses
-            responses.clear()
+            response = await asyncio.wait_for(responses.get(), timeout=5)
+            assert response["id"] == message_id
             return response
 
         writing = asyncio.Event()
@@ -393,22 +393,18 @@ async def test_save_prefs_disk_write_failure(
                 )
                 try:
                     await asyncio.wait_for(writing.wait(), timeout=5)
-                    assert responses == []
+                    assert responses.empty()
                     assert load_json(str(native))["data"] == expected
                     assert thermal.read_bytes() == original_thermal
                 finally:
                     release.set()
-                    await hass.async_block_till_done()
 
-            assert responses == [
-                {
-                    "id": 42,
-                    "type": "result",
-                    "success": False,
-                    "error": {"code": code, "message": message},
-                }
-            ]
-            responses.clear()
+            assert await asyncio.wait_for(responses.get(), timeout=5) == {
+                "id": 42,
+                "type": "result",
+                "success": False,
+                "error": {"code": code, "message": message},
+            }
             assert (await command("get_prefs"))["result"] == expected
             systems = (await command("get_thermal_systems"))["result"]
             assert systems == ({} if committed else {OUTPUT: {"revision": "stored"}})
