@@ -117,7 +117,7 @@
         },
         "step": {
           "confirm": {
-            "description": "Energy could not read the electrical input links for your Heat sources. Energy set aside the unreadable file. You can find saved copies at {backup_path}. These copies may contain invalid data.\n\nTo recover your links, cancel this repair, copy a known-good backup to {original_path}, then restart Home Assistant.\n\nTo start over with empty links, confirm the reset, then open Energy settings to link your inputs again. Resetting keeps your other Energy preferences and the saved files.",
+            "description": "There is no active file for the electrical input links for your Heat sources. Saved copies are available at {backup_path}, but they may contain invalid data. Home Assistant does not select a copy automatically.\n\nTo recover your links, cancel this repair, copy a known-good backup to {original_path}, then restart Home Assistant.\n\nTo start over with empty links, confirm the reset, then open Energy settings to link your inputs again. Resetting keeps your other Energy preferences and the saved files.",
             "title": "Reset Heat source links"
           }
         }
