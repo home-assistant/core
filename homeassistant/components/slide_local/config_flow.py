@@ -221,18 +221,6 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_handle_discovery(self, mac: str, ip: str) -> ConfigFlowResult:
         """Handle a discovered Slide device."""
         discovered_mac = format_mac(mac)
-        probes = self.hass.data.setdefault(DISCOVERY_PROBES, {})
-        probes[discovered_mac] = self.flow_id
-        try:
-            return await self._async_probe_discovery(discovered_mac, ip, probes)
-        finally:
-            if probes.get(discovered_mac) == self.flow_id:
-                del probes[discovered_mac]
-
-    async def _async_probe_discovery(
-        self, discovered_mac: str, ip: str, probes: dict[str, str]
-    ) -> ConfigFlowResult:
-        """Verify a discovered address before updating its entry."""
         entry = self.hass.config_entries.async_entry_for_domain_unique_id(
             DOMAIN, discovered_mac
         )
@@ -240,6 +228,22 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(discovered_mac)
             self._abort_if_unique_id_configured()
 
+        probes = self.hass.data.setdefault(DISCOVERY_PROBES, {})
+        probes[discovered_mac] = self.flow_id
+        try:
+            return await self._async_probe_discovery(discovered_mac, ip, probes, entry)
+        finally:
+            if probes.get(discovered_mac) == self.flow_id:
+                del probes[discovered_mac]
+
+    async def _async_probe_discovery(
+        self,
+        discovered_mac: str,
+        ip: str,
+        probes: dict[str, str],
+        entry: SlideConfigEntry | None,
+    ) -> ConfigFlowResult:
+        """Verify a discovered address before updating its entry."""
         _LOGGER.debug("Slide device discovered, ip %s", ip)
 
         original_host = entry.data[CONF_HOST] if entry else None

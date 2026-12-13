@@ -25,7 +25,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import CONF_INVERT_POSITION, DEFAULT_OFFSET, DOMAIN
 
@@ -64,6 +68,9 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Validate that the configured Slide responds at its host."""
         try:
             await self._async_read_slide_info()
+        except UpdateFailedUnreachable:
+            await self.async_refresh()
+            raise
         except UpdateFailed as error:
             self.async_set_update_error(error)
             raise
@@ -72,12 +79,12 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Read and validate the configured Slide."""
         try:
             data = await self.slide.slide_info(self.host)
-        except (
-            ClientConnectionError,
-            AuthenticationFailed,
-            ClientTimeoutError,
-            DigestAuthCalcError,
-        ) as ex:
+        except (ClientConnectionError, ClientTimeoutError) as ex:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="update_error",
+            ) from ex
+        except (AuthenticationFailed, DigestAuthCalcError) as ex:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_error",

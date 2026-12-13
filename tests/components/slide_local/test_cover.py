@@ -1,10 +1,11 @@
 """Tests for the Slide Local cover platform."""
 
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
-from goslideapi.goslideapi import ClientConnectionError
+from goslideapi.goslideapi import ClientConnectionError, ClientTimeoutError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -67,6 +68,74 @@ async def test_connection_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    assert hass.states.get(ENTITY_ID).state == CoverState.OPEN
+
+
+@pytest.mark.parametrize("exception", [ClientConnectionError, ClientTimeoutError])
+async def test_unreachable_logging(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    exception: type[Exception],
+) -> None:
+    """Test an unreachable device is logged once at info and once on recovery."""
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    caplog.set_level(logging.INFO, logger="homeassistant.components.slide_local")
+    mock_slide_api.slide_info.side_effect = exception
+
+    with pytest.raises(UpdateFailed):
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    mock_slide_api.slide_open.assert_not_called()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    freezer.tick(delta=timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_slide_api.slide_info.side_effect = None
+    mock_slide_api.slide_info.return_value = get_data()
+    freezer.tick(delta=timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == CoverState.OPEN
+
+    assert [
+        (record.levelno, record.message)
+        for record in caplog.records
+        if record.name == "homeassistant.components.slide_local.coordinator"
+        and record.levelno >= logging.INFO
+    ] == [
+        (logging.INFO, "Slide is unavailable: Error while updating data from the API"),
+        (logging.INFO, "Fetching Slide data recovered"),
+    ]
+
+
+async def test_action_connection_recovers_on_immediate_refresh(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a transient action failure does not mark a reachable Slide unavailable."""
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    mock_slide_api.slide_info.side_effect = [ClientConnectionError, get_data()]
+
+    with pytest.raises(UpdateFailed):
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+
+    mock_slide_api.slide_open.assert_not_called()
     assert hass.states.get(ENTITY_ID).state == CoverState.OPEN
 
 

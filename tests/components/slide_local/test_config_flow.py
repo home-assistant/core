@@ -694,6 +694,49 @@ async def test_discovery_retries_are_bounded(
 
 
 @DISCOVERY_PARAMS
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_same_host_discovery_does_not_cancel_new_address_probe(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Test rediscovery of the old address does not cancel a new address probe."""
+    mock_config_entry.add_to_hass(hass)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slide_info(host: str) -> dict[str, Any]:
+        started.set()
+        await release.wait()
+        return get_data()
+
+    mock_slide_api.slide_info.side_effect = slide_info
+    new_address = replace(
+        discovery_info,
+        ip_address=ip_address("127.0.0.3"),
+        ip_addresses=[ip_address("127.0.0.3")],
+    )
+    pending = asyncio.create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=new_address
+        )
+    )
+    await started.wait()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source}, data=discovery_info
+    )
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == HOST
+
+    release.set()
+    assert (await pending)["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "127.0.0.3"
+    mock_slide_api.slide_info.assert_awaited_once_with("127.0.0.3")
+
+
+@DISCOVERY_PARAMS
 @pytest.mark.parametrize(
     ("first", "second", "expected_host"),
     [
