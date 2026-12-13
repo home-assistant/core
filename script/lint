@@ -15,14 +15,16 @@ printf "%s\n" $files
 echo "=============="
 echo "LINT with ruff"
 echo "=============="
-prek run ruff-check --files $files
+status=0
+prek run ruff-check --files $files || status=1
 echo "================"
 echo "LINT with pylint"
 echo "================"
 pylint_files=$(echo "$files" | grep -v '^tests.*')
 if [ -z "$pylint_files" ] ; then
   echo "Only test files changed. Skipping\n"
-  exit
+  exit $status
 fi
-pylint $pylint_files
+pylint $pylint_files || status=1
 echo
+exit $status

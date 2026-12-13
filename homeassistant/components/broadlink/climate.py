@@ -4,9 +4,9 @@ from enum import IntEnum
 from typing import Any, override
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -63,7 +63,7 @@ class BroadlinkThermostat(BroadlinkEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs[ATTR_TEMPERATURE]
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
         await self._device.async_request(self._device.api.set_temp, temperature)
         self._attr_native_target_temperature = temperature
         self.async_write_ha_state()

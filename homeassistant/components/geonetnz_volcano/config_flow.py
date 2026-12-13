@@ -7,38 +7,29 @@ import probatio
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import (
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_UNIT_SYSTEM,
 )
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.selector import LocationSelector, LocationSelectorConfig
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from .const import DEFAULT_RADIUS, DOMAIN, IMPERIAL_UNITS, METRIC_UNITS
 
-
-@callback
-def configured_instances(hass: HomeAssistant) -> set[str]:
-    """Return a set of configured GeoNet NZ Volcano instances."""
-    return {
-        f"{entry.data[CONF_LATITUDE]}, {entry.data[CONF_LONGITUDE]}"
-        for entry in hass.config_entries.async_entries(DOMAIN)
+STEP_USER_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_LOCATION): LocationSelector(
+            LocationSelectorConfig(radius=True)
+        ),
     }
+)
 
 
 class GeonetnzVolcanoFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle a GeoNet NZ Volcano config flow."""
 
-    async def _show_form(self, errors=None):
-        """Show the form to the user."""
-        data_schema = probatio.Schema(
-            {probatio.Optional(CONF_RADIUS, default=DEFAULT_RADIUS): cv.positive_int}
-        )
-
-        return self.async_show_form(
-            step_id="user", data_schema=data_schema, errors=errors or {}
-        )
+    VERSION = 2
 
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import a config entry from configuration.yaml."""
@@ -49,17 +40,39 @@ class GeonetnzVolcanoFlowHandler(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the start of the config flow."""
+        errors: dict[str, str] = {}
+
         if not user_input:
-            return await self._show_form()
+            return self.async_show_form(
+                step_id="user",
+                data_schema=self.add_suggested_values_to_schema(
+                    STEP_USER_DATA_SCHEMA,
+                    user_input
+                    or {
+                        CONF_LOCATION: {
+                            CONF_LATITUDE: self.hass.config.latitude,
+                            CONF_LONGITUDE: self.hass.config.longitude,
+                            CONF_RADIUS: DEFAULT_RADIUS,
+                        }
+                    },
+                ),
+                errors=errors,
+            )
+        user_input[CONF_LOCATION].setdefault(CONF_RADIUS, DEFAULT_RADIUS)
 
-        latitude = user_input.get(CONF_LATITUDE, self.hass.config.latitude)
-        user_input[CONF_LATITUDE] = latitude
-        longitude = user_input.get(CONF_LONGITUDE, self.hass.config.longitude)
-        user_input[CONF_LONGITUDE] = longitude
+        identifier = (
+            f"{user_input[CONF_LOCATION][CONF_LATITUDE]}, "
+            f"{user_input[CONF_LOCATION][CONF_LONGITUDE]}"
+        )
 
-        identifier = f"{user_input[CONF_LATITUDE]}, {user_input[CONF_LONGITUDE]}"
-        if identifier in configured_instances(self.hass):
-            return await self._show_form({"base": "already_configured"})
+        self._async_abort_entries_match(
+            {
+                CONF_LATITUDE: user_input[CONF_LOCATION][CONF_LATITUDE],
+                CONF_LONGITUDE: user_input[CONF_LOCATION][CONF_LONGITUDE],
+            }
+        )
+        await self.async_set_unique_id(identifier)
+        self._abort_if_unique_id_configured()
 
         if self.hass.config.units is US_CUSTOMARY_SYSTEM:
             user_input[CONF_UNIT_SYSTEM] = IMPERIAL_UNITS

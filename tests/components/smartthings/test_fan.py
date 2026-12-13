@@ -9,21 +9,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
+    FanEntityStateAttribute,
+    FanService,
+    FanServiceArgument,
 )
 from homeassistant.components.smartthings import MAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_UNAVAILABLE,
-    Platform,
-)
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -58,8 +50,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (FanService.TURN_ON, Command.ON),
+        (FanService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_turn_on_off(
@@ -77,7 +69,7 @@ async def test_turn_on_off(
     await hass.services.async_call(
         FAN_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -99,8 +91,11 @@ async def test_set_percentage(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: "fan.theater_fake_fan", ATTR_PERCENTAGE: 50},
+        FanService.SET_PERCENTAGE,
+        {
+            TargetKey.ENTITY_ID: "fan.theater_fake_fan",
+            FanServiceArgument.PERCENTAGE: 50,
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -131,8 +126,8 @@ async def test_set_percentage_off(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_PERCENTAGE: 0},
+        FanService.SET_PERCENTAGE,
+        {TargetKey.ENTITY_ID: entity_id, FanServiceArgument.PERCENTAGE: 0},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -154,8 +149,11 @@ async def test_set_percentage_on(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "fan.theater_fake_fan", ATTR_PERCENTAGE: 50},
+        FanService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: "fan.theater_fake_fan",
+            FanServiceArgument.PERCENTAGE: 50,
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -178,8 +176,11 @@ async def test_set_preset_mode(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: "fan.theater_fake_fan", ATTR_PRESET_MODE: "turbo"},
+        FanService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: "fan.theater_fake_fan",
+            FanServiceArgument.PRESET_MODE: "turbo",
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -237,8 +238,8 @@ async def test_set_hood_percentage(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PERCENTAGE,
-        {ATTR_ENTITY_ID: "fan.range_hood", ATTR_PERCENTAGE: 50},
+        FanService.SET_PERCENTAGE,
+        {TargetKey.ENTITY_ID: "fan.range_hood", FanServiceArgument.PERCENTAGE: 50},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -261,8 +262,11 @@ async def test_set_hood_preset_mode(
 
     await hass.services.async_call(
         FAN_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: "fan.range_hood", ATTR_PRESET_MODE: "smart"},
+        FanService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: "fan.range_hood",
+            FanServiceArgument.PRESET_MODE: "smart",
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -285,8 +289,8 @@ async def test_updating_hood_preset_mode(
 
     state = hass.states.get("fan.range_hood")
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert state.attributes[ATTR_PERCENTAGE] == 25
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 25
 
     await trigger_update(
         hass,
@@ -299,5 +303,5 @@ async def test_updating_hood_preset_mode(
 
     state = hass.states.get("fan.range_hood")
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == "smart"
-    assert state.attributes[ATTR_PERCENTAGE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == "smart"
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] is None

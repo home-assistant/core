@@ -9,21 +9,19 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
 )
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
     ATTR_BATTERY_LEVEL,
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
     STATE_OPEN,
     STATE_OPENING,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -53,8 +51,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_OPEN_COVER, Command.OPEN),
-        (SERVICE_CLOSE_COVER, Command.CLOSE),
+        (CoverService.OPEN, Command.OPEN),
+        (CoverService.CLOSE, Command.CLOSE),
     ],
 )
 async def test_cover_open_close(
@@ -70,7 +68,7 @@ async def test_cover_open_close(
     await hass.services.async_call(
         COVER_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "cover.curtain_1a"},
+        {TargetKey.ENTITY_ID: "cover.curtain_1a"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -92,8 +90,8 @@ async def test_cover_set_position(
 
     await hass.services.async_call(
         COVER_DOMAIN,
-        SERVICE_SET_COVER_POSITION,
-        {ATTR_ENTITY_ID: "cover.curtain_1a", ATTR_POSITION: 25},
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: "cover.curtain_1a", CoverServiceArgument.POSITION: 25},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -184,7 +182,12 @@ async def test_position_update(
     """Test position update."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("cover.curtain_1a").attributes[ATTR_CURRENT_POSITION] == 100
+    assert (
+        hass.states.get("cover.curtain_1a").attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
 
     await trigger_update(
         hass,
@@ -195,7 +198,12 @@ async def test_position_update(
         50,
     )
 
-    assert hass.states.get("cover.curtain_1a").attributes[ATTR_CURRENT_POSITION] == 50
+    assert (
+        hass.states.get("cover.curtain_1a").attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 50
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["c2c_shade"])

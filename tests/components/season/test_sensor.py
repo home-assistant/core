@@ -18,8 +18,11 @@ from homeassistant.components.season.sensor import (
     STATE_SUMMER,
     STATE_WINTER,
 )
-from homeassistant.components.sensor import ATTR_OPTIONS, SensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, CONF_TYPE, STATE_UNKNOWN
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+)
+from homeassistant.const import CONF_TYPE, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -98,8 +101,13 @@ async def test_season_northern_hemisphere(
     state = hass.states.get("sensor.season")
     assert state
     assert state.state == expected
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert state.attributes[ATTR_OPTIONS] == ["spring", "summer", "autumn", "winter"]
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "spring",
+        "summer",
+        "autumn",
+        "winter",
+    ]
 
     entry = entity_registry.async_get("sensor.season")
     assert entry
@@ -131,8 +139,13 @@ async def test_season_southern_hemisphere(
     state = hass.states.get("sensor.season")
     assert state
     assert state.state == expected
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert state.attributes[ATTR_OPTIONS] == ["spring", "summer", "autumn", "winter"]
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "spring",
+        "summer",
+        "autumn",
+        "winter",
+    ]
 
     entry = entity_registry.async_get("sensor.season")
     assert entry

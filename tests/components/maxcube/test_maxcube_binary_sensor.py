@@ -8,11 +8,10 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     EntityCategory,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -37,8 +36,14 @@ async def test_window_shuttler(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "TestRoom TestShutter"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.WINDOW
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "TestRoom TestShutter"
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.WINDOW
+    )
 
     windowshutter.is_open = False
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))
@@ -62,8 +67,14 @@ async def test_window_shuttler_battery(
 
     state = hass.states.get(BATTERY_ENTITY_ID)
     assert state is not None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.BATTERY
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "TestRoom TestShutter battery"
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.BATTERY
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "TestRoom TestShutter battery"
+    )
 
     windowshutter.battery = 1  # maxcube-api MAX_DEVICE_BATTERY_LOW
     async_fire_time_changed(hass, utcnow() + timedelta(minutes=5))

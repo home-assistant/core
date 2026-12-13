@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from probatio.error import MultipleInvalid
 import pytest
 
+from homeassistant.components.cover import CoverService
 from homeassistant.components.rflink import (
     CONF_KEEPALIVE_IDLE,
     CONF_RECONNECT_INTERVAL,
@@ -17,14 +18,14 @@ from homeassistant.components.rflink import (
     TMP_ENTITY,
     RflinkCommand,
 )
-from homeassistant.components.rflink.services import SERVICE_SEND_COMMAND
+from homeassistant.components.rflink.services import RflinkService
+from homeassistant.components.switch import SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_PORT,
     EVENT_LOGGING_CHANGED,
-    SERVICE_STOP_COVER,
     SERVICE_TURN_OFF,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -137,7 +138,7 @@ async def test_send_no_wait(
     _, _, protocol, _ = await mock_rflink(hass, config, domain, monkeypatch)
 
     await hass.services.async_call(
-        domain, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: "switch.test"}
+        domain, SwitchService.TURN_OFF, {TargetKey.ENTITY_ID: "switch.test"}
     )
     await hass.async_block_till_done()
     assert protocol.send_command.call_args_list[0][0][0] == "protocol_0_0"
@@ -165,7 +166,7 @@ async def test_cover_send_no_wait(
     _, _, protocol, _ = await mock_rflink(hass, config, domain, monkeypatch)
 
     await hass.services.async_call(
-        domain, SERVICE_STOP_COVER, {ATTR_ENTITY_ID: "cover.test"}
+        domain, CoverService.STOP, {TargetKey.ENTITY_ID: "cover.test"}
     )
     await hass.async_block_till_done()
     assert protocol.send_command.call_args_list[0][0][0] == "RTS_0100F2_0"
@@ -184,7 +185,7 @@ async def test_send_command(
 
     await hass.services.async_call(
         domain,
-        SERVICE_SEND_COMMAND,
+        RflinkService.SEND_COMMAND,
         {"device_id": "newkaku_0000c6c2_1", "command": "on"},
     )
     await hass.async_block_till_done()
@@ -204,16 +205,18 @@ async def test_send_command_invalid_arguments(
 
     # one argument missing
     with pytest.raises(MultipleInvalid):
-        await hass.services.async_call(domain, SERVICE_SEND_COMMAND, {"command": "on"})
+        await hass.services.async_call(
+            domain, RflinkService.SEND_COMMAND, {"command": "on"}
+        )
 
     with pytest.raises(MultipleInvalid):
         await hass.services.async_call(
-            domain, SERVICE_SEND_COMMAND, {"device_id": "newkaku_0000c6c2_1"}
+            domain, RflinkService.SEND_COMMAND, {"device_id": "newkaku_0000c6c2_1"}
         )
 
     # no arguments
     with pytest.raises(MultipleInvalid):
-        await hass.services.async_call(domain, SERVICE_SEND_COMMAND, {})
+        await hass.services.async_call(domain, RflinkService.SEND_COMMAND, {})
 
     await hass.async_block_till_done()
     assert protocol.send_command_ack.call_args_list == []
@@ -221,7 +224,7 @@ async def test_send_command_invalid_arguments(
     # bad command (no_command)
     success = await hass.services.async_call(
         domain,
-        SERVICE_SEND_COMMAND,
+        RflinkService.SEND_COMMAND,
         {"device_id": "newkaku_0000c6c2_1", "command": "no_command"},
     )
     assert not success, "send command should not succeed for unknown command"
@@ -251,7 +254,7 @@ async def test_send_command_event_propagation(
 
     await hass.services.async_call(
         "rflink",
-        SERVICE_SEND_COMMAND,
+        RflinkService.SEND_COMMAND,
         {"device_id": "protocol_0_1", "command": "on"},
         blocking=True,
     )
@@ -262,7 +265,7 @@ async def test_send_command_event_propagation(
 
     await hass.services.async_call(
         "rflink",
-        SERVICE_SEND_COMMAND,
+        RflinkService.SEND_COMMAND,
         {"device_id": "protocol_0_1", "command": "alloff"},
         blocking=True,
     )
@@ -362,7 +365,7 @@ async def test_error_when_not_connected(
     disconnect_callback(None)
 
     success = await hass.services.async_call(
-        domain, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: "switch.test"}
+        domain, SwitchService.TURN_OFF, {TargetKey.ENTITY_ID: "switch.test"}
     )
     assert not success, "changing state should not succeed when disconnected"
 
@@ -381,7 +384,7 @@ async def test_async_send_command_error(
 
     success = await hass.services.async_call(
         domain,
-        SERVICE_SEND_COMMAND,
+        RflinkService.SEND_COMMAND,
         {"device_id": "newkaku_0000c6c2_1", "command": SERVICE_TURN_OFF},
     )
     await hass.async_block_till_done()

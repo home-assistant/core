@@ -67,17 +67,21 @@ from .conftest import (
     TEST_CAM_MODEL,
     TEST_CAM_NAME,
     TEST_HOST,
+    TEST_HOST2,
     TEST_HOST_MODEL,
     TEST_MAC,
+    TEST_MAC2,
     TEST_MAC_CAM,
     TEST_NVR_NAME,
     TEST_PASSWORD,
     TEST_PORT,
     TEST_PRIVACY,
     TEST_UID,
+    TEST_UID2,
     TEST_UID_CAM,
     TEST_USE_HTTPS,
     TEST_USERNAME,
+    _init_host_mock,
 )
 
 pytestmark = pytest.mark.usefixtures("reolink_host", "reolink_platforms")
@@ -507,7 +511,7 @@ async def test_via_device_id_chain(
 ) -> None:
     """Test the host -> camera -> chime devices are linked via via_device_id."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID":
             return support_uid
         return True
@@ -629,7 +633,7 @@ async def test_migrate_entity_ids(
 ) -> None:
     """Test entity ids that need to be migrated."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return support_uid
         if capability == "UID":
@@ -702,7 +706,7 @@ async def test_migrate_entity_id_zoom(
     original_id = f"{TEST_UID}_0_zoom"
     new_id = f"{TEST_UID}_1_zoom"
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -771,7 +775,7 @@ async def test_migrate_with_already_existing_device(
     new_dev_id = f"{TEST_UID}_{TEST_UID_CAM}"
     domain = Platform.SWITCH
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -836,7 +840,7 @@ async def test_migrate_with_already_existing_entity(
     dev_id = f"{TEST_UID}_{TEST_UID_CAM}"
     domain = Platform.SWITCH
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -1214,15 +1218,24 @@ async def test_firmware_repair_issue(
 async def test_firmware_repair_issue_per_entry(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    reolink_host_class: MagicMock,
     reolink_host: MagicMock,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test each host gets its own firmware issue, removed with its entry."""
     reolink_host.camera_sw_version_update_required.return_value = True
+    reolink_host_2 = MagicMock()
+    _init_host_mock(reolink_host_2)
+    reolink_host_2.mac_address = TEST_MAC2
+    reolink_host_2.uid = TEST_UID2
+    reolink_host_2.camera_sw_version_update_required.return_value = True
+    reolink_host_class.side_effect = lambda host, *args, **kwargs: (
+        reolink_host_2 if host == TEST_HOST2 else reolink_host
+    )
     config_entry_2 = MockConfigEntry(
         domain=DOMAIN,
-        unique_id="aa:bb:cc:dd:ee:ff",
-        data=config_entry.data,
+        unique_id=format_mac(TEST_MAC2),
+        data={**config_entry.data, CONF_HOST: TEST_HOST2, CONF_UID: TEST_UID2},
         options=config_entry.options,
         title="Second NVR",
     )

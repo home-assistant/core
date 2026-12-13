@@ -7,13 +7,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -52,8 +47,8 @@ async def test_light_states_api_push(
 @pytest.mark.parametrize(
     ("service", "light_state"),
     [
-        (SERVICE_TURN_ON, 1),
-        (SERVICE_TURN_OFF, 2),
+        (LightService.TURN_ON, 1),
+        (LightService.TURN_OFF, 2),
     ],
 )
 async def test_light_toggle(
@@ -66,7 +61,7 @@ async def test_light_toggle(
     """Test the light can be turned on/off."""
 
     await hass.services.async_call(
-        LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
     mock_miele_client.send_action.assert_called_once_with(
         "DummyAppliance_18", {"light": light_state}
@@ -76,8 +71,8 @@ async def test_light_toggle(
 @pytest.mark.parametrize(
     ("service"),
     [
-        (SERVICE_TURN_ON),
-        (SERVICE_TURN_OFF),
+        (LightService.TURN_ON),
+        (LightService.TURN_OFF),
     ],
 )
 async def test_api_failure(
@@ -93,6 +88,6 @@ async def test_api_failure(
         HomeAssistantError, match=f"Failed to set state for {ENTITY_ID}"
     ):
         await hass.services.async_call(
-            LIGHT_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            LIGHT_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
         )
     mock_miele_client.send_action.assert_called_once()

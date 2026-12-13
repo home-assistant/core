@@ -42,6 +42,7 @@ from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_EXECUTION,
     CONF_EFFORT,
+    CONF_FAST_MODE,
     CONF_MAX_TOKENS,
     CONF_PROMPT_CACHING,
     CONF_RECOMMENDED,
@@ -65,13 +66,14 @@ from .const import (
     TOOL_SEARCH_UNSUPPORTED_MODELS,
     PromptCaching,
 )
-from .coordinator import async_create_client, model_alias
+from .coordinator import async_create_client
 from .model_options import (
     get_supported_efforts,
     get_supported_thinking_types,
     get_unsupported_tool_options,
     is_effort_compatible_with_thinking,
     reconcile_model_options,
+    supports_fast_mode,
 )
 
 if TYPE_CHECKING:
@@ -459,6 +461,11 @@ class ConversationSubentryFlowHandler(ConfigSubentryFlow):
                 }
             )
 
+        if supports_fast_mode(self.model_info):
+            step_schema[
+                probatio.Optional(CONF_FAST_MODE, default=DEFAULT[CONF_FAST_MODE])
+            ] = bool
+
         unsupported_tool_options = get_unsupported_tool_options(
             self.model_info.capabilities
         )
@@ -573,11 +580,10 @@ class ConversationSubentryFlowHandler(ConfigSubentryFlow):
         return [
             {
                 "label": model_info.display_name,
-                "value": model_alias(model_info.id),
+                "value": model_info.id,
             }
             for model_info in coordinator.data or []
-            if coordinator.get_model_info(model_alias(model_info.id))[0].lifecycle
-            != "retired"
+            if model_info.lifecycle != "retired"
             and (
                 self._subentry_type != "ai_task_data"
                 or (

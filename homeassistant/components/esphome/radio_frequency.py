@@ -36,6 +36,10 @@ MODULATION_TYPE_TO_ESPHOME: dict[ModulationType, RadioFrequencyModulation] = {
     ModulationType.OOK: RadioFrequencyModulation.OOK,
 }
 
+# ESPHome reports 0-0 when the device does not restrict its frequency;
+# the API carries frequencies as uint32.
+ANY_FREQUENCY_RANGE = (0, 0xFFFFFFFF)
+
 
 class _EsphomeRadioFrequencyEntity(EsphomeEntity[RadioFrequencyInfo, EntityState]):
     """Common base for ESPHome radio frequency entities."""
@@ -43,7 +47,10 @@ class _EsphomeRadioFrequencyEntity(EsphomeEntity[RadioFrequencyInfo, EntityState
     @property
     def supported_frequency_ranges(self) -> list[tuple[int, int]]:
         """Return supported frequency ranges from device info."""
-        return [(self._static_info.frequency_min, self._static_info.frequency_max)]
+        static_info = self._static_info
+        if not static_info.frequency_min and not static_info.frequency_max:
+            return [ANY_FREQUENCY_RANGE]
+        return [(static_info.frequency_min, static_info.frequency_max)]
 
     @callback
     @override

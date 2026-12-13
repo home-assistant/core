@@ -222,27 +222,28 @@ class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
         """Fetch data from the SMLIGHT device."""
         info = await self.client.get_info()
         # Defer cloud discovery until the platforms have loaded.
-        if not self.data:
+        if (data := self.data_or_none) is None:
             return SmFwData(info=info, esp_firmware=[], zb_firmware=[])
 
-        if self.in_progress and self.data:
+        if self.in_progress:
             return SmFwData(
                 info=info,
-                esp_firmware=self.data.esp_firmware,
-                zb_firmware=self.data.zb_firmware,
+                esp_firmware=data.esp_firmware,
+                zb_firmware=data.zb_firmware,
             )
 
         esp_firmware: FirmwareList = []
         zb_firmware: list[FirmwareList] = []
+        channel = info.sel_fw_channel or info.fw_channel
 
         try:
             esp_firmware = await self.client.get_firmware_version(
-                info.fw_channel, device=info.model
+                channel, device=info.model
             )
             zb_firmware.extend(
                 [
                     await self.client.get_firmware_version(
-                        info.fw_channel,
+                        channel,
                         device=info.model,
                         mode="zigbee",
                         zb_type=r.zb_type,

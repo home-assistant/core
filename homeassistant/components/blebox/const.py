@@ -1,4 +1,4 @@
-"""Constants for the BleBox devices integration."""
+"""Constants for the BleBox integration."""
 
 DOMAIN = "blebox"
 
