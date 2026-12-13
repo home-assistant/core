@@ -1,7 +1,8 @@
 """Coordinator to handle Opower connections."""
 
+from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from itertools import pairwise
 import logging
 from typing import Any, cast, override
@@ -14,6 +15,7 @@ from opower import (
     MeterType,
     Opower,
     ReadResolution,
+    UsageRead,
     create_cookie_jar,
 )
 from opower.exceptions import ApiException, CannotConnect, InvalidAuth, MfaChallenge
@@ -150,6 +152,43 @@ def _resume_records(records: list[Any], start: float, after_bills: bool) -> list
     return records[first:]
 
 
+def _aggregate_realtime_usage_reads(
+    usage_reads: list[UsageRead], tz: tzinfo
+) -> list[CostRead]:
+    """Aggregate realtime usage reads into complete hourly CostReads."""
+    buckets: dict[datetime, dict[tuple[datetime, datetime], float]] = defaultdict(dict)
+    one_hour = timedelta(hours=1)
+    for read in usage_reads:
+        start_utc = read.start_time.astimezone(UTC)
+        end_utc = read.end_time.astimezone(UTC)
+        hour_start = start_utc.replace(minute=0, second=0, microsecond=0)
+        if end_utc <= start_utc or end_utc > hour_start + one_hour:
+            continue
+        buckets[hour_start][(start_utc, end_utc)] = read.consumption
+
+    hourly_reads: list[CostRead] = []
+    for hour_start in sorted(buckets):
+        hour_end = hour_start + one_hour
+        expected = hour_start
+        total = 0.0
+        for (r_start, r_end), consumption in sorted(buckets[hour_start].items()):
+            if r_start != expected:
+                break
+            total += consumption
+            expected = r_end
+        else:
+            if expected == hour_end:
+                hourly_reads.append(
+                    CostRead(
+                        start_time=hour_start.astimezone(tz),
+                        end_time=hour_end.astimezone(tz),
+                        consumption=total,
+                        provided_cost=None,
+                    )
+                )
+    return hourly_reads
+
+
 @dataclass
 class OpowerData:
     """Class to hold Opower data."""
@@ -171,15 +210,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         config_entry: OpowerConfigEntry,
     ) -> None:
         """Initialize the data handler."""
-        super().__init__(
-            hass,
-            _LOGGER,
-            config_entry=config_entry,
-            name="Opower",
-            # Data is updated daily on Opower.
-            # Refresh every 12h to be at most 12h behind.
-            update_interval=timedelta(hours=12),
-        )
         self.api = Opower(
             async_create_clientsession(hass, cookie_jar=create_cookie_jar()),
             config_entry.data[CONF_UTILITY],
@@ -187,6 +217,20 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             config_entry.data[CONF_PASSWORD],
             config_entry.data.get(CONF_TOTP_SECRET),
             config_entry.data.get(CONF_LOGIN_DATA),
+        )
+        # Utilities with realtime usage support publish data within a few hours
+        # instead of days, so poll hourly; otherwise refresh every 12h.
+        update_interval = (
+            timedelta(hours=1)
+            if self.api.utility.supports_realtime_usage()
+            else timedelta(hours=12)
+        )
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name="Opower",
+            update_interval=update_interval,
         )
 
         @callback
@@ -933,5 +977,33 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         _LOGGER.debug("Got %s hourly cost reads", len(hourly_cost_reads))
         _update_with_finer_cost_reads(cost_reads, hourly_cost_reads)
         fine_reads += hourly_cost_reads
+        if self.api.utility.supports_realtime_usage() and tz is not None:
+            try:
+                realtime_usage_reads = await self.api.async_get_realtime_usage_reads(
+                    account
+                )
+            except (ApiException, CannotConnect) as err:
+                _LOGGER.debug(
+                    "Error getting realtime usage reads for %s; falling back to historical: %s",
+                    account.utility_account_id,
+                    err,
+                )
+            else:
+                realtime_reads = _aggregate_realtime_usage_reads(
+                    realtime_usage_reads, tz
+                )
+                _LOGGER.debug(
+                    "Got %s realtime usage reads (%s complete hourly reads)",
+                    len(realtime_usage_reads),
+                    len(realtime_reads),
+                )
+                verified_starts = {read.start_time for read in cost_reads}
+                extra = [
+                    r for r in realtime_reads if r.start_time not in verified_starts
+                ]
+                if extra:
+                    cost_reads = sorted(
+                        cost_reads + extra, key=lambda read: read.start_time
+                    )
         _LOGGER.debug("Got %s cost reads", len(cost_reads))
         return cost_reads, bill_reads, fine_reads
