@@ -1,7 +1,7 @@
 """Support for Ecobee sensors."""
 
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from pyecobee.const import ECOBEE_STATE_CALIBRATING, ECOBEE_STATE_UNKNOWN
 
@@ -13,11 +13,10 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import UnitOfDensity, UnitOfRatio, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import EcobeeConfigEntry
-from .const import DOMAIN, ECOBEE_MODEL_TO_NAME, MANUFACTURER
+from . import EcobeeConfigEntry, EcobeeData
+from .entity import EcobeeRemoteSensor
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -73,7 +72,7 @@ async def async_setup_entry(
     """Set up ecobee sensors."""
     data = config_entry.runtime_data
     entities = [
-        EcobeeSensor(data, sensor["name"], index, description)
+        EcobeeSensor(data, sensor, index, description)
         for index in range(len(data.ecobee.thermostats))
         for sensor in data.ecobee.get_remote_sensors(index)
         for item in sensor["capability"]
@@ -84,84 +83,29 @@ async def async_setup_entry(
     async_add_entities(entities, True)
 
 
-class EcobeeSensor(SensorEntity):
+class EcobeeSensor(EcobeeRemoteSensor, SensorEntity):
     """Representation of an Ecobee sensor."""
-
-    _attr_has_entity_name = True
 
     entity_description: EcobeeSensorEntityDescription
 
     def __init__(
         self,
-        data,
-        sensor_name,
-        sensor_index,
+        data: EcobeeData,
+        sensor: dict[str, Any],
+        index: int,
         description: EcobeeSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
-        self.data = data
-        self.sensor_name = sensor_name
-        self.index = sensor_index
+        super().__init__(data, index, sensor, description.key)
         self._state = None
-
-    @property
-    @override
-    def unique_id(self) -> str | None:
-        """Return a unique identifier for this sensor."""
-        for sensor in self.data.ecobee.get_remote_sensors(self.index):
-            if sensor["name"] == self.sensor_name:
-                if "code" in sensor:
-                    return f"{sensor['code']}-{self.device_class}"
-                thermostat = self.data.ecobee.get_thermostat(self.index)
-                return f"{thermostat['identifier']}-{sensor['id']}-{self.device_class}"
-        return None
-
-    @property
-    @override
-    def device_info(self) -> DeviceInfo | None:
-        """Return device information for this sensor."""
-        identifier = None
-        model = None
-        for sensor in self.data.ecobee.get_remote_sensors(self.index):
-            if sensor["name"] != self.sensor_name:
-                continue
-            if "code" in sensor:
-                identifier = sensor["code"]
-                model = "ecobee Room Sensor"
-            else:
-                thermostat = self.data.ecobee.get_thermostat(self.index)
-                identifier = thermostat["identifier"]
-                try:
-                    model = (
-                        f"{ECOBEE_MODEL_TO_NAME[thermostat['modelNumber']]} Thermostat"
-                    )
-                except KeyError:
-                    # Ecobee model is not in our list
-                    model = None
-            break
-
-        if identifier is not None and model is not None:
-            return DeviceInfo(
-                identifiers={(DOMAIN, identifier)},
-                manufacturer=MANUFACTURER,
-                model=model,
-                name=self.sensor_name,
-            )
-        return None
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Return true if device is available."""
-        thermostat = self.data.ecobee.get_thermostat(self.index)
-        return thermostat["runtime"]["connected"]
 
     @property
     @override
     def native_value(self):
         """Return the state of the sensor."""
         if self._state in (
+            None,
             ECOBEE_STATE_CALIBRATING,
             ECOBEE_STATE_UNKNOWN,
             "unknown",
@@ -175,18 +119,10 @@ class EcobeeSensor(SensorEntity):
 
     async def async_update(self) -> None:
         """Get the latest state of the sensor."""
-        await self.data.update()
-        for sensor in self.data.ecobee.get_remote_sensors(self.index):
-            if sensor["name"] != self.sensor_name:
-                continue
-            for item in sensor["capability"]:
-                if item["type"] != self.entity_description.key:
-                    continue
-                if self.entity_description.runtime_key is None:
-                    self._state = item["value"]
-                else:
-                    thermostat = self.data.ecobee.get_thermostat(self.index)
-                    self._state = thermostat["runtime"][
-                        self.entity_description.runtime_key
-                    ]
-                break
+        item = await self._async_update_capability()
+        if item is None:
+            self._state = None
+        elif (key := self.entity_description.runtime_key) is not None:
+            self._state = self.thermostat["runtime"][key]
+        else:
+            self._state = item["value"]

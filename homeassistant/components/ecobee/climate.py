@@ -187,7 +187,6 @@ class Thermostat(ClimateEntity):
         if len(self._attr_hvac_modes) == 2:
             self._attr_hvac_modes.insert(0, HVACMode.HEAT_COOL)
         self._attr_hvac_modes.append(HVACMode.OFF)
-        self._sensors = self.remote_sensors
         self._preset_modes = {
             comfort["climateRef"]: comfort["name"]
             for comfort in self.thermostat["program"]["climates"]
@@ -430,21 +429,24 @@ class Thermostat(ClimateEntity):
             ]
         )
 
+    def _sensor_devices(self) -> dict[str, dr.DeviceEntry]:
+        """Map local ecobee sensor IDs to devices belonging to this thermostat."""
+        registry = dr.async_get(self._hass)
+        devices = {}
+        for sensor in self.thermostat.get("remoteSensors", []):
+            identifier = sensor.get("code") or self.thermostat["identifier"]
+            if device := registry.async_get_device_by_identifier(
+                (DOMAIN, identifier), self.data.entry.entry_id
+            ):
+                devices[sensor["id"]] = device
+        return devices
+
     @property
     def remote_sensor_ids_names(self) -> list:
-        """Return the remote sensor device id and name_by_user for the thermostat."""
-        sensors_info = self.thermostat.get("remoteSensors", [])
-        device_registry = dr.async_get(self._hass)
-
+        """Return the remote sensor device ID and display name for the thermostat."""
         return [
-            {
-                "id": device.id,
-                "name_by_user": device.name_by_user or device.name,
-            }
-            for device in device_registry.devices
-            for sensor_info in sensors_info
-            if device.name == sensor_info["name"]
-            and any(identifier[0] == DOMAIN for identifier in device.identifiers)
+            {"id": device.id, "name_by_user": device.name_by_user or device.name}
+            for device in self._sensor_devices().values()
         ]
 
     def _active_climate_name(self) -> str:
@@ -691,71 +693,25 @@ class Thermostat(ClimateEntity):
                     },
                 )
 
-        # Get device name from device id.
-        device_registry = dr.async_get(self.hass)
-        sensor_names: list[str] = []
-        sensor_ids: list[str] = []
-        for device_id in device_ids:
-            device = device_registry.async_get(device_id)
-            if device and device.name:
-                r_sensors = self.thermostat.get("remoteSensors", [])
-                ecobee_identifier = next(
-                    (
-                        identifier
-                        for identifier in device.identifiers
-                        if identifier[0] == "ecobee"
-                    ),
-                    None,
-                )
-                if ecobee_identifier:
-                    code = ecobee_identifier[1]
-                    for r_sensor in r_sensors:
-                        if (  # occurs if remote sensor
-                            len(code) == 4 and r_sensor.get("code") == code
-                        ) or (  # occurs if thermostat
-                            len(code) != 4 and r_sensor.get("type") == "thermostat"
-                        ):
-                            sensor_ids.append(r_sensor.get("id"))  # noqa: PERF401
-                    sensor_names.append(device.name)
-
-        # Ensure sensors provided are available for thermostat or not empty.
-        if not set(sensor_names).issubset(set(self._sensors)) or not sensor_names:
+        devices = self._sensor_devices()
+        by_device = {device.id: key for key, device in devices.items()}
+        sensor_ids = [by_device[key] for key in device_ids if key in by_device]
+        if not sensor_ids:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_sensor",
                 translation_placeholders={
-                    "options": ", ".join(
-                        [
-                            f"{item['name_by_user']} ({item['id']})"
-                            for item in self.remote_sensor_ids_names
-                        ]
-                    )
+                    "options": ", ".join(self.remote_sensor_devices)
                 },
             )
-
-        # Check that an id was found for each sensor
-        if len(device_ids) != len(sensor_ids):
+        if len(device_ids) != len(set(sensor_ids)):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="sensor_lookup_failed"
             )
 
-        # Check if sensors are currently used on the climate for the thermostat.
-        current_sensors_in_climate = self._sensors_in_preset_mode(preset_mode)
-        if set(sensor_names) == set(current_sensors_in_climate):
-            LOGGER.debug(
-                "This action would not be an update, current sensors"
-                " on climate (%s) are: %s",
-                preset_mode,
-                ", ".join(current_sensors_in_climate),
-            )
+        if set(sensor_ids) == self._preset_sensor_ids(preset_mode):
             return
 
-        LOGGER.debug(
-            "Setting sensors %s to be used on thermostat %s for program %s",
-            sensor_names,
-            self.device_info.name,
-            preset_mode,
-        )
         self.data.ecobee.update_climate_sensors(
             self.thermostat_index, preset_mode, sensor_ids=sensor_ids
         )
@@ -770,18 +726,31 @@ class Thermostat(ClimateEntity):
 
         return []
 
+    def _preset_sensor_ids(self, preset_mode: str | None) -> set[str]:
+        """Resolve a comfort setting's temperature capabilities to sensor IDs."""
+        sensors = self.thermostat.get("remoteSensors", [])
+        for climate in self.thermostat["program"]["climates"]:
+            if climate["name"] != preset_mode:
+                continue
+            active = set()
+            for item in climate["sensors"]:
+                if "id" in item:
+                    active.add(item["id"].removesuffix(":1"))
+                    continue
+                # Some programs only supply a name. Never guess between namesakes.
+                matches = [s["id"] for s in sensors if s["name"] == item["name"]]
+                if len(matches) == 1:
+                    active.add(matches[0])
+            return active
+        return set()
+
     def _sensor_devices_in_preset_mode(self, preset_mode: str | None) -> list[str]:
-        """Return current sensor device name_by_user or name used in climate."""
-        device_registry = dr.async_get(self._hass)
-        sensor_names = self._sensors_in_preset_mode(preset_mode)
+        """Return the participating device names for this thermostat."""
+        active = self._preset_sensor_ids(preset_mode)
         return sorted(
-            [
-                device.name_by_user or device.name
-                for device in device_registry.devices
-                for sensor_name in sensor_names
-                if device.name == sensor_name
-                and any(identifier[0] == DOMAIN for identifier in device.identifiers)
-            ]
+            name
+            for sensor_id, device in self._sensor_devices().items()
+            if sensor_id in active and (name := device.name_by_user or device.name)
         )
 
     def hold_preference(self):
