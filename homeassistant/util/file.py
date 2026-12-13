@@ -91,7 +91,8 @@ def move_file_if_unchanged(path: str, backup: str, snapshot: os.stat_result) -> 
     """Move a regular file if it still matches the supplied lstat snapshot.
 
     The caller supplies a unique backup path. If a replacement wins the race
-    with rename, restore it only if the original path is still free.
+    with rename, link it back only if the original path is still free. Keep
+    the backup in case the original path is replaced again after linking.
     """
     if not stat.S_ISREG(snapshot.st_mode):
         return False
@@ -129,6 +130,4 @@ def move_file_if_unchanged(path: str, backup: str, snapshot: os.stat_result) -> 
             backup,
             exc_info=True,
         )
-    else:
-        os.unlink(backup)
     return False

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Coroutine, Iterator
+from copy import deepcopy
 from datetime import timedelta
 import json
 from pathlib import Path
@@ -495,6 +496,13 @@ async def test_invalid_live_state_value(
             {SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT},
             id="measurement-without-last-reset",
         ),
+        pytest.param(
+            {
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+                SensorEntityStateAttribute.LAST_RESET: "2026-01-01T00:00:00+00:00",
+            },
+            id="measurement-with-last-reset",
+        ),
     ],
 )
 async def test_invalid_live_state_class(
@@ -541,13 +549,6 @@ async def test_invalid_live_state_class(
             },
             id="total-increasing",
         ),
-        pytest.param(
-            {
-                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
-                SensorEntityStateAttribute.LAST_RESET: "2026-01-01T00:00:00+00:00",
-            },
-            id="legacy-measurement",
-        ),
     ],
 )
 async def test_valid_live_state_class(
@@ -555,7 +556,7 @@ async def test_valid_live_state_class(
     entity_input_manager: data.EnergyManager,
     attributes: dict[str, str],
 ) -> None:
-    """Accept the same cumulative state classes as native Energy validation."""
+    """Accept state classes that currently produce Recorder sums."""
     hass.states.async_set(ENTITY_INPUT, "12", {**ENERGY_ATTRIBUTES, **attributes})
     initial = (await entity_input_manager.async_get_thermal_systems())[OUTPUT]
     linked = await entity_input_manager.async_mutate_thermal_system(
@@ -687,6 +688,69 @@ async def test_failed_native_flush_retries_consumed_snapshot_at_shutdown(
 
     assert thermal_file.read_bytes() == original_thermal
     assert load_json(str(native_file))["data"] == accepted
+
+
+@pytest.mark.parametrize(
+    ("outputs", "failed_store"),
+    [
+        pytest.param([], data.STORAGE_KEY, id="remove"),
+        pytest.param([REMOVED_OUTPUT], data.STORAGE_KEY, id="retarget"),
+        pytest.param([OUTPUT, REMOVED_OUTPUT], data.THERMAL_STORAGE_KEY, id="add"),
+    ],
+)
+async def test_failed_heat_edit_retries_accepted_snapshot_at_shutdown(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+    outputs: list[str],
+    failed_store: str,
+) -> None:
+    """Preserve the accepted device edit and link across a rejected Heat edit."""
+    hass, manager = disk_linked_manager
+    directory = tmp_path / ".storage"
+    native_file = directory / data.STORAGE_KEY
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    linked = await manager.async_get_thermal_systems()
+    original_native = native_file.read_bytes()
+    original_thermal = thermal_file.read_bytes()
+    await manager.async_update(
+        {
+            "device_consumption": [
+                {"stat_consumption": INPUT},
+                {"stat_consumption": OTHER_INPUT},
+            ]
+        }
+    )
+    accepted = deepcopy(manager.data)
+
+    with patch(
+        "homeassistant.helpers.storage.write_utf8_file_atomic",
+        side_effect=WriteError("Native write failed"),
+    ) as write:
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+        await hass.async_block_till_done()
+        assert write.call_count == 1
+        with pytest.raises(WriteError, match="Native write failed"):
+            await manager.async_update(
+                {
+                    "energy_sources": data.ENERGY_SOURCE_SCHEMA(
+                        [
+                            {"type": "heat", "stat_energy_from": output}
+                            for output in outputs
+                        ]
+                    )
+                }
+            )
+        assert [call.args[0] for call in write.call_args_list] == [
+            str(native_file),
+            str(directory / failed_store),
+        ]
+
+    assert manager.data == accepted
+    assert await manager.async_get_thermal_systems() == linked
+    assert native_file.read_bytes() == original_native
+    await hass.async_stop(force=True)
+    assert thermal_file.read_bytes() == original_thermal
+    assert load_json(native_file)["data"] == accepted
 
 
 async def _cancel_blocked_thermal_write(

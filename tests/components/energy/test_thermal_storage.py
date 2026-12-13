@@ -105,6 +105,8 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
     outputs = {OUTPUT, OBSOLETE_OUTPUT}
     await _save_heat_preferences(tmp_path, outputs)
     thermal_file.write_text(raw, encoding="utf-8")
+    preserved = directory / f"{thermal_file.name}.preserved.older"
+    preserved.write_bytes(b'{"version":1,"data":{}}')
     native = (directory / data.STORAGE_KEY).read_bytes()
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
@@ -787,8 +789,17 @@ async def test_invalid_thermal_payload(tmp_path: Path, payload: object) -> None:
             await hass.async_stop(force=True)
 
 
-@pytest.mark.parametrize("restore", [False, True], ids=["unreadable", "restored"])
-async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -> None:
+@pytest.mark.parametrize(
+    ("restore", "read_backup"),
+    [
+        pytest.param(False, False, id="unreadable"),
+        pytest.param(True, False, id="restored"),
+        pytest.param(False, True, id="unreadable-backup"),
+    ],
+)
+async def test_thermal_quarantine_rechecks_disk(
+    tmp_path: Path, restore: bool, read_backup: bool
+) -> None:
     """Preserve the active file if the quarantine recheck cannot confirm corruption."""
     directory = tmp_path / ".storage"
     directory.mkdir()
@@ -797,15 +808,19 @@ async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -
     valid = b'{"version":1,"data":{}}'
     thermal_file.write_bytes(invalid)
 
-    def recheck(path: str, *, default: None) -> object:
+    read_bytes = Path.read_bytes
+
+    def recheck(path: Path) -> bytes:
+        if read_backup and path == thermal_file:
+            return read_bytes(path)
         if restore:
             thermal_file.write_bytes(valid)
-            return load_json(path, default=default)
+            return read_bytes(path)
         raise PermissionError("Read failed")
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         try:
-            with patch("homeassistant.components.energy.data.load_json", new=recheck):
+            with patch.object(Path, "read_bytes", new=recheck):
                 manager = await data.async_get_manager(hass)
             with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
                 await manager.async_get_thermal_systems()
@@ -825,42 +840,69 @@ async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -
 
 @pytest.mark.parametrize("raw", [b'{"version":1,"data":[]}', b'{"data":'])
 @pytest.mark.parametrize(
-    "replace_again", [False, True], ids=["restore", "second-replacement"]
+    "replacement_timing", ["none", "before-relink", "after-relink"]
 )
+@pytest.mark.parametrize("in_place", [False, True], ids=["swap", "rewrite"])
+@pytest.mark.parametrize("version", [1, 2], ids=["valid", "unsupported"])
 async def test_replacement_at_thermal_quarantine_rename(
-    tmp_path: Path, replace_again: bool, raw: bytes
+    tmp_path: Path, replacement_timing: str, raw: bytes, in_place: bool, version: int
 ) -> None:
     """Preserve a valid file swapped in immediately before quarantine renames it."""
     directory = tmp_path / ".storage"
     directory.mkdir()
     thermal_file = directory / data.THERMAL_STORAGE_KEY
     thermal_file.write_bytes(raw)
-    restored = b'{"version":1,"data":{"sensor.delivered_heat":{"revision":"restored"}}}'
+    restored = json.dumps(
+        {"version": version, "data": {OUTPUT: {"revision": "restored"}}}
+    ).encode()
     replacement = directory / "restored"
     replacement.write_bytes(restored)
     latest = b'{"version":1,"data":{"sensor.delivered_heat":{"revision":"latest"}}}'
+    latest_file = directory / "latest"
+    latest_file.write_bytes(latest)
     real_rename = os.rename
+    real_link = os.link
 
     def replace_before_rename(src: str, dst: str) -> None:
         if src == str(thermal_file):
-            replacement.replace(thermal_file)
+            if in_place:
+                before = thermal_file.stat()
+                thermal_file.write_bytes(restored)
+                os.utime(thermal_file, ns=(before.st_atime_ns, before.st_mtime_ns))
+            else:
+                replacement.replace(thermal_file)
             real_rename(src, dst)
-            if replace_again:
-                thermal_file.write_bytes(latest)
+            if replacement_timing == "before-relink":
+                latest_file.replace(thermal_file)
             return
         real_rename(src, dst)
 
+    def replace_after_link(src: str, dst: str, *, follow_symlinks: bool) -> None:
+        real_link(src, dst, follow_symlinks=follow_symlinks)
+        if dst == str(thermal_file) and replacement_timing == "after-relink":
+            latest_file.replace(thermal_file)
+
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         try:
-            with patch(
-                "homeassistant.util.file.os.rename", side_effect=replace_before_rename
+            with (
+                patch(
+                    "homeassistant.util.file.os.rename",
+                    side_effect=replace_before_rename,
+                ),
+                patch(
+                    "homeassistant.util.file.os.link", side_effect=replace_after_link
+                ),
             ):
                 manager = await data.async_get_manager(hass)
-            assert thermal_file.read_bytes() == (latest if replace_again else restored)
+            assert thermal_file.read_bytes() == (
+                restored if replacement_timing == "none" else latest
+            )
             assert [
                 backup.read_bytes()
-                for backup in directory.glob(f"{thermal_file.name}.corrupt.*")
-            ] == ([restored] if replace_again else [])
+                for backup in directory.glob(f"{thermal_file.name}.preserved.*")
+            ] == [restored]
+            assert not list(directory.glob(f"{thermal_file.name}.recovery.*"))
+            assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
             # This test uses a standalone Home Assistant instance.
             # pylint: disable-next=home-assistant-tests-registry-fixtures
             issue_registry = ir.async_get(hass)
@@ -869,6 +911,30 @@ async def test_replacement_at_thermal_quarantine_rename(
             assert (
                 await manager.async_recover_thermal_storage() == "no_longer_quarantined"
             )
+        finally:
+            await hass.async_stop(force=True)
+
+
+async def test_interrupted_quarantine_does_not_offer_reset(tmp_path: Path) -> None:
+    """Leave an unclassified snapshot for manual recovery after restart."""
+    directory = tmp_path / ".storage"
+    directory.mkdir()
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    recovery = directory / f"{thermal_file.name}.recovery.interrupted"
+    recovered = b'{"version":1,"data":{}}'
+    recovery.write_bytes(recovered)
+    (directory / f"{thermal_file.name}.corrupt.old").write_bytes(b"not valid JSON")
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            manager = await data.async_get_manager(hass)
+            with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
+                await manager.async_get_thermal_systems()
+            assert (
+                await manager.async_recover_thermal_storage() == "no_longer_quarantined"
+            )
+            assert not thermal_file.exists()
+            assert recovery.read_bytes() == recovered
         finally:
             await hass.async_stop(force=True)
 
@@ -961,7 +1027,7 @@ async def test_newer_thermal_storage_version(
             issue = registry.async_get_issue(DOMAIN, "thermal_storage_unavailable")
             assert issue is not None
             assert not issue.is_fixable
-            assert issue.severity is ir.IssueSeverity.WARNING
+            assert issue.severity is ir.IssueSeverity.ERROR
             assert (
                 await manager.async_recover_thermal_storage() == "no_longer_quarantined"
             )

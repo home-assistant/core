@@ -3,11 +3,13 @@
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import suppress
 from functools import partial
 from itertools import chain
 import logging
 import math
 import os
+from pathlib import Path
 import stat as stat_util
 from typing import Any, Literal, NotRequired, TypedDict, TypeGuard, TypeIs, override
 from uuid import uuid4
@@ -48,7 +50,7 @@ from homeassistant.util.json import (
     JSON_DECODE_EXCEPTIONS,
     JsonValueType,
     SerializationError,
-    load_json,
+    json_loads,
 )
 
 from .const import (
@@ -1272,15 +1274,16 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
         return expected
 
     def storage_files(self) -> tuple[bool, tuple[str, ...]]:
-        """Check for the active store and a backup left by corruption quarantine."""
+        """Check for active or unclassified storage and confirmed backups."""
         directory, filename = os.path.split(self.path)
         prefix = f"{filename}.corrupt."
+        recovery_prefix = f"{filename}.recovery."
         try:
             with os.scandir(directory) as entries:
                 has_store = False
                 backups = []
                 for entry in entries:
-                    if entry.name == filename:
+                    if entry.name == filename or entry.name.startswith(recovery_prefix):
                         has_store = True
                     elif entry.name.startswith(prefix) and entry.is_file(
                         follow_symlinks=False
@@ -1289,6 +1292,21 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
         except FileNotFoundError:
             return False, ()
         return has_store, tuple(sorted(backups))
+
+    def _is_corrupt(self, path: str, *, decode_error_only: bool) -> bool:
+        """Check the current bytes without treating read errors as corruption."""
+        try:
+            envelope = json_loads(Path(path).read_bytes())
+        except JSON_DECODE_EXCEPTIONS:
+            return True
+        return not decode_error_only and not (
+            self._valid_envelope(envelope)
+            and (
+                envelope["version"] != self.version
+                or envelope.get("minor_version", 1) != self.minor_version
+                or _valid_thermal_systems(envelope.get("data"))
+            )
+        )
 
     def inspect_storage(
         self, postfix: str | None = None
@@ -1299,30 +1317,38 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
             return False, backups
 
         path = self.path
-        before = os.stat(path, follow_symlinks=False)
+        try:
+            before = os.stat(path, follow_symlinks=False)
+        except FileNotFoundError:
+            # A previous attempt may have left unclassified bytes to recover.
+            return True, backups
         if not stat_util.S_ISREG(before.st_mode):
             return True, backups
+        decode_error_only = postfix is not None
+        if not self._is_corrupt(path, decode_error_only=decode_error_only):
+            return True, backups
+        token = uuid4().hex
+        recovery = f"{path}.recovery.{token}"
+        preserved = f"{path}.preserved.{token}"
+        if not move_file_if_unchanged(path, recovery, before):
+            if os.path.lexists(path):
+                with suppress(FileNotFoundError):
+                    os.rename(recovery, preserved)
+            return True, backups
         try:
-            envelope = load_json(path, default=None)
-        except HomeAssistantError as err:
-            if not isinstance(err.__cause__, JSON_DECODE_EXCEPTIONS):
-                raise
-            envelope = None
-        else:
-            if postfix is not None:
-                # The file no longer has the decode error Store encountered.
-                return True, backups
-        if self._valid_envelope(envelope) and (
-            envelope["version"] != self.version
-            or envelope.get("minor_version", 1) != self.minor_version
-            or _valid_thermal_systems(envelope.get("data"))
-        ):
+            corrupt = self._is_corrupt(recovery, decode_error_only=decode_error_only)
+        except OSError:
+            corrupt = False
+        if not corrupt:
+            with suppress(FileExistsError):
+                os.link(recovery, path, follow_symlinks=False)
+            os.rename(recovery, preserved)
             return True, backups
         backup = path + (postfix or f".corrupt.{uuid4().hex}")
-        if not move_file_if_unchanged(path, backup, before):
-            return True, backups
+        os.rename(recovery, backup)
         _LOGGER.warning("Invalid thermal system storage saved as %s", backup)
-        return False, (backup,)
+        has_store, _ = self.storage_files()
+        return has_store, (backup,)
 
     async def async_save_recovery(self, systems: dict[str, ThermalSystem]) -> None:
         """Create a replacement only if the active path is still absent."""
@@ -1412,7 +1438,7 @@ class EnergyManager:
                 DOMAIN,
                 THERMAL_STORAGE_UNAVAILABLE,
                 is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
+                severity=ir.IssueSeverity.ERROR,
                 translation_key=THERMAL_STORAGE_UNAVAILABLE,
             )
         else:
@@ -1752,12 +1778,7 @@ class EnergyManager:
                     flush_preferences is not None
                     and self._store.persisted is not flush_preferences
                 ):
-                    try:
-                        await self._store.async_save_immediately(flush_preferences)
-                    except OSError, WriteError, SerializationError, RuntimeError:
-                        # A timer may already have consumed the pending save.
-                        self._async_save(flush_preferences)
-                        raise
+                    await self._store.async_save_immediately(flush_preferences)
                 if preferences is not None and native_first:
                     if self._thermal_prune_pending:
                         # A prior retirement must be durable before its output can
@@ -1809,6 +1830,11 @@ class EnergyManager:
                         self.data = preferences
                     else:
                         self._async_save(preferences)
+            except OSError, WriteError, SerializationError, RuntimeError:
+                # The delay callback may have consumed the last accepted save.
+                if self.data is not None and self._store.persisted is not self.data:
+                    self._async_save(self.data)
+                raise
             finally:
                 unsubscribe()
 
@@ -1945,9 +1971,6 @@ class EnergyManager:
         if state_class not in (
             sensor.SensorStateClass.TOTAL,
             sensor.SensorStateClass.TOTAL_INCREASING,
-        ) and not (
-            state_class == sensor.SensorStateClass.MEASUREMENT
-            and sensor.SensorEntityStateAttribute.LAST_RESET in attributes
         ):
             return "invalid"
         return "available"
