@@ -3,6 +3,7 @@
 import asyncio
 import json
 from typing import Any
+from unittest.mock import patch
 import uuid
 
 import probatio
@@ -396,22 +397,38 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
 async def test_solar_update_concurrent_with_heat_removal(
     hass: HomeAssistant, api: llm.APIInstance
 ) -> None:
-    """Merge a partial source update after a queued Heat removal."""
+    """Merge a partial source update after the Heat removal is saved."""
     manager = await async_get_manager(hass)
-    await manager.async_update({"energy_sources": [{"type": "heat", **HEAT_SOURCE}]})
+    heat_sources = data.ENERGY_SOURCE_SCHEMA([{"type": "heat", **HEAT_SOURCE}])
+    await manager.async_update({"energy_sources": heat_sources})
 
-    async with manager._update_lock:
-        removal = hass.async_create_task(
-            manager.async_update({"energy_sources": []}), eager_start=True
-        )
-        solar = hass.async_create_task(
-            api.async_call_tool(
-                llm.ToolInput(UPDATE_TOOL, {"solar_sources": [SOLAR_SOURCE]})
-            ),
-            eager_start=True,
-        )
+    saving = asyncio.Event()
+    release = asyncio.Event()
+    real_save = manager._thermal_store.async_save
 
-    _, result = await asyncio.gather(removal, solar)
+    async def pause_save(systems: dict[str, data.ThermalSystem]) -> None:
+        saving.set()
+        await release.wait()
+        await real_save(systems)
+
+    with patch.object(manager._thermal_store, "async_save", side_effect=pause_save):
+        removal = hass.async_create_task(manager.async_update({"energy_sources": []}))
+        try:
+            await asyncio.wait_for(saving.wait(), timeout=5)
+            assert manager.data is not None
+            assert manager.data["energy_sources"] == heat_sources
+            solar = hass.async_create_task(
+                api.async_call_tool(
+                    llm.ToolInput(UPDATE_TOOL, {"solar_sources": [SOLAR_SOURCE]})
+                ),
+                eager_start=True,
+            )
+            assert not solar.done()
+            assert manager.data["energy_sources"] == heat_sources
+        finally:
+            release.set()
+            await removal
+        result = await solar
     assert not result.error
     assert result.data["preferences"]["heat_sources"] == []
     assert result.data["preferences"]["solar_sources"] == [SOLAR_SOURCE]

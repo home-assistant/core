@@ -490,6 +490,7 @@ async def test_cancel_during_thermal_write(
     release = threading.Event()
     finished = asyncio.Event()
     real_write = manager._thermal_store._io.async_write
+    write_future: asyncio.Future[None] | None = None
 
     def write(json_data: str | bytes) -> None:
         hass.loop.call_soon_threadsafe(writing.set)
@@ -502,10 +503,12 @@ async def test_cancel_during_thermal_write(
             hass.loop.call_soon_threadsafe(finished.set)
 
     async def write_in_executor(mode: str, json_data: str | bytes) -> None:
+        nonlocal write_future
         if writing.is_set():
             await real_write(mode, json_data)
         else:
-            await hass.async_add_executor_job(write, json_data)
+            write_future = hass.async_add_executor_job(write, json_data)
+            await write_future
 
     with patch.object(
         manager._thermal_store._io, "async_write", side_effect=write_in_executor
@@ -517,6 +520,7 @@ async def test_cancel_during_thermal_write(
         )
         try:
             await writing.wait()
+            write_tracked = write_future in hass._tasks
             assert manager.data is not None
             assert manager.data["energy_sources"]
             assert await manager.async_get_thermal_systems() == original
@@ -545,6 +549,7 @@ async def test_cancel_during_thermal_write(
             assert err.value.code == conflict
             current = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
 
+    assert write_tracked, "Thermal storage executor job must be foreground tracked"
     assert cancelled_again
     assert blocked
     if write_error:

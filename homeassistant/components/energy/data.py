@@ -1351,7 +1351,9 @@ class EnergyManager:
         systems = {**self._thermal_systems, **changes}
 
         task = self._hass.async_create_task(
-            self._thermal_store.async_save(systems), "energy thermal storage save"
+            self._thermal_store.async_save(systems),
+            "energy thermal storage save",
+            eager_start=False,
         )
         cancellation = None
         # The executor can still write after cancellation, so keep the lock held.
