@@ -22,7 +22,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 from homeassistant.util import slugify
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 @pytest.mark.parametrize(
@@ -70,7 +70,7 @@ async def test_humanifying_deconz_alarm_event(
     removed_device_event_id = "removed_device"
     removed_device_serial = "00:00:00:00:00:00:00:05"
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -183,7 +183,7 @@ async def test_humanifying_deconz_event(
     removed_device_event_id = "removed_device"
     removed_device_serial = "00:00:00:00:00:00:00:05"
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
