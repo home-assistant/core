@@ -33,6 +33,8 @@ class EgaugeSensorEntityDescription(SensorEntityDescription):
     native_value_fn: Callable[[EgaugeData, str], float]
     available_fn: Callable[[EgaugeData, str], bool]
     supported_fn: Callable[[RegisterInfo], bool]
+    # Inversion is meant for eGauge registers that read negative values.
+    invertible: bool = False
 
 
 SENSORS: tuple[EgaugeSensorEntityDescription, ...] = (
@@ -44,6 +46,7 @@ SENSORS: tuple[EgaugeSensorEntityDescription, ...] = (
         native_value_fn=lambda data, register: data.measurements[register],
         available_fn=lambda data, register: register in data.measurements,
         supported_fn=lambda register_info: register_info.type == RegisterType.POWER,
+        invertible=True,
     ),
     EgaugeSensorEntityDescription(
         key="energy",
@@ -54,6 +57,7 @@ SENSORS: tuple[EgaugeSensorEntityDescription, ...] = (
         native_value_fn=lambda data, register: data.counters[register],
         available_fn=lambda data, register: register in data.counters,
         supported_fn=lambda register_info: register_info.type == RegisterType.POWER,
+        invertible=True,
     ),
     EgaugeSensorEntityDescription(
         key="voltage",
@@ -106,17 +110,6 @@ class EgaugeSensor(EgaugeEntity, SensorEntity):
         super().__init__(coordinator, register_name)
         self._register_name = register_name
         self.entity_description = description
-        # A power register and the energy total derived from it are both
-        # invertible. The eGauge increments each counter by the measured value
-        # every second, so the counter of a register whose power reads negative
-        # runs negative; negating it leaves an increasing, non-negative total,
-        # which is what `TOTAL_INCREASING` requires. A register whose counter is
-        # already positive is not the case this option serves: negating it
-        # drops the value below zero, where the recorder discards the sample.
-        self._invertible = description.device_class in (
-            SensorDeviceClass.POWER,
-            SensorDeviceClass.ENERGY,
-        )
         self._attr_unique_id = (
             f"{coordinator.serial_number}_{register_name}_{description.key}"
         )
@@ -128,7 +121,10 @@ class EgaugeSensor(EgaugeEntity, SensorEntity):
         value = self.entity_description.native_value_fn(
             self.coordinator.data, self._register_name
         )
-        if self._invertible and self._register_name in self._inverted_registers():
+        if (
+            self.entity_description.invertible
+            and self._register_name in self._inverted_registers()
+        ):
             return -value
         return value
 

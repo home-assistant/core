@@ -99,6 +99,26 @@ async def test_inverted_register_reports_the_opposite_sign(
     assert state_for("S1", "current") == "1.2"
 
 
+async def test_only_invertible_sensors_flip_sign(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a selected register flips only sensors whose description is invertible."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={CONF_INVERT_REGISTERS: ["Solar", "L1", "S1"]},
+    )
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get("sensor.egauge_home_solar_power").state == "2500.0"
+    # Voltage and current are not invertible, so selecting them changes nothing.
+    assert hass.states.get("sensor.egauge_home_l1_voltage").state == "123.4"
+    assert hass.states.get("sensor.egauge_home_s1_current").state == "1.2"
+
+
 @pytest.mark.parametrize(
     "exception", [EgaugeParsingException, ConnectError("Connection failed")]
 )
