@@ -34,13 +34,9 @@ from syrupy.filters import props
 from homeassistant.components.heos.const import DOMAIN
 from homeassistant.components.heos.services import HeosService, HeosServiceArgument
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -119,9 +115,12 @@ async def test_updates_from_signals(
     await hass.async_block_till_done()
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] is not None
-    assert state.attributes[ATTR_MEDIA_DURATION] == 360
-    assert state.attributes[ATTR_MEDIA_POSITION] == 1
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        is not None
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 360
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 1
 
 
 async def test_updates_from_connection_event(
@@ -187,7 +186,7 @@ async def test_updates_from_sources_updated(
 
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "Today's Hits Radio",
         "Classical MPR (Classical Music)",
     ]
@@ -279,7 +278,7 @@ async def test_updates_from_user_changed(
 
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "HEOS Drive - Line In 1",
         "Speaker - Line In 1",
     ]
@@ -295,13 +294,13 @@ async def test_updates_from_groups_changed(
     # Assert current state
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_GROUP_MEMBERS] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
         "media_player.test_player",
         "media_player.test_player_2",
     ]
     state = hass.states.get("media_player.test_player_2")
     assert state is not None
-    assert state.attributes[ATTR_GROUP_MEMBERS] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
         "media_player.test_player",
         "media_player.test_player_2",
     ]
@@ -318,11 +317,11 @@ async def test_updates_from_groups_changed(
     # Assert groups changed
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_GROUP_MEMBERS] is None
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] is None
 
     state = hass.states.get("media_player.test_player_2")
     assert state is not None
-    assert state.attributes[ATTR_GROUP_MEMBERS] is None
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] is None
 
 
 async def test_clear_playlist(
@@ -858,7 +857,9 @@ async def test_select_favorite(
     await hass.async_block_till_done()
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == favorite.name
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == favorite.name
+    )
 
 
 async def test_select_radio_favorite(
@@ -893,7 +894,9 @@ async def test_select_radio_favorite(
     await hass.async_block_till_done()
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == favorite.name
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == favorite.name
+    )
 
 
 async def test_select_radio_favorite_command_error(
@@ -971,7 +974,7 @@ async def test_select_input_source(
     await hass.async_block_till_done()
     state = hass.states.get("media_player.test_player")
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == source_name
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source_name
 
 
 async def test_select_input_unknown_raises(
@@ -1663,7 +1666,7 @@ async def test_media_player_group_members(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     player_entity = hass.states.get("media_player.test_player")
     assert player_entity is not None
-    assert player_entity.attributes[ATTR_GROUP_MEMBERS] == [
+    assert player_entity.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
         "media_player.test_player",
         "media_player.test_player_2",
     ]
@@ -1685,7 +1688,9 @@ async def test_media_player_group_members_error(
     assert "Unable to retrieve groups" in caplog.text
     player_entity = hass.states.get("media_player.test_player")
     assert player_entity is not None
-    assert player_entity.attributes[ATTR_GROUP_MEMBERS] is None
+    assert (
+        player_entity.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] is None
+    )
 
 
 @pytest.mark.parametrize(

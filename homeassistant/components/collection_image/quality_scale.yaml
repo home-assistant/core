@@ -49,9 +49,7 @@ rules:
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
-  parallel-updates:
-    status: exempt
-    comment: Does not communicate with a device or external service, so no limit is necessary.
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: Does not authenticate.

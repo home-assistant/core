@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+from ssl import SSLContext
 from typing import override
 
 from pyipp import IPP, IPPConnectionError, IPPError, Printer as IPPPrinter
@@ -15,14 +16,32 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
 )
+from homeassistant.util.ssl import (
+    SSL_ALPN_HTTP11,
+    SSLCipherList,
+    client_context,
+    client_context_no_verify,
+)
 
-from .const import CONF_BASE_PATH, DOMAIN, REQUEST_TIMEOUT
+from .const import CONF_BASE_PATH, CONF_LEGACY_TLS, DOMAIN, REQUEST_TIMEOUT
 
 SCAN_INTERVAL = timedelta(seconds=60)
 
 _LOGGER = logging.getLogger(__name__)
 
 type IPPConfigEntry = ConfigEntry[IPPDataUpdateCoordinator]
+
+
+def ipp_ssl_context(verify_ssl: bool, legacy_tls: bool) -> SSLContext | None:
+    """Return the SSL context for a printer, or None for the default context.
+
+    Printers that need TLS_RSA_* suites get the intermediate profile.
+    """
+    if not legacy_tls:
+        return None
+    if verify_ssl:
+        return client_context(SSLCipherList.INTERMEDIATE, SSL_ALPN_HTTP11)
+    return client_context_no_verify(SSLCipherList.INTERMEDIATE, SSL_ALPN_HTTP11)
 
 
 class IPPDataUpdateCoordinator(DataUpdateCoordinator[IPPPrinter]):
@@ -39,6 +58,10 @@ class IPPDataUpdateCoordinator(DataUpdateCoordinator[IPPPrinter]):
             base_path=config_entry.data[CONF_BASE_PATH],
             tls=config_entry.data[CONF_SSL],
             verify_ssl=config_entry.data[CONF_VERIFY_SSL],
+            ssl_context=ipp_ssl_context(
+                config_entry.data[CONF_VERIFY_SSL],
+                config_entry.data.get(CONF_LEGACY_TLS, False),
+            ),
             session=async_get_clientsession(hass, config_entry.data[CONF_VERIFY_SSL]),
             request_timeout=REQUEST_TIMEOUT,
         )

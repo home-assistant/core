@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import partial
 from unittest.mock import AsyncMock, Mock, patch
 
+from electrasmart.api import WriteResult
 from electrasmart.device import ElectraAirConditioner, OperationMode
 from electrasmart.device.const import Feature
 from freezegun.api import FrozenDateTimeFactory
@@ -109,7 +110,9 @@ def mock_api_fixture(mock_device: Mock) -> Mock:
         devices=[mock_device],
         fetch_devices=AsyncMock(),
         get_last_telemtry=AsyncMock(),
-        set_state=AsyncMock(return_value={"status": 0, "data": {"res": 0}}),
+        set_state=AsyncMock(
+            return_value=WriteResult.from_response({"status": 0, "data": {"res": 0}})
+        ),
     )
 
 

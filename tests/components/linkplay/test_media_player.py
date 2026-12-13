@@ -21,27 +21,18 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.linkplay.const import DOMAIN, SHARED_DATA_KEY
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
     CONF_HOST,
     EVENT_STATE_CHANGED,
     EVENT_STATE_REPORTED,
     STATE_PLAYING,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
@@ -112,17 +103,28 @@ async def test_follower_mirrors_leader_media_info(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "Zelda's Lullaby"
-    assert state.attributes[ATTR_MEDIA_ARTIST] == "Spiritual Concepts"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Cello Covers"
-    assert state.attributes[ATTR_MEDIA_POSITION] == 17
-    assert state.attributes[ATTR_MEDIA_DURATION] == 62
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.ALL
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is True
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "Zelda's Lullaby"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST]
+        == "Spiritual Concepts"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "Cello Covers"
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 17
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 62
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is True
 
     # volume and source stay on the follower itself
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.8
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Follower"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.8
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Follower"
 
 
 @pytest.mark.parametrize(
@@ -143,7 +145,7 @@ async def test_album_art(
     await async_update_entity(hass, ENTITY_ID)
 
     state = hass.states.get(ENTITY_ID)
-    assert (ATTR_ENTITY_PICTURE in state.attributes) is has_picture
+    assert (EntityStateAttribute.ENTITY_PICTURE in state.attributes) is has_picture
 
 
 @pytest.mark.parametrize(
@@ -226,7 +228,7 @@ async def test_group_members_follow_renamed_entity_id(
 
     assert set(entity_to_bridge) == {LEADER_ENTITY_ID, RENAMED_ENTITY_ID}
     state = hass.states.get(RENAMED_ENTITY_ID)
-    assert state.attributes[ATTR_GROUP_MEMBERS] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
         LEADER_ENTITY_ID,
         RENAMED_ENTITY_ID,
     ]
@@ -235,7 +237,9 @@ async def test_group_members_follow_renamed_entity_id(
     assert [
         (
             event.data["old_state"],
-            event.data["new_state"].attributes[ATTR_GROUP_MEMBERS],
+            event.data["new_state"].attributes[
+                MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+            ],
         )
         for event in state_changes
         if event.data["entity_id"] == RENAMED_ENTITY_ID
@@ -324,7 +328,10 @@ async def test_group_members_follow_renamed_group_member(
         await async_update_entity(hass, ENTITY_ID)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_GROUP_MEMBERS] == [LEADER_ENTITY_ID, ENTITY_ID]
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
+        LEADER_ENTITY_ID,
+        ENTITY_ID,
+    ]
 
     entity_registry.async_update_entity(
         LEADER_ENTITY_ID, new_entity_id=RENAMED_ENTITY_ID
@@ -332,4 +339,7 @@ async def test_group_members_follow_renamed_group_member(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_GROUP_MEMBERS] == [RENAMED_ENTITY_ID, ENTITY_ID]
+    assert state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS] == [
+        RENAMED_ENTITY_ID,
+        ENTITY_ID,
+    ]

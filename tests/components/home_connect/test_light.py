@@ -25,10 +25,8 @@ from homeassistant.components.home_connect.const import (
     DOMAIN,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -236,7 +234,8 @@ async def test_light_availability(
         "entity_id",
         "set_settings_args",
         "service",
-        "exprected_attributes",
+        "service_data",
+        "expected_attributes",
         "state",
         "appliance",
     ),
@@ -248,6 +247,7 @@ async def test_light_availability(
             },
             LightService.TURN_ON,
             {},
+            {},
             STATE_ON,
             ApplianceType.HOOD,
         ),
@@ -258,7 +258,8 @@ async def test_light_availability(
                 SettingKey.COOKING_COMMON_LIGHTING_BRIGHTNESS: 80,
             },
             LightService.TURN_ON,
-            {ATTR_BRIGHTNESS: 199},
+            {LightServiceArgument.BRIGHTNESS: 199},
+            {LightEntityStateAttribute.BRIGHTNESS: 199},
             STATE_ON,
             ApplianceType.HOOD,
         ),
@@ -268,6 +269,7 @@ async def test_light_availability(
                 SettingKey.COOKING_COMMON_LIGHTING: False,
             },
             LightService.TURN_OFF,
+            {},
             {},
             STATE_OFF,
             ApplianceType.HOOD,
@@ -279,7 +281,8 @@ async def test_light_availability(
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_BRIGHTNESS: 80,
             },
             LightService.TURN_ON,
-            {ATTR_BRIGHTNESS: 199},
+            {LightServiceArgument.BRIGHTNESS: 199},
+            {LightEntityStateAttribute.BRIGHTNESS: 199},
             STATE_ON,
             ApplianceType.HOOD,
         ),
@@ -290,6 +293,7 @@ async def test_light_availability(
             },
             LightService.TURN_OFF,
             {},
+            {},
             STATE_OFF,
             ApplianceType.HOOD,
         ),
@@ -299,6 +303,7 @@ async def test_light_availability(
                 SettingKey.BSH_COMMON_AMBIENT_LIGHT_ENABLED: True,
             },
             LightService.TURN_ON,
+            {},
             {},
             STATE_ON,
             ApplianceType.HOOD,
@@ -314,7 +319,10 @@ async def test_light_availability(
             },
             LightService.TURN_ON,
             {
-                ATTR_RGB_COLOR: (255, 255, 0),
+                LightServiceArgument.RGB_COLOR: (255, 255, 0),
+            },
+            {
+                LightEntityStateAttribute.RGB_COLOR: (255, 255, 0),
             },
             STATE_ON,
             ApplianceType.HOOD,
@@ -330,8 +338,12 @@ async def test_light_availability(
             },
             LightService.TURN_ON,
             {
-                ATTR_HS_COLOR: (255.484, 15.196),
-                ATTR_BRIGHTNESS: 199,
+                LightServiceArgument.HS_COLOR: (255.484, 15.196),
+                LightServiceArgument.BRIGHTNESS: 199,
+            },
+            {
+                LightEntityStateAttribute.HS_COLOR: (255.484, 15.196),
+                LightEntityStateAttribute.BRIGHTNESS: 199,
             },
             STATE_ON,
             ApplianceType.HOOD,
@@ -342,6 +354,7 @@ async def test_light_availability(
                 SettingKey.REFRIGERATION_COMMON_LIGHT_EXTERNAL_POWER: True,
             },
             LightService.TURN_ON,
+            {},
             {},
             STATE_ON,
             ApplianceType.FRIDGE_FREEZER,
@@ -357,7 +370,8 @@ async def test_light_functionality(
     entity_id: str,
     set_settings_args: dict[SettingKey, Any],
     service: str,
-    exprected_attributes: dict[str, Any],
+    service_data: dict[str, Any],
+    expected_attributes: dict[str, Any],
     state: str,
     appliance: HomeAppliance,
 ) -> None:
@@ -365,12 +379,11 @@ async def test_light_functionality(
     assert await integration_setup(client)
     assert config_entry.state is ConfigEntryState.LOADED
 
-    service_data = exprected_attributes.copy()
-    service_data[TargetKey.ENTITY_ID] = entity_id
+    data = {**service_data, TargetKey.ENTITY_ID: entity_id}
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {key: value for key, value in service_data.items() if value is not None},
+        {key: value for key, value in data.items() if value is not None},
     )
     await hass.async_block_till_done()
     client.set_setting.assert_has_calls(
@@ -382,7 +395,7 @@ async def test_light_functionality(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == state
-    for key, value in exprected_attributes.items():
+    for key, value in expected_attributes.items():
         assert entity_state.attributes[key] == value
 
 
@@ -429,8 +442,8 @@ async def test_light_color_different_than_custom(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == STATE_ON
-    assert entity_state.attributes[ATTR_RGB_COLOR] is not None
-    assert entity_state.attributes[ATTR_HS_COLOR] is not None
+    assert entity_state.attributes[LightEntityStateAttribute.RGB_COLOR] is not None
+    assert entity_state.attributes[LightEntityStateAttribute.HS_COLOR] is not None
 
     await client.add_events(
         [
@@ -458,8 +471,8 @@ async def test_light_color_different_than_custom(
     entity_state = hass.states.get(entity_id)
     assert entity_state is not None
     assert entity_state.state == STATE_ON
-    assert entity_state.attributes[ATTR_RGB_COLOR] is None
-    assert entity_state.attributes[ATTR_HS_COLOR] is None
+    assert entity_state.attributes[LightEntityStateAttribute.RGB_COLOR] is None
+    assert entity_state.attributes[LightEntityStateAttribute.HS_COLOR] is None
 
 
 @pytest.mark.parametrize(

@@ -5,6 +5,7 @@ from typing import Any
 from duco_connectivity.exceptions import DucoConnectionError
 
 from homeassistant.components import system_health
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
@@ -21,14 +22,15 @@ def async_register(
 
 async def _async_get_write_requests_remaining(
     config_entry: DucoConfigEntry,
-) -> int | dict[str, str]:
+) -> int | str | dict[str, str]:
     """Get the remaining write-request quota for system health."""
     try:
-        return (
+        remaining = (
             await config_entry.runtime_data.client.async_get_write_requests_remaining()
         )
     except DucoConnectionError:
         return {"type": "failed", "error": "unreachable"}
+    return STATE_UNAVAILABLE if remaining is None else remaining
 
 
 def _entry_write_requests_remaining_key(config_entry: DucoConfigEntry) -> str:
