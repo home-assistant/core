@@ -1771,7 +1771,7 @@ def test_ffmpeg_input_args_probesize_default() -> None:
                 CONF_FFMPEG_ADVANCED: True,
             }
         )
-        == "-fpsprobesize 0 -analyzeduration 0 -probesize 5000000"
+        == "-fpsprobesize -1 -analyzeduration 0 -probesize 5000000"
     )
 
 
@@ -1786,6 +1786,18 @@ def test_with_input_flag_advanced_args_before_i() -> None:
         == "-rtsp_transport tcp -analyzeduration 0 -i rtsp://cam"
     )
     assert with_input_flag("-i rtsp://cam") == "-i rtsp://cam"
+
+
+def test_with_input_flag_preserves_quoted_source_arguments() -> None:
+    """Test a quoted argument containing -i is not used as the input token."""
+    assert (
+        with_input_flag(
+            '-user_agent "camera-i client" -i http://camera/stream',
+            "-probesize 131072",
+        )
+        == "-user_agent 'camera-i client' -probesize 131072 "
+        "-i http://camera/stream"
+    )
 
 
 MOTION_SENSOR = "binary_sensor.motion"

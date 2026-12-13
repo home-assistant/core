@@ -200,11 +200,14 @@ def ffmpeg_input_args(config: dict[str, Any]) -> str:
 
 def with_input_flag(input_source: str, input_args: str = "") -> str:
     """Return the ffmpeg input arguments for a stream source."""
-    prefix = f"{input_args.strip()} " if input_args.strip() else ""
-    if "-i " in input_source:
-        source_prefix, _, source = input_source.partition("-i ")
-        return f"{source_prefix}{prefix}-i {source}"
-    return f"{prefix}-i {input_source}"
+    source_tokens = shlex.split(input_source)
+    input_tokens = shlex.split(input_args)
+    if "-i" in source_tokens:
+        index = source_tokens.index("-i")
+        source_tokens[index:index] = input_tokens
+    else:
+        source_tokens = [*input_tokens, "-i", *source_tokens]
+    return shlex.join(source_tokens)
 
 
 def recording_ffmpeg_args(

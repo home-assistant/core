@@ -28,6 +28,7 @@
   "options": {
     "error": {
       "invalid_analyzeduration": "Enter a duration such as 1000000, 1000ms or 1s (0 to 60s).",
+      "invalid_fpsprobesize": "Enter a whole number of frames from -1 to 10000 (-1 lets FFmpeg choose).",
       "invalid_probesize": "Enter a size such as 131072, 128KiB or 5M (32 bytes to 100 MB)."
     },
     "step": {
@@ -44,6 +45,22 @@
         "description": "Programmable switches are created for each selected device. When a device trigger fires, HomeKit can be configured to run an automation or scene.",
         "title": "Bridged device triggers"
       },
+      "camera_advanced": {
+        "data": {
+          "analyzeduration": "Analyze duration",
+          "fpsprobesize": "FPS probe size",
+          "probesize": "Probe size",
+          "scan_all_pmts": "Scan all PMTs"
+        },
+        "data_description": {
+          "analyzeduration": "Accepts ms or s, for example 1000ms or 1s. A plain number is microseconds. The FFmpeg default is 0 (auto).",
+          "fpsprobesize": "Number of frames to probe for the stream frame rate. The FFmpeg default is -1 (auto).",
+          "probesize": "Accepts B, K, M, KiB and MiB, for example 128KiB or 5M. A plain number is bytes. The FFmpeg default is 5000000 bytes.",
+          "scan_all_pmts": "auto keeps the FFmpeg default; enabled passes -scan_all_pmts 1; disabled passes -scan_all_pmts 0."
+        },
+        "description": "Optional FFmpeg input options for {name}. They are applied before -i for both live view and recordings. These are troubleshooting options; leave the defaults unless you need them. For slow-starting MPEG-TS inputs, try Scan all PMTs = disabled, FPS probe size = 4, Analyze duration = 1000ms and Probe size = 128KiB (-scan_all_pmts 0 -fpsprobesize 4 -analyzeduration 1000000 -probesize 131072).",
+        "title": "Advanced FFmpeg options"
+      },
       "cameras": {
         "data": {
           "camera_audio": "Cameras that support audio",
@@ -57,22 +74,6 @@
         },
         "description": "Check all cameras that support native H.264 streams. If the camera does not output a H.264 stream, the system will transcode the video to H.264 for HomeKit. Transcoding requires a performant CPU and is unlikely to work on single-board computers.",
         "title": "Camera configuration"
-      },
-      "camera_advanced": {
-        "data": {
-          "analyzeduration": "Analyze duration",
-          "fpsprobesize": "FPS probe size",
-          "probesize": "Probe size",
-          "scan_all_pmts": "Scan all PMTs"
-        },
-        "data_description": {
-          "analyzeduration": "Accepts ms or s, for example 1000ms or 1s. A plain number is microseconds. The FFmpeg default is 0 (auto).",
-          "fpsprobesize": "Number of frames to probe for the stream frame rate. The FFmpeg default is 0 (auto).",
-          "probesize": "Accepts B, K, M, KiB and MiB, for example 128KiB or 5M. A plain number is bytes. The FFmpeg default is 5000000 bytes.",
-          "scan_all_pmts": "auto keeps the FFmpeg default; enabled passes -scan_all_pmts 1; disabled passes -scan_all_pmts 0."
-        },
-        "description": "Optional FFmpeg input options for {name}. They are applied before -i for both live view and recordings. These are troubleshooting options; leave the defaults unless you need them. For slow-starting MPEG-TS inputs, try Scan all PMTs = disabled, FPS probe size = 4, Analyze duration = 1000ms and Probe size = 128KiB (-scan_all_pmts 0 -fpsprobesize 4 -analyzeduration 1000000 -probesize 131072).",
-        "title": "Advanced FFmpeg options"
       },
       "climate": {
         "description": "Choose which accessory each climate entity uses in HomeKit. Heater Cooler puts the mode, temperature, and the supported fan speed and swing controls on one air conditioner style tile; Thermostat is the classic temperature dial with a separate fan. Automatic keeps the accessory the entity already uses and picks the best fit when it is bridged for the first time. Changing the accessory type keeps the room and name, but HomeKit scenes or automations that used the old controls may need to be recreated.",
@@ -114,18 +115,18 @@
         "standard": "Standard (live view only)"
       }
     },
-    "scan_all_pmts": {
-      "options": {
-        "auto": "Auto (FFmpeg default)",
-        "disabled": "Disabled (-scan_all_pmts 0)",
-        "enabled": "Enabled (-scan_all_pmts 1)"
-      }
-    },
     "climate_accessory_type": {
       "options": {
         "automatic": "Automatic",
         "heater_cooler": "Heater Cooler",
         "thermostat": "Thermostat"
+      }
+    },
+    "scan_all_pmts": {
+      "options": {
+        "auto": "Auto (FFmpeg default)",
+        "disabled": "Disabled (-scan_all_pmts 0)",
+        "enabled": "Enabled (-scan_all_pmts 1)"
       }
     }
   },

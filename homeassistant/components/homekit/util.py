@@ -1,6 +1,6 @@
 """Collection of useful functions for the HomeKit component."""
 
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 import io
 import ipaddress
 import logging
@@ -115,6 +115,7 @@ from .const import (
     FEATURE_PLAY_PAUSE,
     FEATURE_PLAY_STOP,
     FEATURE_TOGGLE_MUTE,
+    MAX_FPSPROBESIZE,
     MAX_NAME_LENGTH,
     TYPE_AIR_PURIFIER,
     TYPE_FAN,
@@ -946,10 +947,7 @@ def _parse_quantity(value: Any, units: dict[str, int]) -> int:
     number, unit = match.groups()
     if unit not in units:
         raise ValueError(f"Invalid unit: {unit}")
-    try:
-        amount = Decimal(number) * units[unit]
-    except InvalidOperation as err:
-        raise ValueError(f"Invalid quantity: {value}") from err
+    amount = Decimal(number) * units[unit]
     return int(amount.to_integral_value(rounding=ROUND_HALF_UP))
 
 
@@ -959,6 +957,27 @@ def parse_ffmpeg_probesize(value: Any) -> int:
     if not 32 <= size <= MAX_PROBESIZE:
         raise ValueError(f"Probe size out of range: {size}")
     return size
+
+
+def parse_ffmpeg_fpsprobesize(value: Any) -> int:
+    """Parse an FPS probe frame count, where -1 means automatic."""
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid FPS probe size: {value}")  # noqa: TRY004
+    if isinstance(value, int):
+        frames = value
+    elif isinstance(value, str):
+        if not re.fullmatch(r"-?\d+", value.strip()):
+            raise ValueError(f"Invalid FPS probe size: {value}")
+        frames = int(value)
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError(f"Invalid FPS probe size: {value}")
+        frames = int(value)
+    else:
+        raise ValueError(f"Invalid FPS probe size: {value}")  # noqa: TRY004
+    if not -1 <= frames <= MAX_FPSPROBESIZE:
+        raise ValueError(f"FPS probe size out of range: {frames}")
+    return frames
 
 
 def parse_ffmpeg_analyzeduration(value: Any) -> int:

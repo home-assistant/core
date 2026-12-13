@@ -23,6 +23,7 @@ from homeassistant.components.homekit.util import (
     format_ffmpeg_analyzeduration,
     format_ffmpeg_probesize,
     parse_ffmpeg_analyzeduration,
+    parse_ffmpeg_fpsprobesize,
     parse_ffmpeg_probesize,
 )
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT, ConfigFlowResult
@@ -2197,6 +2198,28 @@ def test_parse_ffmpeg_probesize_invalid(value: str) -> None:
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
+        (-1, -1),
+        (0, 0),
+        (100, 100),
+        (100.0, 100),
+        ("100", 100),
+    ],
+)
+def test_parse_ffmpeg_fpsprobesize(value: object, expected: int) -> None:
+    """Test FPS probe sizes accept whole frame counts and -1 for auto."""
+    assert parse_ffmpeg_fpsprobesize(value) == expected
+
+
+@pytest.mark.parametrize("value", ["1.5", 1.5, -2, 10001, "abc", True, None])
+def test_parse_ffmpeg_fpsprobesize_invalid(value: object) -> None:
+    """Test fractional or out-of-range FPS probe sizes are rejected."""
+    with pytest.raises(ValueError):
+        parse_ffmpeg_fpsprobesize(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
         ("0", 0),
         ("1000000", 1000000),
         ("1000ms", 1000000),
@@ -2258,6 +2281,32 @@ async def test_options_flow_camera_advanced_unit_error(
     assert result["step_id"] == "camera_advanced"
     assert result["errors"] == {"analyzeduration": "invalid_analyzeduration"}
     assert _get_schema_default(result["data_schema"].schema, "probesize") == "128KiB"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "scan_all_pmts": "auto",
+            "fpsprobesize": 1.5,
+            "analyzeduration": "1s",
+            "probesize": "1MiB",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "camera_advanced"
+    assert result["errors"] == {"fpsprobesize": "invalid_fpsprobesize"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "scan_all_pmts": "auto",
+            "fpsprobesize": 0,
+            "analyzeduration": "1s",
+            "probesize": "soon",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "camera_advanced"
+    assert result["errors"] == {"probesize": "invalid_probesize"}
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],

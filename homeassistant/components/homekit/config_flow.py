@@ -67,6 +67,7 @@ from .const import (
     HOMEKIT_MODE_ACCESSORY,
     HOMEKIT_MODE_BRIDGE,
     HOMEKIT_MODES,
+    MAX_FPSPROBESIZE,
     SCAN_ALL_PMTS_OPTIONS,
     SHORT_BRIDGE_NAME,
     TYPE_HEATER_COOLER,
@@ -79,6 +80,7 @@ from .util import (
     format_ffmpeg_analyzeduration,
     format_ffmpeg_probesize,
     parse_ffmpeg_analyzeduration,
+    parse_ffmpeg_fpsprobesize,
     parse_ffmpeg_probesize,
     state_needs_accessory_mode,
 )
@@ -678,6 +680,7 @@ class OptionsFlowHandler(OptionsFlow):
         entity_config = all_entity_config.get(entity_id, {})
 
         errors: dict[str, str] = {}
+        fpsprobesize = DEFAULT_FPSPROBESIZE
         analyzeduration = DEFAULT_ANALYZEDURATION
         probesize = DEFAULT_PROBESIZE
         if user_input is not None:
@@ -687,6 +690,12 @@ class OptionsFlowHandler(OptionsFlow):
                 )
             except ValueError:
                 errors[CONF_ANALYZEDURATION] = "invalid_analyzeduration"
+            try:
+                fpsprobesize = parse_ffmpeg_fpsprobesize(
+                    user_input.get(CONF_FPSPROBESIZE, DEFAULT_FPSPROBESIZE)
+                )
+            except ValueError:
+                errors[CONF_FPSPROBESIZE] = "invalid_fpsprobesize"
             try:
                 probesize = parse_ffmpeg_probesize(
                     user_input.get(CONF_PROBESIZE, DEFAULT_PROBESIZE)
@@ -698,9 +707,7 @@ class OptionsFlowHandler(OptionsFlow):
                 entity_config[CONF_SCAN_ALL_PMTS] = user_input.get(
                     CONF_SCAN_ALL_PMTS, DEFAULT_SCAN_ALL_PMTS
                 )
-                entity_config[CONF_FPSPROBESIZE] = int(
-                    user_input.get(CONF_FPSPROBESIZE, DEFAULT_FPSPROBESIZE)
-                )
+                entity_config[CONF_FPSPROBESIZE] = fpsprobesize
                 entity_config[CONF_ANALYZEDURATION] = analyzeduration
                 entity_config[CONF_PROBESIZE] = probesize
                 all_entity_config[entity_id] = entity_config
@@ -731,8 +738,8 @@ class OptionsFlowHandler(OptionsFlow):
                 ),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0,
-                    max=10000,
+                    min=-1,
+                    max=MAX_FPSPROBESIZE,
                     step=1,
                     mode=selector.NumberSelectorMode.BOX,
                 )
