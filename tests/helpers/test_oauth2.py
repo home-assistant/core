@@ -1,7 +1,10 @@
 """Tests for the OAuth 2.0 helpers."""
 
+from collections.abc import Callable
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from multidict import CIMultiDict
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -12,6 +15,7 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import oauth2
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 ACCESS_TOKEN = "mock-access-token"
 TOKEN_URL = "https://example.com/token"
@@ -98,6 +102,37 @@ async def test_token_request_passes_headers(
     }
 
 
+@pytest.mark.usefixtures(
+    "socket_enabled", "disable_mock_zeroconf_resolver", "mock_async_zeroconf"
+)
+async def test_token_request_cookie_isolation(
+    hass: HomeAssistant, aiohttp_server: Callable[[], TestServer]
+) -> None:
+    """Token requests ignore both existing cookies and cookies set by the endpoint."""
+    received_cookies: list[str | None] = []
+
+    async def token_endpoint(request: web.Request) -> web.Response:
+        received_cookies.append(request.headers.get("Cookie"))
+        response = web.json_response({"access_token": ACCESS_TOKEN})
+        response.set_cookie("session", "from-token-endpoint")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/token", token_endpoint)
+    server = await aiohttp_server(app)
+    token_url = server.make_url("/token").with_host("localhost")
+    jar = async_get_clientsession(hass).cookie_jar
+    jar.update_cookies({"session": "existing"}, token_url)
+
+    for _ in range(2):
+        await oauth2.async_token_request(
+            hass, str(token_url), {"grant_type": "refresh_token"}, domain="test"
+        )
+
+    assert received_cookies == [None, None]
+    assert jar.filter_cookies(token_url)["session"].value == "existing"
+
+
 async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
     """Test a redirect is an error when redirects are not followed."""
     # The aiohttp mock ignores allow_redirects, so the session is patched to see it.
@@ -108,14 +143,13 @@ async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
         patch(
             "homeassistant.helpers.oauth2.async_get_clientsession",
             return_value=session,
-        ) as get_session,
+        ),
         pytest.raises(OAuth2TokenRequestError) as exc_info,
     ):
         await oauth2.async_token_request(
             hass, TOKEN_URL, {}, domain="test", allow_redirects=False
         )
 
-    get_session.assert_called_once_with(hass, cookies=False)
     session.post.assert_awaited_once_with(
         TOKEN_URL, data={}, headers=None, allow_redirects=False
     )
