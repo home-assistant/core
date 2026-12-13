@@ -86,16 +86,12 @@ rules:
   entity-translations:
     status: exempt
     comment: The only entity uses the device name directly via _attr_name = None.
-  exception-translations:
-    status: exempt
-    comment: This integration does not raise any custom exceptions.
+  exception-translations: done
   icon-translations:
     status: exempt
     comment: This integration does not use custom icons.
   reconfiguration-flow: done
-  repair-issues:
-    status: exempt
-    comment: This integration does not have any cases where raising an issue is needed.
+  repair-issues: done
   stale-devices:
     status: exempt
     comment: Each config entry has a single service device, which is removed with the entry.

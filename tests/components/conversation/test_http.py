@@ -27,7 +27,7 @@ from homeassistant.components.conversation.const import HOME_ASSISTANT_AGENT
 from homeassistant.components.conversation.models import ConversationResult
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -436,15 +436,9 @@ async def test_ws_hass_agent_debug_null_result(
     """Test homeassistant agent debug websocket command with a null result."""
     client = await hass_ws_client(hass)
 
-    async def async_recognize_intent(self, user_input, *args, **kwargs):
-        if user_input.text == "bad sentence":
-            return None
-
-        return await self.async_recognize(user_input, *args, **kwargs)
-
     with patch(
-        "homeassistant.components.conversation.default_agent.DefaultAgent.async_recognize_intent",
-        async_recognize_intent,
+        "homeassistant.components.conversation.default_agent.DefaultAgent.async_recognize_intents",
+        return_value=[],
     ):
         await client.send_json_auto_id(
             {
@@ -604,6 +598,50 @@ async def test_ws_hass_agent_debug_preferred_area(
     assert results[0]["targets"] == {office_light.entity_id: {"matched": True}}
 
 
+@pytest.mark.usefixtures("init_components")
+async def test_ws_hass_agent_debug_name_fallback(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that debug shows the name match if nothing is in the device's area."""
+    config_entry = MockConfigEntry()
+    config_entry.add_to_hass(hass)
+
+    bedroom_area = area_registry.async_create("bedroom")
+    office_area = area_registry.async_create("office")
+
+    office_light = entity_registry.async_get_or_create(
+        "light", "demo", "office", original_name="lights"
+    )
+    entity_registry.async_update_entity(office_light.entity_id, area_id=office_area.id)
+    hass.states.async_set(office_light.entity_id, "on")
+
+    voice_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("demo", "voice-satellite")},
+    )
+    device_registry.async_update_device(voice_device.id, area_id=bedroom_area.id)
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {
+            "type": "conversation/agent/homeassistant/debug",
+            "sentences": ["turn off the lights"],
+            "device_id": voice_device.id,
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    results = msg["result"]["results"]
+    assert results[0]["match"]
+    assert results[0]["slots"] == {"name": "lights"}
+    assert results[0]["targets"] == {office_light.entity_id: {"matched": True}}
+
+
 async def test_ws_hass_agent_debug_out_of_range(
     hass: HomeAssistant,
     init_components,
@@ -616,7 +654,9 @@ async def test_ws_hass_agent_debug_out_of_range(
         "light", "demo", "1234", original_name="test light"
     )
     hass.states.async_set(
-        test_light.entity_id, "off", attributes={ATTR_FRIENDLY_NAME: "test light"}
+        test_light.entity_id,
+        "off",
+        attributes={EntityStateAttribute.FRIENDLY_NAME: "test light"},
     )
 
     client = await hass_ws_client(hass)

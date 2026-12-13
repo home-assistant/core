@@ -24,4 +24,3 @@ SENSIRION_SERVICE_INFO = BluetoothServiceInfo(
     source="local",
 )
 CONFIGURED_NAME = "MyCO2 84E3"
-CONFIGURED_PREFIX = "myco2_84e3"

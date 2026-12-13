@@ -1,13 +1,13 @@
 """Support for Qwikswitch Relays and Dimmers."""
 
-from typing import override
+from typing import Any, override
 
-from homeassistant.components.light import ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-from .const import DOMAIN
+from .const import DATA_QUIKSWITCH, DOMAIN
 from .entity import QSToggleEntity
 
 
@@ -46,3 +46,10 @@ class QSLight(QSToggleEntity, LightEntity):
     def supported_color_modes(self) -> set[ColorMode]:
         """Flag supported color modes."""
         return {self.color_mode}
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the light on."""
+        self.hass.data[DATA_QUIKSWITCH].devices.set_value(
+            self.qsid, kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
+        )

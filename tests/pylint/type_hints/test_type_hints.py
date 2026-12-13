@@ -9,10 +9,10 @@ from astroid import nodes
 from pylint.checkers import BaseChecker
 import pylint.testutils
 from pylint.testutils.unittest_linter import UnittestLinter
-from pylint_home_assistant.checkers.type_hints.const import _INHERITANCE_MATCH
-from pylint_home_assistant.checkers.type_hints.validators import _TYPE_HINT_MATCHERS
-from pylint_home_assistant.const import ENTITY_COMPONENTS
-from pylint_home_assistant.helpers.module_info import get_module_platform
+from pylint_homeassistant.checkers.type_hints.const import _INHERITANCE_MATCH
+from pylint_homeassistant.checkers.type_hints.validators import _TYPE_HINT_MATCHERS
+from pylint_homeassistant.const import ENTITY_COMPONENTS
+from pylint_homeassistant.helpers.module_info import get_module_platform
 import pytest
 
 from tests.pylint import assert_adds_messages, assert_no_messages
@@ -116,7 +116,7 @@ def test_ignore_no_annotations(type_hint_checker: BaseChecker, code: str) -> Non
     type_hint_checker.visit_module(func_node.parent)
 
     with patch(
-        "pylint_home_assistant.checkers.type_hints.is_valid_type", return_value=True
+        "pylint_homeassistant.checkers.type_hints.is_valid_type", return_value=True
     ) as mock_is_valid_type:
         type_hint_checker.visit_asyncfunctiondef(func_node)
         mock_is_valid_type.assert_not_called()
@@ -151,7 +151,7 @@ def test_bypass_ignore_no_annotations(
     type_hint_checker.visit_module(func_node.parent)
 
     with patch(
-        "pylint_home_assistant.checkers.type_hints.is_valid_type", return_value=True
+        "pylint_homeassistant.checkers.type_hints.is_valid_type", return_value=True
     ) as mock_is_valid_type:
         type_hint_checker.visit_asyncfunctiondef(func_node)
         mock_is_valid_type.assert_called()
@@ -191,7 +191,7 @@ def test_dont_ignore_partial_annotations(
     type_hint_checker.visit_module(func_node.parent)
 
     with patch(
-        "pylint_home_assistant.checkers.type_hints.is_valid_type", return_value=True
+        "pylint_homeassistant.checkers.type_hints.is_valid_type", return_value=True
     ) as mock_is_valid_type:
         type_hint_checker.visit_asyncfunctiondef(func_node)
         mock_is_valid_type.assert_called()
@@ -505,6 +505,121 @@ def test_valid_flow_step(
     class_node = astroid.extract_node(
         code,
         "homeassistant.components.pylint_test.config_flow",
+    )
+    type_hint_checker.visit_module(class_node.parent)
+
+    with assert_no_messages(linter):
+        type_hint_checker.visit_classdef(class_node)
+
+
+@pytest.mark.parametrize(
+    ("code", "expected_messages_fn"),
+    [
+        (
+            """
+    class FlowHandler():
+        pass
+
+    class RepairsFlow(FlowHandler):
+        pass
+
+    class AxisRepairsFlowHandler(RepairsFlow): #@
+        async def async_step_init(
+            self,
+            user_input: dict[str, str] #@
+        ) -> RepairsFlowResult:
+            pass
+""",
+            lambda func_node: [
+                pylint.testutils.MessageTest(
+                    msg_id="home-assistant-argument-type",
+                    node=func_node,
+                    args=(
+                        "user_input",
+                        ["dict[str, Any] | None", "dict[str, str] | None"],
+                        "async_step_init",
+                    ),
+                    line=11,
+                    col_offset=8,
+                    end_line=11,
+                    end_col_offset=34,
+                ),
+            ],
+        ),
+        (
+            """
+    class FlowHandler():
+        pass
+
+    class RepairsFlow(FlowHandler):
+        pass
+
+    class AxisRepairsFlowHandler(RepairsFlow): #@
+        async def async_step_arbitrary( #@
+            self,
+            user_input: dict[str, str]
+        ) -> FlowResult:
+            pass
+""",
+            lambda func_node: [
+                pylint.testutils.MessageTest(
+                    msg_id="home-assistant-return-type",
+                    node=func_node,
+                    args=("RepairsFlowResult", "async_step_arbitrary"),
+                    line=9,
+                    col_offset=4,
+                    end_line=9,
+                    end_col_offset=34,
+                ),
+            ],
+        ),
+    ],
+    ids=["Invalid argument type", "Invalid return type"],
+)
+def test_invalid_repairs_flow_async_step_init(
+    linter: UnittestLinter,
+    type_hint_checker: BaseChecker,
+    code: str,
+    expected_messages_fn: Callable[
+        [nodes.NodeNG], tuple[pylint.testutils.MessageTest, ...]
+    ],
+) -> None:
+    """Ensure valid hints are accepted for flow step."""
+    class_node, func_node = astroid.extract_node(
+        code,
+        "homeassistant.components.pylint_test.repairs",
+    )
+    type_hint_checker.visit_module(class_node.parent)
+
+    with assert_adds_messages(linter, *expected_messages_fn(func_node)):
+        type_hint_checker.visit_classdef(class_node)
+
+
+def test_valid_repair_flow_step(
+    linter: UnittestLinter,
+    type_hint_checker: BaseChecker,
+) -> None:
+    """Ensure valid hints are accepted for repairs flow steps."""
+    class_node = astroid.extract_node(
+        """
+        class FlowHandler():
+            pass
+
+        class RepairsFlow(FlowHandler):
+            pass
+
+        class AxisRepairsFlowHandler(RepairsFlow):
+            async def async_step_init(
+                self,
+                user_input: dict[str, Any] | None
+            ) -> RepairsFlowResult:
+                pass
+            async def async_step_arbitrary(
+                self
+            ) -> RepairsFlowResult:
+                pass
+        """,
+        "homeassistant.components.pylint_test.repairs",
     )
     type_hint_checker.visit_module(class_node.parent)
 

@@ -10,11 +10,10 @@ from zha.application.platforms.cover.const import (
 )
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -156,7 +155,7 @@ class ZhaCover(ZHASupportedFeaturesEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self.entity_data.entity.async_set_cover_position(
-            position=kwargs.get(ATTR_POSITION)
+            position=kwargs.get(CoverServiceArgument.POSITION)
         )
         self.async_write_ha_state()
 
@@ -165,7 +164,7 @@ class ZhaCover(ZHASupportedFeaturesEntity, CoverEntity):
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
         await self.entity_data.entity.async_set_cover_tilt_position(
-            tilt_position=kwargs.get(ATTR_TILT_POSITION)
+            tilt_position=kwargs.get(CoverServiceArgument.TILT_POSITION)
         )
         self.async_write_ha_state()
 

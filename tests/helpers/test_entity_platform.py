@@ -581,6 +581,43 @@ async def test_parallel_updates_sync_platform_updates_in_sequence(
     assert peak_update_count == 1
 
 
+async def test_updates_in_sequence_skip_removed_entity(hass: HomeAssistant) -> None:
+    """Test an entity removed during a sequential update is not updated."""
+    platform = MockPlatform()
+
+    mock_platform(hass, "platform.test_domain", platform)
+
+    component = EntityComponent(_LOGGER, DOMAIN, hass)
+    component._platforms = {}
+
+    await component.async_setup({DOMAIN: {"platform": "platform"}})
+    await hass.async_block_till_done()
+
+    handle = list(component._platforms.values())[-1]
+    updated: list[str] = []
+
+    class SyncEntity(MockEntity):
+        """Mock entity that has update."""
+
+        def update(self) -> None:
+            pass
+
+        async def async_update_ha_state(self, *args: Any, **kwargs: Any) -> None:
+            updated.append(self.entity_id)
+            if self is entity1:
+                await entity2.async_remove()
+
+    entity1 = SyncEntity(name="first")
+    entity2 = SyncEntity(name="second")
+    entity3 = SyncEntity(name="third")
+
+    await handle.async_add_entities([entity1, entity2, entity3])
+    assert handle._update_in_sequence is True
+
+    await handle._async_update_entity_states()
+    assert updated == [entity1.entity_id, entity3.entity_id]
+
+
 async def test_raise_error_on_update(hass: HomeAssistant) -> None:
     """Test the add entity if they raise an error on update."""
     updates = []
@@ -2710,6 +2747,58 @@ async def test_area_influences_entity_id(
     )
 
 
+async def test_legacy_entity_added_to_user_renamed_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a legacy entity added to a user-renamed device gets one device name."""
+    config_entry = MockConfigEntry(entry_id="super-mock-id")
+    config_entry.add_to_hass(hass)
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "abcd")},
+        identifiers={("hue", "1234")},
+        name="Kitchen Plug",
+    )
+    device_registry.async_update_device(device.id, name_by_user="Espresso")
+
+    async def async_setup_entry(
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        """Mock setup entry method."""
+        async_add_entities(
+            [
+                MockEntity(
+                    unique_id="frequency",
+                    device_info={
+                        "identifiers": {("hue", "1234")},
+                        "connections": {(dr.CONNECTION_NETWORK_MAC, "abcd")},
+                        "name": "Kitchen Plug",
+                    },
+                    has_entity_name=False,
+                    name="Kitchen Plug Frequency",
+                ),
+            ],
+        )
+
+    platform = MockPlatform(async_setup_entry=async_setup_entry)
+    entity_platform = MockEntityPlatform(
+        hass, platform_name=config_entry.domain, platform=platform
+    )
+
+    assert await entity_platform.async_setup_entry(config_entry)
+    await hass.async_block_till_done()
+
+    states = hass.states.async_all()
+    assert [(state.entity_id, state.name) for state in states] == [
+        ("test_domain.espresso_frequency", "Espresso Frequency")
+    ]
+
+
 @pytest.mark.parametrize(
     ("language", "has_entity_name", "expected_entity_id"),
     [
@@ -3320,3 +3409,21 @@ async def test_device_info_parent_device_id_routing(
         )
         is None
     )
+
+
+async def test_reset_cancels_polling_timer_without_entities(
+    hass: HomeAssistant,
+) -> None:
+    """Test reset stops polling when every entity was removed beforehand."""
+    platform = MockEntityPlatform(hass)
+    entity = MockEntity(name="test", should_poll=True)
+    await platform.async_add_entities([entity])
+    assert platform._async_polling_timer is not None
+
+    await entity.async_remove()
+    assert not platform.entities
+    assert platform._async_polling_timer is not None
+
+    await platform.async_reset()
+
+    assert platform._async_polling_timer is None

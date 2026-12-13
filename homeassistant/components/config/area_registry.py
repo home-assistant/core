@@ -46,6 +46,7 @@ def websocket_list_areas(
         probatio.Optional("icon"): str,
         probatio.Optional("labels"): [str],
         probatio.Required("name"): str,
+        probatio.Optional("occupancy_entity_id"): probatio.Any(str, None),
         probatio.Optional("picture"): probatio.Any(str, None),
         probatio.Optional("temperature_entity_id"): probatio.Any(str, None),
     }
@@ -116,6 +117,7 @@ def websocket_delete_area(
         probatio.Optional("icon"): probatio.Any(str, None),
         probatio.Optional("labels"): [str],
         probatio.Optional("name"): str,
+        probatio.Optional("occupancy_entity_id"): probatio.Any(str, None),
         probatio.Optional("picture"): probatio.Any(str, None),
         probatio.Optional("temperature_entity_id"): probatio.Any(str, None),
     }
