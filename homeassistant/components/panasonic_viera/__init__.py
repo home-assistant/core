@@ -23,7 +23,7 @@ from homeassistant.const import (
     CONF_TYPE,
     Platform,
 )
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.device_registry import format_mac
@@ -179,6 +179,8 @@ async def async_setup_entry(
         config_entry.async_on_unload(
             remote.turn_on.async_register(hass, turn_on_trigger_key(device.id))
         )
+        # Automations may have attached to the trigger before the TV was set up
+        remote.async_turn_on_changed()
 
 
 async def async_unload_entry(
@@ -212,14 +214,17 @@ class Remote:
 
         self._on_action = on_action
         # The automations on the turn on trigger, which replace on_action
-        self.turn_on = PluggableAction()
+        self.turn_on = PluggableAction(self.async_turn_on_changed)
+        self._listeners: list[CALLBACK_TYPE] = []
 
         self._app_id = app_id
         self._encryption_key = encryption_key
 
         self._control: RemoteControl | None = None
         self.state: MediaPlayerState | None = None
-        self.available: bool = False
+        # Whether the TV answered the last request
+        self._connected: bool = False
+        self._encryption_required: bool = False
         self.volume: float = 0
         self.muted: bool = False
         self.playing: bool = True
@@ -232,6 +237,34 @@ class Remote:
     def _can_turn_on(self) -> bool:
         """Return whether the TV can be turned on while it does not answer."""
         return self._on_action is not None or bool(self.turn_on)
+
+    @property
+    def available(self) -> bool:
+        """Return whether the TV is available.
+
+        A TV that does not answer stays available as long as something can
+        turn it on, as it is reachable again once it is on.
+        """
+        if self._encryption_required:
+            return False
+        return self._connected or self._can_turn_on
+
+    @callback
+    def async_add_listener(self, listener: CALLBACK_TYPE) -> CALLBACK_TYPE:
+        """Call listener when the availability changes outside of an update."""
+        self._listeners.append(listener)
+
+        @callback
+        def remove_listener() -> None:
+            self._listeners.remove(listener)
+
+        return remove_listener
+
+    @callback
+    def async_turn_on_changed(self) -> None:
+        """Handle automations attaching to or detaching from the turn on trigger."""
+        for listener in self._listeners:
+            listener()
 
     async def async_create_remote_control(self, during_setup: bool = False) -> None:
         """Create remote control."""
@@ -251,12 +284,12 @@ class Remote:
             _LOGGER.debug("Could not establish remote connection: %s", err)
             self._control = None
             self.state = MediaPlayerState.OFF
-            self.available = self._can_turn_on
+            self._connected = False
         except Exception:
             _LOGGER.exception("An unknown error occurred")
             self._control = None
             self.state = MediaPlayerState.OFF
-            self.available = self._can_turn_on
+            self._connected = False
 
     async def async_update(self) -> None:
         """Update device data."""
@@ -376,25 +409,26 @@ class Remote:
             _LOGGER.error(
                 "The connection couldn't be encrypted. Please reconfigure your TV"
             )
-            self.available = False
+            self._encryption_required = True
             return None
         except (SOAPError, HTTPError) as err:
             _LOGGER.debug("An error occurred: %s", err)
             self.state = MediaPlayerState.OFF
-            self.available = True
+            self._connected = True
             await self.async_create_remote_control()
             return None
         except (URLError, OSError) as err:
             _LOGGER.debug("An error occurred: %s", err)
             self.state = MediaPlayerState.OFF
-            self.available = self._can_turn_on
+            self._connected = False
             await self.async_create_remote_control()
             return None
         except Exception:
             _LOGGER.exception("An unknown error occurred")
             self.state = MediaPlayerState.OFF
-            self.available = self._can_turn_on
+            self._connected = False
             return None
         self.state = MediaPlayerState.ON
-        self.available = True
+        self._connected = True
+        self._encryption_required = False
         return result

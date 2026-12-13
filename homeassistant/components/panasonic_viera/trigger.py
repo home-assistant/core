@@ -60,8 +60,9 @@ def _async_entity_device_id(hass: HomeAssistant, entity_id: str) -> str | None:
 class TurnOnTrigger(Trigger):
     """Trigger when a TV is requested to turn on.
 
-    The TV runs the attached automations instead of sending the power key,
-    so they can turn it on by other means, like a Wake-on-LAN packet.
+    Home Assistant runs the attached automations instead of sending the power
+    key to the TV, so they can turn it on by other means, like a Wake-on-LAN
+    packet.
     """
 
     @classmethod
@@ -117,7 +118,15 @@ class TurnOnTrigger(Trigger):
             """Run the action and wait for it, so turning on waits as well."""
             await run_action(variables, description, context)
 
-        # A device removed since the automation was validated is skipped
+        # The TV is registered under the id of its own device, which may differ
+        # from a selected id: a device the TV was split from resolves to the TV's
+        # device, and several selections may name the same TV. A device removed
+        # since the automation was validated is skipped.
+        devices = {
+            device.id: device
+            for device_id in device_ids
+            if (device := _async_tv_device(self._hass, device_id)) is not None
+        }
         unsubscribes = [
             PluggableAction.async_attach_trigger(
                 self._hass,
@@ -128,8 +137,7 @@ class TurnOnTrigger(Trigger):
                 ),
                 {ATTR_DEVICE_ID: device_id},
             )
-            for device_id in device_ids
-            if (device := _async_tv_device(self._hass, device_id)) is not None
+            for device_id, device in devices.items()
         ]
 
         @callback
