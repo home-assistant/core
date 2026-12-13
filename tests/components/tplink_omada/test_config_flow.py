@@ -14,7 +14,7 @@ from tplink_omada_client.exceptions import (
 
 from homeassistant.components.tplink_omada.config_flow import create_omada_client
 from homeassistant.components.tplink_omada.const import (
-    CONF_SHOW_ONLY_ADOPTED_DEVICES,
+    CONF_ENABLE_DEVICE_TRACKERS,
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_USER
@@ -58,7 +58,7 @@ async def test_form_single_site(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Test Omada Controller (Display Name)"
     assert result["data"] == MOCK_ENTRY_DATA
-    assert result["options"] == {CONF_SHOW_ONLY_ADOPTED_DEVICES: True}
+    assert result["options"] == {CONF_ENABLE_DEVICE_TRACKERS: True}
     assert result["result"].unique_id == "12345_SiteId"
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -67,21 +67,21 @@ async def test_form_single_site(
 @pytest.mark.parametrize(
     ("saved_options", "expected_default"),
     [
-        pytest.param({}, False, id="existing-site-without-option"),
-        pytest.param({CONF_SHOW_ONLY_ADOPTED_DEVICES: False}, False, id="all-devices"),
+        pytest.param({}, True, id="existing-site-without-option"),
         pytest.param(
-            {CONF_SHOW_ONLY_ADOPTED_DEVICES: True}, True, id="adopted-devices-only"
+            {CONF_ENABLE_DEVICE_TRACKERS: False}, False, id="tracking-disabled"
         ),
+        pytest.param({CONF_ENABLE_DEVICE_TRACKERS: True}, True, id="tracking-enabled"),
     ],
 )
-@pytest.mark.parametrize("show_only_adopted_devices", [False, True])
-async def test_adopted_devices_option(
+@pytest.mark.parametrize("enable_device_trackers", [False, True])
+async def test_device_trackers_option(
     hass: HomeAssistant,
     saved_options: dict[str, bool],
     expected_default: bool,
-    show_only_adopted_devices: bool,
+    enable_device_trackers: bool,
 ) -> None:
-    """Allow existing sites to enable or disable adopted-device-only visibility."""
+    """Allow existing sites to enable or disable device trackers."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data=MOCK_ENTRY_DATA,
@@ -91,18 +91,16 @@ async def test_adopted_devices_option(
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    assert result["data_schema"]({}) == {
-        CONF_SHOW_ONLY_ADOPTED_DEVICES: expected_default
-    }
+    assert result["data_schema"]({}) == {CONF_ENABLE_DEVICE_TRACKERS: expected_default}
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {CONF_SHOW_ONLY_ADOPTED_DEVICES: show_only_adopted_devices},
+        {CONF_ENABLE_DEVICE_TRACKERS: enable_device_trackers},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {
         "unrelated": "preserved",
-        CONF_SHOW_ONLY_ADOPTED_DEVICES: show_only_adopted_devices,
+        CONF_ENABLE_DEVICE_TRACKERS: enable_device_trackers,
     }
 
 

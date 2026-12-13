@@ -161,12 +161,12 @@
     "step": {
       "init": {
         "data": {
-          "show_only_adopted_devices": "Show only adopted Omada devices"
+          "enable_device_trackers": "Enable device trackers"
         },
         "data_description": {
-          "show_only_adopted_devices": "Wi-Fi clients will not be tracked for this site. Automations using their presence will stop receiving updates while this is enabled."
+          "enable_device_trackers": "Track Wi-Fi clients for this site. Disabling this option stops presence updates and removes client-only devices while preserving tracker entity settings."
         },
-        "title": "Omada adopted devices"
+        "title": "Omada device trackers"
       }
     }
   },

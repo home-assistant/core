@@ -21,7 +21,7 @@ from tplink_omada_client.exceptions import (
 )
 
 from homeassistant.components.tplink_omada.const import (
-    CONF_SHOW_ONLY_ADOPTED_DEVICES,
+    CONF_ENABLE_DEVICE_TRACKERS,
     DOMAIN,
 )
 from homeassistant.components.tplink_omada.coordinator import (
@@ -752,7 +752,7 @@ async def test_migrate_entry_v1_to_v2(
 
 
 @pytest.mark.usefixtures("mock_omada_client")
-async def test_adopted_devices_only_skips_client_queries(
+async def test_disabled_device_trackers_skips_client_queries(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_omada_site_client: MagicMock,
@@ -761,7 +761,7 @@ async def test_adopted_devices_only_skips_client_queries(
     """Do not create or poll client coordinators when tracking is disabled."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
-        mock_config_entry, options={CONF_SHOW_ONLY_ADOPTED_DEVICES: True}
+        mock_config_entry, options={CONF_ENABLE_DEVICE_TRACKERS: False}
     )
     with (
         patch(

@@ -3,7 +3,7 @@
 from enum import StrEnum
 
 DOMAIN = "tplink_omada"
-CONF_SHOW_ONLY_ADOPTED_DEVICES = "show_only_adopted_devices"
+CONF_ENABLE_DEVICE_TRACKERS = "enable_device_trackers"
 
 
 class OmadaDeviceStatus(StrEnum):

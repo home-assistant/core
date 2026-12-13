@@ -29,7 +29,7 @@ from homeassistant.helpers.aiohttp_client import (
     async_get_clientsession,
 )
 
-from .const import CONF_SHOW_ONLY_ADOPTED_DEVICES, DOMAIN
+from .const import CONF_ENABLE_DEVICE_TRACKERS, DOMAIN
 
 if TYPE_CHECKING:
     from . import OmadaConfigEntry
@@ -98,13 +98,13 @@ async def _validate_input(hass: HomeAssistant, data: dict[str, Any]) -> HubInfo:
     return HubInfo(controller_id, name, sites)
 
 
-class OmadaAdoptedDevicesOptionsFlow(OptionsFlowWithReload):
-    """Configure adopted Omada device visibility for the site."""
+class OmadaDeviceTrackersOptionsFlow(OptionsFlowWithReload):
+    """Configure device tracking for the site."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Configure whether only adopted Omada devices are shown."""
+        """Configure whether device trackers are enabled."""
         if user_input is not None:
             return self.async_create_entry(
                 title="", data={**self.config_entry.options, **user_input}
@@ -114,9 +114,9 @@ class OmadaAdoptedDevicesOptionsFlow(OptionsFlowWithReload):
             data_schema=probatio.Schema(
                 {
                     probatio.Required(
-                        CONF_SHOW_ONLY_ADOPTED_DEVICES,
+                        CONF_ENABLE_DEVICE_TRACKERS,
                         default=self.config_entry.options.get(
-                            CONF_SHOW_ONLY_ADOPTED_DEVICES, False
+                            CONF_ENABLE_DEVICE_TRACKERS, True
                         ),
                     ): bool
                 }
@@ -134,9 +134,9 @@ class TpLinkOmadaConfigFlow(ConfigFlow, domain=DOMAIN):
     @override
     def async_get_options_flow(
         config_entry: OmadaConfigEntry,
-    ) -> OmadaAdoptedDevicesOptionsFlow:
+    ) -> OmadaDeviceTrackersOptionsFlow:
         """Get the options flow for the site."""
-        return OmadaAdoptedDevicesOptionsFlow()
+        return OmadaDeviceTrackersOptionsFlow()
 
     def __init__(self) -> None:
         """Create the config flow for a new integration."""
@@ -204,7 +204,7 @@ class TpLinkOmadaConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=display_name,
             data=self._omada_opts,
-            options={CONF_SHOW_ONLY_ADOPTED_DEVICES: True},
+            options={CONF_ENABLE_DEVICE_TRACKERS: True},
         )
 
     async def async_step_reauth(

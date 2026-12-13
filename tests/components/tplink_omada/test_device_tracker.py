@@ -15,7 +15,7 @@ from tplink_omada_client.clients import OmadaConnectedClient
 from tplink_omada_client.devices import OmadaListDevice
 
 from homeassistant.components.tplink_omada.const import (
-    CONF_SHOW_ONLY_ADOPTED_DEVICES,
+    CONF_ENABLE_DEVICE_TRACKERS,
     DOMAIN,
 )
 from homeassistant.components.tplink_omada.coordinator import POLL_CLIENTS
@@ -90,7 +90,7 @@ async def test_device_scanner_created(
         pytest.param("esphome", True, True, id="disabled-entity"),
     ],
 )
-async def test_adopted_devices_only_detaches_client_tracker(
+async def test_disabled_device_trackers_detaches_client_tracker(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
     mock_omada_clients_only_site_client: MagicMock,
@@ -128,7 +128,7 @@ async def test_adopted_devices_only_detaches_client_tracker(
     result = await hass.config_entries.options.async_init(init_integration.entry_id)
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SHOW_ONLY_ADOPTED_DEVICES: True}
+        result["flow_id"], {CONF_ENABLE_DEVICE_TRACKERS: False}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -141,7 +141,7 @@ async def test_adopted_devices_only_detaches_client_tracker(
     result = await hass.config_entries.options.async_init(init_integration.entry_id)
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_SHOW_ONLY_ADOPTED_DEVICES: False}
+        result["flow_id"], {CONF_ENABLE_DEVICE_TRACKERS: True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()

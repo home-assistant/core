@@ -12,7 +12,7 @@ from syrupy.filters import props
 from tplink_omada_client.clients import OmadaWirelessClient
 
 from homeassistant.components.tplink_omada.const import (
-    CONF_SHOW_ONLY_ADOPTED_DEVICES,
+    CONF_ENABLE_DEVICE_TRACKERS,
     DOMAIN,
 )
 from homeassistant.core import HomeAssistant
@@ -106,7 +106,7 @@ async def test_entry_diagnostics_without_client_tracking(
     """Diagnostics do not initialize client coordinators with tracking off."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
-        mock_config_entry, options={CONF_SHOW_ONLY_ADOPTED_DEVICES: True}
+        mock_config_entry, options={CONF_ENABLE_DEVICE_TRACKERS: False}
     )
     with (
         patch(

@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import OmadaConfigEntry
 from .config_flow import CONF_SITE
-from .const import CONF_SHOW_ONLY_ADOPTED_DEVICES, DOMAIN
+from .const import CONF_ENABLE_DEVICE_TRACKERS, DOMAIN
 from .coordinator import OmadaClientsCoordinator
 
 PARALLEL_UPDATES = 0
@@ -30,7 +30,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up device trackers and scanners."""
 
-    if config_entry.options.get(CONF_SHOW_ONLY_ADOPTED_DEVICES, False):
+    if not config_entry.options.get(CONF_ENABLE_DEVICE_TRACKERS, True):
         _detach_client_trackers(hass, config_entry)
         return
 
