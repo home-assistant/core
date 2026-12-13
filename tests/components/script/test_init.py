@@ -6,6 +6,7 @@ import copy
 from datetime import timedelta
 import gc
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -18,6 +19,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_restore_cache,
@@ -880,6 +882,75 @@ async def test_bad_config_validation_file_and_line(
         issue["issue_id"]: issue["translation_placeholders"]["error"]
         for issue in issues
     } == snapshot(name="issues")
+
+
+_NOT_A_MAPPING_PARAMS = [
+    pytest.param(None, "None", id="none"),
+    pytest.param("abc", "'abc'", id="string"),
+    pytest.param(["ab"], "['ab']", id="list_of_string"),
+    pytest.param([1], "[1]", id="list_of_int"),
+    pytest.param(5, "5", id="int"),
+    pytest.param(True, "True", id="bool"),
+]
+
+
+@pytest.mark.parametrize(("broken_config", "got"), _NOT_A_MAPPING_PARAMS)
+async def test_config_not_a_mapping(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    broken_config: Any,
+    got: str,
+) -> None:
+    """Test a script which is not a mapping does not fail the others."""
+    assert await async_setup_component(
+        hass,
+        script.DOMAIN,
+        {script.DOMAIN: {"bad_script": broken_config, "good_script": {"sequence": []}}},
+    )
+
+    assert _error_messages(caplog) == [
+        "Script with object id 'bad_script' could not be validated and has been"
+        f" disabled: expected a mapping. Got {got}"
+    ]
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["script.good_script"]
+    assert hass.states.get("script.good_script").state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    "hass_config_yaml_files",
+    [
+        {
+            "configuration.yaml": """\
+script:
+  empty_script:
+  string_script: abc
+  good_script:
+    sequence: []
+"""
+        }
+    ],
+)
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_empty_yaml_script(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an empty or string script in YAML does not fail the others."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, script.DOMAIN, config)
+
+    assert _error_messages(caplog) == [
+        "Script with object id 'empty_script' could not be validated and has been"
+        " disabled: expected a mapping. Got None",
+        "Script with object id 'string_script' could not be validated and has been"
+        " disabled: expected a mapping (configuration.yaml, line 3). Got 'abc'",
+    ]
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["script.good_script"]
+    assert hass.states.get("script.good_script").state == STATE_OFF
 
 
 @pytest.mark.parametrize("running", ["no", "same", "different"])
@@ -2917,3 +2988,23 @@ async def test_remove_script_entity_unloads_script(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     script_unload.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(script, id="script"),
+        pytest.param(script.const, id="script.const"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog,
+        module,
+        ScriptEntityStateAttribute.LAST_TRIGGERED,
+        "ATTR_",
+        "2028.2.0",
+    )

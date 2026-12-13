@@ -39,9 +39,9 @@ bluetooth = [
   "aiohasupervisor==0.11.0",
   "aiousbwatcher==1.1.2",
   "bluetooth-adapters==2.4.0",
-  "bluetooth-auto-recovery==1.6.4",
+  "bluetooth-auto-recovery==1.7.0",
   "bluetooth-data-tools==1.29.24",
-  "habluetooth==7.2.1",
+  "habluetooth==8.0.0",
   "serialx==1.15.1",
 ]
 infrared = ["infrared-protocols==10.9.0"]

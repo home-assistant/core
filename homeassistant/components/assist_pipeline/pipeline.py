@@ -187,6 +187,18 @@ async def async_create_default_pipeline(
 
 
 @callback
+def _async_conversation_entity_handles_audio(
+    hass: HomeAssistant, entity_id: str
+) -> bool:
+    """Return whether the conversation entity hears and speaks itself."""
+    return (
+        (agent_info := conversation.async_get_agent_info(hass, entity_id)) is not None
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
+    )
+
+
+@callback
 def _async_get_pipeline_from_conversation_entity(
     hass: HomeAssistant, entity_id: str
 ) -> Pipeline:
@@ -200,11 +212,7 @@ def _async_get_pipeline_from_conversation_entity(
     settings["id"] = entity_id
 
     # An agent that hears and speaks handles both audio streams itself
-    if (
-        (agent_info := conversation.async_get_agent_info(hass, entity_id))
-        and agent_info.supports_audio_input
-        and agent_info.supports_audio_output
-    ):
+    if _async_conversation_entity_handles_audio(hass, entity_id):
         settings["stt_engine"] = settings["stt_language"] = None
         settings["tts_engine"] = settings["tts_language"] = None
         settings["tts_voice"] = None
@@ -241,6 +249,22 @@ def async_get_pipelines(hass: HomeAssistant) -> list[Pipeline]:
     pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
 
     return list(pipeline_data.pipeline_store.data.values())
+
+
+@callback
+def async_get_conversation_entity_pipelines(hass: HomeAssistant) -> list[Pipeline]:
+    """Get a pipeline for each conversation entity that hears and speaks itself.
+
+    Such an entity is a complete voice assistant. Its pipeline is not stored,
+    and the ID of the pipeline is the entity ID.
+    """
+    pipelines = [
+        _async_get_pipeline_from_conversation_entity(hass, entity_id)
+        for entity_id in hass.states.async_entity_ids(conversation.DOMAIN)
+        if _async_conversation_entity_handles_audio(hass, entity_id)
+    ]
+    pipelines.sort(key=lambda pipeline: pipeline.name)
+    return pipelines
 
 
 class _PipelineUpdates(TypedDict, total=False):
@@ -451,7 +475,10 @@ class PipelineStorageCollectionWebsocket(
         connection.send_result(
             msg["id"],
             {
-                "pipelines": async_get_pipelines(hass),
+                "pipelines": [
+                    *async_get_pipelines(hass),
+                    *async_get_conversation_entity_pipelines(hass),
+                ],
                 "preferred_pipeline": (
                     self.storage_collection.async_get_preferred_item()
                 ),

@@ -14,7 +14,12 @@ from reolink_aio.exceptions import InvalidParameterError, ReolinkError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.reolink.coordinator import DEVICE_UPDATE_INTERVAL_MIN
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectService
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -114,6 +119,67 @@ async def test_play_quick_reply_message(
         blocking=True,
     )
     reolink_host.play_quick_reply.assert_called_once()
+
+
+@pytest.mark.parametrize("sub_channel", [None, 1])
+async def test_ptz_preset_select(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+    sub_channel: int | None,
+) -> None:
+    """Test select ptz_preset entity on a (sub) channel."""
+
+    def mock_supported(ch, capability, sub_ch=None):
+        if capability == "ptz_presets":
+            return sub_ch == sub_channel
+        return sub_ch is None
+
+    def mock_ptz_presets(ch, sub_ch=None):
+        if sub_ch == sub_channel:
+            return {"front door": 0, "garden": 1}
+        return {}
+
+    reolink_host.sub_channels.return_value = {None, 0, 1}
+    reolink_host.supported = mock_supported
+    reolink_host.ptz_presets = mock_ptz_presets
+    with patch("homeassistant.components.reolink.PLATFORMS", [Platform.SELECT]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    entity_id = f"{Platform.SELECT}.{TEST_CAM_NAME}_ptz_preset"
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "front door",
+        "garden",
+    ]
+    preset_ids = [
+        eid
+        for eid in hass.states.async_entity_ids(SELECT_DOMAIN)
+        if "ptz_preset" in eid
+    ]
+    assert preset_ids == [entity_id]
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "garden"},
+        blocking=True,
+    )
+    reolink_host.set_ptz_command.assert_called_once_with(
+        0, sub_channel, preset="garden"
+    )
+
+    reolink_host.set_ptz_command.side_effect = ReolinkError("Test error")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: "garden"},
+            blocking=True,
+        )
 
 
 async def test_host_scene_select(

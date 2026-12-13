@@ -475,7 +475,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         base_unit: str = UnitOfTemperature.CELSIUS
         try:
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
-            if temp.metadata.min:
+            if temp.metadata.min is not None:
                 min_temp = temp.metadata.min
                 base_unit = _get_temperature_unit(temp) or self.native_temperature_unit
         # In case of any error, we fallback to the default
@@ -494,7 +494,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         base_unit: str = UnitOfTemperature.CELSIUS
         try:
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
-            if temp.metadata.max:
+            if temp.metadata.max is not None:
                 max_temp = temp.metadata.max
                 base_unit = _get_temperature_unit(temp) or self.native_temperature_unit
         # In case of any error, we fallback to the default
