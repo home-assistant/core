@@ -318,7 +318,8 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
     if kind == "color_hs":
         # hs_color is derived in non-color modes too, but only a color mode is
         # serialized as HSV by ColorSettingTrait.query_attributes().
-        if not light.color_supported([state.attributes.get("color_mode")]):
+        color_mode: str | None = state.attributes.get("color_mode")
+        if color_mode is None or not light.color_supported([color_mode]):
             return False
         hs_color = state.attributes.get("hs_color")
         if not hs_color:
