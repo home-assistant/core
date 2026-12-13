@@ -5542,7 +5542,7 @@ async def test_enable_config_entry_with_user_disabled_device(
     )
     await hass.async_block_till_done()
     entry = entity_registry.async_get(entry.entity_id)
-    assert entry.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
+    assert entry.disabled_by is er.RegistryEntryDisabler.DEVICE
 
     # Enabling the config entry while the device is disabled
     await hass.config_entries.async_set_disabled_by(config_entry.entry_id, None)
@@ -5589,13 +5589,13 @@ async def test_enable_device_with_disabled_config_entry(
     entry = entity_registry.async_get(entry.entity_id)
     assert entry.disabled_by is er.RegistryEntryDisabler.DEVICE
 
-    # The config entry takes precedence over the device
+    # A device disabled by the user takes precedence over the config entry
     await hass.config_entries.async_set_disabled_by(
         config_entry.entry_id, config_entries.ConfigEntryDisabler.USER
     )
     await hass.async_block_till_done()
     entry = entity_registry.async_get(entry.entity_id)
-    assert entry.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
+    assert entry.disabled_by is er.RegistryEntryDisabler.DEVICE
 
     # Enabling the device while the entity's config entry is disabled
     device_registry.async_update_device(device_entry.id, disabled_by=None)
@@ -7189,8 +7189,8 @@ async def test_restore_entity_disabled_by_2(
             None,
             dr.DeviceEntryDisabler.USER,
             config_entries.ConfigEntryDisabler.USER,
-            er.RegistryEntryDisabler.CONFIG_ENTRY,
-            id="config_entry_takes_precedence",
+            er.RegistryEntryDisabler.DEVICE,
+            id="user_disabled_device_takes_precedence",
         ),
         pytest.param(
             er.RegistryEntryDisabler.USER,
