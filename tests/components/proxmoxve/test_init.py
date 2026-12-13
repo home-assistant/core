@@ -29,7 +29,7 @@ from pytest_homeassistant.common import (
     async_load_json_array_fixture,
 )
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.proxmoxve.const import (
     AUTH_OTHER,
     AUTH_PAM,
@@ -538,7 +538,7 @@ async def test_guest_follows_migration(
     mock_proxmox_client._qemu_mocks[300] = qemu
     await hass.services.async_call(
         BUTTON_DOMAIN,
-        SERVICE_PRESS,
+        ButtonService.PRESS,
         {ATTR_ENTITY_ID: "button.vm_pve2_start"},
         blocking=True,
     )
