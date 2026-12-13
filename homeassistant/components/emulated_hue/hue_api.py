@@ -679,8 +679,7 @@ def get_entity_state_dict(config: Config, entity: State) -> dict[str, Any]:
         elif time.time() - entry_time < STATE_CACHED_TIMEOUT and (
             entry_state[STATE_ON] == _hass_to_hue_state(entity)
             or (
-                entity.domain == cover.DOMAIN
-                and entity.state in ("opening", "closing")
+                entity.domain == cover.DOMAIN and entity.state in ("opening", "closing")
             )
         ):
             # Use the requested state while a cover is moving; otherwise
