@@ -40,7 +40,11 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
-from homeassistant.util.json import JSON_DECODE_EXCEPTIONS, load_json
+from homeassistant.util.json import (
+    JSON_DECODE_EXCEPTIONS,
+    SerializationError,
+    load_json,
+)
 
 from .const import (
     BATTERY_CHARGE_DIRECTIONS,
@@ -1451,7 +1455,7 @@ class EnergyManager:
                 await self._async_save_thermal_systems(pruned)
             except ThermalSystemError:
                 self._thermal_prune_pending = True
-            except OSError, WriteError:
+            except OSError, WriteError, SerializationError, RuntimeError:
                 _LOGGER.warning(
                     "Unable to persist orphaned thermal link cleanup", exc_info=True
                 )
@@ -1551,7 +1555,11 @@ class EnergyManager:
         *,
         source_type_replacements: dict[str, list[dict[str, Any]]] | None = None,
     ) -> None:
-        """Apply preferences under lock, optionally replacing individual source types."""
+        """Apply preferences under lock, optionally replacing individual source types.
+
+        A partial_save error means native preferences committed and thermal
+        retirement must be retried using the current preferences.
+        """
         async with self._update_lock:
             if self.data is None:
                 data = EnergyManager.default_preferences()
@@ -1638,7 +1646,7 @@ class EnergyManager:
                         native_first=bool(removed),
                         reset_orphans=reset_orphans,
                     )
-                except asyncio.CancelledError, OSError, WriteError:
+                except asyncio.CancelledError, ThermalSystemError:
                     if self.data is data and not self._hass.is_stopping:
                         self._hass.async_create_task(
                             self._async_notify_updates(),
@@ -1773,14 +1781,29 @@ class EnergyManager:
                 else:
                     try:
                         await self._thermal_store.async_save(systems)
-                    except OSError, WriteError:
-                        if preferences is not None and native_first:
-                            # Native membership is already durable. Keep removed
-                            # links hidden and retry retirement before any re-add.
-                            self.data = preferences
-                            self._thermal_systems = systems
-                            self._thermal_prune_pending = True
-                        raise
+                    except (
+                        OSError,
+                        WriteError,
+                        SerializationError,
+                        RuntimeError,
+                    ) as err:
+                        if preferences is None or not native_first:
+                            raise
+                        # Native membership is already durable. Keep removed
+                        # links hidden and retry retirement before any re-add.
+                        self.data = preferences
+                        self._thermal_systems = systems
+                        self._thermal_prune_pending = True
+                        _LOGGER.warning(
+                            "Unable to save thermal link cleanup after saving Energy preferences",
+                            exc_info=True,
+                        )
+                        raise ThermalSystemError(
+                            "partial_save",
+                            "Energy preferences were saved, but thermal link cleanup "
+                            "could not be saved. Reload Energy preferences and retry "
+                            "the save.",
+                        ) from err
 
                 self._thermal_systems = systems
                 self._thermal_prune_pending = False

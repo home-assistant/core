@@ -29,7 +29,7 @@ from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util.file import WriteError, write_utf8_file_atomic
-from homeassistant.util.json import json_loads, load_json
+from homeassistant.util.json import SerializationError, json_loads, load_json
 
 OUTPUT = "sensor.delivered_heat"
 REMOVED_OUTPUT = "sensor.removed_heat"
@@ -186,6 +186,7 @@ async def test_prune_orphan_on_load(
     assert linked["heating"]["status"] == "available"
 
 
+@pytest.mark.parametrize("error", [WriteError, SerializationError, RuntimeError])
 @pytest.mark.parametrize(
     "sources",
     [
@@ -199,6 +200,7 @@ async def test_native_output_update_reconciles_after_interruption(
     tmp_path: Path,
     disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
     sources: list[dict[str, str]],
+    error: type[Exception],
 ) -> None:
     """Reload the disk snapshot between native and thermal writes."""
     hass, manager = disk_linked_manager
@@ -210,12 +212,13 @@ async def test_native_output_update_reconciles_after_interruption(
     original_thermal = thermal_file.read_bytes()
     with (
         patch.object(
-            manager._thermal_store, "async_save", side_effect=WriteError("Interrupted")
+            manager._thermal_store, "async_save", side_effect=error("Interrupted")
         ),
-        pytest.raises(WriteError, match="Interrupted"),
+        pytest.raises(data.ThermalSystemError) as err,
     ):
         await manager.async_update({"energy_sources": updated_sources})
 
+    assert err.value.code == "partial_save"
     assert (
         json_loads(native_file.read_bytes())["data"]["energy_sources"]
         == updated_sources
@@ -237,6 +240,53 @@ async def test_native_output_update_reconciles_after_interruption(
     )
     with pytest.raises(data.ThermalSystemError) as err:
         await reloaded.async_mutate_thermal_system(OUTPUT, linked["revision"], None)
+    assert err.value.code == "conflict"
+
+
+async def test_partial_save_retries_retirement_before_readd(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+) -> None:
+    """Expose the committed removal and keep its revision retired on retry."""
+    _, manager = disk_linked_manager
+    directory = tmp_path / ".storage"
+    native = directory / data.STORAGE_KEY
+    thermal = directory / data.THERMAL_STORAGE_KEY
+    original = thermal.read_bytes()
+    revision = (await manager.async_get_thermal_systems())[OUTPUT]["revision"]
+    sources = manager.data["energy_sources"]
+
+    def write(path: str, *args: Any, **kwargs: Any) -> None:
+        if path == str(thermal):
+            raise WriteError("Retirement write failed")
+        write_utf8_file_atomic(path, *args, **kwargs)
+
+    with patch("homeassistant.helpers.storage.write_utf8_file_atomic", new=write):
+        with pytest.raises(data.ThermalSystemError) as err:
+            await manager.async_update({"energy_sources": []})
+        assert err.value.code == "partial_save"
+        assert manager.data["energy_sources"] == []
+        assert load_json(str(native))["data"] == manager.data
+        assert thermal.read_bytes() == original
+        assert await manager.async_get_thermal_systems() == {}
+
+        await manager.async_update(
+            {"device_consumption_water": [{"stat_consumption": OUTPUT}]}
+        )
+        await flush_store(manager._store)
+        assert load_json(str(native))["data"] == manager.data
+        with pytest.raises(WriteError, match="Retirement write failed"):
+            await manager.async_update({"energy_sources": sources})
+        assert manager.data["energy_sources"] == []
+
+    await manager.async_update({"energy_sources": []})
+    assert load_json(str(thermal))["data"][OUTPUT]["retired"]
+    await manager.async_update({"energy_sources": sources})
+    current = (await manager.async_get_thermal_systems())[OUTPUT]
+    assert current.keys() == {"revision"}
+    assert current["revision"] != revision
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(OUTPUT, revision, None)
     assert err.value.code == "conflict"
 
 
@@ -819,7 +869,9 @@ async def test_unattached_output_removal_invalidates_revision(
     assert (await restarted.async_get_thermal_systems())[output] == current
 
 
-@pytest.mark.parametrize("error", [OSError, WriteError])
+@pytest.mark.parametrize(
+    "error", [OSError, WriteError, SerializationError, RuntimeError]
+)
 async def test_startup_prune_write_failure(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
@@ -836,6 +888,7 @@ async def test_startup_prune_write_failure(
         await reloaded.async_initialize()
 
     assert reloaded.data == native
+    assert await reloaded.async_get_thermal_systems() == {}
     assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
     await reloaded.async_update({"energy_sources": [heat, grid]})
     persisted = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]

@@ -308,85 +308,124 @@ async def test_repair_after_thermal_store_restored(
             await hass.async_stop(force=True)
 
 
-async def test_save_prefs_thermal_write_error(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
+@pytest.mark.parametrize(
+    ("failed_key", "committed", "code", "message"),
+    [
+        pytest.param(
+            data.STORAGE_KEY, False, "home_assistant_error", "Write failed", id="native"
+        ),
+        pytest.param(
+            data.THERMAL_STORAGE_KEY,
+            True,
+            "partial_save",
+            "Energy preferences were saved, but thermal link cleanup could not be saved. "
+            "Reload Energy preferences and retry the save.",
+            id="thermal",
+        ),
+    ],
+)
+async def test_save_prefs_disk_write_failure(
+    tmp_path: Path, failed_key: str, committed: bool, code: str, message: str
 ) -> None:
-    """Send a dispatcher error with the original native save request ID."""
-    hass_storage[data.THERMAL_STORAGE_KEY] = {
-        "version": data.THERMAL_STORAGE_VERSION,
-        "minor_version": 1,
-        "key": data.THERMAL_STORAGE_KEY,
-        "data": {
-            OUTPUT: {
-                "revision": "stored",
-                "heating": {
-                    "input": {"type": "electricity", "stat_consumption": INPUT},
-                    "effective_from": "2026-01-01T00:00:00+00:00",
-                },
+    """Distinguish a failed native save from pending thermal retirement."""
+    directory = tmp_path / ".storage"
+    native = directory / data.STORAGE_KEY
+    thermal = directory / data.THERMAL_STORAGE_KEY
+    await _save_heat_preferences(tmp_path, {OUTPUT})
+    thermal.write_text(
+        json.dumps(
+            {
+                **load_json(str(thermal)),
+                "data": {OUTPUT: {"revision": "stored"}},
             }
-        },
-    }
-    manager = await data.async_get_manager(hass)
-    await manager.async_update(
-        {
-            "energy_sources": data.ENERGY_SOURCE_SCHEMA(
-                [{"type": "heat", "stat_energy_from": OUTPUT}]
+        ),
+        encoding="utf-8",
+    )
+    original = load_json(str(native))["data"]
+    original_thermal = thermal.read_bytes()
+    removed = {**original, "energy_sources": []}
+    expected = removed if committed else original
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        energy_ws.async_setup(hass)
+        responses: list[dict[str, Any]] = []
+
+        def send(message: bytes | str | dict[str, Any]) -> None:
+            responses.append(
+                message if isinstance(message, dict) else json_loads(message)
             )
-        }
-    )
-    energy_ws.async_setup(hass)
-    responses: list[bytes | str | dict[str, Any]] = []
-    connection = websocket_api.ActiveConnection(
-        logging.getLogger(__name__),
-        hass,
-        responses.append,
-        MockUser(is_owner=True),
-        None,
-        remote=None,
-    )
 
-    await flush_store(manager._store)
-    native = deepcopy(hass_storage[data.STORAGE_KEY])
-    systems = deepcopy(hass_storage[data.THERMAL_STORAGE_KEY])
-    saving = asyncio.Event()
-    release = asyncio.Event()
-
-    async def fail_save(systems: dict[str, data.ThermalSystem]) -> None:
-        saving.set()
-        await release.wait()
-        raise WriteError("Write failed")
-
-    with patch.object(manager._thermal_store, "async_save", side_effect=fail_save):
-        connection.async_handle(
-            {"id": 42, "type": "energy/save_prefs", "energy_sources": []}
+        connection = websocket_api.ActiveConnection(
+            logging.getLogger(__name__),
+            hass,
+            send,
+            MockUser(is_owner=True),
+            None,
+            remote=None,
         )
-        try:
-            await asyncio.wait_for(saving.wait(), timeout=5)
-            assert responses == []
-            assert manager.data == native["data"]
-            assert hass_storage[data.STORAGE_KEY]["data"]["energy_sources"] == []
-            assert hass_storage[data.THERMAL_STORAGE_KEY] == systems
-        finally:
-            release.set()
-            await hass.async_block_till_done()
 
-    assert responses == [
-        {
-            "id": 42,
-            "type": "result",
-            "success": False,
-            "error": {"code": "home_assistant_error", "message": "Write failed"},
-        }
-    ]
-    assert manager.data == hass_storage[data.STORAGE_KEY]["data"]
-    assert manager.data["energy_sources"] == []
-    assert hass_storage[data.THERMAL_STORAGE_KEY] == systems
-    reloaded = data.EnergyManager(hass)
-    await reloaded.async_initialize()
-    assert await reloaded.async_get_thermal_systems() == {}
-    retired = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
-    assert retired == {"revision": retired["revision"], "retired": True}
-    assert retired["revision"] != systems["data"][OUTPUT]["revision"]
+        async def command(name: str, **fields: Any) -> dict[str, Any]:
+            connection.async_handle(
+                {"id": connection.last_id + 1, "type": f"energy/{name}", **fields}
+            )
+            await hass.async_block_till_done()
+            (response,) = responses
+            responses.clear()
+            return response
+
+        writing = asyncio.Event()
+        release = threading.Event()
+
+        def write(path: str, *args: Any, **kwargs: Any) -> None:
+            if path == str(directory / failed_key):
+                hass.loop.call_soon_threadsafe(writing.set)
+                assert release.wait(5)
+                raise WriteError("Write failed")
+            write_utf8_file_atomic(path, *args, **kwargs)
+
+        try:
+            assert (await command("get_prefs"))["result"] == original
+            with patch(
+                "homeassistant.helpers.storage.write_utf8_file_atomic", new=write
+            ):
+                connection.async_handle(
+                    {"id": 42, "type": "energy/save_prefs", "energy_sources": []}
+                )
+                try:
+                    await asyncio.wait_for(writing.wait(), timeout=5)
+                    assert responses == []
+                    assert load_json(str(native))["data"] == expected
+                    assert thermal.read_bytes() == original_thermal
+                finally:
+                    release.set()
+                    await hass.async_block_till_done()
+
+            assert responses == [
+                {
+                    "id": 42,
+                    "type": "result",
+                    "success": False,
+                    "error": {"code": code, "message": message},
+                }
+            ]
+            responses.clear()
+            assert (await command("get_prefs"))["result"] == expected
+            systems = (await command("get_thermal_systems"))["result"]
+            assert systems == ({} if committed else {OUTPUT: {"revision": "stored"}})
+
+            assert (await command("save_prefs", energy_sources=[]))["success"]
+            retired = load_json(str(thermal))["data"][OUTPUT]
+            assert retired == {"revision": retired["revision"], "retired": True}
+            assert retired["revision"] != "stored"
+            assert (
+                await command("save_prefs", energy_sources=original["energy_sources"])
+            )["success"]
+            assert (await command("get_thermal_systems"))["result"] == {
+                OUTPUT: {"revision": retired["revision"]}
+            }
+        finally:
+            connection.async_handle_close()
+            await hass.async_stop(force=True)
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -937,7 +976,7 @@ async def test_shutdown_drains_thermal_commit(
                     release_listener.set()
                     try:
                         result = await update
-                    except (asyncio.CancelledError, WriteError) as err:
+                    except (asyncio.CancelledError, data.ThermalSystemError) as err:
                         result = err
                     finally:
                         await stop
@@ -949,7 +988,8 @@ async def test_shutdown_drains_thermal_commit(
             assert isinstance(result, asyncio.CancelledError)
             assert str(result) == "test cancellation"
         elif fail:
-            assert isinstance(result, WriteError)
+            assert isinstance(result, data.ThermalSystemError)
+            assert result.code == "partial_save"
         else:
             assert result is None
 

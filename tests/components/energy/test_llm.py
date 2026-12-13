@@ -17,6 +17,7 @@ from homeassistant.components.recorder import Recorder
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
+from homeassistant.util.file import WriteError
 
 GET_TOOL = "energy__get_preferences"
 UPDATE_TOOL = "energy__update_preferences"
@@ -435,8 +436,9 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
     assert manager.data["fixed_costs"] == fixed_costs
 
 
+@pytest.mark.parametrize("fail", [False, True], ids=["saved", "partial-save"])
 async def test_solar_update_concurrent_with_heat_removal(
-    hass: HomeAssistant, api: llm.APIInstance
+    hass: HomeAssistant, api: llm.APIInstance, fail: bool
 ) -> None:
     """Merge a partial source update after the Heat removal is saved."""
     manager = await async_get_manager(hass)
@@ -446,14 +448,21 @@ async def test_solar_update_concurrent_with_heat_removal(
     saving = asyncio.Event()
     release = asyncio.Event()
     real_save = manager._thermal_store.async_save
+    fail_next_save = fail
 
     async def pause_save(systems: dict[str, data.ThermalSystem]) -> None:
+        nonlocal fail_next_save
         saving.set()
         await release.wait()
+        if fail_next_save:
+            fail_next_save = False
+            raise WriteError("Write failed")
         await real_save(systems)
 
     with patch.object(manager._thermal_store, "async_save", side_effect=pause_save):
-        removal = hass.async_create_task(manager.async_update({"energy_sources": []}))
+        removal = hass.async_create_task(
+            api.async_call_tool(llm.ToolInput(UPDATE_TOOL, {"heat_sources": []}))
+        )
         try:
             await asyncio.wait_for(saving.wait(), timeout=5)
             assert manager.data is not None
@@ -468,8 +477,10 @@ async def test_solar_update_concurrent_with_heat_removal(
             assert manager.data["energy_sources"] == heat_sources
         finally:
             release.set()
-            await removal
+            removal_result = await removal
         result = await solar
+    assert removal_result.error is fail
+    assert removal_result.data.get("code") == ("partial_save" if fail else None)
     assert not result.error
     assert result.data["preferences"]["heat_sources"] == []
     assert result.data["preferences"]["solar_sources"] == [SOLAR_SOURCE]
