@@ -95,7 +95,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, yaml as yaml_util
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 @pytest.fixture
@@ -4098,7 +4098,7 @@ async def test_extraction_functions_with_condition_targets(
 
 async def test_logbook_humanify_automation_triggered_event(hass: HomeAssistant) -> None:
     """Test humanifying Automation Trigger event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     await async_setup_component(hass, automation.DOMAIN, {})
     await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()

@@ -1,9 +1,13 @@
 """Test the recorder settings configured from the UI."""
 
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.components.recorder.common import (
+    async_recorder_block_till_done,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.recorder import (
@@ -18,6 +22,7 @@ from homeassistant.components.recorder.settings import DATA_SETTINGS_STORE
 from homeassistant.const import CONF_EXCLUDE, CONF_INCLUDE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir, recorder as recorder_helper
+from homeassistant.helpers.recorder import DATA_INSTANCE
 from homeassistant.setup import async_setup_component
 
 DEFAULT_SETTINGS = {
@@ -47,27 +52,40 @@ def _stored_settings(
     }
 
 
-async def _async_setup_recorder(
-    hass: HomeAssistant, db_url: str, config: dict[str, Any]
-) -> None:
-    """Set up the recorder from YAML."""
-    recorder_helper.async_initialize_recorder(hass)
-    with patch("homeassistant.components.recorder.ALLOW_IN_MEMORY_DB", True):
-        assert await async_setup_component(
-            hass, DOMAIN, {DOMAIN: {CONF_DB_URL: db_url, **config}}
-        )
+SetupRecorderFromYaml = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+@pytest.fixture
+async def setup_recorder_from_yaml(
+    # The database is prepared before Home Assistant is set up
+    recorder_db_url: str,
+    hass: HomeAssistant,
+) -> AsyncGenerator[SetupRecorderFromYaml]:
+    """Set up the recorder from YAML, and shut it down after the test."""
+
+    async def setup(config: dict[str, Any]) -> None:
+        recorder_helper.async_initialize_recorder(hass)
+        with patch("homeassistant.components.recorder.ALLOW_IN_MEMORY_DB", True):
+            assert await async_setup_component(
+                hass, DOMAIN, {DOMAIN: {CONF_DB_URL: recorder_db_url, **config}}
+            )
+        await async_recorder_block_till_done(hass)
+
+    yield setup
+
+    # The fixtures that set up the recorder do this, a pending shutdown lingers
+    if DATA_INSTANCE in hass.data and (instance := get_instance(hass)).is_alive():
+        await instance._async_shutdown(None)
 
 
 async def test_yaml_migration(
-    recorder_db_url: str,
+    setup_recorder_from_yaml: SetupRecorderFromYaml,
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     hass_storage: dict[str, Any],
 ) -> None:
     """Test the YAML settings are imported once with a deprecation issue."""
-    await _async_setup_recorder(
-        hass,
-        recorder_db_url,
+    await setup_recorder_from_yaml(
         {
             "purge_keep_days": 30,
             "auto_repack": False,
@@ -107,15 +125,13 @@ async def test_yaml_migration(
 
 
 async def test_yaml_migration_drops_excluded_state_changed(
-    recorder_db_url: str,
+    setup_recorder_from_yaml: SetupRecorderFromYaml,
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test excluding state changed events in YAML is logged and not imported."""
-    await _async_setup_recorder(
-        hass,
-        recorder_db_url,
+    await setup_recorder_from_yaml(
         {"exclude": {"event_types": ["state_changed", "my_event"]}},
     )
 
@@ -127,13 +143,13 @@ async def test_yaml_migration_drops_excluded_state_changed(
 
 
 async def test_no_yaml_settings_stores_nothing(
-    recorder_db_url: str,
+    setup_recorder_from_yaml: SetupRecorderFromYaml,
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     hass_storage: dict[str, Any],
 ) -> None:
     """Test nothing is stored and no issue is created without YAML settings."""
-    await _async_setup_recorder(hass, recorder_db_url, {})
+    await setup_recorder_from_yaml({})
 
     assert get_instance(hass).keep_days == 10
     assert DOMAIN not in hass_storage
@@ -141,7 +157,7 @@ async def test_no_yaml_settings_stores_nothing(
 
 
 async def test_yaml_ignored_after_migration(
-    recorder_db_url: str,
+    setup_recorder_from_yaml: SetupRecorderFromYaml,
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     hass_storage: dict[str, Any],
@@ -149,7 +165,7 @@ async def test_yaml_ignored_after_migration(
     """Test YAML settings are ignored with an issue once they were migrated."""
     hass_storage[DOMAIN] = _stored_settings({"purge_keep_days": 20})
 
-    await _async_setup_recorder(hass, recorder_db_url, {"purge_keep_days": 30})
+    await setup_recorder_from_yaml({"purge_keep_days": 30})
 
     assert get_instance(hass).keep_days == 20
     issue = issue_registry.async_get_issue(DOMAIN, "yaml_still_present_after_migration")
@@ -162,7 +178,7 @@ async def test_yaml_ignored_after_migration(
     "issue_id", ["deprecated_yaml", "yaml_still_present_after_migration"]
 )
 async def test_issues_cleared_when_yaml_removed(
-    recorder_db_url: str,
+    setup_recorder_from_yaml: SetupRecorderFromYaml,
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     hass_storage: dict[str, Any],
@@ -180,13 +196,13 @@ async def test_issues_cleared_when_yaml_removed(
         translation_placeholders={"options": "`purge_keep_days`"},
     )
 
-    await _async_setup_recorder(hass, recorder_db_url, {})
+    await setup_recorder_from_yaml({})
 
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_stored_settings_merged_with_defaults(
-    recorder_db_url: str,
+    setup_recorder_from_yaml: SetupRecorderFromYaml,
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
 ) -> None:
@@ -194,7 +210,7 @@ async def test_stored_settings_merged_with_defaults(
     hass_storage[DOMAIN] = _stored_settings({})
     del hass_storage[DOMAIN]["data"]["settings"]["auto_purge"]
 
-    await _async_setup_recorder(hass, recorder_db_url, {})
+    await setup_recorder_from_yaml({})
 
     assert get_instance(hass).auto_purge is True
 
