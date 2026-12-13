@@ -2594,7 +2594,7 @@ pyotgw==2.3.0
 # homeassistant.auth.mfa_modules.notify
 # homeassistant.auth.mfa_modules.totp
 # homeassistant.components.otp
-pyotp==2.10.0
+pyotp==2.12.5
 
 # homeassistant.components.overkiz
 pyoverkiz[nexity]==2.3.4
