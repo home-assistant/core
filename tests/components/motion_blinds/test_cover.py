@@ -183,6 +183,34 @@ async def test_close_tilt_already_closed(
     mock_blind.Set_angle.assert_not_called()
 
 
+async def test_close_tilt_while_moving(hass: HomeAssistant, mock_blind: Mock) -> None:
+    """Test closing the slats while they are opening from a closed position.
+
+    The blind still reports the closed angle it started from, the close
+    command should not be skipped.
+    """
+    entity_id = "cover.venetianblind_0001"
+    mock_blind.angle = 180
+    await _setup(hass)
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_blind.Set_angle.assert_called_once_with(90)
+    mock_blind.Set_angle.reset_mock()
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.CLOSE_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_blind.Set_angle.assert_called_once_with(180)
+
+
 @pytest.mark.parametrize("blind_type", [BlindType.WoodShutter])
 async def test_tilt_only(hass: HomeAssistant, mock_blind: Mock) -> None:
     """Test a tilt only blind is closed at tilt 0 and open at tilt 100."""

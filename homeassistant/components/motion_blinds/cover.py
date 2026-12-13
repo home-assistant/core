@@ -298,13 +298,24 @@ class MotionTiltDevice(MotionPositionDevice):
             return None
         return self._blind.position >= 95
 
-    async def _async_set_tilt_position(self, tilt_position: int) -> None:
+    async def _async_set_tilt_position(
+        self, tilt_position: int, *, skip_if_closed: bool = False
+    ) -> None:
         """Move the cover tilt to a specific position."""
         angle = 180 - tilt_position * 180 / 100
         async with self._api_lock:
+            if (
+                skip_if_closed
+                and self._requesting_position is None
+                and self._is_tilt_closed()
+            ):
+                # Slats that rotate 180 degrees are closed at both ends,
+                # leave them where they are when they are already closed.
+                # While the position is still being requested the blind may
+                # be moving and the reported angle can not be trusted.
+                return
             await self.hass.async_add_executor_job(self._blind.Set_angle, angle)
-
-        await self.async_request_position_till_stop()
+            await self.async_request_position_till_stop()
 
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
@@ -319,12 +330,8 @@ class MotionTiltDevice(MotionPositionDevice):
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover tilt."""
         if self.current_cover_tilt_position is not None:
-            if self._is_tilt_closed():
-                # Slats that rotate 180 degrees are closed at both ends,
-                # leave them where they are when they are already closed.
-                return
             await self._async_set_tilt_position(
-                self._resolved_closed_tilt_positions()[0]
+                self._resolved_closed_tilt_positions()[0], skip_if_closed=True
             )
         else:
             async with self._api_lock:
