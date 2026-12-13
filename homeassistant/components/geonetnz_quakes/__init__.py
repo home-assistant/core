@@ -8,6 +8,7 @@ import probatio
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import (
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_SCAN_INTERVAL,
@@ -91,9 +92,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             DOMAIN,
             context={"source": SOURCE_IMPORT},
             data={
-                CONF_LATITUDE: latitude,
-                CONF_LONGITUDE: longitude,
-                CONF_RADIUS: conf[CONF_RADIUS],
+                CONF_LOCATION: {
+                    CONF_LATITUDE: latitude,
+                    CONF_LONGITUDE: longitude,
+                    CONF_RADIUS: conf[CONF_RADIUS] * 1000,
+                },
                 CONF_MINIMUM_MAGNITUDE: conf[CONF_MINIMUM_MAGNITUDE],
                 CONF_MMI: mmi,
             },
@@ -107,13 +110,8 @@ async def async_setup_entry(
     hass: HomeAssistant, config_entry: GeonetnzQuakesConfigEntry
 ) -> None:
     """Set up the GeoNet NZ Quakes component as config entry."""
-    radius = config_entry.data[CONF_RADIUS]
-    if hass.config.units is US_CUSTOMARY_SYSTEM:
-        radius = DistanceConverter.convert(
-            radius, UnitOfLength.MILES, UnitOfLength.KILOMETERS
-        )
     # Create feed entity manager for all platforms.
-    manager = GeonetnzQuakesFeedEntityManager(hass, config_entry, radius)
+    manager = GeonetnzQuakesFeedEntityManager(hass, config_entry)
     config_entry.runtime_data = manager
     _LOGGER.debug("Feed entity manager added for %s", config_entry.entry_id)
     await manager.async_init()
@@ -130,13 +128,13 @@ async def async_unload_entry(
 class GeonetnzQuakesFeedEntityManager:
     """Feed Entity Manager for GeoNet NZ Quakes feed."""
 
-    def __init__(self, hass, config_entry, radius_in_km):
+    def __init__(self, hass, config_entry):
         """Initialize the Feed Entity Manager."""
         self._hass = hass
         self._config_entry = config_entry
         coordinates = (
-            config_entry.data[CONF_LATITUDE],
-            config_entry.data[CONF_LONGITUDE],
+            config_entry.data[CONF_LOCATION][CONF_LATITUDE],
+            config_entry.data[CONF_LOCATION][CONF_LONGITUDE],
         )
         websession = aiohttp_client.async_get_clientsession(hass)
         self._feed_manager = GeonetnzQuakesFeedManager(
@@ -146,7 +144,7 @@ class GeonetnzQuakesFeedEntityManager:
             self._remove_entity,
             coordinates,
             mmi=config_entry.data[CONF_MMI],
-            filter_radius=radius_in_km,
+            filter_radius=config_entry.data[CONF_LOCATION][CONF_RADIUS] / 1000,
             filter_minimum_magnitude=config_entry.data[CONF_MINIMUM_MAGNITUDE],
             filter_time=DEFAULT_FILTER_TIME_INTERVAL,
             status_callback=self._status_update,
@@ -226,3 +224,33 @@ class GeonetnzQuakesFeedEntityManager:
         async_dispatcher_send(
             self._hass, f"geonetnz_quakes_status_{self._config_entry_id}"
         )
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: GeonetnzQuakesConfigEntry
+) -> None:
+    """Migrate entry."""
+
+    if entry.version < 2:
+        data = dict(entry.data)
+        radius = (
+            DistanceConverter.convert(
+                data.pop(CONF_RADIUS),
+                UnitOfLength.MILES
+                if hass.config.units is US_CUSTOMARY_SYSTEM
+                else UnitOfLength.KILOMETERS,
+                UnitOfLength.METERS,
+            )
+            if data.get(CONF_RADIUS)
+            else DEFAULT_RADIUS
+        )
+
+        lon = data.pop(CONF_LONGITUDE)
+        lat = data.pop(CONF_LATITUDE)
+
+        data[CONF_LOCATION] = {
+            CONF_LONGITUDE: lon,
+            CONF_LATITUDE: lat,
+            CONF_RADIUS: radius,
+        }
+        hass.config_entries.async_update_entry(entry, data=data, version=2)

@@ -9,9 +9,6 @@ from matter_server.client.models import device_types
 from matter_server.common.helpers.util import create_attribute_path_from_attribute
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     PRESET_AWAY,
@@ -21,10 +18,11 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
@@ -286,10 +284,16 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
-        target_temperature: float | None = kwargs.get(ATTR_TEMPERATURE)
-        target_temperature_low: float | None = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        target_temperature_high: float | None = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        target_hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
+        target_temperature: float | None = kwargs.get(
+            ClimateServiceArgument.TEMPERATURE
+        )
+        target_temperature_low: float | None = kwargs.get(
+            ClimateServiceArgument.TARGET_TEMP_LOW
+        )
+        target_temperature_high: float | None = kwargs.get(
+            ClimateServiceArgument.TARGET_TEMP_HIGH
+        )
 
         if target_hvac_mode is not None:
             await self.async_set_hvac_mode(target_hvac_mode)

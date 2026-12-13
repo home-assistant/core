@@ -14,9 +14,9 @@ from homeassistant.components.event import (
     EventEntityStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -74,7 +74,9 @@ async def test_events_created(
     state = hass.states.get(MOTION_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == EventDeviceClass.MOTION
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == EventDeviceClass.MOTION
+    )
     assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
         "triggered",
         "human",

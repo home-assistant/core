@@ -15,11 +15,7 @@ from victron_mqtt.testing import create_mocked_hub, finalize_injection, inject_m
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
-from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_SKIPPED_VERSION,
-)
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.components.victron_gx import async_remove_config_entry_device
 from homeassistant.components.victron_gx.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -404,9 +400,9 @@ async def test_firmware_update_waits_for_first_refresh(
                 update_entry.entity_id,
                 STATE_OFF,
                 {
-                    ATTR_INSTALLED_VERSION: "v3.60",
-                    ATTR_LATEST_VERSION: "v3.70",
-                    ATTR_SKIPPED_VERSION: skipped_version,
+                    UpdateEntityStateAttribute.INSTALLED_VERSION: "v3.60",
+                    UpdateEntityStateAttribute.LATEST_VERSION: "v3.70",
+                    UpdateEntityStateAttribute.SKIPPED_VERSION: skipped_version,
                 },
             )
         ],
@@ -417,8 +413,8 @@ async def test_firmware_update_waits_for_first_refresh(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert ATTR_INSTALLED_VERSION not in state.attributes
-    assert ATTR_LATEST_VERSION not in state.attributes
+    assert UpdateEntityStateAttribute.INSTALLED_VERSION not in state.attributes
+    assert UpdateEntityStateAttribute.LATEST_VERSION not in state.attributes
 
     library_hub = mock_victron_hub_library.return_value
     library_hub.on_firmware_update(
@@ -429,9 +425,11 @@ async def test_firmware_update_waits_for_first_refresh(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v3.60"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v3.70"
-    assert state.attributes[ATTR_SKIPPED_VERSION] == skipped_version
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v3.60"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v3.70"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == skipped_version
+    )
 
 
 @pytest.mark.parametrize(

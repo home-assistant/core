@@ -13,24 +13,16 @@ from pytest_homeassistant.common import (
     async_load_json_object_fixture,
 )
 
-from homeassistant.components.enigma2.const import DOMAIN
+from homeassistant.components.enigma2.const import CONF_DEEP_STANDBY, DOMAIN
 from homeassistant.components.enigma2.media_player import ATTR_MEDIA_CURRENTLY_RECORDING
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    TargetKey,
-)
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -46,8 +38,10 @@ async def test_turn_off(
     powerstate: PowerState,
 ) -> None:
     """Test turning off the media player."""
-    openwebif_device_mock.turn_off_to_deep = deep_standby
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_DEEP_STANDBY: deep_standby}
+    )
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -147,11 +141,11 @@ async def test_volume_down(
 @pytest.mark.parametrize(
     ("service", "remote_code"),
     [
-        (SERVICE_MEDIA_STOP, RemoteControlCodes.STOP),
-        (SERVICE_MEDIA_PLAY, RemoteControlCodes.PLAY),
-        (SERVICE_MEDIA_PAUSE, RemoteControlCodes.PAUSE),
-        (SERVICE_MEDIA_NEXT_TRACK, RemoteControlCodes.CHANNEL_UP),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, RemoteControlCodes.CHANNEL_DOWN),
+        (MediaPlayerService.MEDIA_STOP, RemoteControlCodes.STOP),
+        (MediaPlayerService.MEDIA_PLAY, RemoteControlCodes.PLAY),
+        (MediaPlayerService.MEDIA_PAUSE, RemoteControlCodes.PAUSE),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, RemoteControlCodes.CHANNEL_UP),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, RemoteControlCodes.CHANNEL_DOWN),
     ],
 )
 async def test_remote_control_actions(
@@ -170,7 +164,7 @@ async def test_remote_control_actions(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.1_1_1_1"},
+        {TargetKey.ENTITY_ID: "media_player.1_1_1_1"},
     )
 
     openwebif_device_mock.send_remote_control_action.assert_awaited_once_with(
@@ -283,7 +277,9 @@ async def test_update_volume(
     await hass.async_block_till_done()
 
     assert (
-        hass.states.get("media_player.1_1_1_1").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.1_1_1_1").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         > 0.99
     )
 
@@ -310,6 +306,6 @@ async def test_update_volume_none(
     await hass.async_block_till_done()
 
     assert (
-        ATTR_MEDIA_VOLUME_LEVEL
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
         not in hass.states.get("media_player.1_1_1_1").attributes
     )

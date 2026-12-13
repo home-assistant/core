@@ -9,20 +9,15 @@ from tesla_fleet_api.router import VehicleRouter
 from tesla_fleet_api.teslemetry import Vehicle
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     HVAC_MODES,
     ClimateEntity,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACMode,
     RestoreClimate,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -143,7 +138,7 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             self.raise_for_scope(Scope.VEHICLE_CMDS)
 
             await handle_vehicle_command(
@@ -156,7 +151,7 @@ class TeslemetryClimateEntity(TeslemetryRootEntity, ClimateEntity):
             )
             self._attr_native_target_temperature = temp
 
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             # Set HVAC mode will call write_ha_state
             await self.async_set_hvac_mode(mode)
         else:
@@ -436,7 +431,7 @@ class TeslemetryCabinOverheatProtectionEntity(TeslemetryRootEntity, ClimateEntit
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             # Temperatures converted from Fahrenheit rarely hit a level exactly
             level = min(COP_TEMPERATURES, key=lambda t: abs(t - temp))
             self.raise_for_scope(Scope.VEHICLE_CMDS)
@@ -448,7 +443,7 @@ class TeslemetryCabinOverheatProtectionEntity(TeslemetryRootEntity, ClimateEntit
             )
             self._attr_native_target_temperature = level
 
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             # Set HVAC mode will call write_ha_state
             await self.async_set_hvac_mode(mode)
         else:

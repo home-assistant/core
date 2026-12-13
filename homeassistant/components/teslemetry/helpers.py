@@ -16,6 +16,7 @@ from tesla_fleet_api.tesla.powerwall import (
     PowerwallAuthenticationError,
     PowerwallClient,
     PowerwallCommandError,
+    PowerwallConnectionError,
     PowerwallError,
     PowerwallNotSupportedError,
 )
@@ -38,6 +39,7 @@ from .const import (
     BLE_PARENT_LOCK_KEY,
     CREDITS_URL,
     DOMAIN,
+    ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_INSUFFICIENT_CREDITS,
     LOGGER,
@@ -85,9 +87,26 @@ async def async_call_with_token_refresh[_T](
     return await call()
 
 
+class GatewayMismatchError(PowerwallConnectionError):
+    """The address answers as another gateway than the energy site's own."""
+
+
+def check_gateway_din(din: str, gateway_din: str | None) -> None:
+    """Raise if the connected gateway is not the one the cloud reports."""
+    if gateway_din and din != gateway_din:
+        raise GatewayMismatchError(
+            f"Gateway reports DIN {din} instead of {gateway_din}"
+        )
+
+
 def gateway_issue_id(entry_id: str, site_id: int) -> str:
     """Return the repair issue id for a site whose local gateway was not found."""
     return f"{ISSUE_GATEWAY_NOT_FOUND}_{entry_id}_{site_id}"
+
+
+def energy_site_not_paired_issue_id(entry_id: str, site_id: int) -> str:
+    """Return the repair issue id for a site Teslemetry cannot sign commands for."""
+    return f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_{entry_id}_{site_id}"
 
 
 def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySite:
@@ -128,12 +147,13 @@ async def async_verify_local_gateway(
     key_pem: bytes,
     *,
     legacy_gateway: bool,
+    gateway_din: str | None = None,
 ) -> None:
     """Prove the LAN connection and the RSA key against the gateway."""
     async with create_powerwall_client(
         hass, host, password, key_pem, legacy_gateway=legacy_gateway
     ) as client:
-        await client.connect()
+        check_gateway_din(await client.connect(), gateway_din)
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()

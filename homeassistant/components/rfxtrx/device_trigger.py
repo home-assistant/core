@@ -112,8 +112,6 @@ async def async_attach_trigger(
     trigger_info: TriggerInfo,
 ) -> CALLBACK_TYPE:
     """Attach a trigger."""
-    config = TRIGGER_SCHEMA(config)
-
     event_data = {ATTR_DEVICE_ID: config[CONF_DEVICE_ID]}
     sub_type = config[CONF_SUBTYPE]
 

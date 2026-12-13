@@ -132,7 +132,8 @@ class HTML5PushRegistrationView(HomeAssistantView):
             await hass.async_add_executor_job(
                 save_json, self.json_path, self.registrations
             )
-        except HomeAssistantError:
+        except HomeAssistantError as err:
+            _LOGGER.error("Error saving registration: %s", err)
             if previous_registration is not None:
                 self.registrations[name] = previous_registration
             else:
@@ -184,7 +185,8 @@ class HTML5PushRegistrationView(HomeAssistantView):
             await hass.async_add_executor_job(
                 save_json, self.json_path, self.registrations
             )
-        except HomeAssistantError:
+        except HomeAssistantError as err:
+            _LOGGER.error("Error saving registration: %s", err)
             self.registrations[found] = reg
             return self.json_message(
                 "Error saving registration.", HTTPStatus.INTERNAL_SERVER_ERROR

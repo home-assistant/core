@@ -122,6 +122,12 @@
       "known_devices": ["SONOFF Dongle Max CC2674P10"],
       "pid": "4001",
       "vid": "303A"
+    },
+    {
+      "description": "*sonoff*max*cc2674p10*",
+      "known_devices": ["SONOFF Dongle Max CC2674P10"],
+      "pid": "83F3",
+      "vid": "303A"
     }
   ],
   "zeroconf": [

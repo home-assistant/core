@@ -14,12 +14,13 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.fuelprices_dk.const import DOMAIN
 from homeassistant.config_entries import (
+    SOURCE_USER,
     ConfigEntryState,
-    ConfigSubentry,
     ConfigSubentryData,
 )
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import SERVER_SOFTWARE
 
@@ -53,42 +54,96 @@ async def test_setup_and_unload_entry(
     mock_braendstofpriser.get_prices_bulk.assert_not_called()
 
 
-async def test_reload_on_subentry_added(
+@pytest.mark.parametrize(
+    ("setup_error", "initial_state", "retry_delay"),
+    [
+        pytest.param(None, ConfigEntryState.LOADED, 0, id="loaded"),
+        pytest.param(
+            client_error(500), ConfigEntryState.SETUP_RETRY, 6, id="setup_retry"
+        ),
+    ],
+)
+async def test_reload_once_on_subentry_added(
     hass: HomeAssistant,
     mock_braendstofpriser: AsyncMock,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    setup_error: Exception | None,
+    initial_state: ConfigEntryState,
+    retry_delay: int,
 ) -> None:
-    """Test the entry reloads and adds entities when a subentry is added."""
+    """Test adding a station refreshes prices once on reload or setup retry."""
+    mock_braendstofpriser.get_prices_bulk.side_effect = setup_error
     await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is initial_state
 
-    entities = er.async_entries_for_config_entry(
-        entity_registry, mock_config_entry.entry_id
-    )
-    assert len(entities) == len(TEST_PRICES)
-
-    mock_braendstofpriser.get_prices_bulk.reset_mock()
+    mock_braendstofpriser.get_prices_bulk.reset_mock(side_effect=True)
     mock_braendstofpriser.get_prices_bulk.return_value = (
         await async_load_json_array_fixture(hass, "bulk_prices.json", DOMAIN)
     )
 
     new_station = {"id": 4321, "name": "Aarhus N"}
-    hass.config_entries.async_add_subentry(
-        mock_config_entry,
-        ConfigSubentry(
-            subentry_type="station",
-            title=f"{TEST_COMPANY} - {new_station['name']}",
-            unique_id=f"{TEST_COMPANY}_{new_station['id']}",
-            data={"company": TEST_COMPANY, "station": new_station},
-        ),
+    mock_braendstofpriser.list_stations.return_value = Flist([new_station])
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "station"), context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"company": TEST_COMPANY}
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"station": new_station["name"]}
     )
     await hass.async_block_till_done()
 
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    freezer.tick(retry_delay)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
     entities = er.async_entries_for_config_entry(
         entity_registry, mock_config_entry.entry_id
     )
     assert len(entities) == len(TEST_PRICES) * 2
     mock_braendstofpriser.get_prices_bulk.assert_awaited_once_with([1234, 4321])
+
+
+@pytest.mark.parametrize(
+    ("setup_error", "initial_state", "api_key"),
+    [
+        pytest.param(None, ConfigEntryState.LOADED, "new-key", id="changed_key"),
+        pytest.param(None, ConfigEntryState.LOADED, TEST_API_KEY, id="same_key"),
+        pytest.param(
+            client_error(401), ConfigEntryState.SETUP_ERROR, "new-key", id="setup_error"
+        ),
+    ],
+)
+async def test_reload_once_on_reauth(
+    hass: HomeAssistant,
+    mock_braendstofpriser: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    setup_error: Exception | None,
+    initial_state: ConfigEntryState,
+    api_key: str,
+) -> None:
+    """Test successful reauth refreshes prices once."""
+    mock_braendstofpriser.get_prices_bulk.side_effect = setup_error
+    await setup_integration(hass, mock_config_entry)
+    assert mock_config_entry.state is initial_state
+
+    mock_braendstofpriser.get_prices_bulk.reset_mock(side_effect=True)
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: api_key}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_KEY] == api_key
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_braendstofpriser.get_prices_bulk.assert_awaited_once_with([1234])
 
 
 async def test_skips_non_station_subentries(

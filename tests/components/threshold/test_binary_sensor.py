@@ -19,7 +19,6 @@ from homeassistant.components.threshold.const import (
     ThresholdEntityStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_ENTITY_ID,
     CONF_NAME,
     CONF_PLATFORM,
@@ -27,6 +26,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfTemperature,
 )
@@ -446,7 +446,7 @@ async def test_sensor_in_range_unknown_state(
     hass.states.async_set(
         "sensor.test_monitored",
         16,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     await hass.async_block_till_done()
 
