@@ -1,6 +1,7 @@
 """Data update coordinator for E3/DC devices."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -30,16 +31,15 @@ POLLED_COMPONENTS = (
     "inverter_mode_control",
     "grid_control",
     "inverters",
+    "wallboxes",
 )
-# The components that tell which optional hardware is installed, read once
-HARDWARE_COMPONENTS = ("wallboxes",)
 # Rescan the empty inverter slots this often, because a rescan reads each of them
 INVERTER_SCAN_INTERVAL = timedelta(minutes=10)
 
 
 @dataclass(frozen=True, kw_only=True, order=True)
 class E3dcPart:
-    """A power meter or inverter of the power station, with its own device."""
+    """A power meter, inverter or wallbox of the power station, with its own device."""
 
     kind: PartKind
     slot: int  # E3/DC counts the slots from 0
@@ -80,12 +80,35 @@ def _connected_inverters(device: E3dcPowerStation) -> list[int]:
     ]
 
 
+def _configured_wallboxes(device: E3dcPowerStation) -> list[int]:
+    """The wallbox slots with a wallbox the power station reaches."""
+    return list(device.wallboxes.configured)
+
+
 PART_SLOTS: dict[PartKind, Callable[[E3dcPowerStation], Iterable[int]]] = {
     PartKind.POWER_METER: _installed_meters,
     PartKind.INVERTER: _connected_inverters,
+    PartKind.WALLBOX: _configured_wallboxes,
 }
 
 type E3dcConfigEntry = ConfigEntry[E3dcDataUpdateCoordinator]
+
+
+@contextmanager
+def _translate_errors() -> Iterator[None]:
+    """Raise the library's errors as config entry or update errors."""
+    try:
+        yield
+    except NotAnE3dcError as err:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="not_e3dc",
+        ) from err
+    except ModbusError as err:
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="modbus_error",
+        ) from err
 
 
 class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
@@ -132,8 +155,8 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     @override
     async def _async_setup(self) -> None:
-        # The first poll also reads the identity and probes which blocks the station serves
-        await self._async_poll(HARDWARE_COMPONENTS)
+        with _translate_errors():
+            await self.device.async_ensure_setup()
         if self.device.serial_number != self.config_entry.unique_id:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
@@ -173,18 +196,8 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     async def _async_poll(self, components: tuple[str, ...]) -> None:
         """Read the components from the power station, or raise."""
-        try:
+        with _translate_errors():
             report = await self.device.async_poll(components)
-        except NotAnE3dcError as err:
-            raise ConfigEntryError(
-                translation_domain=DOMAIN,
-                translation_key="not_e3dc",
-            ) from err
-        except ModbusError as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="modbus_error",
-            ) from err
         if report.failed:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
