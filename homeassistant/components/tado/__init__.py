@@ -74,11 +74,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> None
         entry.data[CONF_REFRESH_TOKEN],
     )
 
+    @callback
+    def _async_save_refresh_token(refresh_token: str) -> None:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_REFRESH_TOKEN: refresh_token}
+        )
+
+    def _save_refresh_token(refresh_token: str) -> None:
+        hass.add_job(_async_save_refresh_token, refresh_token)
+
     def create_tado_instance() -> tuple[Tado, str]:
         """Create a Tado instance with a previously obtained refresh token."""
         tado = Tado(
             saved_refresh_token=entry.data[CONF_REFRESH_TOKEN],
             user_agent=f"{APPLICATION_NAME}/{HA_VERSION}",
+            token_update_callback=_save_refresh_token,
         )
         return tado, tado.device_activation_status()
 

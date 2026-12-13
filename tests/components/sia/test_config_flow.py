@@ -22,7 +22,6 @@ from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import CONF_PORT, CONF_PROTOCOL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.setup import async_setup_component
 
 BASIS_CONFIG_ENTRY_ID = 1
 BASIC_CONFIG = {
@@ -148,7 +147,6 @@ async def entry_with_additional_account_config(
 
 async def setup_sia(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
     """Add mock config to HASS."""
-    assert await async_setup_component(hass, DOMAIN, {})
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()

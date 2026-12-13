@@ -14,6 +14,19 @@ def test_all() -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(ha_typing.Undefined, True, id="undefined"),
+        pytest.param(ha_typing.sentinel("Other"), False, id="other_sentinel"),
+        pytest.param(None, False, id="none"),
+    ],
+)
+def test_deprecated_undefined_type_isinstance(value: object, expected: bool) -> None:
+    """Test isinstance checks against the deprecated UndefinedType alias."""
+    assert isinstance(value, ha_typing.UndefinedType) is expected
+
+
+@pytest.mark.parametrize(
     ("alias_name", "replacement", "replacement_name"),
     [
         (
@@ -23,7 +36,7 @@ def test_all() -> None:
         ),
         (
             "UndefinedType",
-            ha_typing.Undefined,
+            ha_typing._UndefinedType,
             "homeassistant.helpers.typing.Undefined",
         ),
     ],

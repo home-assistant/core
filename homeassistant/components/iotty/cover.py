@@ -8,10 +8,10 @@ from iottycloud.shutter import Shutter, ShutterState
 from iottycloud.verbs import SH_DEVICE_TYPE_UID
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -159,7 +159,7 @@ class IottyShutter(IottyEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        percentage = kwargs[ATTR_POSITION]
+        percentage = kwargs[CoverServiceArgument.POSITION]
         await self._iotty_cloud.command(
             self._iotty_device.device_id,
             self._iotty_device.cmd_move_to(),

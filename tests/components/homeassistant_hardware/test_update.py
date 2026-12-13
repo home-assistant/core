@@ -23,7 +23,7 @@ from universal_silabs_flasher.flasher import DeviceSpecificFlasher
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.homeassistant_hardware import DOMAIN
 from homeassistant.components.homeassistant_hardware.coordinator import (
@@ -396,7 +396,7 @@ async def test_update_entity_installation_failure(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {"entity_id": TEST_UPDATE_ENTITY_ID},
         blocking=True,
     )
@@ -440,7 +440,7 @@ async def test_update_entity_installation_probe_failure(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {"entity_id": TEST_UPDATE_ENTITY_ID},
         blocking=True,
     )
@@ -548,7 +548,7 @@ async def test_update_entity_firmware_missing_from_manifest(
         {"type": "update/release_notes", "entity_id": TEST_UPDATE_ENTITY_ID}
     )
     result = await ws_client.receive_json()
-    assert result["result"] is None
+    assert result["result"]["release_notes"] is None
 
 
 @pytest.mark.parametrize(
@@ -604,7 +604,7 @@ async def test_update_entity_release_notes(
         {"type": "update/release_notes", "entity_id": TEST_UPDATE_ENTITY_ID}
     )
     result = await ws_client.receive_json()
-    assert result["result"] == release_notes
+    assert result["result"]["release_notes"] == release_notes
 
 
 async def test_update_entity_graceful_firmware_type_callback_errors(

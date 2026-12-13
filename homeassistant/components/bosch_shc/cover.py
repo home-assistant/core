@@ -5,11 +5,10 @@ from typing import TYPE_CHECKING, Any, override
 from boschshcpy import SHCMicromoduleBlinds, SHCShutterControl, ShutterControlService
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -118,7 +117,7 @@ class ShutterControlCover(SHCEntity, CoverEntity):
     @override
     def set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
         self._device.level = position / 100.0
 
 
@@ -166,5 +165,5 @@ class BlindsControlCover(ShutterControlCover):
     @override
     def set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        tilt_position = kwargs[ATTR_TILT_POSITION]
+        tilt_position = kwargs[CoverServiceArgument.TILT_POSITION]
         self._device.target_angle = 1.0 - (tilt_position / 100.0)

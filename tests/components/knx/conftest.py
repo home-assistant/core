@@ -1,7 +1,5 @@
 """Conftest for the KNX integration."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Generator, Iterator
 import contextlib
@@ -461,6 +459,12 @@ async def knx(
 async def project_data(hass: HomeAssistant) -> dict[str, Any]:
     """Return the fixture project data."""
     return await async_load_json_object_fixture(hass, "project.json", DOMAIN)
+
+
+@pytest.fixture
+async def current_project_data(hass: HomeAssistant) -> dict[str, Any]:
+    """Return project data in the format of the installed xknxproject."""
+    return await async_load_json_object_fixture(hass, "project_current.json", DOMAIN)
 
 
 @pytest.fixture
