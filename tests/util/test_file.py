@@ -9,7 +9,12 @@ from unittest.mock import patch
 import py
 import pytest
 
-from homeassistant.util.file import WriteError, write_utf8_file, write_utf8_file_atomic
+from homeassistant.util.file import (
+    WriteError,
+    move_file_if_unchanged,
+    write_utf8_file,
+    write_utf8_file_atomic,
+)
 
 
 @pytest.mark.parametrize("func", [write_utf8_file, write_utf8_file_atomic])
@@ -137,3 +142,76 @@ def test_write_utf8_file_atomic_fails(tmpdir: py.path.local) -> None:
         write_utf8_file_atomic(test_file, '{"some":"data"}', False)
 
     assert not os.path.exists(test_file)
+
+
+@pytest.mark.parametrize(
+    ("mode", "payload", "expected"),
+    [("w", "温度", "温度".encode()), ("wb", b"thermal", b"thermal")],
+)
+def test_atomic_write_without_overwrite(
+    tmp_path: Path, mode: str, payload: str | bytes, expected: bytes
+) -> None:
+    """Create a file once and preserve it on a destination collision."""
+    path = tmp_path / "store"
+    write_utf8_file_atomic(str(path), payload, mode=mode, overwrite=False)
+    assert path.read_bytes() == expected
+    snapshot = path.stat()
+    assert snapshot.st_mode & 0o777 == 0o644
+
+    with pytest.raises(FileExistsError):
+        write_utf8_file_atomic(str(path), b"replacement", mode="wb", overwrite=False)
+
+    assert path.read_bytes() == expected
+    assert path.stat().st_ino == snapshot.st_ino
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_atomic_write_without_overwrite_wraps_other_errors(tmp_path: Path) -> None:
+    """Keep write failures distinct from collisions."""
+    path = tmp_path / "missing_directory" / "store"
+    with pytest.raises(WriteError) as err:
+        write_utf8_file_atomic(str(path), "data", overwrite=False)
+    assert isinstance(err.value.__cause__, FileNotFoundError)
+    assert not path.exists()
+
+
+def test_move_file_if_unchanged(tmp_path: Path) -> None:
+    """Preserve the same file and its raw contents when moving a snapshot."""
+    path = tmp_path / "store"
+    backup = tmp_path / "backup"
+    raw = b"invalid JSON \xff"
+    path.write_bytes(raw)
+    snapshot = path.lstat()
+
+    assert move_file_if_unchanged(str(path), str(backup), snapshot)
+    assert not path.exists()
+    assert backup.read_bytes() == raw
+    assert backup.stat().st_ino == snapshot.st_ino
+
+
+def test_move_file_if_unchanged_stale_snapshot(tmp_path: Path) -> None:
+    """Keep a file changed in place after the caller inspected it."""
+    path = tmp_path / "store"
+    backup = tmp_path / "backup"
+    path.write_bytes(b"old")
+    snapshot = path.lstat()
+    path.write_bytes(b"new")
+    os.utime(path, ns=(snapshot.st_atime_ns, snapshot.st_mtime_ns + 1_000_000_000))
+
+    assert not move_file_if_unchanged(str(path), str(backup), snapshot)
+    assert path.read_bytes() == b"new"
+    assert not backup.exists()
+
+
+def test_move_file_if_unchanged_rejects_symlink(tmp_path: Path) -> None:
+    """Leave a non-regular file and its target in place."""
+    target = tmp_path / "data"
+    target.write_bytes(b"data")
+    path = tmp_path / "store"
+    path.symlink_to(target)
+    backup = tmp_path / "backup"
+
+    assert not move_file_if_unchanged(str(path), str(backup), path.lstat())
+    assert path.is_symlink()
+    assert target.read_bytes() == b"data"
+    assert not backup.exists()

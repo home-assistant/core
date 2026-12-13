@@ -3,6 +3,7 @@
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
+from functools import partial
 from itertools import chain
 import logging
 import math
@@ -11,7 +12,6 @@ import stat as stat_util
 from typing import Any, Literal, NotRequired, TypedDict, TypeGuard, TypeIs, override
 from uuid import uuid4
 
-from atomicwrites import AtomicWriter
 import probatio
 
 from homeassistant.components import recorder, sensor
@@ -39,7 +39,11 @@ from homeassistant.helpers import (
     storage,
 )
 from homeassistant.util import dt as dt_util
-from homeassistant.util.file import WriteError
+from homeassistant.util.file import (
+    WriteError,
+    move_file_if_unchanged,
+    write_utf8_file_atomic,
+)
 from homeassistant.util.json import (
     JSON_DECODE_EXCEPTIONS,
     JsonValueType,
@@ -1314,35 +1318,8 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
             or _valid_thermal_systems(envelope.get("data"))
         ):
             return True, backups
-        after = os.stat(path, follow_symlinks=False)
-        if (after.st_dev, after.st_ino, after.st_ctime_ns, after.st_mtime_ns) != (
-            before.st_dev,
-            before.st_ino,
-            before.st_ctime_ns,
-            before.st_mtime_ns,
-        ):
-            return True, backups
-
         backup = path + (postfix or f".corrupt.{uuid4().hex}")
-        os.rename(path, backup)
-        moved = os.stat(backup, follow_symlinks=False)
-        # Rename changes ctime, so compare identity and mtime after the move.
-        if (moved.st_dev, moved.st_ino, moved.st_mtime_ns) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_mtime_ns,
-        ):
-            try:
-                os.link(backup, path, follow_symlinks=False)
-            except OSError:
-                _LOGGER.warning(
-                    "Thermal system storage changed during quarantine and was "
-                    "preserved as %s",
-                    backup,
-                    exc_info=True,
-                )
-                return True, backups
-            os.unlink(backup)
+        if not move_file_if_unchanged(path, backup, before):
             return True, backups
         _LOGGER.warning("Invalid thermal system storage saved as %s", backup)
         return False, (backup,)
@@ -1357,16 +1334,12 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
                 "data": systems,
             }
         )
-        await self.hass.async_add_executor_job(self._write_recovery, mode, encoded)
+        await self.hass.async_add_executor_job(
+            partial(write_utf8_file_atomic, mode=mode, overwrite=False),
+            self.path,
+            encoded,
+        )
         self._io.async_invalidate_cache()
-
-    def _write_recovery(self, mode: str, encoded: bytes | str) -> None:
-        encoding = "utf-8" if "b" not in mode else None
-        with AtomicWriter(  # type: ignore[call-arg]  # Stubs omit encoding.
-            self.path, mode=mode, overwrite=False, encoding=encoding
-        ).open() as file:
-            os.fchmod(file.fileno(), 0o644)
-            file.write(encoded)
 
 
 class EnergyManager:

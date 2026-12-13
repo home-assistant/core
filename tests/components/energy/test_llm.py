@@ -1,23 +1,28 @@
 """Tests for energy LLM tools."""
 
 import asyncio
+from collections.abc import Iterator
 import json
+from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import patch
 import uuid
 
 import probatio
 import pytest
-from pytest_homeassistant.common import MockUser
+from pytest_homeassistant.common import MockUser, mock_storage
 
 from homeassistant.components.energy import DOMAIN, data
 from homeassistant.components.energy.data import async_get_manager
 from homeassistant.components.energy.llm import async_get_tools
 from homeassistant.components.recorder import Recorder
+from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
-from homeassistant.util.file import WriteError
+from homeassistant.util.file import WriteError, write_utf8_file_atomic
+from homeassistant.util.json import load_json
 
 GET_TOOL = "energy__get_preferences"
 UPDATE_TOOL = "energy__update_preferences"
@@ -81,6 +86,49 @@ def llm_context() -> llm.LLMContext:
         assistant="conversation",
         device_id=None,
     )
+
+
+@pytest.fixture
+def disk_sources(request: pytest.FixtureRequest) -> list[dict[str, Any]] | None:
+    """Return the initial sources for tests using real storage."""
+    return getattr(request, "param", None)
+
+
+@pytest.fixture
+def hass_storage(
+    disk_sources: list[dict[str, Any]] | None,
+) -> Iterator[dict[str, Any]]:
+    """Use real storage when a test supplies initial sources on disk."""
+    if disk_sources is not None:
+        yield {}
+    else:
+        with mock_storage() as stored_data:
+            yield stored_data
+
+
+@pytest.fixture
+def hass_config_dir(
+    hass_tmp_config_dir: str, disk_sources: list[dict[str, Any]] | None
+) -> str:
+    """Seed native preferences before Energy loads."""
+    if disk_sources is not None:
+        directory = Path(hass_tmp_config_dir) / ".storage"
+        directory.mkdir(exist_ok=True)
+        (directory / data.STORAGE_KEY).write_text(
+            json.dumps(
+                {
+                    "version": data.STORAGE_VERSION,
+                    "minor_version": data.STORAGE_MINOR_VERSION,
+                    "key": data.STORAGE_KEY,
+                    "data": {
+                        **data.EnergyManager.default_preferences(),
+                        "energy_sources": disk_sources,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+    return hass_tmp_config_dir
 
 
 @pytest.fixture(autouse=True)
@@ -436,37 +484,86 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
     assert manager.data["fixed_costs"] == fixed_costs
 
 
+@pytest.mark.parametrize(
+    "disk_sources",
+    [
+        pytest.param(
+            [
+                {"type": "grid", "stat_energy_from": "sensor.grid_import"},
+                {"type": "battery", **BATTERY_SOURCE},
+            ],
+            id="import-only",
+        ),
+        pytest.param(
+            [
+                {"type": "grid", "stat_energy_to": "sensor.grid_export"},
+                {"type": "battery", **BATTERY_SOURCE},
+            ],
+            id="export-only",
+        ),
+    ],
+    indirect=True,
+)
+async def test_solar_update_preserves_sparse_grid(
+    hass: HomeAssistant, api: llm.APIInstance, disk_sources: list[dict[str, Any]]
+) -> None:
+    """Validate an unrelated edit without filling missing legacy grid fields."""
+    result = await api.async_call_tool(
+        llm.ToolInput(UPDATE_TOOL, {"solar_sources": [SOLAR_SOURCE]})
+    )
+
+    assert not result.error
+    assert result.data["preferences"]["grid_sources"] == [
+        {key: value for key, value in disk_sources[0].items() if key != "type"}
+    ]
+    assert len(result.data["validation"]["grid_sources"]) == 1
+    assert len(result.data["validation"]["battery_sources"]) == 1
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+    native = load_json(hass.config.path(".storage", data.STORAGE_KEY))
+    sources = native["data"]["energy_sources"]
+    assert [source for source in sources if source["type"] == "grid"] == [
+        disk_sources[0]
+    ]
+    assert [source for source in sources if source["type"] == "solar"] == [
+        {"type": "solar", **SOLAR_SOURCE}
+    ]
+
+
+@pytest.mark.parametrize("disk_sources", [pytest.param([], id="disk")], indirect=True)
 @pytest.mark.parametrize("fail", [False, True], ids=["saved", "partial-save"])
 async def test_solar_update_concurrent_with_heat_removal(
     hass: HomeAssistant, api: llm.APIInstance, fail: bool
 ) -> None:
-    """Merge a partial source update after the Heat removal is saved."""
-    manager = await async_get_manager(hass)
-    heat_sources = data.ENERGY_SOURCE_SCHEMA([{"type": "heat", **HEAT_SOURCE}])
-    await manager.async_update({"energy_sources": heat_sources})
+    """Merge a pending Solar edit after the disk-backed Heat removal."""
+    initial = await api.async_call_tool(
+        llm.ToolInput(UPDATE_TOOL, {"heat_sources": [HEAT_SOURCE]})
+    )
+    assert not initial.error
 
+    native = hass.config.path(".storage", data.STORAGE_KEY)
+    thermal = hass.config.path(".storage", data.THERMAL_STORAGE_KEY)
+    output = HEAT_SOURCE["stat_energy_from"]
+    original = load_json(thermal)["data"][output]
     saving = asyncio.Event()
-    release = asyncio.Event()
-    real_save = manager._thermal_store.async_save
-    fail_next_save = fail
+    release = threading.Event()
 
-    async def pause_save(systems: dict[str, data.ThermalSystem]) -> None:
-        nonlocal fail_next_save
-        saving.set()
-        await release.wait()
-        if fail_next_save:
-            fail_next_save = False
-            raise WriteError("Write failed")
-        await real_save(systems)
+    def write(path: str, *args: Any, **kwargs: Any) -> None:
+        if path == thermal and not release.is_set():
+            hass.loop.call_soon_threadsafe(saving.set)
+            assert release.wait(timeout=10)
+            if fail:
+                raise WriteError("Write failed")
+        write_utf8_file_atomic(path, *args, **kwargs)
 
-    with patch.object(manager._thermal_store, "async_save", side_effect=pause_save):
+    with patch("homeassistant.helpers.storage.write_utf8_file_atomic", new=write):
         removal = hass.async_create_task(
             api.async_call_tool(llm.ToolInput(UPDATE_TOOL, {"heat_sources": []}))
         )
         try:
             await asyncio.wait_for(saving.wait(), timeout=5)
-            assert manager.data is not None
-            assert manager.data["energy_sources"] == heat_sources
+            assert load_json(native)["data"]["energy_sources"] == []
+            assert load_json(thermal)["data"][output] == original
             solar = hass.async_create_task(
                 api.async_call_tool(
                     llm.ToolInput(UPDATE_TOOL, {"solar_sources": [SOLAR_SOURCE]})
@@ -474,16 +571,24 @@ async def test_solar_update_concurrent_with_heat_removal(
                 eager_start=True,
             )
             assert not solar.done()
-            assert manager.data["energy_sources"] == heat_sources
         finally:
             release.set()
             removal_result = await removal
         result = await solar
+
     assert removal_result.error is fail
     assert removal_result.data.get("code") == ("partial_save" if fail else None)
     assert not result.error
     assert result.data["preferences"]["heat_sources"] == []
     assert result.data["preferences"]["solar_sources"] == [SOLAR_SOURCE]
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+    assert load_json(native)["data"]["energy_sources"] == [
+        {"type": "solar", **SOLAR_SOURCE}
+    ]
+    retired = load_json(thermal)["data"][output]
+    assert retired == {"revision": retired["revision"], "retired": True}
+    assert retired["revision"] != original["revision"]
 
 
 async def test_update_fixed_costs_same_name(

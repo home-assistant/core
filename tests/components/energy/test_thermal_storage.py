@@ -11,6 +11,7 @@ import threading
 from typing import Any
 from unittest.mock import patch
 
+from atomicwrites import AtomicWriter
 import pytest
 from pytest_homeassistant.common import MockUser, async_test_home_assistant, flush_store
 
@@ -125,7 +126,7 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
         assert not thermal_file.exists()
 
         with patch.object(
-            data.AtomicWriter, "open", side_effect=OSError("Write failed")
+            AtomicWriter, "open", side_effect=OSError("Write failed")
         ) as writer_open:
             failed = await flows.async_configure(form["flow_id"], {})
         writer_open.assert_called_once_with()
@@ -147,16 +148,14 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
 
         saving = asyncio.Event()
         release = threading.Event()
-        real_open = data.AtomicWriter.open
+        real_open = AtomicWriter.open
 
-        def pause_open(writer: data.AtomicWriter) -> Any:
+        def pause_open(writer: AtomicWriter) -> Any:
             hass.loop.call_soon_threadsafe(saving.set)
             assert release.wait(timeout=5)
             return real_open(writer)
 
-        with patch.object(
-            data.AtomicWriter, "open", autospec=True, side_effect=pause_open
-        ):
+        with patch.object(AtomicWriter, "open", autospec=True, side_effect=pause_open):
             recovery = hass.async_create_task(
                 flows.async_configure(form["flow_id"], {})
             )
@@ -239,9 +238,9 @@ async def test_repair_after_thermal_store_restored(
         flows = repairs.repairs_flow_manager(hass)
         form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
         stale_form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
-        real_open = data.AtomicWriter.open
+        real_open = AtomicWriter.open
 
-        def restore_before_commit(writer: data.AtomicWriter) -> Any:
+        def restore_before_commit(writer: AtomicWriter) -> Any:
             thermal_file.write_text(restored, encoding="utf-8")
             thermal_file.chmod(0o600)
             return real_open(writer)
@@ -249,7 +248,7 @@ async def test_repair_after_thermal_store_restored(
         try:
             if restore_during_write:
                 with patch.object(
-                    data.AtomicWriter,
+                    AtomicWriter,
                     "open",
                     autospec=True,
                     side_effect=restore_before_commit,
@@ -853,7 +852,9 @@ async def test_replacement_at_thermal_quarantine_rename(
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         try:
-            with patch.object(data.os, "rename", side_effect=replace_before_rename):
+            with patch(
+                "homeassistant.util.file.os.rename", side_effect=replace_before_rename
+            ):
                 manager = await data.async_get_manager(hass)
             assert thermal_file.read_bytes() == (latest if replace_again else restored)
             assert [

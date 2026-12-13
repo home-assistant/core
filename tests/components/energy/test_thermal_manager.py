@@ -878,10 +878,10 @@ async def test_registry_rename_during_prune(
 @pytest.mark.parametrize(
     "heat_first", [False, True], ids=["device-first", "heat-first"]
 )
+@pytest.mark.usefixtures("linked_manager")
 async def test_startup_without_native_preferences(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    linked_manager: data.EnergyManager,
     heat_first: bool,
 ) -> None:
     """Keep the original bytes until setup and revoke old links in either order."""
@@ -963,10 +963,10 @@ async def test_unattached_output_removal_invalidates_revision(
 @pytest.mark.parametrize(
     "error", [OSError, WriteError, SerializationError, RuntimeError]
 )
+@pytest.mark.usefixtures("linked_manager")
 async def test_startup_prune_write_failure(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    linked_manager: data.EnergyManager,
     error: type[Exception],
 ) -> None:
     """Keep native Energy usable and invalidate the orphan in memory."""
