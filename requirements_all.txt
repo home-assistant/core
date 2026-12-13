@@ -754,7 +754,7 @@ bluemaestro-ble==0.4.1
 bluetooth-adapters==2.4.0
 
 # homeassistant.components.bluetooth
-bluetooth-auto-recovery==1.6.4
+bluetooth-auto-recovery==1.7.0
 
 # homeassistant.components.bluetooth
 # homeassistant.components.ld2410_ble
@@ -1305,7 +1305,7 @@ ha-xthings-cloud==1.0.5
 habiticalib==0.4.8
 
 # homeassistant.components.bluetooth
-habluetooth==7.2.1
+habluetooth==8.0.0
 
 # homeassistant.components.hanna
 hanna-cloud==0.0.7
