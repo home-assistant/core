@@ -26,10 +26,17 @@ from homeassistant.components.led_infrared.const import (
     DOMAIN,
     LEDIrDeviceType,
 )
+from homeassistant.components.light import (
+    DOMAIN as LIGHT_DOMAIN,
+    LightService,
+    LightServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+from . import LIGHT_ENTITY_ID
 
 
 @pytest.fixture(autouse=True)
@@ -126,10 +133,6 @@ _BUTTON_PRESSES: dict[LEDIrDeviceType, list[tuple[str, list[BaseGenericLEDCode]]
         ("speed_down", [Generic21KeyCode.SPEED_DOWN]),
         ("speed_up", [Generic21KeyCode.SPEED_UP]),
     ],
-    LEDIrDeviceType.GENERIC_21_KEY_2: [
-        ("brightness_up", [Generic21KeyCode2.BRIGHTNESS_UP]),
-        ("brightness_down", [Generic21KeyCode2.BRIGHTNESS_DOWN]),
-    ],
 }
 
 
@@ -173,3 +176,84 @@ async def test_button_press(
         )
 
         assert mock_infrared_emitter_entity.send_command_calls == expected_codes
+
+
+@pytest.mark.parametrize(
+    "config_entry", [LEDIrDeviceType.GENERIC_21_KEY_2], indirect=True
+)
+@pytest.mark.usefixtures("infrared_codes")
+async def test_speed_buttons_follow_light_effect(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the speed buttons are only available during flash and smooth."""
+    config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.led_infrared.PLATFORMS",
+        [Platform.BUTTON, Platform.LIGHT],
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    speed_up = entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, f"{config_entry.entry_id}_speed_up"
+    )
+    speed_down = entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, f"{config_entry.entry_id}_speed_down"
+    )
+    assert speed_up is not None
+    assert speed_down is not None
+
+    async def light_action(service: str, data: dict[str, str]) -> None:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: LIGHT_ENTITY_ID, **data},
+            blocking=True,
+        )
+
+    def assert_available(available: bool) -> None:
+        for entity_id in (speed_up, speed_down):
+            state = hass.states.get(entity_id)
+            assert state is not None
+            assert (state.state != STATE_UNAVAILABLE) is available
+
+    # The light's effect is unknown at startup
+    assert_available(False)
+
+    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "red"})
+    assert_available(False)
+
+    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "flash"})
+    assert_available(True)
+    assert hass.states.get(speed_up).state == STATE_UNKNOWN
+
+    for entity_id, expected_code in (
+        (speed_up, Generic21KeyCode2.BRIGHTNESS_UP),
+        (speed_down, Generic21KeyCode2.BRIGHTNESS_DOWN),
+    ):
+        mock_infrared_emitter_entity.send_command_calls.clear()
+        await hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+        assert mock_infrared_emitter_entity.send_command_calls == [expected_code]
+
+    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "smooth"})
+    assert_available(True)
+
+    await light_action(LightService.TURN_OFF, {})
+    assert_available(False)
+
+    # Turning on resumes the last effect
+    await light_action(LightService.TURN_ON, {})
+    assert_available(True)
+
+    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "pink"})
+    assert_available(False)

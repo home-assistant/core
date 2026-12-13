@@ -1049,7 +1049,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_brightness_down-entry]
+# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_speed_down-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1063,7 +1063,7 @@
     'disabled_by': None,
     'domain': 'button',
     'entity_category': None,
-    'entity_id': 'button.led_infrared_via_test_ir_emitter_brightness_down',
+    'entity_id': 'button.led_infrared_via_test_ir_emitter_speed_down',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1071,35 +1071,35 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Brightness down',
+    'object_id_base': 'Speed down',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Brightness down',
+    'original_name': 'Speed down',
     'platform': 'led_infrared',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'brightness_down',
-    'unique_id': '1234567890_brightness_down',
+    'translation_key': 'speed_down',
+    'unique_id': '1234567890_speed_down',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_brightness_down-state]
+# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_speed_down-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LED Infrared via Test IR emitter Brightness down',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LED Infrared via Test IR emitter Speed down',
     }),
     'context': <ANY>,
-    'entity_id': 'button.led_infrared_via_test_ir_emitter_brightness_down',
+    'entity_id': 'button.led_infrared_via_test_ir_emitter_speed_down',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'unavailable',
   })
 # ---
-# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_brightness_up-entry]
+# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_speed_up-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1113,7 +1113,7 @@
     'disabled_by': None,
     'domain': 'button',
     'entity_category': None,
-    'entity_id': 'button.led_infrared_via_test_ir_emitter_brightness_up',
+    'entity_id': 'button.led_infrared_via_test_ir_emitter_speed_up',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1121,32 +1121,32 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Brightness up',
+    'object_id_base': 'Speed up',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Brightness up',
+    'original_name': 'Speed up',
     'platform': 'led_infrared',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'brightness_up',
-    'unique_id': '1234567890_brightness_up',
+    'translation_key': 'speed_up',
+    'unique_id': '1234567890_speed_up',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_brightness_up-state]
+# name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_speed_up-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LED Infrared via Test IR emitter Brightness up',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LED Infrared via Test IR emitter Speed up',
     }),
     'context': <ANY>,
-    'entity_id': 'button.led_infrared_via_test_ir_emitter_brightness_up',
+    'entity_id': 'button.led_infrared_via_test_ir_emitter_speed_up',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'unavailable',
   })
 # ---
 # name: test_setup[generic_24_key][button.led_infrared_via_test_ir_emitter_brightness_down-entry]

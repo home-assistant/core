@@ -48,15 +48,6 @@ def light_only() -> Generator[None]:
         yield
 
 
-@pytest.fixture(autouse=True)
-def no_repeat_delay() -> Generator[None]:
-    """Skip the delay between repeated commands."""
-    with patch(
-        "homeassistant.components.led_infrared.light.UNRESPONSIVE_REPEAT_DELAY", 0
-    ):
-        yield
-
-
 @pytest.mark.parametrize(
     "config_entry",
     [
@@ -622,115 +613,82 @@ _LIGHT_ACTIONS: dict[
         ),
     ],
     LEDIrDeviceType.GENERIC_21_KEY_2: [
-        (SERVICE_TURN_ON, {}, [Generic21KeyCode2.ON]),
-        (SERVICE_TURN_OFF, {}, [Generic21KeyCode2.OFF]),
+        (LightService.TURN_ON, {}, [Generic21KeyCode2.ON]),
+        (LightService.TURN_OFF, {}, [Generic21KeyCode2.OFF]),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "flash"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "flash"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.FLASH],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "smooth"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "smooth"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.SMOOTH],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "red"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "red"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.RED],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "green"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "green"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.GREEN],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "blue"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "blue"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.BLUE],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "cold_white"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "cold_white"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.COLD_WHITE],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "warm_white"},
-            [Generic21KeyCode2.ON, Generic21KeyCode2.WARM_WHITE],
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "yellow"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.YELLOW],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "orange"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "orange"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.ORANGE],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "light_green"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "light_green"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.LIGHT_GREEN],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "sky_blue"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "sky_blue"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.SKY_BLUE],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "amber"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "amber"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.AMBER],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "cyan"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "cyan"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.CYAN],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "purple"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "purple"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.PURPLE],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "light_blue"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "light_blue"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.LIGHT_BLUE],
         ),
         (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "pink"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "pink"},
             [Generic21KeyCode2.ON, Generic21KeyCode2.PINK],
-        ),
-        # During strobe and fade the light misses most commands, so they repeat.
-        (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "strobe"},
-            [Generic21KeyCode2.ON, Generic21KeyCode2.STROBE],
-        ),
-        (
-            SERVICE_TURN_OFF,
-            {},
-            [Generic21KeyCode2.OFF] * 8,
-        ),
-        (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "fade"},
-            [Generic21KeyCode2.ON, Generic21KeyCode2.FADE],
-        ),
-        # The light is on already, so nothing is sent without a new effect.
-        (SERVICE_TURN_ON, {}, []),
-        (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "red"},
-            [Generic21KeyCode2.RED] * 8,
-        ),
-        (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "strobe"},
-            [Generic21KeyCode2.ON, Generic21KeyCode2.STROBE],
-        ),
-        (
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "smooth"},
-            [Generic21KeyCode2.SMOOTH] * 8,
         ),
     ],
 }

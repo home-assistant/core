@@ -5,10 +5,16 @@ from typing import override
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.infrared import InfraredEmitterConsumerEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_DEVICE_TYPE, CONF_INFRARED_ENTITY_ID, LEDIrDeviceType
+from .const import (
+    CONF_DEVICE_TYPE,
+    CONF_INFRARED_ENTITY_ID,
+    SIGNAL_LIGHT_EFFECT,
+    LEDIrDeviceType,
+)
 from .entity import LEDIrBaseEntity
 
 PARALLEL_UPDATES = 1
@@ -53,7 +59,6 @@ SUPPORTED_BUTTONS = {
     ],
     LEDIrDeviceType.GENERIC_10_KEY: GENERIC_10_KEY_BUTTONS,
     LEDIrDeviceType.GENERIC_10_KEY_B708: GENERIC_10_KEY_BUTTONS,
-    LEDIrDeviceType.GENERIC_21_KEY_2: ["brightness_up", "brightness_down"],
     LEDIrDeviceType.GENERIC_21_KEY: [
         "brightness_down",
         "brightness_up",
@@ -62,6 +67,22 @@ SUPPORTED_BUTTONS = {
         "speed_down",
         "speed_up",
     ],
+    LEDIrDeviceType.GENERIC_21_KEY_2: ["speed_down", "speed_up"],
+}
+
+# Buttons that send a code with another name
+BUTTON_CODES = {
+    LEDIrDeviceType.GENERIC_21_KEY_2: {
+        "speed_down": "BRIGHTNESS_DOWN",
+        "speed_up": "BRIGHTNESS_UP",
+    },
+}
+
+# Buttons that are only available while the light runs one of these effects.
+# Outside these effects the brightness keys of the 21-key variant dim the light,
+# after which it hardly reacts to keys.
+BUTTON_EFFECTS = {
+    LEDIrDeviceType.GENERIC_21_KEY_2: ("flash", "smooth"),
 }
 
 
@@ -87,6 +108,8 @@ async def async_setup_entry(
 class LEDIrButtonEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, ButtonEntity):
     """Represents a LED Infrared button entity."""
 
+    _effect_running = False
+
     def __init__(
         self,
         entry: ConfigEntry,
@@ -98,10 +121,39 @@ class LEDIrButtonEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, ButtonEn
         super().__init__(entry, device_type)
         self._infrared_emitter_entity_id = infrared_entity_id
         self._attr_unique_id = f"{entry.entry_id}_{key}"
-        self._key = key
+        self._code = BUTTON_CODES.get(device_type, {}).get(key, key.upper())
+        self._effects = BUTTON_EFFECTS.get(device_type, ())
         self._attr_translation_key = key
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the button is available."""
+        if not self._effects:
+            return super().available
+        # Not super().available: that is not updated while this returns False
+        return self._effect_running and all(self._infrared_availability.values())
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow the effect of the light when needed."""
+        await super().async_added_to_hass()
+        if self._effects:
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass,
+                    SIGNAL_LIGHT_EFFECT.format(self._entry.entry_id),
+                    self._async_light_effect_changed,
+                )
+            )
+
+    @callback
+    def _async_light_effect_changed(self, effect: str | None) -> None:
+        """Update availability when the effect of the light changes."""
+        self._effect_running = effect in self._effects
+        self.async_write_ha_state()
 
     @override
     async def async_press(self) -> None:
         """Press the button."""
-        await self._send_command(self._codes[self._key.upper()].to_command())
+        await self._send_command(self._codes[self._code].to_command())

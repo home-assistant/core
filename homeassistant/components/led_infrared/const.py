@@ -7,6 +7,8 @@ CONF_INFRARED_ENTITY_ID = "infrared_entity_id"
 CONF_INFRARED_RECEIVER_ENTITY_ID = "infrared_receiver_entity_id"
 CONF_DEVICE_TYPE = "device_type"
 
+SIGNAL_LIGHT_EFFECT = "led_infrared_light_effect_{}"
+
 
 class LEDIrDeviceType(StrEnum):
     """LED Infrared device types."""

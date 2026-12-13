@@ -213,7 +213,6 @@
               "timer_8h": "Timer 8h",
               "tomato": "[%key:component::led_infrared::entity::light::light::state_attributes::effect::state::tomato%]",
               "turquoise": "[%key:component::led_infrared::entity::light::light::state_attributes::effect::state::turquoise%]",
-              "warm_white": "[%key:component::led_infrared::entity::light::light::state_attributes::effect::state::warm_white%]",
               "white": "[%key:component::led_infrared::entity::light::light::state_attributes::effect::state::white%]",
               "white_brightness_100": "White brightness 100%",
               "white_brightness_25": "White brightness 25%",
@@ -287,7 +286,6 @@
               "strobe": "Strobe",
               "tomato": "Color: Tomato",
               "turquoise": "Color: Turquoise",
-              "warm_white": "Warm white",
               "white": "Color: White",
               "yellow": "Color: Yellow",
               "yellowish": "Color: Yellowish"

@@ -11,10 +11,18 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_DEVICE_TYPE, CONF_INFRARED_ENTITY_ID, LEDIrDeviceType
+from .const import (
+    CONF_DEVICE_TYPE,
+    CONF_INFRARED_ENTITY_ID,
+    SIGNAL_LIGHT_EFFECT,
+    LEDIrDeviceType,
+)
 from .entity import LEDIrBaseEntity
 
 PARALLEL_UPDATES = 1
@@ -57,6 +65,9 @@ SUPPORTED_EFFECTS = {
     LEDIrDeviceType.GENERIC_10_KEY: ["candle", "light"],
     LEDIrDeviceType.GENERIC_10_KEY_B708: ["candle", "light"],
     LEDIrDeviceType.GENERIC_21_KEY: ["auto"],
+    # Strobe and fade are left out: while they run, the light hardly reacts to
+    # keys, so it is almost impossible to get it back.
+    LEDIrDeviceType.GENERIC_21_KEY_2: ["flash", "smooth"],
 }
 
 
@@ -137,6 +148,21 @@ SUPPORTED_COLORS = {
         "light_green",
         "floral_white",
     ],
+    LEDIrDeviceType.GENERIC_21_KEY_2: [
+        "red",
+        "green",
+        "blue",
+        "cold_white",
+        "yellow",
+        "orange",
+        "light_green",
+        "sky_blue",
+        "amber",
+        "cyan",
+        "purple",
+        "light_blue",
+        "pink",
+    ],
 }
 
 
@@ -190,14 +216,14 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
             await self._send_command(self._codes[effect.upper()].to_command())
             self._attr_effect = effect
 
-        self.async_write_ha_state()
+        self._async_write_state()
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         await self._send_command(self._codes["OFF"].to_command())
         self._attr_is_on = False
-        self.async_write_ha_state()
+        self._async_write_state()
 
     @callback
     def _async_handle_event(self, event_type: str) -> None:
@@ -209,7 +235,17 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
             self._attr_is_on = True
             self._attr_effect = event_type
 
+        self._async_write_state()
+
+    @callback
+    def _async_write_state(self) -> None:
+        """Write the state and tell the buttons which effect runs."""
         self.async_write_ha_state()
+        async_dispatcher_send(
+            self.hass,
+            SIGNAL_LIGHT_EFFECT.format(self._entry.entry_id),
+            self._attr_effect if self._attr_is_on else None,
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
