@@ -3,15 +3,123 @@
 from unittest.mock import AsyncMock
 
 from goslideapi.goslideapi import ClientConnectionError
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.config import DOMAIN as CONFIG_DOMAIN
+from homeassistant.components.slide_local.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
 from . import setup_platform
+
+
+@pytest.mark.parametrize(
+    ("connections", "expected_result"),
+    [
+        pytest.param({("mac", "11:22:33:44:55:66")}, True, id="wrong-mac"),
+        pytest.param({("mac", "12:34:56:78:90:ab")}, False, id="configured-mac"),
+        pytest.param(
+            {("mac", "12:34:56:78:90:ab"), ("mac", "11:22:33:44:55:66")},
+            False,
+            id="includes-configured-mac",
+        ),
+        pytest.param(set(), False, id="no-mac"),
+    ],
+)
+async def test_remove_stale_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    connections: set[tuple[str, str]],
+    expected_result: bool,
+) -> None:
+    """Only devices known to have a different MAC can be removed."""
+    assert await async_setup_component(hass, CONFIG_DOMAIN, {})
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    other_entry = MockConfigEntry(domain=DOMAIN, unique_id="11:22:33:44:55:66")
+    other_entry.add_to_hass(hass)
+    other_device = device_registry.async_get_or_create(
+        config_entry_id=other_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66")},
+    )
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "removal-test")},
+        connections=connections,
+    )
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "config/device_registry/remove", "device_id": device.id}
+    )
+    response = await client.receive_json()
+
+    assert response["success"] is expected_result
+    assert (device_registry.async_get(device.id) is None) is expected_result
+    assert device_registry.async_get(other_device.id) is not None
+    assert device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, "1234567890ab"), mock_config_entry.entry_id
+    )
+
+
+async def test_remove_stale_device_while_setup_is_retrying(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A stale device can be removed even when the Slide is offline."""
+    assert await async_setup_component(hass, CONFIG_DOMAIN, {})
+    mock_slide_api.slide_info.side_effect = ClientConnectionError
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66")},
+    )
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "config/device_registry/remove", "device_id": device.id}
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert device_registry.async_get(device.id) is None
+
+
+async def test_remove_device_matching_config_entry_unique_id(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A device matching the entry's unique ID is protected if entry data differs."""
+    assert await async_setup_component(hass, CONFIG_DOMAIN, {})
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    hass.config_entries.async_update_entry(
+        mock_config_entry, unique_id="11:22:33:44:55:66"
+    )
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66")},
+    )
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "config/device_registry/remove", "device_id": device.id}
+    )
+    response = await client.receive_json()
+
+    assert not response["success"]
+    assert device_registry.async_get(device.id) is not None
 
 
 async def test_device_info(

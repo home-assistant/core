@@ -48,6 +48,7 @@ class SlideButton(SlideEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Send out a calibrate command."""
+        await self.coordinator.async_validate_mac()
         try:
             await self.coordinator.slide.slide_calibrate(self.coordinator.host)
         except (

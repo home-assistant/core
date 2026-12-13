@@ -2,8 +2,9 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "discovered_mac_mismatch": "The device at {ip} returned MAC address {mac}, but discovery reported MAC address {discovered_mac}.",
       "discovery_connection_failed": "The setup of the discovered device failed with the following error: {error}. Please try to set it up manually.",
-      "unique_id_mismatch": "The MAC address of the device ({mac}) does not match the previous MAC address."
+      "unique_id_mismatch": "The device at {host} returned MAC address {mac}, but the configured MAC address is {expected_mac}."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -60,6 +61,9 @@
     },
     "update_error": {
       "message": "Error while updating data from the API."
+    },
+    "update_error_mac_mismatch": {
+      "message": "The device at {host} returned MAC address {mac}, but the configured MAC address is {expected_mac}. Waiting for the configured device to be discovered at a new address."
     }
   },
   "options": {

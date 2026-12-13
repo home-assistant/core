@@ -144,23 +144,26 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle reconfiguration of the integration."""
         errors: dict[str, str] = {}
+        entry: SlideConfigEntry = self._get_reconfigure_entry()
 
         if user_input is not None:
             if not (errors := await self.async_test_connection(user_input)):
                 await self.async_set_unique_id(self._mac)
                 self._abort_if_unique_id_mismatch(
-                    description_placeholders={"mac": self._mac}
+                    description_placeholders={
+                        "host": user_input[CONF_HOST],
+                        "expected_mac": entry.unique_id or entry.data[CONF_MAC],
+                        "mac": self._mac,
+                    }
                 )
                 user_input |= {
                     CONF_API_VERSION: self._api_version,
                 }
 
                 return self.async_update_reload_and_abort(
-                    self._get_reconfigure_entry(),
+                    entry,
                     data_updates=user_input,
                 )
-
-        entry: SlideConfigEntry = self._get_reconfigure_entry()
 
         return self.async_show_form(
             step_id="reconfigure",
@@ -202,26 +205,34 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_handle_discovery(self, mac: str, ip: str) -> ConfigFlowResult:
         """Handle a discovered Slide device."""
-        self._mac = format_mac(mac)
+        discovered_mac = format_mac(mac)
 
-        await self.async_set_unique_id(self._mac)
+        entry = await self.async_set_unique_id(discovered_mac)
 
         _LOGGER.debug("Slide device discovered, ip %s", ip)
 
-        self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
-
-        errors = {}
-        if errors := await self.async_test_connection(
-            {
-                CONF_HOST: ip,
-            }
-        ):
+        connection_data: dict[str, str | int] = {CONF_HOST: ip}
+        if entry and CONF_PASSWORD in entry.data:
+            connection_data[CONF_PASSWORD] = entry.data[CONF_PASSWORD]
+        if errors := await self.async_test_connection(connection_data):
             return self.async_abort(
                 reason="discovery_connection_failed",
                 description_placeholders={
                     "error": errors["base"],
                 },
             )
+
+        if self._mac != discovered_mac:
+            return self.async_abort(
+                reason="discovered_mac_mismatch",
+                description_placeholders={
+                    "ip": ip,
+                    "discovered_mac": discovered_mac,
+                    "mac": self._mac,
+                },
+            )
+
+        self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
 
         self._host = ip
 

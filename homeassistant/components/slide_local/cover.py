@@ -90,6 +90,7 @@ class SlideCoverLocal(SlideEntity, CoverEntity):
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
+        await self.coordinator.async_validate_mac()
         await self.coordinator.slide.slide_open(self.coordinator.host)
         self.coordinator.data["state"] = STATE_OPENING
         self.async_write_ha_state()
@@ -97,6 +98,7 @@ class SlideCoverLocal(SlideEntity, CoverEntity):
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
+        await self.coordinator.async_validate_mac()
         await self.coordinator.slide.slide_close(self.coordinator.host)
         self.coordinator.data["state"] = STATE_CLOSING
         self.async_write_ha_state()
@@ -104,6 +106,7 @@ class SlideCoverLocal(SlideEntity, CoverEntity):
     @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
+        await self.coordinator.async_validate_mac()
         await self.coordinator.slide.slide_stop(self.coordinator.host)
 
     @override
@@ -113,6 +116,7 @@ class SlideCoverLocal(SlideEntity, CoverEntity):
         target = position / 100
         device_position = target if self.invert else 1 - target
 
+        await self.coordinator.async_validate_mac()
         await self.coordinator.slide.slide_set_position(
             self.coordinator.host, device_position
         )
