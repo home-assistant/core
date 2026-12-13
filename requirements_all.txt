@@ -2720,7 +2720,7 @@ pysmarlaapi==1.0.2
 pysmartthings==4.1.0
 
 # homeassistant.components.smarty
-pysmarty2==0.10.3
+pysmarty2==0.10.4
 
 # homeassistant.components.smartyplants
 pysmartyplants==0.2.1
