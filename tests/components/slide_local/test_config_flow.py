@@ -392,6 +392,52 @@ async def test_reconfigure_api_v1_uses_saved_password(
     assert mock_config_entry.data[CONF_PASSWORD] == "pwd"
 
 
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(ClientConnectionError, "cannot_connect", id="connection"),
+        pytest.param(ClientTimeoutError, "cannot_connect", id="timeout"),
+        pytest.param(AuthenticationFailed, "invalid_auth", id="authentication"),
+        pytest.param(DigestAuthCalcError, "invalid_auth", id="digest"),
+        pytest.param(Exception, "unknown", id="unexpected"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_api_v1_error_recovery(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    exception: type[Exception],
+    error: str,
+) -> None:
+    """Test reconfiguration errors and recovery with the saved password."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_API_VERSION: 1, CONF_PASSWORD: "pwd"},
+    )
+    mock_slide_api.slide_info.side_effect = [None, exception]
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "127.0.0.3"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": error}
+    assert mock_config_entry.data[CONF_HOST] == HOST
+
+    mock_slide_api.slide_info.side_effect = [None, get_data()]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "127.0.0.3"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_slide_api.slide_add.assert_awaited_with("127.0.0.3", "pwd", 1)
+    assert mock_config_entry.data[CONF_HOST] == "127.0.0.3"
+    assert mock_config_entry.data[CONF_PASSWORD] == "pwd"
+
+
 async def test_reconfigure_mac_mismatch(
     hass: HomeAssistant,
     mock_slide_api: AsyncMock,
