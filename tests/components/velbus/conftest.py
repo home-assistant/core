@@ -35,6 +35,14 @@ from homeassistant.core import HomeAssistant
 from .const import PORT_TCP
 
 
+def _mock_force_inhibit_flag(channel: AsyncMock, flag: str) -> None:
+    """Set a force/inhibit status flag on a spec'd channel mock."""
+    try:
+        getattr(channel, flag).return_value = False
+    except AttributeError:
+        setattr(channel, flag, MagicMock(return_value=False))
+
+
 def _mock_force_inhibit_params(
     channel: AsyncMock,
     *,
@@ -42,9 +50,16 @@ def _mock_force_inhibit_params(
     forced_off_key: str = "forced_off",
 ) -> None:
     """Attach inhibit / forced ConfigParameter mocks for switch platform tests."""
-    channel.is_inhibit.return_value = False
-    channel.is_forced_on.return_value = False
-    channel.is_forced_off.return_value = False
+    for flag in ("is_inhibit", "is_forced_on", "is_forced_off"):
+        _mock_force_inhibit_flag(channel, flag)
+    for setter in ("set_inhibit", "set_forced_on", "set_forced_off"):
+        if not hasattr(channel, setter):
+            setattr(channel, setter, AsyncMock())
+    try:
+        get_config_parameters = channel.get_config_parameters
+    except AttributeError:
+        get_config_parameters = MagicMock()
+        channel.get_config_parameters = get_config_parameters
 
     async def _get_inhibit() -> bool:
         return channel.is_inhibit()
@@ -56,7 +71,7 @@ def _mock_force_inhibit_params(
         return channel.is_forced_off()
 
     channel_num = channel.get_channel_number.return_value
-    channel.get_config_parameters.return_value = [
+    get_config_parameters.return_value = [
         ConfigParameter(
             key="inhibit",
             label="Inhibit",

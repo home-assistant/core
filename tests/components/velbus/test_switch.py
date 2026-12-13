@@ -1,20 +1,21 @@
 """Velbus switch platform tests."""
 
-from typing import Literal
-from unittest.mock import AsyncMock, MagicMock, patch
+from collections.abc import Awaitable, Callable
+from typing import Literal, cast
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
-from velbusaio.config import ConfigParameter
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.components.velbus.switch import VelbusChannelActionSwitch
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import get_entity_id, init_integration
+
+StatusUpdateCallback = Callable[[], Awaitable[None]]
 
 SetterName = Literal["set_inhibit", "set_forced_on", "set_forced_off"]
 
@@ -30,85 +31,19 @@ CHANNEL_ACTION_SERVICE_CASES: list[tuple[str, SetterName, str]] = [
     ("1234-9-forced_down", "set_forced_off", "mock_cover"),
 ]
 
-CHANNEL_ACTION_IS_ON_CASES: list[tuple[str, bool, bool, bool, bool]] = [
-    ("inhibit", True, False, False, True),
-    ("forced_on", False, True, False, True),
-    ("forced_off", False, False, True, True),
-    ("forced_up", False, True, False, True),
-    ("forced_down", False, False, True, True),
+CHANNEL_ACTION_STATE_CASES: list[tuple[str, str, dict[str, bool]]] = [
+    ("qwerty123-55-inhibit", "mock_relay", {"is_inhibit": True}),
+    ("qwerty123-55-forced_on", "mock_relay", {"is_forced_on": True}),
+    ("qwerty123-55-forced_off", "mock_relay", {"is_forced_off": True}),
+    ("1234-9-forced_up", "mock_cover", {"is_forced_on": True}),
+    ("1234-9-forced_down", "mock_cover", {"is_forced_off": True}),
 ]
 
 
-def _action_param(key: str) -> ConfigParameter:
-    async def _getter() -> bool:
-        return False
-
-    async def _setter(_value: bool) -> None:
-        return None
-
-    return ConfigParameter(
-        key=key,
-        label=key,
-        kind="bool",
-        getter=_getter,
-        setter=_setter,
-        channel=1,
-    )
-
-
-def test_channel_action_switch_translation_sub_device() -> None:
-    """Child devices use action-only entity names."""
-    channel = MagicMock()
-    channel.is_sub_device.return_value = True
-    channel.get_module_address.return_value = 88
-    channel.get_channel_number.return_value = 1
-    channel.get_module_serial.return_value = "abc"
-
-    entity = VelbusChannelActionSwitch(channel, _action_param("inhibit"))
-
-    assert entity.translation_key == "inhibit"
-    assert entity.translation_placeholders == {}
-
-
-def test_channel_action_switch_translation_module_channel() -> None:
-    """Module-level channels include the channel name in entity names."""
-    channel = MagicMock()
-    channel.is_sub_device.return_value = False
-    channel.get_name.return_value = "Output 2"
-    channel.get_module_address.return_value = 88
-    channel.get_channel_number.return_value = 2
-    channel.get_module_serial.return_value = "abc"
-
-    entity = VelbusChannelActionSwitch(channel, _action_param("inhibit"))
-
-    assert entity.translation_key == "inhibit_channel"
-    assert entity.translation_placeholders == {"channel_name": "Output 2"}
-
-
-@pytest.mark.parametrize(
-    ("param_key", "is_inhibit", "is_forced_on", "is_forced_off", "expected"),
-    CHANNEL_ACTION_IS_ON_CASES,
-)
-def test_channel_action_switch_is_on(
-    param_key: str,
-    is_inhibit: bool,
-    is_forced_on: bool,
-    is_forced_off: bool,
-    expected: bool,
-) -> None:
-    """Status mapping uses inhibit and forced flags (covers map up/down to on/off)."""
-    channel = MagicMock()
-    channel.is_sub_device.return_value = True
-    channel.get_module_address.return_value = 88
-    channel.get_channel_number.return_value = 1
-    channel.get_module_serial.return_value = "abc"
-    channel.is_inhibit.return_value = is_inhibit
-    channel.is_forced_on.return_value = is_forced_on
-    channel.is_forced_off.return_value = is_forced_off
-
-    entity = VelbusChannelActionSwitch(channel, _action_param(param_key))
-
-    assert entity.is_on is expected
+def _status_update_callback(channel: AsyncMock) -> StatusUpdateCallback:
+    """Return the entity status callback registered on a Velbus channel."""
+    channel.on_status_update.assert_called()
+    return cast(StatusUpdateCallback, channel.on_status_update.call_args.args[0])
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -168,6 +103,85 @@ async def test_switch_on_off(
         blocking=True,
     )
     mock_relay.turn_on.assert_called_once_with()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_channel_action_switch_child_device_naming(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Child-device action switches use action-only translated names."""
+    with patch("homeassistant.components.velbus.PLATFORMS", [Platform.SWITCH]):
+        await init_integration(hass, config_entry)
+
+    entity_id = get_entity_id(entity_registry, SWITCH_DOMAIN, "qwerty123-55-inhibit")
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.translation_key == "inhibit"
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "RelayName Inhibit"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_channel_action_switch_module_channel_naming(
+    hass: HomeAssistant,
+    mock_dimmer: AsyncMock,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Module-level channels include the channel name in action labels."""
+    mock_dimmer.is_sub_device.return_value = False
+
+    with patch("homeassistant.components.velbus.PLATFORMS", [Platform.SWITCH]):
+        await init_integration(hass, config_entry)
+
+    entity_id = get_entity_id(
+        entity_registry, SWITCH_DOMAIN, "a1b2c3d4e5f6g7-10-inhibit"
+    )
+    entry = entity_registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.translation_key == "inhibit_channel"
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    friendly_name = state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+    assert friendly_name is not None
+    assert friendly_name.startswith("Dimmer full name ")
+    assert friendly_name.endswith(" Dimmer Inhibit")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("unique_id", "channel_fixture", "active_flags"), CHANNEL_ACTION_STATE_CASES
+)
+async def test_channel_action_switch_state_updates(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    request: pytest.FixtureRequest,
+    unique_id: str,
+    channel_fixture: str,
+    active_flags: dict[str, bool],
+) -> None:
+    """Published state follows inhibit/forced flags (cover up/down map to on/off)."""
+    channel: AsyncMock = request.getfixturevalue(channel_fixture)
+    with patch("homeassistant.components.velbus.PLATFORMS", [Platform.SWITCH]):
+        await init_integration(hass, config_entry)
+
+    entity_id = get_entity_id(entity_registry, SWITCH_DOMAIN, unique_id)
+    assert hass.states.get(entity_id).state == "off"
+
+    update = _status_update_callback(channel)
+    channel.is_inhibit.return_value = active_flags.get("is_inhibit", False)
+    channel.is_forced_on.return_value = active_flags.get("is_forced_on", False)
+    channel.is_forced_off.return_value = active_flags.get("is_forced_off", False)
+    await update()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "on"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
