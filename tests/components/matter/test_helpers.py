@@ -44,8 +44,10 @@ from .common import (
         # Endpoints sharing a primary attribute but of different device types are
         # the same physical unit, so they are not split.
         ("inovelli_vtm31", 1, False),
-        # Generic Switch (button) endpoints are not split.
-        ("haojai_switch", 1, False),
+        # Each button named from its Common Number semantic tag splits off.
+        ("haojai_switch", 1, True),
+        # Buttons without semantic tags or vendor labels naming them don't split.
+        ("wago_home_blind_control", 2, False),
         # A nested composed endpoint collapses onto its compose parent device.
         ("silabs_refrigerator", 2, False),
         # A bridge's endpoints are never split into child devices; their bridged

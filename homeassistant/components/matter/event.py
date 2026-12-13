@@ -56,6 +56,9 @@ class MatterEventEntity(MatterEntity, EventEntity):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the entity."""
         super().__init__(*args, **kwargs)
+        # A button split into its own child device is named by the child.
+        if self._child_device_endpoint is self._endpoint:
+            self._attr_name = None
         # fill the event types based on the features the switch supports
         event_types: list[str] = []
         feature_map = int(

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 NAMESPACE_COMMON_NUMBER = clusters.Globals.Enums.namespace.kCommonNumber
 NAMESPACE_COMMON_POSITION = clusters.Globals.Enums.namespace.kCommonPosition
+NAMESPACE_SWITCHES = clusters.Globals.Enums.namespace.kSwitches
 
 # Common Position namespace tags
 POSITION_LEFT = 0x00
@@ -29,6 +30,17 @@ POSITION_BOTTOM = 0x03
 POSITION_MIDDLE = 0x04
 POSITION_ROW = 0x05
 POSITION_COLUMN = 0x06
+
+# Switches namespace tags
+SWITCH_ON = 0x00
+SWITCH_OFF = 0x01
+SWITCH_TOGGLE = 0x02
+SWITCH_UP = 0x03
+SWITCH_DOWN = 0x04
+SWITCH_NEXT = 0x05
+SWITCH_PREVIOUS = 0x06
+SWITCH_ENTER_OK = 0x07
+SWITCH_CUSTOM = 0x08
 
 # Due to variances in labeling implementations, labels are vendor and product specific.
 # This dictionary defines which labels to use for specific vendor/product combinations.
@@ -91,6 +103,27 @@ POSITION_KEYS: dict[frozenset[int], str] = {
 }
 
 
+# One translation key per set of Switches tags. A rocker button tagged with both
+# a function and a direction (On and Up) is named after the direction, which
+# tells the buttons of the rocker apart. Custom tags are ignored.
+SWITCH_KEYS: dict[frozenset[int], str] = {
+    frozenset({SWITCH_ON}): "switch_on",
+    frozenset({SWITCH_OFF}): "switch_off",
+    frozenset({SWITCH_TOGGLE}): "switch_toggle",
+    frozenset({SWITCH_UP}): "switch_up",
+    frozenset({SWITCH_DOWN}): "switch_down",
+    frozenset({SWITCH_NEXT}): "switch_next",
+    frozenset({SWITCH_PREVIOUS}): "switch_previous",
+    frozenset({SWITCH_ENTER_OK}): "switch_enter_ok",
+    frozenset({SWITCH_ON, SWITCH_UP}): "switch_up",
+    frozenset({SWITCH_OFF, SWITCH_DOWN}): "switch_down",
+}
+
+# Translation key of a numbered child device, the default being "channel".
+NUMBER_KEY_CHANNEL = "channel"
+NUMBER_KEY_BUTTON = "button"
+
+
 @dataclass(frozen=True, kw_only=True)
 class ChildDeviceName:
     """Name of a child device, either a translation key or a literal name."""
@@ -117,7 +150,8 @@ class ChildDeviceName:
 def _channel_name(number: str) -> ChildDeviceName:
     """Return the name of a numbered channel."""
     return ChildDeviceName(
-        translation_key="channel", translation_placeholders=(("number", number),)
+        translation_key=NUMBER_KEY_CHANNEL,
+        translation_placeholders=(("number", number),),
     )
 
 
@@ -180,6 +214,18 @@ def _row_column_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
     return ChildDeviceName(
         translation_key=key, translation_placeholders=tuple(sorted(found.items()))
     )
+
+
+def _switch_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
+    """Return the name from Switches namespace tags."""
+    tags = frozenset(
+        tag.tag
+        for tag in _standard_tags(endpoint)
+        if tag.namespaceID == NAMESPACE_SWITCHES and tag.tag != SWITCH_CUSTOM
+    )
+    if (key := SWITCH_KEYS.get(tags)) is None:
+        return None
+    return ChildDeviceName(translation_key=key)
 
 
 def _number_name(endpoint: MatterEndpoint) -> ChildDeviceName | None:
@@ -297,6 +343,7 @@ NAME_SOURCES: tuple[
 ] = (
     _per_endpoint(_position_name),
     _per_endpoint(_row_column_name),
+    _per_endpoint(_switch_name),
     _vendor_label_names,
     _per_endpoint(_number_name),
     _per_endpoint(_manufacturer_tag_label_name),
@@ -309,17 +356,32 @@ def _names_are_distinct(names: Iterable[ChildDeviceName]) -> bool:
     return len({name.comparison_key for name in names}) == len(names)
 
 
+def _with_number_key(name: ChildDeviceName, number_key: str) -> ChildDeviceName:
+    """Return the name with a numbered name using the given translation key."""
+    if name.translation_key != NUMBER_KEY_CHANNEL:
+        return name
+    return ChildDeviceName(
+        translation_key=number_key,
+        translation_placeholders=name.translation_placeholders,
+    )
+
+
 def resolve_group_names(
     endpoints: Sequence[MatterEndpoint],
+    number_key: str = NUMBER_KEY_CHANNEL,
 ) -> dict[int, ChildDeviceName] | None:
     """Return the child device names of a group of sibling endpoints.
 
     The first source that names every endpoint of the group with distinct names
-    is used for the whole group. If no source does, return None.
+    is used for the whole group. If no source does, return None. Numbered names
+    use number_key, e.g. "Button 1" instead of "Channel 1" for a group of buttons.
     """
     for source in NAME_SOURCES:
         if (names := source(endpoints)) is not None and _names_are_distinct(
             names.values()
         ):
-            return names
+            return {
+                endpoint_id: _with_number_key(name, number_key)
+                for endpoint_id, name in names.items()
+            }
     return None

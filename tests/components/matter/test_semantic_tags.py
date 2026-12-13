@@ -5,7 +5,11 @@ from unittest.mock import MagicMock, patch
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Types import NullValue
-from matter_server.client.models.device_types import OnOffLight, OnOffPlugInUnit
+from matter_server.client.models.device_types import (
+    GenericSwitch,
+    OnOffLight,
+    OnOffPlugInUnit,
+)
 import pytest
 
 from homeassistant.components.matter.helpers import get_child_device_names
@@ -22,7 +26,9 @@ NODE_FIXTURE = "tapo_smart_wi_fi_outlet"
 
 NAMESPACE_COMMON_NUMBER = 0x07
 NAMESPACE_COMMON_POSITION = 0x08
+NAMESPACE_SWITCHES = 0x43
 LEFT, RIGHT, TOP, BOTTOM, MIDDLE, ROW, COLUMN = range(7)
+ON, OFF, TOGGLE, UP, DOWN, NEXT, PREVIOUS, ENTER_OK, CUSTOM = range(9)
 
 TP_LINK_DUAL_OUTDOOR_PLUG = {"0/40/2": 4488, "0/40/4": 259}
 
@@ -42,6 +48,19 @@ def _position(*tags: int) -> list[dict[str, Any]]:
 def _number(*numbers: int) -> list[dict[str, Any]]:
     """Return a raw tag list of Common Number tags."""
     return [_tag(NAMESPACE_COMMON_NUMBER, number) for number in numbers]
+
+
+def _switches(*tags: int) -> list[dict[str, Any]]:
+    """Return a raw tag list of Switches namespace tags."""
+    return [_tag(NAMESPACE_SWITCHES, tag) for tag in tags]
+
+
+def _generic_switches(*endpoint_ids: int) -> dict[str, Any]:
+    """Return attributes turning the endpoints into Generic Switch endpoints."""
+    return {
+        f"{endpoint_id}/29/0": [{"0": GenericSwitch.device_type, "1": 1}]
+        for endpoint_id in endpoint_ids
+    }
 
 
 def _fixed_label(label: str, value: str) -> list[dict[str, Any]]:
@@ -597,4 +616,128 @@ def test_null_manufacturer_code_is_standard(mfg_code: Any) -> None:
     assert resolve_group_names(endpoints) == {
         1: _key("position_top"),
         2: _key("position_bottom"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("tags_1", "tags_2", "expected"),
+    [
+        pytest.param(
+            _switches(UP),
+            _switches(DOWN),
+            {1: _key("switch_up"), 2: _key("switch_down")},
+            id="up_down",
+        ),
+        pytest.param(
+            _switches(ON, UP),
+            _switches(OFF, DOWN),
+            {1: _key("switch_up"), 2: _key("switch_down")},
+            id="rocker_named_after_direction",
+        ),
+        pytest.param(
+            _switches(ON),
+            _switches(OFF),
+            {1: _key("switch_on"), 2: _key("switch_off")},
+            id="on_off",
+        ),
+        pytest.param(
+            _switches(PREVIOUS),
+            _switches(NEXT),
+            {1: _key("switch_previous"), 2: _key("switch_next")},
+            id="previous_next",
+        ),
+        pytest.param(
+            _switches(TOGGLE),
+            _switches(ENTER_OK),
+            {1: _key("switch_toggle"), 2: _key("switch_enter_ok")},
+            id="toggle_enter_ok",
+        ),
+        pytest.param(
+            [*_switches(UP), _tag(NAMESPACE_SWITCHES, CUSTOM, "button 1")],
+            [*_switches(DOWN), _tag(NAMESPACE_SWITCHES, CUSTOM, "button 2")],
+            {1: _key("switch_up"), 2: _key("switch_down")},
+            id="custom_ignored",
+        ),
+        pytest.param(_switches(TOGGLE, NEXT), _switches(UP), {}, id="unmapped_set"),
+        pytest.param(_switches(UP), _switches(UP), {}, id="duplicate"),
+    ],
+)
+def test_switch_names(
+    tags_1: list[dict[str, Any]],
+    tags_2: list[dict[str, Any]],
+    expected: dict[int, ChildDeviceName],
+) -> None:
+    """Test Switches namespace tags."""
+    node = create_node_from_fixture(
+        NODE_FIXTURE,
+        {**_generic_switches(1, 2), "1/29/4": tags_1, "2/29/4": tags_2},
+    )
+    assert get_child_device_names(node) == expected
+
+
+def test_position_tags_before_switch_tags() -> None:
+    """Test position tags win over Switches tags when both name the group."""
+    node = create_node_from_fixture(
+        NODE_FIXTURE,
+        {
+            **_generic_switches(1, 2),
+            "1/29/4": [*_position(TOP), *_switches(ON, UP)],
+            "2/29/4": [*_position(BOTTOM), *_switches(OFF, DOWN)],
+        },
+    )
+    assert get_child_device_names(node) == {
+        1: _key("position_top"),
+        2: _key("position_bottom"),
+    }
+
+
+def test_switch_tags_before_number_tags() -> None:
+    """Test Switches tags win over Common Number tags."""
+    node = create_node_from_fixture(
+        NODE_FIXTURE,
+        {
+            **_generic_switches(1, 2),
+            "1/29/4": [*_switches(UP), *_number(1)],
+            "2/29/4": [*_switches(DOWN), *_number(2)],
+        },
+    )
+    assert get_child_device_names(node) == {
+        1: _key("switch_up"),
+        2: _key("switch_down"),
+    }
+
+
+def test_numbered_buttons() -> None:
+    """Test numbered Generic Switch endpoints are named buttons, not channels."""
+    node = create_node_from_fixture(
+        NODE_FIXTURE,
+        {**_generic_switches(1, 2), "1/29/4": _number(1), "2/29/4": _number(2)},
+    )
+    assert get_child_device_names(node) == {
+        1: _key("button", number="1"),
+        2: _key("button", number="2"),
+    }
+
+
+def test_numbered_buttons_and_outlets_dont_collide() -> None:
+    """Test buttons and outlets with the same numbers both split."""
+    node = create_node_from_fixture(
+        "tapo_smart_wi_fi_power_strip",
+        {
+            "1/29/4": _number(1),
+            "2/29/4": _number(2),
+            "3/29/4": _number(3),
+            **_generic_switches(4, 5, 6),
+            "4/29/4": _number(1),
+            "5/29/4": _number(2),
+            "6/29/4": _number(3),
+        },
+    )
+    assert get_child_device_names(node) == {
+        1: _channel("1"),
+        2: _channel("2"),
+        3: _channel("3"),
+        4: _key("button", number="1"),
+        5: _key("button", number="2"),
+        6: _key("button", number="3"),
     }

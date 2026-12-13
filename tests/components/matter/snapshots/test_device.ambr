@@ -3,29 +3,49 @@
   dict({
     '00000000000004D2-0000000000000050-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-0000000000000050-MatterNodeDevice-4': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_top_left_identify': 'Identify',
+            'event.aqara_smart_wall_switch_top_left': None,
+            'sensor.aqara_smart_wall_switch_top_left_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Top left',
+        }),
+        '00000000000004D2-0000000000000050-MatterNodeDevice-5': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_bottom_left_identify': 'Identify',
+            'event.aqara_smart_wall_switch_bottom_left': None,
+            'sensor.aqara_smart_wall_switch_bottom_left_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Bottom left',
+        }),
+        '00000000000004D2-0000000000000050-MatterNodeDevice-6': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_top_right_identify': 'Identify',
+            'event.aqara_smart_wall_switch_top_right': None,
+            'sensor.aqara_smart_wall_switch_top_right_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Top right',
+        }),
+        '00000000000004D2-0000000000000050-MatterNodeDevice-7': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_bottom_right_identify': 'Identify',
+            'event.aqara_smart_wall_switch_bottom_right': None,
+            'sensor.aqara_smart_wall_switch_bottom_right_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Bottom right',
+        }),
       }),
       'entities': dict({
         'binary_sensor.aqara_smart_wall_switch_hardware_faults': 'Hardware faults',
         'button.aqara_smart_wall_switch_identify_1': 'Identify (1)',
         'button.aqara_smart_wall_switch_identify_2': 'Identify (2)',
-        'button.aqara_smart_wall_switch_identify_4': 'Identify (4)',
-        'button.aqara_smart_wall_switch_identify_5': 'Identify (5)',
-        'button.aqara_smart_wall_switch_identify_6': 'Identify (6)',
-        'button.aqara_smart_wall_switch_identify_7': 'Identify (7)',
-        'event.aqara_smart_wall_switch_button_4': 'Button (4)',
-        'event.aqara_smart_wall_switch_button_5': 'Button (5)',
-        'event.aqara_smart_wall_switch_button_6': 'Button (6)',
-        'event.aqara_smart_wall_switch_button_7': 'Button (7)',
         'light.aqara_smart_wall_switch_light_1': 'Light (1)',
         'light.aqara_smart_wall_switch_light_2': 'Light (2)',
         'select.aqara_smart_wall_switch_power_on_behavior_1': 'Power-on behavior (1)',
         'select.aqara_smart_wall_switch_power_on_behavior_2': 'Power-on behavior (2)',
         'sensor.aqara_smart_wall_switch_active_current': 'Active current',
         'sensor.aqara_smart_wall_switch_boot_reason': 'Boot reason',
-        'sensor.aqara_smart_wall_switch_current_switch_position_4': 'Current switch position (4)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_5': 'Current switch position (5)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_6': 'Current switch position (6)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_7': 'Current switch position (7)',
         'sensor.aqara_smart_wall_switch_energy': 'Energy',
         'sensor.aqara_smart_wall_switch_reboot_count': 'Reboot count',
         'sensor.aqara_smart_wall_switch_thread_channel': 'Thread channel',
@@ -43,20 +63,30 @@
   dict({
     '00000000000004D2-00000000000003F6-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-00000000000003F6-MatterNodeDevice-4': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_top_identify': 'Identify',
+            'event.aqara_smart_wall_switch_top': None,
+            'sensor.aqara_smart_wall_switch_top_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Top',
+        }),
+        '00000000000004D2-00000000000003F6-MatterNodeDevice-5': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_bottom_identify': 'Identify',
+            'event.aqara_smart_wall_switch_bottom': None,
+            'sensor.aqara_smart_wall_switch_bottom_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Bottom',
+        }),
       }),
       'entities': dict({
         'binary_sensor.aqara_smart_wall_switch_hardware_faults': 'Hardware faults',
-        'button.aqara_smart_wall_switch_identify_1': 'Identify (1)',
-        'button.aqara_smart_wall_switch_identify_4': 'Identify (4)',
-        'button.aqara_smart_wall_switch_identify_5': 'Identify (5)',
-        'event.aqara_smart_wall_switch_button_4': 'Button (4)',
-        'event.aqara_smart_wall_switch_button_5': 'Button (5)',
+        'button.aqara_smart_wall_switch_identify': 'Identify',
         'light.aqara_smart_wall_switch': None,
         'select.aqara_smart_wall_switch_power_on_behavior': 'Power-on behavior',
         'sensor.aqara_smart_wall_switch_active_current': 'Active current',
         'sensor.aqara_smart_wall_switch_boot_reason': 'Boot reason',
-        'sensor.aqara_smart_wall_switch_current_switch_position_4': 'Current switch position (4)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_5': 'Current switch position (5)',
         'sensor.aqara_smart_wall_switch_energy': 'Energy',
         'sensor.aqara_smart_wall_switch_power': 'Power',
         'sensor.aqara_smart_wall_switch_reboot_count': 'Reboot count',
@@ -75,23 +105,33 @@
   dict({
     '00000000000004D2-00000000000003F7-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-00000000000003F7-MatterNodeDevice-4': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_top_identify': 'Identify',
+            'event.aqara_smart_wall_switch_top': None,
+            'sensor.aqara_smart_wall_switch_top_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Top',
+        }),
+        '00000000000004D2-00000000000003F7-MatterNodeDevice-5': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_bottom_identify': 'Identify',
+            'event.aqara_smart_wall_switch_bottom': None,
+            'sensor.aqara_smart_wall_switch_bottom_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Bottom',
+        }),
       }),
       'entities': dict({
         'binary_sensor.aqara_smart_wall_switch_hardware_faults': 'Hardware faults',
         'button.aqara_smart_wall_switch_identify_1': 'Identify (1)',
         'button.aqara_smart_wall_switch_identify_2': 'Identify (2)',
-        'button.aqara_smart_wall_switch_identify_4': 'Identify (4)',
-        'button.aqara_smart_wall_switch_identify_5': 'Identify (5)',
-        'event.aqara_smart_wall_switch_button_4': 'Button (4)',
-        'event.aqara_smart_wall_switch_button_5': 'Button (5)',
         'light.aqara_smart_wall_switch_light_1': 'Light (1)',
         'light.aqara_smart_wall_switch_light_2': 'Light (2)',
         'select.aqara_smart_wall_switch_power_on_behavior_1': 'Power-on behavior (1)',
         'select.aqara_smart_wall_switch_power_on_behavior_2': 'Power-on behavior (2)',
         'sensor.aqara_smart_wall_switch_active_current': 'Active current',
         'sensor.aqara_smart_wall_switch_boot_reason': 'Boot reason',
-        'sensor.aqara_smart_wall_switch_current_switch_position_4': 'Current switch position (4)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_5': 'Current switch position (5)',
         'sensor.aqara_smart_wall_switch_energy': 'Energy',
         'sensor.aqara_smart_wall_switch_power': 'Power',
         'sensor.aqara_smart_wall_switch_reboot_count': 'Reboot count',
@@ -110,20 +150,44 @@
   dict({
     '00000000000004D2-00000000000003F8-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-00000000000003F8-MatterNodeDevice-4': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_row_1_identify': 'Identify',
+            'event.aqara_smart_wall_switch_row_1': None,
+            'sensor.aqara_smart_wall_switch_row_1_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Row 1',
+        }),
+        '00000000000004D2-00000000000003F8-MatterNodeDevice-5': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_row_2_identify': 'Identify',
+            'event.aqara_smart_wall_switch_row_2': None,
+            'sensor.aqara_smart_wall_switch_row_2_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Row 2',
+        }),
+        '00000000000004D2-00000000000003F8-MatterNodeDevice-6': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_row_3_identify': 'Identify',
+            'event.aqara_smart_wall_switch_row_3': None,
+            'sensor.aqara_smart_wall_switch_row_3_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Row 3',
+        }),
+        '00000000000004D2-00000000000003F8-MatterNodeDevice-7': dict({
+          'entities': dict({
+            'button.aqara_smart_wall_switch_row_4_identify': 'Identify',
+            'event.aqara_smart_wall_switch_row_4': None,
+            'sensor.aqara_smart_wall_switch_row_4_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Row 4',
+        }),
       }),
       'entities': dict({
         'binary_sensor.aqara_smart_wall_switch_hardware_faults': 'Hardware faults',
         'button.aqara_smart_wall_switch_identify_1': 'Identify (1)',
         'button.aqara_smart_wall_switch_identify_2': 'Identify (2)',
         'button.aqara_smart_wall_switch_identify_3': 'Identify (3)',
-        'button.aqara_smart_wall_switch_identify_4': 'Identify (4)',
-        'button.aqara_smart_wall_switch_identify_5': 'Identify (5)',
-        'button.aqara_smart_wall_switch_identify_6': 'Identify (6)',
-        'button.aqara_smart_wall_switch_identify_7': 'Identify (7)',
-        'event.aqara_smart_wall_switch_button_4': 'Button (4)',
-        'event.aqara_smart_wall_switch_button_5': 'Button (5)',
-        'event.aqara_smart_wall_switch_button_6': 'Button (6)',
-        'event.aqara_smart_wall_switch_button_7': 'Button (7)',
         'light.aqara_smart_wall_switch_light_1': 'Light (1)',
         'light.aqara_smart_wall_switch_light_2': 'Light (2)',
         'light.aqara_smart_wall_switch_light_3': 'Light (3)',
@@ -132,10 +196,6 @@
         'select.aqara_smart_wall_switch_power_on_behavior_3': 'Power-on behavior (3)',
         'sensor.aqara_smart_wall_switch_active_current': 'Active current',
         'sensor.aqara_smart_wall_switch_boot_reason': 'Boot reason',
-        'sensor.aqara_smart_wall_switch_current_switch_position_4': 'Current switch position (4)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_5': 'Current switch position (5)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_6': 'Current switch position (6)',
-        'sensor.aqara_smart_wall_switch_current_switch_position_7': 'Current switch position (7)',
         'sensor.aqara_smart_wall_switch_energy': 'Energy',
         'sensor.aqara_smart_wall_switch_power': 'Power',
         'sensor.aqara_smart_wall_switch_reboot_count': 'Reboot count',
@@ -154,22 +214,32 @@
   dict({
     '00000000000004D2-00000000000000C1-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-00000000000000C1-MatterNodeDevice-2': dict({
+          'entities': dict({
+            'button.aqara_shutter_switch_h2_eu_button_1_identify': 'Identify',
+            'event.aqara_shutter_switch_h2_eu_button_1': None,
+            'sensor.aqara_shutter_switch_h2_eu_button_1_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 1',
+        }),
+        '00000000000004D2-00000000000000C1-MatterNodeDevice-3': dict({
+          'entities': dict({
+            'button.aqara_shutter_switch_h2_eu_button_2_identify': 'Identify',
+            'event.aqara_shutter_switch_h2_eu_button_2': None,
+            'sensor.aqara_shutter_switch_h2_eu_button_2_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 2',
+        }),
       }),
       'entities': dict({
         'binary_sensor.aqara_shutter_switch_h2_eu_configuration_status': 'Configuration status',
         'binary_sensor.aqara_shutter_switch_h2_eu_hardware_faults': 'Hardware faults',
         'binary_sensor.aqara_shutter_switch_h2_eu_network_faults': 'Network faults',
         'binary_sensor.aqara_shutter_switch_h2_eu_radio_faults': 'Radio faults',
-        'button.aqara_shutter_switch_h2_eu_identify_1': 'Identify (1)',
-        'button.aqara_shutter_switch_h2_eu_identify_2': 'Identify (2)',
-        'button.aqara_shutter_switch_h2_eu_identify_3': 'Identify (3)',
+        'button.aqara_shutter_switch_h2_eu_identify': 'Identify',
         'cover.aqara_shutter_switch_h2_eu': None,
-        'event.aqara_shutter_switch_h2_eu_button_2': 'Button (2)',
-        'event.aqara_shutter_switch_h2_eu_button_3': 'Button (3)',
         'sensor.aqara_shutter_switch_h2_eu_active_current': 'Active current',
         'sensor.aqara_shutter_switch_h2_eu_boot_reason': 'Boot reason',
-        'sensor.aqara_shutter_switch_h2_eu_current_switch_position_2': 'Current switch position (2)',
-        'sensor.aqara_shutter_switch_h2_eu_current_switch_position_3': 'Current switch position (3)',
         'sensor.aqara_shutter_switch_h2_eu_energy': 'Energy',
         'sensor.aqara_shutter_switch_h2_eu_reboot_count': 'Reboot count',
         'sensor.aqara_shutter_switch_h2_eu_target_opening_position': 'Target opening position',
@@ -190,18 +260,28 @@
   dict({
     '00000000000004D2-000000000000041B-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-000000000000041B-MatterNodeDevice-2': dict({
+          'entities': dict({
+            'event.cync_keypad_dimmer_row_1_column_1': None,
+            'sensor.cync_keypad_dimmer_row_1_column_1_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Row 1, column 1',
+        }),
+        '00000000000004D2-000000000000041B-MatterNodeDevice-3': dict({
+          'entities': dict({
+            'event.cync_keypad_dimmer_row_2_column_1': None,
+            'sensor.cync_keypad_dimmer_row_2_column_1_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Row 2, column 1',
+        }),
       }),
       'entities': dict({
-        'button.cync_keypad_dimmer_identify_1': 'Identify (1)',
-        'event.cync_keypad_dimmer_button_2': 'Button (2)',
-        'event.cync_keypad_dimmer_button_3': 'Button (3)',
+        'button.cync_keypad_dimmer_identify': 'Identify',
         'light.cync_keypad_dimmer': None,
         'number.cync_keypad_dimmer_on_level': 'On level',
         'number.cync_keypad_dimmer_power_on_level': 'Power-on level',
         'select.cync_keypad_dimmer_power_on_behavior': 'Power-on behavior',
         'sensor.cync_keypad_dimmer_boot_reason': 'Boot reason',
-        'sensor.cync_keypad_dimmer_current_switch_position_2': 'Current switch position (2)',
-        'sensor.cync_keypad_dimmer_current_switch_position_3': 'Current switch position (3)',
         'sensor.cync_keypad_dimmer_reboot_count': 'Reboot count',
         'sensor.cync_keypad_dimmer_uptime': 'Uptime',
         'sensor.cync_keypad_dimmer_wi_fi_rssi': 'Wi-Fi RSSI',
@@ -344,24 +424,54 @@
   dict({
     '00000000000004D2-0000000000000003-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-0000000000000003-MatterNodeDevice-1': dict({
+          'entities': dict({
+            'button.hjmt_6b_button_1_identify': 'Identify',
+            'event.hjmt_6b_button_1': None,
+            'sensor.hjmt_6b_button_1_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 1',
+        }),
+        '00000000000004D2-0000000000000003-MatterNodeDevice-2': dict({
+          'entities': dict({
+            'event.hjmt_6b_button_2': None,
+            'sensor.hjmt_6b_button_2_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 2',
+        }),
+        '00000000000004D2-0000000000000003-MatterNodeDevice-3': dict({
+          'entities': dict({
+            'event.hjmt_6b_button_3': None,
+            'sensor.hjmt_6b_button_3_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 3',
+        }),
+        '00000000000004D2-0000000000000003-MatterNodeDevice-4': dict({
+          'entities': dict({
+            'event.hjmt_6b_button_4': None,
+            'sensor.hjmt_6b_button_4_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 4',
+        }),
+        '00000000000004D2-0000000000000003-MatterNodeDevice-5': dict({
+          'entities': dict({
+            'event.hjmt_6b_button_5': None,
+            'sensor.hjmt_6b_button_5_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 5',
+        }),
+        '00000000000004D2-0000000000000003-MatterNodeDevice-6': dict({
+          'entities': dict({
+            'event.hjmt_6b_button_6': None,
+            'sensor.hjmt_6b_button_6_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 6',
+        }),
       }),
       'entities': dict({
-        'button.hjmt_6b_identify_1': 'Identify (1)',
-        'event.hjmt_6b_button_1': 'Button (1)',
-        'event.hjmt_6b_button_2': 'Button (2)',
-        'event.hjmt_6b_button_3': 'Button (3)',
-        'event.hjmt_6b_button_4': 'Button (4)',
-        'event.hjmt_6b_button_5': 'Button (5)',
-        'event.hjmt_6b_button_6': 'Button (6)',
         'sensor.hjmt_6b_battery': 'Battery',
         'sensor.hjmt_6b_battery_voltage': 'Battery voltage',
         'sensor.hjmt_6b_boot_reason': 'Boot reason',
-        'sensor.hjmt_6b_current_switch_position_1': 'Current switch position (1)',
-        'sensor.hjmt_6b_current_switch_position_2': 'Current switch position (2)',
-        'sensor.hjmt_6b_current_switch_position_3': 'Current switch position (3)',
-        'sensor.hjmt_6b_current_switch_position_4': 'Current switch position (4)',
-        'sensor.hjmt_6b_current_switch_position_5': 'Current switch position (5)',
-        'sensor.hjmt_6b_current_switch_position_6': 'Current switch position (6)',
         'sensor.hjmt_6b_reboot_count': 'Reboot count',
         'sensor.hjmt_6b_thread_channel': 'Thread channel',
         'sensor.hjmt_6b_thread_network_name': 'Thread network name',
@@ -378,6 +488,30 @@
   dict({
     '00000000000004D2-00000000000000C5-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-00000000000000C5-MatterNodeDevice-3': dict({
+          'entities': dict({
+            'button.inovelli_up_identify': 'Identify',
+            'event.inovelli_up': None,
+            'sensor.inovelli_up_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Up',
+        }),
+        '00000000000004D2-00000000000000C5-MatterNodeDevice-4': dict({
+          'entities': dict({
+            'button.inovelli_down_identify': 'Identify',
+            'event.inovelli_down': None,
+            'sensor.inovelli_down_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Down',
+        }),
+        '00000000000004D2-00000000000000C5-MatterNodeDevice-5': dict({
+          'entities': dict({
+            'button.inovelli_config_identify': 'Identify',
+            'event.inovelli_config': None,
+            'sensor.inovelli_config_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Config',
+        }),
       }),
       'entities': dict({
         'binary_sensor.inovelli_hardware_faults': 'Hardware faults',
@@ -386,12 +520,6 @@
         'button.inovelli_identify_1': 'Identify (1)',
         'button.inovelli_identify_2': 'Identify (2)',
         'button.inovelli_identify_6': 'Identify (6)',
-        'button.inovelli_identify_config': 'Identify (Config)',
-        'button.inovelli_identify_down': 'Identify (Down)',
-        'button.inovelli_identify_up': 'Identify (Up)',
-        'event.inovelli_button_config': 'Button (Config)',
-        'event.inovelli_button_down': 'Button (Down)',
-        'event.inovelli_button_up': 'Button (Up)',
         'light.inovelli_light_1': 'Light (1)',
         'light.inovelli_light_6': 'Light (6)',
         'number.inovelli_off_transition_time': 'Off transition time',
@@ -411,9 +539,6 @@
         'select.inovelli_smart_bulb_mode': 'Smart Bulb Mode',
         'select.inovelli_switch_mode': 'Switch Mode',
         'sensor.inovelli_boot_reason': 'Boot reason',
-        'sensor.inovelli_current_switch_position_config': 'Current switch position (Config)',
-        'sensor.inovelli_current_switch_position_down': 'Current switch position (Down)',
-        'sensor.inovelli_current_switch_position_up': 'Current switch position (Up)',
         'sensor.inovelli_reboot_count': 'Reboot count',
         'sensor.inovelli_thread_channel': 'Thread channel',
         'sensor.inovelli_thread_network_name': 'Thread network name',
@@ -430,6 +555,38 @@
   dict({
     '00000000000004D2-0000000000000446-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-0000000000000446-MatterNodeDevice-31': dict({
+          'entities': dict({
+            'button.kitchen_switch_button_1_identify': 'Identify',
+            'event.kitchen_switch_button_1': None,
+            'sensor.kitchen_switch_button_1_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 1',
+        }),
+        '00000000000004D2-0000000000000446-MatterNodeDevice-32': dict({
+          'entities': dict({
+            'button.kitchen_switch_button_2_identify': 'Identify',
+            'event.kitchen_switch_button_2': None,
+            'sensor.kitchen_switch_button_2_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 2',
+        }),
+        '00000000000004D2-0000000000000446-MatterNodeDevice-33': dict({
+          'entities': dict({
+            'button.kitchen_switch_button_3_identify': 'Identify',
+            'event.kitchen_switch_button_3': None,
+            'sensor.kitchen_switch_button_3_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 3',
+        }),
+        '00000000000004D2-0000000000000446-MatterNodeDevice-34': dict({
+          'entities': dict({
+            'button.kitchen_switch_button_4_identify': 'Identify',
+            'event.kitchen_switch_button_4': None,
+            'sensor.kitchen_switch_button_4_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 4',
+        }),
         '00000000000004D2-0000000000000446-MatterNodeDevice-41': dict({
           'entities': dict({
             'button.kitchen_switch_channel_1_identify': 'Identify',
@@ -468,19 +625,7 @@
         'button.kitchen_switch_identify_22': 'Identify (22)',
         'button.kitchen_switch_identify_23': 'Identify (23)',
         'button.kitchen_switch_identify_24': 'Identify (24)',
-        'button.kitchen_switch_identify_31': 'Identify (31)',
-        'button.kitchen_switch_identify_32': 'Identify (32)',
-        'button.kitchen_switch_identify_33': 'Identify (33)',
-        'button.kitchen_switch_identify_34': 'Identify (34)',
-        'event.kitchen_switch_button_31': 'Button (31)',
-        'event.kitchen_switch_button_32': 'Button (32)',
-        'event.kitchen_switch_button_33': 'Button (33)',
-        'event.kitchen_switch_button_34': 'Button (34)',
         'sensor.kitchen_switch_boot_reason': 'Boot reason',
-        'sensor.kitchen_switch_current_switch_position_31': 'Current switch position (31)',
-        'sensor.kitchen_switch_current_switch_position_32': 'Current switch position (32)',
-        'sensor.kitchen_switch_current_switch_position_33': 'Current switch position (33)',
-        'sensor.kitchen_switch_current_switch_position_34': 'Current switch position (34)',
         'sensor.kitchen_switch_reboot_count': 'Reboot count',
         'sensor.kitchen_switch_uptime': 'Uptime',
         'sensor.kitchen_switch_wi_fi_rssi': 'Wi-Fi RSSI',
@@ -494,27 +639,47 @@
   dict({
     '00000000000004D2-0000000000000448-MatterNodeDevice': dict({
       'children': dict({
+        '00000000000004D2-0000000000000448-MatterNodeDevice-31': dict({
+          'entities': dict({
+            'button.kitchen_button_1_identify': 'Identify',
+            'event.kitchen_button_1': None,
+            'sensor.kitchen_button_1_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 1',
+        }),
+        '00000000000004D2-0000000000000448-MatterNodeDevice-32': dict({
+          'entities': dict({
+            'button.kitchen_button_2_identify': 'Identify',
+            'event.kitchen_button_2': None,
+            'sensor.kitchen_button_2_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 2',
+        }),
+        '00000000000004D2-0000000000000448-MatterNodeDevice-33': dict({
+          'entities': dict({
+            'button.kitchen_button_3_identify': 'Identify',
+            'event.kitchen_button_3': None,
+            'sensor.kitchen_button_3_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 3',
+        }),
+        '00000000000004D2-0000000000000448-MatterNodeDevice-34': dict({
+          'entities': dict({
+            'button.kitchen_button_4_identify': 'Identify',
+            'event.kitchen_button_4': None,
+            'sensor.kitchen_button_4_current_switch_position': 'Current switch position',
+          }),
+          'name': 'Button 4',
+        }),
       }),
       'entities': dict({
         'button.kitchen_identify_21': 'Identify (21)',
         'button.kitchen_identify_22': 'Identify (22)',
         'button.kitchen_identify_23': 'Identify (23)',
         'button.kitchen_identify_24': 'Identify (24)',
-        'button.kitchen_identify_31': 'Identify (31)',
-        'button.kitchen_identify_32': 'Identify (32)',
-        'button.kitchen_identify_33': 'Identify (33)',
-        'button.kitchen_identify_34': 'Identify (34)',
         'button.kitchen_identify_41': 'Identify (41)',
-        'event.kitchen_button_31': 'Button (31)',
-        'event.kitchen_button_32': 'Button (32)',
-        'event.kitchen_button_33': 'Button (33)',
-        'event.kitchen_button_34': 'Button (34)',
         'select.kitchen_power_on_behavior': 'Power-on behavior',
         'sensor.kitchen_boot_reason': 'Boot reason',
-        'sensor.kitchen_current_switch_position_31': 'Current switch position (31)',
-        'sensor.kitchen_current_switch_position_32': 'Current switch position (32)',
-        'sensor.kitchen_current_switch_position_33': 'Current switch position (33)',
-        'sensor.kitchen_current_switch_position_34': 'Current switch position (34)',
         'sensor.kitchen_reboot_count': 'Reboot count',
         'sensor.kitchen_uptime': 'Uptime',
         'sensor.kitchen_wi_fi_rssi': 'Wi-Fi RSSI',

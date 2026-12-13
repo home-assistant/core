@@ -45,6 +45,9 @@
     }
   },
   "device": {
+    "button": {
+      "name": "Button {number}"
+    },
     "channel": {
       "name": "Channel {number}"
     },
@@ -95,6 +98,30 @@
     },
     "row_column": {
       "name": "Row {row}, column {column}"
+    },
+    "switch_down": {
+      "name": "Down"
+    },
+    "switch_enter_ok": {
+      "name": "Enter"
+    },
+    "switch_next": {
+      "name": "Next"
+    },
+    "switch_off": {
+      "name": "Off"
+    },
+    "switch_on": {
+      "name": "On"
+    },
+    "switch_previous": {
+      "name": "Previous"
+    },
+    "switch_toggle": {
+      "name": "Toggle"
+    },
+    "switch_up": {
+      "name": "Up"
     }
   },
   "entity": {

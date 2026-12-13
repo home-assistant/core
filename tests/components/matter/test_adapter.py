@@ -436,7 +436,12 @@ async def test_endpoint_child_devices_renamed_on_node_update(
     )
     assert parent is not None
     children = dr.async_entries_for_parent_device(device_registry, parent.id)
+    # The buttons share the numbers of the outlets, but are named differently.
     assert {child.name for child in children} == {
+        "Button 1",
+        "Button 2",
+        "Button 3",
+        "Button 4",
         "Channel 1",
         "Channel 2",
         "Channel 3",
@@ -462,6 +467,10 @@ async def test_endpoint_child_devices_renamed_on_node_update(
 
     children = dr.async_entries_for_parent_device(device_registry, parent.id)
     assert {child.name for child in children} == {
+        "Button 1",
+        "Button 2",
+        "Button 3",
+        "Button 4",
         "Top left",
         "Top right",
         "Bottom left",
