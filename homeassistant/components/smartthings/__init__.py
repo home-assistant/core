@@ -51,7 +51,11 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     OAuth2TokenRequestBaseError,
 )
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import (
     OAuth2Session,
@@ -364,13 +368,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartThingsConfigEntry) 
         subscription_task=subscription_task,
     )
 
-    # Events are deprecated and will be removed in 2025.10
     def handle_button_press(event: DeviceEvent) -> None:
         """Handle a button press."""
         if (
             event.capability is Capability.BUTTON
             and event.attribute is Attribute.BUTTON
         ):
+            issue_id = f"deprecated_button_event_{entry.entry_id}"
+            if hass.bus.async_listeners().get(EVENT_BUTTON):
+                ir.async_create_issue(
+                    hass,
+                    DOMAIN,
+                    issue_id,
+                    breaks_in_ha_version="2027.7.0",
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="deprecated_button_event",
+                    config_entry_id=entry.entry_id,
+                )
+            else:
+                ir.async_delete_issue(hass, DOMAIN, issue_id)
             hass.bus.async_fire(
                 EVENT_BUTTON,
                 {
