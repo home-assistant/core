@@ -727,6 +727,32 @@ async def test_shot_timer_kept_when_turned_on_again(
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_shot_timer_standby_delay_cancelled_on_unload(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test unloading during the standby delay doesn't touch the shot timer later."""
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+    config_coordinator = mock_config_entry_bluetooth.runtime_data.config_coordinator
+    machine_status = mock_lamarzocco.dashboard.config[WidgetType.CM_MACHINE_STATUS]
+
+    machine_status.mode = MachineMode.STANDBY
+    config_coordinator.async_set_updated_data(None)
+    await hass.async_block_till_done()
+
+    await hass.config_entries.async_unload(mock_config_entry_bluetooth.entry_id)
+    await hass.async_block_till_done()
+
+    freezer.tick(SHOT_TIMER_STANDBY_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_lamarzocco.disconnect_bluetooth_shot_counter.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
 async def test_shot_timer_not_connected_during_standby_delay(
     hass: HomeAssistant,
     mock_lamarzocco: MagicMock,
