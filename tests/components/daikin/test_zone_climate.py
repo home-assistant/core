@@ -29,6 +29,7 @@ from homeassistant.helpers.entity_component import async_update_entity
 
 from .conftest import ZoneDevice, async_setup_daikin, configure_zone_device
 
+
 def _zone_entity_id(
     entity_registry: er.EntityRegistry, zone_device: ZoneDevice, zone_id: int
 ) -> str | None:
