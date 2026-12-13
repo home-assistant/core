@@ -563,6 +563,7 @@ async def test_hub_unreachable(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     hub_with_children: tuple[Device, list[Device]],
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test the entities of all children are unavailable with the hub."""
     hub, _ = hub_with_children
@@ -572,6 +573,9 @@ async def test_hub_unreachable(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    assert (
+        mock_config_entry.runtime_data.parent_coordinator.last_update_success is False
+    )
     assert all(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
 
     hub.update.side_effect = None
