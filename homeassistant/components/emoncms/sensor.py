@@ -269,7 +269,7 @@ class EmonCmsSensor(CoordinatorEntity[EmoncmsCoordinator], SensorEntity):
             "emoncms_details": f"{elem[FEED_TAG]} {elem[FEED_NAME]}",
         }
         self._attr_unique_id = f"{unique_id}-{elem[FEED_ID]}"
-        normalized_unit = unit_of_measurement.strip() if unit_of_measurement else None
+        normalized_unit = (unit_of_measurement or "").strip() or None
         description = _get_sensor_description(normalized_unit, elem[FEED_NAME])
         if description is not None:
             self.entity_description = description
