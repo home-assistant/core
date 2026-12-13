@@ -930,7 +930,7 @@ async def test_zone_not_found_recovers(
 
     coordinator = config_entry.runtime_data.reminders_coordinator
     assert coordinator is not None
-    assert coordinator.update_interval == REMINDERS_SCAN_INTERVAL
+    assert coordinator.update_interval is not None
     assert hass.states.get(ENTITY_ID) is not None
 
 

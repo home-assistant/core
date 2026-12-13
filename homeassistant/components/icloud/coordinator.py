@@ -212,7 +212,7 @@ def _as_calendar_event(event: EventObject) -> CalendarEvent | None:
     )
 
 
-REMINDERS_SCAN_INTERVAL = timedelta(minutes=5)
+REMINDERS_SCAN_INTERVAL = timedelta(minutes=1)
 
 # An account that has never used Reminders has no Reminders zone, which is a
 # permanent state rather than a failure, so poll it gently: often enough for
@@ -242,10 +242,19 @@ UNDECODED_TITLE = "Error Decoding Title"
 # Reminders are fetched one list at a time, so keep the per-list page bounded.
 RESULTS_LIMIT = 200
 
-# An account with hundreds of lists would otherwise issue hundreds of CloudKit
-# requests per refresh and hit FETCH_TIMEOUT before any entity appeared. Visit
-# a rotating window instead; the other lists keep their last known reminders.
-REMINDERS_LIST_WINDOW = 20
+# Visit a small rotating window per refresh. A single slow list can otherwise
+# consume the whole fetch budget and fail every to-do list at once. Lists
+# outside the window keep their last known reminders.
+REMINDERS_LIST_WINDOW = 1
+
+# Bound each list separately. Cancelling one list leaves the rest of the
+# snapshot untouched, so a slow CloudKit request costs only that list's
+# freshness. The global FETCH_TIMEOUT remains a backstop for list discovery.
+REMINDERS_LIST_TIMEOUT = 60  # seconds
+
+# Yield briefly between lists so Apple is not hit with a tight request loop,
+# but do not wait a full poll interval until every list was visited.
+REMINDERS_LIST_DELAY = 2  # seconds
 
 
 def _is_zone_not_found_error(err: Exception) -> bool:
@@ -316,21 +325,51 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         )
 
     @property
+    def at_cycle_end(self) -> bool:
+        """Return whether the next list wraps back to the start of the account."""
+        return self._fetch_offset == 0
+
+    @property
     def reminders(self) -> RemindersService:
         """Return the reminders service of the authenticated account."""
         if (api := self.account.api) is None:
             raise ConfigEntryAuthFailed("iCloud account is not authenticated")
         return api.reminders
 
-    def _fetch(self) -> dict[str, IcloudReminderList]:
-        """Fetch a rotating window of lists and their contents. Runs in the executor."""
-        service = self.reminders
-        self._skipped_undecoded = False
+    def _discover_lists(self) -> tuple[RemindersService, list[tuple[str, str]]]:
+        """Resolve the service and list its Reminders in one executor job.
 
-        lists = _live_lists(service)
+        First access to ``api.reminders`` can call Apple, so it must not happen
+        on the event loop.
+        """
+        service = self.reminders
+        return service, _live_lists(service)
+
+    def _fetch_reminders(
+        self, service: RemindersService, list_id: str
+    ) -> list[IcloudReminder]:
+        """Fetch and decode one list's reminders. Runs in the executor."""
+        batch = service.list_reminders(
+            list_id=list_id,
+            include_completed=self._include_completed,
+            results_limit=RESULTS_LIMIT,
+        )
+        reminders = []
+        for reminder in batch.reminders:
+            if reminder.deleted:
+                continue
+            if reminder.title == UNDECODED_TITLE:
+                self._skipped_undecoded = True
+                continue
+            reminders.append(_as_reminder(reminder))
+        return reminders
+
+    async def _async_fetch_lists(self) -> dict[str, IcloudReminderList]:
+        """Fetch one window, keeping the last reminders for every other list."""
+        service, lists = await self.hass.async_add_executor_job(self._discover_lists)
         previous = self.data or {}
-        # Keep every live list present in the snapshot; those outside the
-        # window retain their last reminders rather than losing their entities.
+        # Every live list stays in the snapshot. One that is not fetched this
+        # time, or whose fetch times out, keeps its last known reminders.
         result: dict[str, IcloudReminderList] = {
             list_id: IcloudReminderList(
                 list_id=list_id,
@@ -341,54 +380,68 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         }
 
         total = len(lists)
-        if total:
-            start = self._fetch_offset % total
-            window = lists[start : start + REMINDERS_LIST_WINDOW]
-            # A slice stops at the end of the list, so the next window resumes
-            # there and wraps around to the beginning once everything was seen.
-            self._fetch_offset = (start + len(window)) % total
-        else:
-            window = []
+        if not total:
+            self._fetch_offset = 0
+            self._handle_zone_restored()
+            self._warn_if_undecoded()
+            return result
+
+        start = self._fetch_offset % total
+        window = lists[start : start + REMINDERS_LIST_WINDOW]
+        # Advance before fetching so a list that fails is skipped, not retried
+        # on every later poll while the rest of the account goes stale.
+        self._fetch_offset = (start + len(window)) % total
 
         for list_id, name in window:
-            batch = service.list_reminders(
-                list_id=list_id,
-                include_completed=self._include_completed,
-                results_limit=RESULTS_LIMIT,
-            )
-            reminders = []
-            for reminder in batch.reminders:
-                if reminder.deleted:
-                    continue
-                if reminder.title == UNDECODED_TITLE:
-                    self._skipped_undecoded = True
-                    continue
-                reminders.append(_as_reminder(reminder))
-
+            try:
+                async with asyncio.timeout(REMINDERS_LIST_TIMEOUT):
+                    reminders = await self.hass.async_add_executor_job(
+                        self._fetch_reminders, service, list_id
+                    )
+            except TimeoutError:
+                # Cancelling the await does not stop the executor thread, but
+                # its result is discarded and the snapshot keeps this list's
+                # previous reminders.
+                _LOGGER.debug("Timed out fetching iCloud reminders list %s", name)
+                continue
             result[list_id] = IcloudReminderList(
                 list_id=list_id, name=name, reminders=reminders
             )
 
+        self._handle_zone_restored()
+        self._warn_if_undecoded()
         return result
 
     @override
     async def _async_update_data(self) -> dict[str, IcloudReminderList]:
-        """Fetch reminders from iCloud."""
+        """Fetch reminders from iCloud, one bounded list at a time."""
+        previous = self.data or {}
+        self._skipped_undecoded = False
         try:
             async with asyncio.timeout(FETCH_TIMEOUT):
-                data = await self.hass.async_add_executor_job(self._fetch)
+                data = await self._async_fetch_lists()
         except REMINDERS_ERRORS as err:
             if _is_zone_not_found_error(err):
                 self._handle_missing_zone()
                 # Keep the last snapshot: returning {} here would make
                 # _sync_lists() delete every to-do entity from the registry.
-                return self.data or {}
+                return previous
             raise UpdateFailed(f"Error fetching reminders: {err}") from err
-        except TimeoutError as err:
-            raise UpdateFailed("Timed out fetching reminders") from err
+        except TimeoutError:
+            # The global backstop fired during list discovery or a stuck list.
+            if previous:
+                return previous
+            raise UpdateFailed("Timed out fetching reminders") from None
 
-        self._handle_zone_restored()
-        self._warn_if_undecoded()
+        # Keep fetching the next list promptly until the whole account was
+        # visited. A None interval means another state (such as refused PCS
+        # access in the pause PR) stopped polling, so leave it alone.
+        if self.update_interval is not None:
+            self.update_interval = (
+                REMINDERS_SCAN_INTERVAL
+                if self.at_cycle_end
+                else timedelta(seconds=REMINDERS_LIST_DELAY)
+            )
         return data
 
     def _handle_missing_zone(self) -> None:
