@@ -119,6 +119,10 @@ class TPLinkDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self._previous_child_device_ids = current_child_device_ids
         self.removed_child_device_ids = stale_device_ids
 
+        self._handle_child_availability()
+
+    def _handle_child_availability(self) -> None:
+        """Handle availability changes of child devices."""
         unavailable_child_device_ids = {
             child.device_id for child in self.device.children if not child.is_available
         }
