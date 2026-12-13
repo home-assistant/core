@@ -27,7 +27,7 @@ from .conftest import DEVICE_MAC
 async def init_integration(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    device_type: int,
+    device_type: int | str | None,
 ) -> None:
     """Initialize integration for testing."""
     with (
@@ -84,11 +84,14 @@ async def test_device_registry_bulb(
     assert device_entry == snapshot
 
 
+@pytest.mark.parametrize(
+    "device_type", [101, 106, 107, 120, "WSW", "WS2", "WSE", "LCS"]
+)
 async def test_init_switch_and_unload(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+    hass: HomeAssistant, config_entry: MockConfigEntry, device_type: int | str
 ) -> None:
     """Test the initialization of a myStrom switch."""
-    await init_integration(hass, config_entry, 106)
+    await init_integration(hass, config_entry, device_type)
     state = hass.states.get("switch.mystrom_device")
     assert state is not None
     assert config_entry.state is ConfigEntryState.LOADED
@@ -113,12 +116,17 @@ async def test_init_switch_and_unload(
         (113, "switch", ConfigEntryState.SETUP_ERROR, True),
         (118, "button", ConfigEntryState.SETUP_ERROR, True),
         (120, "switch", ConfigEntryState.LOADED, False),
+        ("WRB", "light", ConfigEntryState.LOADED, False),
+        ("Bulb", "light", ConfigEntryState.LOADED, False),
+        ("WRS", "light", ConfigEntryState.LOADED, False),
+        ("WMS", "sensor", ConfigEntryState.LOADED, True),
+        ("Button", "button", ConfigEntryState.SETUP_ERROR, True),
     ],
 )
 async def test_init_bulb(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    device_type: int,
+    device_type: int | str | None,
     platform: str,
     entry_state: ConfigEntryState,
     entity_state_none: bool,
