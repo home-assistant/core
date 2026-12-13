@@ -95,20 +95,21 @@ class EntityRegistryOptions(TypedDict, total=False):
 
 
 @callback
-def _async_get_or_create_area(hass: HomeAssistant, name: str, floor: str | None) -> str:
-    """Return the id of the area of this name, creating it if missing.
+def _async_get_or_create_area(hass: HomeAssistant, area: SuggestedArea) -> str:
+    """Return the id of the suggested area, creating it if missing.
 
-    An existing area is returned unchanged. A new area is put on the floor of
-    this name if it exists; floors are never created, as HA floors may be named
+    An existing area is returned unchanged. A new area is put on the suggested
+    floor if it exists; floors are never created, as HA floors may be named
     differently than in ETS.
     """
     area_registry = ar.async_get(hass)
-    if (area := area_registry.async_get_area_by_name(name)) is not None:
-        return area.id
-    floor_entry = fr.async_get(hass).async_get_floor_by_name(floor) if floor else None
-    return area_registry.async_create(
-        name, floor_id=floor_entry.floor_id if floor_entry else None
-    ).id
+    if (entry := area_registry.async_get_area_by_name(area["name"])) is not None:
+        return entry.id
+    floor_id = area["floor_id"]
+    if floor_id is not None and fr.async_get(hass).async_get_floor(floor_id) is None:
+        # deleted since the suggestion was made
+        floor_id = None
+    return area_registry.async_create(area["name"], floor_id=floor_id).id
 
 
 def to_storage_dict(data: KnxEntityData[Any]) -> dict[str, Any]:
@@ -412,7 +413,7 @@ class KNXConfigStore:
             area_id = (
                 area
                 if isinstance(area, str)
-                else _async_get_or_create_area(self.hass, area["name"], area["floor"])
+                else _async_get_or_create_area(self.hass, area)
             )
             # an area deleted meanwhile is left out, as deleting it clears it anyway
             if ar.async_get(self.hass).async_get_area(area_id):

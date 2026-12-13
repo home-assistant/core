@@ -1,16 +1,16 @@
 """Allow to set up simple automation rules via the config file."""
 
+from functools import partial
 from typing import Any
 
 from homeassistant.components import websocket_api
-from homeassistant.const import (
-    SERVICE_RELOAD,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_ON,
-)
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
@@ -32,10 +32,24 @@ from .util import async_process_config
 
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
 
-
-ATTR_LAST_TRIGGERED = "last_triggered"
+_DEPRECATED_ATTR_LAST_TRIGGERED = DeprecatedConstantEnum(
+    AutomationEntityStateAttribute.LAST_TRIGGERED, "2028.2.0"
+)
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(
+    AutomationService.RELOAD, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(
+    AutomationService.TOGGLE, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(
+    AutomationService.TURN_OFF, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(
+    AutomationService.TURN_ON, "2028.2.0"
+)
 
 __all__ = [
+    "ATTR_LAST_TRIGGERED",
     "ATTR_SOURCE",
     "DOMAIN",
     "ENTITY_ID_FORMAT",
@@ -235,3 +249,9 @@ def websocket_config(
             "config": automation.raw_config,
         },
     )
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

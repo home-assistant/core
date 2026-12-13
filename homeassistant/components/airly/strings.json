@@ -42,7 +42,22 @@
   "entity": {
     "sensor": {
       "caqi": {
-        "name": "Common air quality index"
+        "name": "Common air quality index",
+        "state_attributes": {
+          "level": {
+            "name": "Level",
+            "state": {
+              "airmageddon": "Airmageddon",
+              "extreme": "Extreme",
+              "high": "[%key:common::state::high%]",
+              "low": "[%key:common::state::low%]",
+              "medium": "[%key:common::state::medium%]",
+              "unknown": "Unknown",
+              "very_high": "[%key:common::state::very_high%]",
+              "very_low": "[%key:common::state::very_low%]"
+            }
+          }
+        }
       }
     }
   },

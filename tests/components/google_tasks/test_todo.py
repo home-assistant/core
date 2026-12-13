@@ -16,8 +16,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.google_tasks.coordinator import UPDATE_INTERVAL
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -373,7 +373,7 @@ async def test_create_todo_list_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         {TodoServiceArgument.ITEM: "Soda", **item_data},
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
@@ -413,7 +413,7 @@ async def test_create_todo_list_item_error(
     with pytest.raises(HomeAssistantError, match="Invalid task ID"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             {TodoServiceArgument.ITEM: "Soda"},
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
@@ -438,7 +438,7 @@ async def test_update_todo_list_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "some-task-id",
             TodoServiceArgument.RENAME: "Soda",
@@ -475,7 +475,7 @@ async def test_update_due_date(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "some-task-id",
             TodoServiceArgument.DUE_DATE: "2024-12-5",
@@ -518,7 +518,7 @@ async def test_update_todo_list_item_error(
     with pytest.raises(HomeAssistantError, match="Invalid task ID"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             {
                 TodoServiceArgument.ITEM: "some-task-id",
                 TodoServiceArgument.RENAME: "Soda",
@@ -569,7 +569,7 @@ async def test_partial_update(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: "some-task-id", **item_data},
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,
@@ -599,7 +599,7 @@ async def test_partial_update_status(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {
             TodoServiceArgument.ITEM: "some-task-id",
             TodoServiceArgument.STATUS: "needs_action",
@@ -646,7 +646,7 @@ async def test_delete_todo_list_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         {
             TodoServiceArgument.ITEM: [
                 "some-task-id-1",
@@ -700,7 +700,7 @@ async def test_delete_partial_failure(
     with pytest.raises(HomeAssistantError, match="Invalid task ID"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {
                 TodoServiceArgument.ITEM: [
                     "some-task-id-1",
@@ -747,7 +747,7 @@ async def test_delete_invalid_json_response(
     with pytest.raises(HomeAssistantError, match="unexpected response"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TodoServiceArgument.ITEM: ["some-task-id-1"]},
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
@@ -786,7 +786,7 @@ async def test_delete_server_error(
     with pytest.raises(HomeAssistantError, match="responded with error"):
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             {TodoServiceArgument.ITEM: ["some-task-id-1"]},
             target={TargetKey.ENTITY_ID: "todo.my_tasks"},
             blocking=True,
@@ -978,7 +978,7 @@ async def test_susbcribe(
     # Rename item
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         {TodoServiceArgument.ITEM: uid, TodoServiceArgument.RENAME: "Milk"},
         target={TargetKey.ENTITY_ID: "todo.my_tasks"},
         blocking=True,

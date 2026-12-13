@@ -29,7 +29,7 @@ rules:
   config-entry-unloading: done
   log-when-unavailable: done
   entity-unavailable: done
-  action-exceptions: todo
+  action-exceptions: done
   reauthentication-flow: todo
   parallel-updates: todo
   test-coverage: done
@@ -50,7 +50,7 @@ rules:
     status: exempt
     comment: Each config entry maps to a single device
   diagnostics: done
-  exception-translations: todo
+  exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
   dynamic-devices:

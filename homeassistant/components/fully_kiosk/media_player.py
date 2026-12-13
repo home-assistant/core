@@ -11,12 +11,13 @@ from homeassistant.components.media_player import (
     async_process_play_media_url,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import AUDIOMANAGER_STREAM_MUSIC, MEDIA_SUPPORT_FULLYKIOSK
+from .const import AUDIOMANAGER_STREAM_MUSIC, DOMAIN, MEDIA_SUPPORT_FULLYKIOSK
 from .coordinator import FullyKioskConfigEntry, FullyKioskDataUpdateCoordinator
 from .entity import FullyKioskEntity
+from .helpers import fully_kiosk_exception_handler
 
 
 async def async_setup_entry(
@@ -43,6 +44,7 @@ class FullyMediaPlayer(FullyKioskEntity, MediaPlayerEntity):
         self._attr_state = MediaPlayerState.IDLE
 
     @override
+    @fully_kiosk_exception_handler
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
@@ -70,11 +72,16 @@ class FullyMediaPlayer(FullyKioskEntity, MediaPlayerEntity):
                 exitOnCompletion=1,
             )
         else:
-            raise HomeAssistantError(f"Unsupported media type {media_type}")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_media_type",
+                translation_placeholders={"media_type": media_type},
+            )
         self._attr_state = MediaPlayerState.PLAYING
         self.async_write_ha_state()
 
     @override
+    @fully_kiosk_exception_handler
     async def async_media_stop(self) -> None:
         """Stop playing media."""
         if self._attr_media_content_type == MediaType.VIDEO:
@@ -85,6 +92,7 @@ class FullyMediaPlayer(FullyKioskEntity, MediaPlayerEntity):
         self.async_write_ha_state()
 
     @override
+    @fully_kiosk_exception_handler
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level, range 0..1."""
         await self.coordinator.fully.setAudioVolume(
