@@ -326,7 +326,6 @@ class BizkaibusConfigFlow(ConfigFlow, domain=DOMAIN):
 
             return self.async_update_reload_and_abort(
                 existing_entry,
-                title=title,
                 options={
                     CONF_LINE_IDS: [*existing_line_ids, *route_ids],
                     CONF_LINES: {
