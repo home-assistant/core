@@ -2,6 +2,7 @@
 
 import copy
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
@@ -75,6 +76,7 @@ from .const import (
 CHILD_1_TEMPERATURE = "sensor.child_1_temperature"
 CHILD_2_TEMPERATURE = "sensor.child_2_temperature"
 HUB_LED = "switch.hub_led"
+COORDINATOR_LOGGER = "homeassistant.components.tplink.coordinator"
 
 
 async def test_configuring_tplink_causes_discovery(
@@ -513,9 +515,16 @@ async def test_hub_child_offline(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     hub_with_children: tuple[Device, list[Device]],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test only the entities of a child the hub reports offline are unavailable."""
     _, children = hub_with_children
+    offline_log = (COORDINATOR_LOGGER, logging.INFO, "child 1 (child1) is unavailable")
+    online_log = (
+        COORDINATOR_LOGGER,
+        logging.INFO,
+        "child 1 (child1) is available again",
+    )
 
     children[0].is_available = False
 
@@ -526,6 +535,13 @@ async def test_hub_child_offline(
     assert {
         s.entity_id for s in hass.states.async_all() if s.state == STATE_UNAVAILABLE
     } == {CHILD_1_TEMPERATURE}
+    assert caplog.record_tuples.count(offline_log) == 1
+
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert caplog.record_tuples.count(offline_log) == 1
 
     children[0].is_available = True
 
@@ -534,6 +550,13 @@ async def test_hub_child_offline(
     await hass.async_block_till_done()
 
     assert not any(s.state == STATE_UNAVAILABLE for s in hass.states.async_all())
+    assert caplog.record_tuples.count(online_log) == 1
+
+    freezer.tick(tplink.UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert caplog.record_tuples.count(online_log) == 1
 
 
 async def test_hub_unreachable(
