@@ -22,44 +22,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from .conftest import MOCK_INFRARED_EMITTER_ENTITY_ID
 
 
-@pytest.mark.usefixtures("mock_infrared_emitter_entity")
-@pytest.mark.parametrize(
-    ("device_type", "expected_title"),
-    [
-        (NADDeviceType.RECEIVER, "NAD receiver"),
-        (NADDeviceType.AMPLIFIER, "NAD amplifier"),
-        (NADDeviceType.TUNER, "NAD tuner"),
-        (NADDeviceType.CD_PLAYER, "NAD CD player"),
-        (NADDeviceType.CASSETTE_DECK, "NAD cassette deck"),
-    ],
-)
-async def test_user_flow_success(
-    hass: HomeAssistant,
-    device_type: NADDeviceType,
-    expected_title: str,
-) -> None:
-    """Test successful user config flow for each device type."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "user"
-    assert result["menu_options"] == [
-        "receiver",
-        "amplifier",
-        "tuner",
-        "cd_player",
-        "cassette_deck",
-    ]
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": device_type.value}
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == device_type.value
-
 class TestInfraredConsumerConfigFlow(InfraredConsumerConfigFlowTests):
     """Test the infrared config flow steps."""
 
@@ -73,6 +35,7 @@ class TestInfraredConsumerConfigFlow(InfraredConsumerConfigFlowTests):
         [
             (NADDeviceType.RECEIVER, "NAD receiver"),
             (NADDeviceType.AMPLIFIER, "NAD amplifier"),
+            (NADDeviceType.TUNER, "NAD tuner"),
             (NADDeviceType.CD_PLAYER, "NAD CD player"),
             (NADDeviceType.CASSETTE_DECK, "NAD cassette deck"),
         ],
@@ -93,6 +56,7 @@ class TestInfraredConsumerConfigFlow(InfraredConsumerConfigFlowTests):
         assert result["menu_options"] == [
             "receiver",
             "amplifier",
+            "tuner",
             "cd_player",
             "cassette_deck",
         ]
