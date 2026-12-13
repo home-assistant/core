@@ -6,6 +6,7 @@ from pyportainer.models.docker import DockerVolume
 from yarl import URL
 
 from homeassistant.const import CONF_URL
+from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
@@ -194,6 +195,24 @@ class PortainerContainerEntity(PortainerCoordinatorEntity):
             and self.endpoint_id in self.coordinator.data
             and self.device_name in self.coordinator.data[self.endpoint_id].containers
         )
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Remove the entity when its container is gone.
+
+        The coordinator forgets a departed container, so a container that comes
+        back under the same name is added again with its fresh (ephemeral)
+        container ID. Only the entity object is removed; the entity registry
+        entry stays, so the entity keeps its entity ID and history.
+        """
+        if (
+            self.endpoint_id,
+            self.device_name,
+        ) not in self.coordinator.known_containers:
+            self.hass.async_create_task(self.async_remove())
+            return
+        super()._handle_coordinator_update()
 
     @property
     def container_data(self) -> PortainerContainerData:

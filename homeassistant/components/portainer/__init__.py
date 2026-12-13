@@ -417,15 +417,4 @@ async def async_remove_config_entry_device(
             for volume_name in endpoint.volumes
         )
 
-    if device.identifiers.intersection(valid_identifiers):
-        return False
-
-    # Forget a removed container, so its entities are added again if a
-    # container with the same name shows up later
-    coordinator.known_containers -= {
-        (endpoint_id, container_name)
-        for endpoint_id, container_name in coordinator.known_containers
-        if (DOMAIN, f"{entry.entry_id}_{endpoint_id}_{container_name}")
-        in device.identifiers
-    }
-    return True
+    return not device.identifiers.intersection(valid_identifiers)
