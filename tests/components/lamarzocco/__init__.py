@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from pylamarzocco.const import ModelName
 from pylamarzocco.models import (
+    BluetoothMachineTelemetry,
     ThingDashboardConfig,
     ThingSchedulingSettings,
     ThingSettings,
@@ -77,6 +78,9 @@ def configure_machine_mock(
     machine_mock.websocket.disconnect = AsyncMock()
     machine_mock.bluetooth_shot_counter_active = False
     machine_mock.bluetooth_connected = True
+    machine_mock.bluetooth_telemetry = BluetoothMachineTelemetry(
+        coffee_boiler_temperature=92.5
+    )
     machine_mock.register_bluetooth_connection_callback.return_value = MagicMock(
         return_value=None
     )

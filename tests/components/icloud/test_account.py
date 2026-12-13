@@ -17,7 +17,7 @@ from pyicloud.exceptions import (
     PyiCloudConnectionException,
     PyiCloudFailedLoginException,
 )
-from pyicloud.services.findmyiphone import AppleDevice
+from pyicloud.services.find_my import AppleDevice
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from requests import Response
@@ -1036,9 +1036,10 @@ async def test_2fa_exception_while_polling_asks_for_a_code(
     Without it the challenge fell through to the transient handling and was
     retried every couple of minutes without ever asking the user.
 
-    A recovery login can meet the same challenge. Its session is the one the
-    code has to go through, so the forced flag is set even though requires_2fa
-    was never raised on the original service.
+    The forced flag carries the challenge when requires_2fa is unset, so the
+    session can still be used for code entry without asking for the password.
+    A recovery login can meet the same challenge; its session is the one the
+    code has to go through.
     """
     service, _ = polling_service
     config_entry = MockConfigEntry(
@@ -1068,7 +1069,7 @@ async def test_2fa_exception_while_polling_asks_for_a_code(
     ]
     # The flow waits on the user at code entry, on the challenged session.
     assert [flow["step_id"] for flow in flows] == ["verification_code"]
-    assert config_entry.runtime_data.api is not None
+    assert config_entry.runtime_data.api is service
     assert config_entry.runtime_data.requires_verification_code
 
 
@@ -1121,8 +1122,14 @@ async def test_2fa_status_while_polling_keeps_the_challenged_session(
     polling_service: tuple[MagicMock, dict],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that a 2FA status from a recovery login keeps its challenge."""
+    """Test that a 2FA status keeps its session, even with an unknown route.
+
+    The code may already be on the user's device. Dropping the session and
+    asking for the password would issue a new challenge the user cannot answer
+    without the code they already have.
+    """
     service, _ = polling_service
+    service.two_factor_delivery_method = "unknown"
     config_entry = MockConfigEntry(
         domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
     )
@@ -1139,8 +1146,9 @@ async def test_2fa_status_while_polling_keeps_the_challenged_session(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert config_entry.runtime_data.api is service
-    assert config_entry.runtime_data.requires_verification_code
+    account = config_entry.runtime_data
+    assert account.api is service
+    assert account.requires_verification_code
     assert [
         flow
         for flow in hass.config_entries.flow.async_progress()
