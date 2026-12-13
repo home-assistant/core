@@ -1,6 +1,6 @@
 """Tests for the OAuth 2.0 helpers."""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import web
@@ -102,16 +102,32 @@ async def test_token_request_passes_headers(
     }
 
 
+async def _post_with_shared_session(hass: HomeAssistant, url: str) -> None:
+    """Send a control request with the ordinary session."""
+    session = async_get_clientsession(hass)
+    async with session.post(url, data={"grant_type": "refresh_token"}) as response:
+        response.raise_for_status()
+
+
+async def _post_with_token_helper(hass: HomeAssistant, url: str) -> None:
+    """Send a request through the OAuth token helper."""
+    await oauth2.async_token_request(
+        hass, url, {"grant_type": "refresh_token"}, domain="test"
+    )
+
+
 @pytest.mark.parametrize(
-    ("use_token_helper", "expected_headers", "expected_cookie"),
+    ("send_request", "expected_headers", "expected_cookie"),
     [
         pytest.param(
-            False,
+            _post_with_shared_session,
             ["session=existing", "session=from-token-endpoint"],
             "from-token-endpoint",
             id="ordinary-session",
         ),
-        pytest.param(True, [None, None], "existing", id="oauth-token-helper"),
+        pytest.param(
+            _post_with_token_helper, [None, None], "existing", id="oauth-token-helper"
+        ),
     ],
 )
 @pytest.mark.usefixtures(
@@ -120,7 +136,7 @@ async def test_token_request_passes_headers(
 async def test_token_request_cookie_isolation(
     hass: HomeAssistant,
     aiohttp_server: Callable[[], TestServer],
-    use_token_helper: bool,
+    send_request: Callable[[HomeAssistant, str], Awaitable[None]],
     expected_headers: list[str | None],
     expected_cookie: str,
 ) -> None:
@@ -137,17 +153,11 @@ async def test_token_request_cookie_isolation(
     app.router.add_post("/token", token_endpoint)
     server = await aiohttp_server(app)
     token_url = server.make_url("/token").with_host("localhost")
-    session = async_get_clientsession(hass)
-    jar = session.cookie_jar
+    jar = async_get_clientsession(hass).cookie_jar
     jar.update_cookies({"session": "existing"}, token_url)
 
-    data = {"grant_type": "refresh_token"}
     for _ in range(2):
-        if use_token_helper:
-            await oauth2.async_token_request(hass, str(token_url), data, domain="test")
-        else:
-            async with session.post(token_url, data=data) as response:
-                response.raise_for_status()
+        await send_request(hass, str(token_url))
 
     assert received_cookies == expected_headers
     assert jar.filter_cookies(token_url)["session"].value == expected_cookie
