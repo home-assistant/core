@@ -70,6 +70,9 @@
     "router_dataset_conflict": {
       "message": "{router} and {other} run different datasets of this network at the same timestamp, so its devices may be split between them."
     },
+    "router_dataset_incomplete": {
+      "message": "The border router's Thread dataset is incomplete, so its network key cannot be rotated."
+    },
     "router_dataset_invalid": {
       "message": "The border router reported a malformed Thread dataset."
     },
