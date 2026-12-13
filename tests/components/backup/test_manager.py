@@ -92,12 +92,19 @@ _EXPECTED_FILES = [
     "another_subdir/tts/voice.mp3",
     "backups",
     "backups/not_backup",
+    "db",
     "tmp_backups",
     "tmp_backups/not_backup",
     "tts",
 ]
 _EXPECTED_FILES_WITH_DATABASE = {
-    True: [*_EXPECTED_FILES, "home-assistant_v2.db"],
+    True: [
+        *_EXPECTED_FILES,
+        "home-assistant_v2.db",
+        "home-assistant_v2.db-wal",
+        "db/home-assistant_v2.db",
+        "db/home-assistant_v2.db-wal",
+    ],
     False: _EXPECTED_FILES,
 }
 
