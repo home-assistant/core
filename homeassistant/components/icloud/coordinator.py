@@ -406,8 +406,9 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
                 data = await self.hass.async_add_executor_job(self._fetch)
         except REMINDERS_ERRORS as err:
             if isinstance(err, PyiCloudAPIResponseException) and is_auth_error(err):
-                # A rejected session is not an outage: only logging in again
-                # recovers it, and the repair is raised from the reauth flow.
+                # A dead session is not a consent state: the PCS repair would
+                # tell the user to approve access that cannot be requested,
+                # and only logging in again recovers it.
                 raise ConfigEntryAuthFailed from err
             if _is_zone_not_found_error(err):
                 self._handle_missing_zone()

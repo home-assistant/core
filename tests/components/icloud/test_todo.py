@@ -1108,6 +1108,32 @@ async def test_pcs_access_error_is_tolerated(
     )
 
 
+async def test_pcs_auth_rejection_asks_the_user(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that a 421 from the PCS endpoint is a reauth, not a consent state.
+
+    The same endpoint answers a dead session with an authentication status;
+    telling the user to approve access then would be misleading.
+    """
+    await _setup(hass, config_entry)
+    coordinator = config_entry.runtime_data.reminders_coordinator
+    reminders.lists.side_effect = PyiCloudAPIResponseException(
+        "Authentication required for Account.", 421
+    )
+
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._async_update_data()
+
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is None
+    )
+
+
 async def test_pcs_access_error_stops_polling(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
