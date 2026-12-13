@@ -196,10 +196,9 @@ def create_valve_with_status_characteristics(accessory: Accessory) -> Service:
 
 def create_ecobee_thermostat_with_accessory_active(accessory: Accessory) -> None:
     """Define a thermostat with the ecobee accessory active characteristic."""
-    service = accessory.add_service(ServicesTypes.THERMOSTAT, name="TestDevice")
-
-    current_temperature = service.add_char(CharacteristicsTypes.TEMPERATURE_CURRENT)
-    current_temperature.value = 21
+    service = accessory.add_service(
+        ServicesTypes.THERMOSTAT, name="TestDevice", add_required=True
+    )
 
     accessory_active = service.add_char(
         CharacteristicsTypes.VENDOR_ECOBEE_AUX_HEAT_ACTIVE
