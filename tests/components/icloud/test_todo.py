@@ -1,7 +1,9 @@
 """Tests for the iCloud to-do platform."""
 
+import asyncio
 from datetime import UTC, date, datetime
 import logging
+import threading
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -323,6 +325,58 @@ async def test_update_item(
     assert existing.title == "Oat milk"
     assert existing.completed is True
     reminders.update.assert_called_once_with(existing)
+
+
+async def test_get_items_is_not_blocked_by_a_write(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+) -> None:
+    """Test that reading items does not wait for a write's refresh.
+
+    Writes are serialized by the integration's own lock, not by the entity
+    parallel-updates semaphore: holding that during the post-write refresh
+    made a pure in-memory read queue behind a refresh that can take >10 s.
+    """
+    await _setup(hass, config_entry)
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def _blocking_update(_reminder) -> None:
+        started.set()
+        release.wait(10)
+
+    reminders.update.side_effect = _blocking_update
+    write = hass.async_create_task(
+        hass.services.async_call(
+            TODO_DOMAIN,
+            TodoService.UPDATE_ITEM,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                TodoServiceArgument.ITEM: "Milk",
+                TodoServiceArgument.RENAME: "Oat milk",
+            },
+            blocking=True,
+        )
+    )
+    try:
+        assert await hass.async_add_executor_job(started.wait, 10)
+        async with asyncio.timeout(2):
+            items = await hass.services.async_call(
+                TODO_DOMAIN,
+                TodoService.GET_ITEMS,
+                {TargetKey.ENTITY_ID: ENTITY_ID},
+                blocking=True,
+                return_response=True,
+            )
+        assert [item["summary"] for item in items[ENTITY_ID]["items"]] == [
+            "Milk",
+            "Bread",
+        ]
+    finally:
+        release.set()
+        await write
 
 
 async def test_delete_item(
