@@ -561,6 +561,15 @@ _PROPERTY_KEY_MAP = {
     "Selected program": "SelectedProgram",
     "light_value": "LightValue",
     "Light value": "LightValue",
+    "Power Supply 1 Current": "PSUCurrent",
+}
+
+_PROPERTY_SPEC_KEY_MAP = {
+    "selected_program": "selected_program",
+    "Selected program": "selected_program",
+    "light_value": "light_value",
+    "Light value": "light_value",
+    "Power Supply 1 Current": "psu_current_1",
 }
 
 
@@ -572,7 +581,7 @@ _PROPERTY_KEY_MAP = {
             "test_serial",
             "test_serial-0-program_select",
             "selected_program",
-            "test_serial-SelectedProgram",
+            "test_serial-selected_program",
             id="rename_select_spec_key",
         ),
         pytest.param(
@@ -580,7 +589,7 @@ _PROPERTY_KEY_MAP = {
             "test_serial",
             "test_serial-0-program_select",
             "Selected program",
-            "test_serial-SelectedProgram",
+            "test_serial-selected_program",
             id="rename_select_display_name",
         ),
         pytest.param(
@@ -588,7 +597,7 @@ _PROPERTY_KEY_MAP = {
             "test_serial",
             "test_serial-5-program_select",
             "selected_program",
-            "test_serial-SelectedProgram",
+            "test_serial-selected_program",
             id="rename_select_legacy_channel",
         ),
         pytest.param(
@@ -596,7 +605,7 @@ _PROPERTY_KEY_MAP = {
             "test_serial",
             "test_serial-0",
             "light_value",
-            "test_serial-LightValue",
+            "test_serial-light_value",
             id="rename_sensor",
         ),
         pytest.param(
@@ -604,15 +613,23 @@ _PROPERTY_KEY_MAP = {
             "overwritten_serial",
             "test_serial-0",
             "light_value",
-            "test_serial-LightValue",
+            "test_serial-light_value",
             id="serial_taken_from_unique_id_not_device",
+        ),
+        pytest.param(
+            "sensor",
+            "22196",
+            "22196-PSUCurrent",
+            "Power Supply 1 Current",
+            "22196-psu_current_1",
+            id="rename_psu_sensor_from_class_name",
         ),
         pytest.param(
             "select",
             "test_serial",
-            "test_serial-SelectedProgram",
+            "test_serial-selected_program",
             "selected_program",
-            "test_serial-SelectedProgram",
+            "test_serial-selected_program",
             id="already_correct",
         ),
         pytest.param(
@@ -668,9 +685,15 @@ async def test_migrate_property_unique_ids(
         original_name=original_name,
     )
 
-    with patch(
-        "homeassistant.components.velbus.get_property_key_map",
-        return_value=_PROPERTY_KEY_MAP,
+    with (
+        patch(
+            "homeassistant.components.velbus.get_property_key_map",
+            return_value=_PROPERTY_KEY_MAP,
+        ),
+        patch(
+            "homeassistant.components.velbus.get_property_spec_key_map",
+            return_value=_PROPERTY_SPEC_KEY_MAP,
+        ),
     ):
         await init_integration(hass, config_entry)
 
@@ -695,7 +718,7 @@ async def test_migrate_property_unique_ids_remove_stale(
     entity_registry.async_get_or_create(
         "select",
         DOMAIN,
-        "test_serial-SelectedProgram",
+        "test_serial-selected_program",
         config_entry=config_entry,
         device_id=device.id,
         original_name="selected_program",
@@ -709,9 +732,15 @@ async def test_migrate_property_unique_ids_remove_stale(
         original_name="selected_program",
     )
 
-    with patch(
-        "homeassistant.components.velbus.get_property_key_map",
-        return_value=_PROPERTY_KEY_MAP,
+    with (
+        patch(
+            "homeassistant.components.velbus.get_property_key_map",
+            return_value=_PROPERTY_KEY_MAP,
+        ),
+        patch(
+            "homeassistant.components.velbus.get_property_spec_key_map",
+            return_value=_PROPERTY_SPEC_KEY_MAP,
+        ),
     ):
         await init_integration(hass, config_entry)
 
@@ -719,7 +748,7 @@ async def test_migrate_property_unique_ids_remove_stale(
         "select", DOMAIN, "test_serial-0-program_select"
     )
     assert entity_registry.async_get_entity_id(
-        "select", DOMAIN, "test_serial-SelectedProgram"
+        "select", DOMAIN, "test_serial-selected_program"
     )
 
 
@@ -749,14 +778,22 @@ async def test_migrate_property_unique_ids_preserves_entity_id(
     )
     assert legacy_entity.entity_id == "sensor.legacy_light_value"
 
-    with patch(
-        "homeassistant.components.velbus.get_property_key_map",
-        return_value=_PROPERTY_KEY_MAP,
+    with (
+        patch(
+            "homeassistant.components.velbus.get_property_key_map",
+            return_value=_PROPERTY_KEY_MAP,
+        ),
+        patch(
+            "homeassistant.components.velbus.get_property_spec_key_map",
+            return_value=_PROPERTY_SPEC_KEY_MAP,
+        ),
     ):
         await init_integration(hass, config_entry)
 
     assert (
-        entity_registry.async_get_entity_id("sensor", DOMAIN, "a1b2c3d4e5f6-LightValue")
+        entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, "a1b2c3d4e5f6-light_value"
+        )
         == "sensor.legacy_light_value"
     )
 
