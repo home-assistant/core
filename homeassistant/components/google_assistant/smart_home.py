@@ -7,6 +7,7 @@ import logging
 import pprint
 from typing import Any
 
+from homeassistant.components import light
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_OFF,
@@ -38,6 +39,7 @@ from .const import (
 from .data_redaction import async_redact_msg
 from .error import SmartHomeError
 from .helpers import GoogleEntity, RequestData, async_get_entities
+from .trait import TemperatureSettingTrait
 
 EXECUTE_LIMIT = 2  # Wait 2 seconds for execute to finish
 EXECUTE_STATE_TIMEOUT = 1  # Wait up to 1 second for the device to report back
@@ -209,16 +211,6 @@ def _state_signature(state: State | None) -> tuple[str, dict[str, Any]] | None:
     return (state.state, state.attributes)
 
 
-GOOGLE_TO_HVAC_MODE = {
-    "heat": "heat",
-    "cool": "cool",
-    "heatcool": "heat_cool",
-    "auto": "auto",
-    "fan-only": "fan_only",
-    "dry": "dry",
-}
-
-
 def _expected_state(
     command_payload: dict[str, Any], state: State
 ) -> list[tuple[str, Any]] | None:
@@ -259,6 +251,9 @@ def _expected_state(
             )
         elif "spectrumHSV" in color:
             hsv = color["spectrumHSV"]
+            # A zero brightness value is executed as turn_off.
+            if hsv["value"] == 0:
+                return [("on_off", False)]
             expected.append(("color_hs", (hsv["hue"], hsv["saturation"] * 100)))
             expected.append(("brightness", round(hsv["value"] * 100)))
         else:
@@ -281,9 +276,9 @@ def _expected_state(
             return [("on_off", True)]
         if mode == "off":
             return [("on_off", False)]
-        if mode == "eco":
-            return [("preset", "eco")]
-        if (hvac_mode := GOOGLE_TO_HVAC_MODE.get(mode)) is None:
+        if (preset := TemperatureSettingTrait.google_to_preset.get(mode)) is not None:
+            return [("preset", preset)]
+        if (hvac_mode := TemperatureSettingTrait.google_to_hvac.get(mode)) is None:
             return None
         return [("hvac_mode", hvac_mode)]
 
@@ -293,11 +288,13 @@ def _expected_state(
     ):
         return [("setpoint", float(params["thermostatTemperatureSetpoint"]))]
 
-    if command == "action.devices.commands.SetFanSpeed" and "fanSpeed" in params:
-        if state.domain != "climate":
-            # Ordered fan speeds are converted to percentages by the trait.
-            return None
-        return [("fan_mode", params["fanSpeed"])]
+    if command == "action.devices.commands.SetFanSpeed":
+        if state.domain == "climate" and (fan_mode := params.get("fanSpeed")):
+            return [("fan_mode", fan_mode)]
+        if state.domain == "fan" and (percentage := params.get("fanSpeedPercent")):
+            return [("fan_percentage", int(percentage))]
+        # Ordered speed names need the entity's percentage step, so fall back to
+        # any state change.
 
     return None
 
@@ -319,6 +316,10 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
         return temp is not None and abs(temp - value) <= 1
 
     if kind == "color_hs":
+        # hs_color is derived in non-color modes too, but only a color mode is
+        # serialized as HSV by ColorSettingTrait.query_attributes().
+        if not light.color_supported([state.attributes.get("color_mode")]):
+            return False
         hs_color = state.attributes.get("hs_color")
         if not hs_color:
             return False
@@ -357,6 +358,9 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
     if kind == "fan_mode":
         return state.attributes.get("fan_mode") == value
 
+    if kind == "fan_percentage":
+        return state.attributes.get("percentage") == value
+
     return False
 
 
@@ -374,8 +378,10 @@ def _expected_states(
     return expected, unmapped
 
 
-async def _async_confirm_state(entity: GoogleEntity, executions: list[Any]) -> None:
-    """Wait briefly for the entity to reflect the executed commands.
+async def _async_confirm_state(
+    entity: GoogleEntity, executions: list[Any], deadline: float
+) -> None:
+    """Wait for the entity to report the executed commands.
 
     Integrations that are not optimistic (Zigbee, Z-Wave, ...) only update the
     state machine when the device reports back, which happens after the service
@@ -385,11 +391,15 @@ async def _async_confirm_state(entity: GoogleEntity, executions: list[Any]) -> N
     Fixes https://github.com/home-assistant/core/issues/89521
     """
     hass = entity.hass
+    timeout = min(EXECUTE_STATE_TIMEOUT, deadline - asyncio.get_running_loop().time())
     current = hass.states.get(entity.entity_id)
-    if current is None:
+    if current is None or timeout <= 0:
         return
 
-    expected, unmapped = _expected_states(current, executions)
+    # entity.state is the snapshot from before the commands ran.
+    before = entity.state
+    before_sig = _state_signature(before)
+    expected, unmapped = _expected_states(before, executions)
     pending = {
         kind: value
         for kind, value in expected.items()
@@ -397,8 +407,10 @@ async def _async_confirm_state(entity: GoogleEntity, executions: list[Any]) -> N
     }
     if not pending and not unmapped:
         return
+    if unmapped and _state_signature(current) != before_sig:
+        # A blocking service call already updated the state machine.
+        return
 
-    before_sig = _state_signature(current)
     done = asyncio.Event()
 
     @callback
@@ -415,13 +427,13 @@ async def _async_confirm_state(entity: GoogleEntity, executions: list[Any]) -> N
 
     unsub = async_track_state_change_event(hass, [entity.entity_id], _state_changed)
     try:
-        async with asyncio.timeout(EXECUTE_STATE_TIMEOUT):
+        async with asyncio.timeout(timeout):
             await done.wait()
     except TimeoutError:
         _LOGGER.debug(
             "State for %s did not reach the commanded value within %s seconds",
             entity.entity_id,
-            EXECUTE_STATE_TIMEOUT,
+            timeout,
         )
     finally:
         unsub()
@@ -441,9 +453,6 @@ async def _entity_execute(entity, data, executions):
                 "status": "ERROR",
                 **err.to_response(),
             }
-
-    if executions:
-        await _async_confirm_state(entity, executions)
 
     return None
 
@@ -494,27 +503,37 @@ async def handle_devices_execute(
             entities[entity_id] = GoogleEntity(hass, data.config, state)
             executions[entity_id] = [execution]
 
+    deadline = asyncio.get_running_loop().time() + EXECUTE_LIMIT
+    tasks = {
+        entity_id: asyncio.create_task(
+            _entity_execute(entities[entity_id], data, execution)
+        )
+        for entity_id, execution in executions.items()
+    }
     try:
-        execute_results = await asyncio.wait_for(
-            asyncio.shield(
-                asyncio.gather(
-                    *(
-                        _entity_execute(entities[entity_id], data, execution)
-                        for entity_id, execution in executions.items()
-                    )
-                )
-            ),
-            EXECUTE_LIMIT,
-        )
-        results.update(
-            {
-                entity_id: result
-                for entity_id, result in zip(executions, execute_results, strict=False)
-                if result is not None
-            }
-        )
+        async with asyncio.timeout(EXECUTE_LIMIT):
+            # Shielded, so commands that outlive the deadline still complete.
+            await asyncio.shield(asyncio.gather(*tasks.values()))
     except TimeoutError:
         pass
+
+    for entity_id, task in tasks.items():
+        if not task.done() or task.cancelled():
+            continue
+        if (exception := task.exception()) is not None:
+            raise exception
+        if (result := task.result()) is not None:
+            results[entity_id] = result
+
+    # Confirmation is separate from execution so that a wait which outlives the
+    # deadline cannot drop results that are already known, such as errors.
+    await asyncio.gather(
+        *(
+            _async_confirm_state(entities[entity_id], executions[entity_id], deadline)
+            for entity_id, task in tasks.items()
+            if entity_id not in results and task.done() and not task.cancelled()
+        )
+    )
 
     final_results = list(results.values())
 
