@@ -1,8 +1,12 @@
 """Support for Velbus switches."""
 
-from typing import Any, cast, override
+from typing import Any, override
 
-from velbusaio.channels import Channel as VelbusChannel, Relay as VelbusRelay
+from velbusaio.channels import (
+    Blind as VelbusBlind,
+    Dimmer as VelbusDimmer,
+    Relay as VelbusRelay,
+)
 from velbusaio.config import ConfigParameter
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
@@ -16,6 +20,8 @@ from .entity_discovery import async_setup_platform_discovery, discover_switch_en
 
 PARALLEL_UPDATES = 0
 
+_VelbusInhibitChannel = VelbusRelay | VelbusDimmer | VelbusBlind
+
 _CHANNEL_ACTION_SWITCH_KEYS = frozenset(
     {
         "inhibit",
@@ -28,7 +34,7 @@ _CHANNEL_ACTION_SWITCH_KEYS = frozenset(
 
 
 def _channel_action_switch_entities(
-    channel: VelbusChannel,
+    channel: _VelbusInhibitChannel,
 ) -> list[VelbusChannelActionSwitch]:
     """Return inhibit / forced switches for a Velbus output channel."""
     if not hasattr(channel, "get_config_parameters"):
@@ -64,7 +70,7 @@ class VelbusSwitch(VelbusEntity, SwitchEntity):
     @override
     def is_on(self) -> bool | None:
         """Return true if the switch is on."""
-        return cast(bool | None, self._channel.is_on())
+        return self._channel.is_on()
 
     @api_call
     @override
@@ -82,16 +88,21 @@ class VelbusSwitch(VelbusEntity, SwitchEntity):
 class VelbusChannelActionSwitch(VelbusEntity, SwitchEntity):
     """Inhibit or forced control for a relay, dimmer, or blind channel."""
 
-    _channel: VelbusChannel
+    _channel: _VelbusInhibitChannel
     _attr_entity_category = EntityCategory.CONFIG
     _attr_entity_registry_enabled_default = False
 
-    def __init__(self, channel: VelbusChannel, param: ConfigParameter) -> None:
+    def __init__(self, channel: _VelbusInhibitChannel, param: ConfigParameter) -> None:
         """Initialize a channel action switch."""
         super().__init__(channel)
-        del self._attr_name
         self._param = param
-        self._attr_translation_key = param.key
+        if channel.is_sub_device():
+            del self._attr_name
+            self._attr_translation_key = param.key
+        else:
+            del self._attr_name
+            self._attr_translation_key = f"{param.key}_channel"
+            self._attr_translation_placeholders = {"channel_name": channel.get_name()}
         serial = channel.get_module_serial()
         if serial in (None, "", "0"):
             serial = str(channel.get_module_address())
@@ -103,10 +114,10 @@ class VelbusChannelActionSwitch(VelbusEntity, SwitchEntity):
         """Return true when the action is active."""
         key = self._param.key
         if key == "inhibit":
-            return cast(bool, self._channel.is_inhibit())
+            return self._channel.is_inhibit()
         if key in ("forced_on", "forced_up"):
-            return cast(bool, self._channel.is_forced_on())
-        return cast(bool, self._channel.is_forced_off())
+            return self._channel.is_forced_on()
+        return self._channel.is_forced_off()
 
     @api_call
     @override
