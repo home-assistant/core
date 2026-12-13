@@ -20,14 +20,21 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-from .conftest import DummyDevice, entity_entries
+from .conftest import DummyDevice, SetDeviceAttribute, entity_entries
 from .const import TEST_DEVICE_ID
+
+
+def _ac_device() -> DummyDevice:
+    return DummyDevice(
+        DeviceType.AC,
+        attributes={ACAttributes.power: True, ACAttributes.follow_me_temperature: None},
+    )
 
 
 def _c2_device() -> DummyDevice:
@@ -95,6 +102,7 @@ async def _assert_service_call(
 @pytest.mark.parametrize(
     "device",
     [
+        pytest.param(_ac_device(), id="ac"),
         pytest.param(_c2_device(), id="c2"),
         pytest.param(_cd_device(), id="cd"),
         pytest.param(_ed_device(), id="ed"),
@@ -151,6 +159,77 @@ async def test_c2_number_dynamic_max_and_services(
     seat_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_seat_temp_level"]
     assert (seat_state := hass.states.get(seat_entry.entity_id)) is not None
     assert seat_state.attributes[NumberEntityCapabilityAttribute.MAX] == 5
+
+
+async def test_ac_follow_me_temperature(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    set_device_attribute: SetDeviceAttribute,
+) -> None:
+    """Test AC follow me temperature is created unset, keeps halves and follows the flag."""
+    device = _ac_device()
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.NUMBER]):
+        await setup_integration(hass, config_entry, device)
+
+    entity_entry = entity_entries(hass, config_entry)[
+        f"{TEST_DEVICE_ID}_follow_me_temperature"
+    ]
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 0.5
+
+    await _assert_service_call(
+        hass,
+        entity_entry.entity_id,
+        21.4,
+        [("set_attribute", "follow_me_temperature", 21.5)],
+        device,
+    )
+    await _assert_service_call(
+        hass,
+        entity_entry.entity_id,
+        22,
+        [("set_attribute", "follow_me_temperature", 22)],
+        device,
+    )
+
+    await set_device_attribute(device, ACAttributes.follow_me, True)
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == "22.0"
+
+    await set_device_attribute(device, ACAttributes.follow_me, False)
+    assert (state := hass.states.get(entity_entry.entity_id)) is not None
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("device", "key"),
+    [
+        pytest.param(
+            DummyDevice(DeviceType.AC, attributes={ACAttributes.power: True}),
+            ACAttributes.follow_me_temperature,
+            id="ac_missing",
+        ),
+        pytest.param(
+            DummyDevice(DeviceType.CD, attributes={CDAttributes.vacation_days: None}),
+            CDAttributes.vacation_days,
+            id="cd_none",
+        ),
+    ],
+)
+async def test_number_not_created_when_unsupported(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    device: DummyDevice,
+    key: str,
+) -> None:
+    """Test numbers are skipped for missing attributes and for None unless allowed."""
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.NUMBER]):
+        await setup_integration(hass, config_entry, device)
+
+    assert f"{TEST_DEVICE_ID}_{key}" not in entity_entries(hass, config_entry)
 
 
 async def test_cd_number_static_range(

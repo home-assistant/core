@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast, override
+from typing import Any, cast, override
 
 from midealocal.const import DeviceType
 from midealocal.device import MideaDevice
@@ -12,8 +12,15 @@ from homeassistant.components.number import (
     NumberDeviceClass,
     NumberEntity,
     NumberEntityDescription,
+    NumberMode,
 )
-from homeassistant.const import EntityCategory, UnitOfMass, UnitOfTime, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfMass,
+    UnitOfTemperature,
+    UnitOfTime,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -28,6 +35,9 @@ class MideaNumberEntityDescription(NumberEntityDescription):
 
     models: list[DeviceType]
     max_value_fn: Callable[[MideaDevice], float | None] | None = None
+    value_fn: Callable[[MideaDevice], Any] | None = None
+    # Create the entity even if the device has not reported a value yet.
+    create_unset: bool = False
 
 
 NUMBERS: list[MideaNumberEntityDescription] = [
@@ -108,6 +118,26 @@ NUMBERS: list[MideaNumberEntityDescription] = [
         native_unit_of_measurement=UnitOfMass.KILOGRAMS,
     ),
     MideaNumberEntityDescription(
+        key="follow_me_temperature",
+        translation_key="follow_me_temperature",
+        models=[DeviceType.AC],
+        device_class=NumberDeviceClass.TEMPERATURE,
+        native_min_value=0,
+        native_max_value=37,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+        # Only known once sent: the device reports it as its indoor temperature.
+        create_unset=True,
+        # The unit drops back to its own sensor when follow me goes off.
+        value_fn=lambda device: (
+            device.get_attribute("follow_me_temperature")
+            if device.get_attribute("follow_me")
+            else None
+        ),
+    ),
+    MideaNumberEntityDescription(
         key="heating_level",
         translation_key="heating_level",
         models=[DeviceType.FB],
@@ -132,7 +162,10 @@ async def async_setup_entry(
         if device.device_type in description.models
         # None means the model doesn't support this attribute at all,
         # unlike select.py's key-presence check.
-        and device.attributes.get(description.key) is not None
+        and (
+            device.attributes.get(description.key) is not None
+            or (description.create_unset and description.key in device.attributes)
+        )
     )
 
 
@@ -155,7 +188,10 @@ class MideaNumber(MideaEntity, NumberEntity):
     @override
     def native_value(self) -> float | None:
         """Return the current value."""
-        value = self._device.get_attribute(self.entity_description.key)
+        if self.entity_description.value_fn is not None:
+            value = self.entity_description.value_fn(self._device)
+        else:
+            value = self._device.get_attribute(self.entity_description.key)
         if not isinstance(value, (int, float)):
             return None
         return float(value)
@@ -167,5 +203,6 @@ class MideaNumber(MideaEntity, NumberEntity):
         value = round(value / step) * step
         with midea_api_call():
             self._device.set_attribute(
-                attr=self.entity_description.key, value=round(value)
+                attr=self.entity_description.key,
+                value=int(value) if value.is_integer() else value,
             )

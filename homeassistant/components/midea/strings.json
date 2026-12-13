@@ -270,6 +270,9 @@
       "flushing_days": {
         "name": "Flushing days"
       },
+      "follow_me_temperature": {
+        "name": "Follow me temperature"
+      },
       "heating_level": {
         "name": "Heating level"
       },
@@ -1097,6 +1100,9 @@
       },
       "disinfect": {
         "name": "Disinfect"
+      },
+      "follow_me": {
+        "name": "Follow me"
       },
       "megawater": {
         "name": "Mega Water"
