@@ -193,6 +193,7 @@ def _pipeline(pipeline_id: str, name: str, stt_engine: str, tts_engine: str) -> 
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
 
 

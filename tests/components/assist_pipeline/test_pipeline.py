@@ -1,12 +1,19 @@
 """Websocket tests for Voice Assistant integration."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    Awaitable,
+    Callable,
+    Generator,
+)
+from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import replace
 import io
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple, override
 from unittest.mock import ANY, AsyncMock, Mock, _Call, call, patch
 import wave
 
@@ -15,7 +22,12 @@ from freezegun.api import FrozenDateTimeFactory
 from hassil.recognize import Intent, IntentData, RecognizeResult
 import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_mock_service, flush_store
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+    flush_store,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
@@ -42,6 +54,7 @@ from homeassistant.components.assist_pipeline.conversation_helpers import (
 )
 from homeassistant.components.assist_pipeline.default_pipeline import (
     STREAM_RESPONSE_CHARS,
+    WAITING_PHRASE_DELAY,
     _async_local_fallback_intent_filter,
     _DefaultPipelineProcessor,
 )
@@ -89,6 +102,12 @@ from .conftest import (
     MockWakeWordEntity,
     make_10ms_chunk,
 )
+
+WAITING_PHRASE = "One moment."
+WAITING_ANSWER = "It is 25 degrees."
+WAITING_INPUT = "What is the temperature"
+
+AgentBehavior = Callable[[conversation.ChatLog, str], Awaitable[str]]
 
 
 @pytest.fixture(autouse=True)
@@ -655,6 +674,7 @@ async def test_update_pipeline(
         "wake_word_entity": "wake_work.test_1",
         "wake_word_id": "wake_word_id_1",
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
 
     await async_update_pipeline(
@@ -699,7 +719,64 @@ async def test_update_pipeline(
         "wake_word_entity": "wake_work.test_1",
         "wake_word_id": "wake_word_id_1",
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
+
+
+async def test_loading_waiting_phrases_from_storage(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test pipelines stored with and without waiting phrases load."""
+    pipeline_data = {
+        "conversation_engine": conversation.HOME_ASSISTANT_AGENT,
+        "conversation_language": "en",
+        "language": "en",
+        "stt_engine": None,
+        "stt_language": None,
+        "tts_engine": None,
+        "tts_language": None,
+        "tts_voice": None,
+        "wake_word_entity": None,
+        "wake_word_id": None,
+    }
+    id_without_phrases = "01GX8ZWBAQYWNB1XV3EXEZ75DY"
+    id_with_phrases = "01GX8ZWBAQTKFQNK4W7Q4CTRCX"
+    hass_storage[STORAGE_KEY] = {
+        "version": STORAGE_VERSION,
+        "minor_version": STORAGE_VERSION_MINOR,
+        "key": "assist_pipeline.pipelines",
+        "data": {
+            "items": [
+                {"id": id_without_phrases, "name": "name_1"} | pipeline_data,
+                {"id": id_with_phrases, "name": "name_2"}
+                | pipeline_data
+                | {"waiting_phrases": ["One moment.", "Let me check."]},
+            ],
+            "preferred_item": id_without_phrases,
+        },
+    }
+
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    store = hass.data[DOMAIN].pipeline_store
+    assert store.data[id_without_phrases].waiting_phrases == ()
+    assert store.data[id_with_phrases].waiting_phrases == (
+        "One moment.",
+        "Let me check.",
+    )
+
+
+async def test_update_waiting_phrases(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test updating the waiting phrases of a pipeline."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    await async_update_pipeline(hass, async_get_pipeline(hass), waiting_phrases=("A",))
+
+    assert async_get_pipeline(hass).waiting_phrases == ("A",)
+    hash(async_get_pipeline(hass))
+    assert hass_storage[STORAGE_KEY]["data"]["items"][0]["waiting_phrases"] == ["A"]
 
 
 def test_fallback_intent_filter() -> None:
@@ -2112,6 +2189,1005 @@ async def test_chat_log_tts_streaming(
     assert "".join(received_tts) == chunk_text
 
     assert process_events(events) == snapshot
+
+
+class WaitingPhraseRun(NamedTuple):
+    """What a pipeline run with a slow agent produced."""
+
+    events: list[assist_pipeline.PipelineEvent]
+    received_tts: list[str]
+    tts_text_ended: asyncio.Event
+
+
+async def _async_pass_waiting_phrase_delay(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    delay: float = WAITING_PHRASE_DELAY,
+) -> None:
+    """Let time pass, by default the delay before a waiting phrase."""
+    await hass.async_block_till_done()
+    freezer.tick(delay)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+def _mock_agent_converse(
+    hass: HomeAssistant, behavior: AgentBehavior
+) -> Callable[..., Awaitable[conversation.ConversationResult]]:
+    """Return a conversation function that answers with the behavior."""
+
+    async def converse(**kwargs: Any) -> conversation.ConversationResult:
+        with (
+            chat_session.async_get_chat_session(
+                hass, kwargs["conversation_id"], context=None
+            ) as session,
+            conversation.async_get_chat_log(hass, session) as chat_log,
+        ):
+            speech = await behavior(chat_log, kwargs["agent_id"])
+        response = intent.IntentResponse(language=hass.config.language)
+        response.async_set_speech(speech)
+        return conversation.ConversationResult(
+            response=response, conversation_id=chat_log.conversation_id
+        )
+
+    return converse
+
+
+async def _fast_agent(chat_log: conversation.ChatLog, agent_id: str) -> str:
+    """Answer without taking time."""
+    return WAITING_ANSWER
+
+
+def _slow_agent(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, speech: str = WAITING_ANSWER
+) -> AgentBehavior:
+    """Return an agent that only returns its speech, after the delay."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_pass_waiting_phrase_delay(hass, freezer)
+        return speech
+
+    return behavior
+
+
+async def _stream_answer(
+    chat_log: conversation.ChatLog, agent_id: str, chunks: list[str]
+) -> None:
+    """Stream the chunks as the answer of the agent."""
+
+    async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
+        yield {"role": "assistant"}
+        for chunk in chunks:
+            yield {"content": chunk}
+
+    async for _content in chat_log.async_add_delta_content_stream(agent_id, deltas()):
+        pass
+
+
+async def _async_prepare_waiting_phrase_pipeline(
+    hass: HomeAssistant,
+    session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    *,
+    waiting_phrases: tuple[str, ...] = (WAITING_PHRASE,),
+    conversation_engine: str = "test-agent",
+    continue_conversation_agent: str | None = None,
+    prefer_local_intents: bool = False,
+    supports_streaming_input: bool = True,
+    end_stage: assist_pipeline.PipelineStage = assist_pipeline.PipelineStage.TTS,
+    intent_input: str = WAITING_INPUT,
+    from_speech: bool = False,
+) -> tuple[PipelineInput, WaitingPhraseRun]:
+    """Return a validated pipeline input and what its run will produce."""
+    events: list[assist_pipeline.PipelineEvent] = []
+    received_tts: list[str] = []
+    tts_text_ended = asyncio.Event()
+
+    await async_update_pipeline(
+        hass,
+        async_get_pipeline(hass),
+        conversation_engine=conversation_engine,
+        prefer_local_intents=prefer_local_intents,
+        waiting_phrases=waiting_phrases,
+    )
+    async_get_pipeline_conversation_data(
+        hass, session
+    ).continue_conversation_agent = continue_conversation_agent
+    if from_speech:
+        pipeline_input = _stt_to_intent_input(
+            hass,
+            session,
+            async_get_pipeline(hass),
+            end_stage=end_stage,
+            event_callback=events.append,
+        )
+    else:
+        pipeline_input = PipelineInput(
+            intent_input=intent_input,
+            session=session,
+            run=PipelineRun(
+                hass,
+                context=Context(),
+                pipeline=async_get_pipeline(hass),
+                start_stage=assist_pipeline.PipelineStage.INTENT,
+                end_stage=end_stage,
+                event_callback=events.append,
+            ),
+        )
+
+    async def async_stream_tts_audio(
+        request: tts.TTSAudioRequest,
+    ) -> tts.TTSAudioResponse:
+        """Mock stream TTS audio."""
+
+        async def gen_data() -> AsyncGenerator[bytes]:
+            async for msg in request.message_gen:
+                received_tts.append(msg)
+                yield msg.encode()
+            tts_text_ended.set()
+
+        return tts.TTSAudioResponse(extension="mp3", data_gen=gen_data())
+
+    async def async_get_tts_audio(
+        message: str, language: str, options: dict[str, Any] | None = None
+    ) -> tts.TtsAudioType:
+        """Mock get TTS audio."""
+        return ("mp3", message.encode())
+
+    def get_agent_info(hass: HomeAssistant, agent_id: str) -> conversation.AgentInfo:
+        """Return info of any agent."""
+        return conversation.AgentInfo(
+            id=agent_id, name="Test Agent", supports_streaming=False
+        )
+
+    mock_tts_entity.async_get_tts_audio = async_get_tts_audio
+    mock_tts_entity.async_stream_tts_audio = async_stream_tts_audio
+    mock_tts_entity.async_supports_streaming_input = Mock(
+        return_value=supports_streaming_input
+    )
+
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.conversation.async_get_agent_info",
+        get_agent_info,
+    ):
+        await pipeline_input.validate()
+
+    return pipeline_input, WaitingPhraseRun(events, received_tts, tts_text_ended)
+
+
+def _patch_converse(
+    converse: Callable[..., Awaitable[conversation.ConversationResult]] | AsyncMock,
+) -> AbstractContextManager[Any]:
+    """Patch the conversation function the pipeline calls."""
+    return patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.conversation.async_converse",
+        converse,
+    )
+
+
+async def _async_run_waiting_phrase_pipeline(
+    hass: HomeAssistant,
+    session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    converse: Callable[..., Awaitable[conversation.ConversationResult]] | AsyncMock,
+    **kwargs: Any,
+) -> WaitingPhraseRun:
+    """Run a pipeline and return its events and what the TTS engine received."""
+    pipeline_input, run = await _async_prepare_waiting_phrase_pipeline(
+        hass, session, mock_tts_entity, **kwargs
+    )
+    with _patch_converse(converse):
+        await pipeline_input.execute()
+    return run
+
+
+async def _async_read_tts_stream(
+    hass: HomeAssistant, events: list[assist_pipeline.PipelineEvent]
+) -> str:
+    """Return the text of the TTS stream the run started with."""
+    stream = tts.async_get_stream(hass, events[0].data["tts_output"]["token"])
+    assert stream is not None
+    async with asyncio.timeout(1):
+        return "".join([chunk.decode() async for chunk in stream.async_stream_result()])
+
+
+def _event_data(
+    events: list[assist_pipeline.PipelineEvent], event_type: PipelineEventType
+) -> list[dict[str, Any]]:
+    """Return the data of the events of a type."""
+    return [event.data for event in events if event.type == event_type]
+
+
+def _started_streaming(events: list[assist_pipeline.PipelineEvent]) -> bool:
+    """Return whether the response started streaming to text-to-speech."""
+    return {"tts_start_streaming": True} in _event_data(
+        events, PipelineEventType.INTENT_PROGRESS
+    )
+
+
+def _speech_of_intent_end(events: list[assist_pipeline.PipelineEvent]) -> str:
+    """Return the speech in the intent end event."""
+    (data,) = _event_data(events, PipelineEventType.INTENT_END)
+    return data["intent_output"]["response"]["speech"]["plain"]["speech"]
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_before_streamed_answer(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test a slow agent that streams its answer gets a waiting phrase first."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_pass_waiting_phrase_delay(hass, freezer)
+        await _stream_answer(chat_log, agent_id, ["It is ", "25 degrees."])
+        return WAITING_ANSWER
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
+    )
+    progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
+    assert progress.count({"tts_start_streaming": True}) == 1
+    first_content = next(
+        index
+        for index, data in enumerate(progress)
+        if data.get("chat_log_delta", {}).get("content")
+    )
+    assert progress.index({"tts_start_streaming": True}) < first_content
+    assert _speech_of_intent_end(run.events) == WAITING_ANSWER
+    (tts_start,) = _event_data(run.events, PipelineEventType.TTS_START)
+    assert tts_start["tts_input"] == WAITING_ANSWER
+    with conversation.async_get_chat_log(hass, mock_chat_session) as chat_log:
+        assert [(c.role, c.content) for c in chat_log.content[1:]] == [
+            ("user", WAITING_INPUT),
+            ("assistant", WAITING_ANSWER),
+        ]
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_is_picked_at_random(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the waiting phrase is one of the phrases of the pipeline."""
+    phrases = (WAITING_PHRASE, "Let me check.")
+
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.random.choice",
+        return_value=phrases[1],
+    ) as mock_choice:
+        run = await _async_run_waiting_phrase_pipeline(
+            hass,
+            mock_chat_session,
+            mock_tts_entity,
+            _mock_agent_converse(hass, _slow_agent(hass, freezer)),
+            waiting_phrases=phrases,
+        )
+
+    mock_choice.assert_called_once_with(phrases)
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{phrases[1]}\n\n{WAITING_ANSWER}"
+    )
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_before_reply_without_chat_log(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the speech of a slow agent without a chat log follows the phrase."""
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, _slow_agent(hass, freezer)),
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
+    )
+    assert _speech_of_intent_end(run.events) == WAITING_ANSWER
+    with conversation.async_get_chat_log(hass, mock_chat_session) as chat_log:
+        assert [(c.role, c.content) for c in chat_log.content[1:]] == [
+            ("user", WAITING_INPUT),
+            ("assistant", WAITING_ANSWER),
+        ]
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_before_content_added_at_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test an answer added to the chat log at once is spoken once."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_pass_waiting_phrase_delay(hass, freezer)
+        chat_log.async_add_assistant_content_without_tools(
+            conversation.AssistantContent(agent_id=agent_id, content=WAITING_ANSWER)
+        )
+        return WAITING_ANSWER
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
+    )
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_no_waiting_phrase_for_fast_agent(
+    hass: HomeAssistant,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test an agent that answers within the delay does not get a phrase."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _stream_answer(chat_log, agent_id, ["It is ", "25 degrees."])
+        return WAITING_ANSWER
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == WAITING_ANSWER
+    assert run.received_tts == [WAITING_ANSWER]
+    assert not _started_streaming(run.events)
+
+
+def _mock_test_tool() -> AsyncMock:
+    """Return a tool the agent can call."""
+    mock_tool = AsyncMock()
+    mock_tool.name = "test_tool"
+    mock_tool.description = "Test function"
+    mock_tool.parameters = probatio.Schema({})
+    mock_tool.async_call.return_value = llm.ToolResult(data={"result": "Test response"})
+    return mock_tool
+
+
+async def _async_provide_test_tool(
+    chat_log: conversation.ChatLog, agent_id: str
+) -> None:
+    """Give the chat log the LLM API that offers the test tool."""
+    await chat_log.async_provide_llm_data(
+        llm.LLMContext(
+            platform="test",
+            context=Context(),
+            language="en",
+            assistant="conversation",
+            device_id=None,
+            agent_id=agent_id,
+        ),
+        user_llm_hass_api="assist",
+        user_llm_prompt=None,
+    )
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_after_tool_call(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test a tool call without text does not keep a slow agent from the phrase."""
+    mock_tool = _mock_test_tool()
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_provide_test_tool(chat_log, agent_id)
+
+        async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
+            yield {
+                "role": "assistant",
+                "tool_calls": [
+                    llm.ToolInput(tool_name="test_tool", tool_args={}, id="tool_id")
+                ],
+            }
+            await _async_pass_waiting_phrase_delay(hass, freezer)
+            yield {"role": "assistant"}
+            yield {"content": WAITING_ANSWER}
+
+        async for _content in chat_log.async_add_delta_content_stream(
+            agent_id, deltas()
+        ):
+            pass
+        return WAITING_ANSWER
+
+    with patch(
+        "homeassistant.components.llm.async_get_tools",
+        new_callable=AsyncMock,
+        return_value=LLMTools(tools=[mock_tool]),
+    ):
+        run = await _async_run_waiting_phrase_pipeline(
+            hass,
+            mock_chat_session,
+            mock_tts_entity,
+            _mock_agent_converse(hass, behavior),
+        )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
+    )
+    mock_tool.async_call.assert_awaited_once()
+    progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
+    assert progress.count({"tts_start_streaming": True}) == 1
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_after_local_intents_did_not_match(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test a slow agent gets a phrase when preferred local intents do not match."""
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, _slow_agent(hass, freezer)),
+        prefer_local_intents=True,
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("chunks", "streaming_events"),
+    [
+        pytest.param(("It is ", "25 degrees."), 0, id="short_text_not_yet_spoken"),
+        pytest.param(
+            (
+                "It is currently 25 degrees outside, with a light breeze from the west",
+                ". ",
+            ),
+            1,
+            id="text_over_streaming_threshold",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_components")
+async def test_no_waiting_phrase_after_text_started(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    chunks: tuple[str, str],
+    streaming_events: int,
+) -> None:
+    """Test an agent that streamed text before the delay does not get a phrase."""
+    answer = "".join(chunks)
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
+            yield {"role": "assistant"}
+            yield {"content": chunks[0]}
+            await _async_pass_waiting_phrase_delay(hass, freezer)
+            yield {"content": chunks[1]}
+
+        async for _content in chat_log.async_add_delta_content_stream(
+            agent_id, deltas()
+        ):
+            pass
+        return answer
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == answer
+    assert WAITING_PHRASE not in "".join(run.received_tts)
+    progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
+    assert progress.count({"tts_start_streaming": True}) == streaming_events
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_no_waiting_phrase_after_text_and_tool_call(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test no phrase is spoken when text and a tool call started the stream."""
+    mock_tool = _mock_test_tool()
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_provide_test_tool(chat_log, agent_id)
+
+        async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
+            yield {"role": "assistant"}
+            yield {"content": "It is "}
+            yield {
+                "tool_calls": [
+                    llm.ToolInput(tool_name="test_tool", tool_args={}, id="tool_id")
+                ]
+            }
+            await _async_pass_waiting_phrase_delay(hass, freezer)
+            yield {"role": "assistant"}
+            yield {"content": "25 degrees."}
+
+        async for _content in chat_log.async_add_delta_content_stream(
+            agent_id, deltas()
+        ):
+            pass
+        return WAITING_ANSWER
+
+    with patch(
+        "homeassistant.components.llm.async_get_tools",
+        new_callable=AsyncMock,
+        return_value=LLMTools(tools=[mock_tool]),
+    ):
+        run = await _async_run_waiting_phrase_pipeline(
+            hass,
+            mock_chat_session,
+            mock_tts_entity,
+            _mock_agent_converse(hass, behavior),
+        )
+
+    mock_tool.async_call.assert_awaited_once()
+    assert await _async_read_tts_stream(hass, run.events) == WAITING_ANSWER
+    assert WAITING_PHRASE not in "".join(run.received_tts)
+    progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
+    assert progress.count({"tts_start_streaming": True}) == 1
+
+
+@pytest.mark.parametrize(
+    (
+        "conversation_engine",
+        "continue_conversation_agent",
+        "supports_streaming_input",
+        "end_stage",
+    ),
+    [
+        pytest.param(
+            "test-agent",
+            None,
+            False,
+            assist_pipeline.PipelineStage.TTS,
+            id="tts_without_streaming_input",
+        ),
+        pytest.param(
+            conversation.HOME_ASSISTANT_AGENT,
+            None,
+            True,
+            assist_pipeline.PipelineStage.TTS,
+            id="home_assistant_agent",
+        ),
+        pytest.param(
+            "test-agent",
+            None,
+            True,
+            assist_pipeline.PipelineStage.INTENT,
+            id="no_tts_stage",
+        ),
+        pytest.param(
+            "test-agent",
+            conversation.HOME_ASSISTANT_AGENT,
+            True,
+            assist_pipeline.PipelineStage.TTS,
+            id="home_assistant_agent_as_follow_up",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_components")
+async def test_no_waiting_phrase(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    conversation_engine: str,
+    continue_conversation_agent: str | None,
+    supports_streaming_input: bool,
+    end_stage: assist_pipeline.PipelineStage,
+) -> None:
+    """Test a slow agent gets no phrase when the response is not streamed."""
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, _slow_agent(hass, freezer)),
+        conversation_engine=conversation_engine,
+        continue_conversation_agent=continue_conversation_agent,
+        supports_streaming_input=supports_streaming_input,
+        end_stage=end_stage,
+    )
+
+    assert _speech_of_intent_end(run.events) == WAITING_ANSWER
+    assert not _started_streaming(run.events)
+    assert WAITING_PHRASE not in "".join(run.received_tts)
+
+
+async def _async_setup_local_intent(hass: HomeAssistant) -> None:
+    """Set up an intent that the default agent matches."""
+
+    class OrderBeerIntentHandler(intent.IntentHandler):
+        intent_type = "OrderBeer"
+
+        @override
+        async def async_handle(
+            self, intent_obj: intent.Intent
+        ) -> intent.IntentResponse:
+            response = intent_obj.create_response()
+            response.async_set_speech("Order confirmed")
+            return response
+
+    intent.async_register(hass, OrderBeerIntentHandler())
+
+
+async def _async_setup_sentence_trigger(hass: HomeAssistant) -> None:
+    """Set up an automation with a sentence trigger."""
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "trigger": {
+                    "platform": "conversation",
+                    "command": ["test trigger sentence"],
+                },
+                "action": {"set_conversation_response": "test trigger response"},
+            }
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("setup", "prefer_local_intents", "intent_input", "speech"),
+    [
+        pytest.param(
+            _async_setup_local_intent,
+            True,
+            "I'd like to order a stout please",
+            "Order confirmed",
+            id="local_intent",
+        ),
+        pytest.param(
+            _async_setup_sentence_trigger,
+            False,
+            "test trigger sentence",
+            "test trigger response",
+            id="sentence_trigger",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_components")
+async def test_no_waiting_phrase_for_local_answer(
+    hass: HomeAssistant,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    setup: Callable[[HomeAssistant], Awaitable[None]],
+    prefer_local_intents: bool,
+    intent_input: str,
+    speech: str,
+) -> None:
+    """Test an answer from a local intent or a sentence trigger gets no phrase."""
+    await setup(hass)
+    mock_converse = AsyncMock()
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        mock_converse,
+        prefer_local_intents=prefer_local_intents,
+        intent_input=intent_input,
+    )
+
+    mock_converse.assert_not_called()
+    assert _speech_of_intent_end(run.events) == speech
+    assert not _started_streaming(run.events)
+    assert WAITING_PHRASE not in "".join(run.received_tts)
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_agent_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the text of a stream with a waiting phrase ends when the agent fails."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_pass_waiting_phrase_delay(hass, freezer)
+        raise RuntimeError("The agent failed")
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+    async with asyncio.timeout(1):
+        await run.tts_text_ended.wait()
+
+    assert run.received_tts == [f"{WAITING_PHRASE}\n\n"]
+    assert _event_data(run.events, PipelineEventType.ERROR) == [
+        {
+            "code": "intent-failed",
+            "message": "Unexpected error during intent recognition",
+        }
+    ]
+    assert run.events[-1].type is PipelineEventType.RUN_END
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_cancelled_when_agent_fails_early(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test no phrase is spoken after the agent failed within the delay."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        raise RuntimeError("The agent failed")
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+    await _async_pass_waiting_phrase_delay(hass, freezer)
+
+    assert not _started_streaming(run.events)
+    assert run.received_tts == []
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_before_empty_reply(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test text-to-speech runs for an empty answer after a waiting phrase."""
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, _slow_agent(hass, freezer, speech="")),
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == f"{WAITING_PHRASE}\n\n"
+    assert run.received_tts == [f"{WAITING_PHRASE}\n\n"]
+    assert len(_event_data(run.events, PipelineEventType.TTS_START)) == 1
+    assert len(_event_data(run.events, PipelineEventType.TTS_END)) == 1
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_for_follow_up_agent(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the agent that asked for a follow-up gets a phrase when it is slow."""
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, _slow_agent(hass, freezer)),
+        conversation_engine=conversation.HOME_ASSISTANT_AGENT,
+        continue_conversation_agent="test-agent",
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
+    )
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_timer_cancelled_after_reply(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test no phrase is spoken after an agent answered within the delay."""
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, _fast_agent),
+    )
+    assert await _async_read_tts_stream(hass, run.events) == WAITING_ANSWER
+
+    await _async_pass_waiting_phrase_delay(hass, freezer)
+
+    assert run.received_tts == [WAITING_ANSWER]
+    assert not _started_streaming(run.events)
+
+
+async def _async_cancel_run_of_waiting_agent(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    elapsed: float,
+) -> WaitingPhraseRun:
+    """Cancel a run whose agent waits, after the time elapsed."""
+    agent_waiting = asyncio.Event()
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        agent_waiting.set()
+        await asyncio.Event().wait()
+        return WAITING_ANSWER
+
+    pipeline_input, run = await _async_prepare_waiting_phrase_pipeline(
+        hass, session, mock_tts_entity
+    )
+    with _patch_converse(_mock_agent_converse(hass, behavior)):
+        task = hass.async_create_background_task(
+            pipeline_input.execute(), "waiting phrase run"
+        )
+        async with asyncio.timeout(1):
+            await agent_waiting.wait()
+        await _async_pass_waiting_phrase_delay(hass, freezer, elapsed)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    return run
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_cancelled_run_ends_text(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test cancelling a run ends the text after the phrase."""
+    run = await _async_cancel_run_of_waiting_agent(
+        hass, freezer, mock_chat_session, mock_tts_entity, WAITING_PHRASE_DELAY
+    )
+    async with asyncio.timeout(1):
+        await run.tts_text_ended.wait()
+    await _async_pass_waiting_phrase_delay(hass, freezer)
+
+    assert run.received_tts == [f"{WAITING_PHRASE}\n\n"]
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_cancelled_run_speaks_nothing(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test cancelling a run within the delay stops the timer."""
+    run = await _async_cancel_run_of_waiting_agent(
+        hass, freezer, mock_chat_session, mock_tts_entity, 0
+    )
+    await _async_pass_waiting_phrase_delay(hass, freezer)
+
+    assert run.received_tts == []
+    assert not _started_streaming(run.events)
+
+
+@pytest.mark.parametrize("blank_input", ["", " \n"])
+@pytest.mark.usefixtures("init_components")
+async def test_no_waiting_phrase_for_blank_text_input(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    blank_input: str,
+) -> None:
+    """Test a run with blank text stops before the agent and speaks no phrase."""
+    converse = AsyncMock(
+        side_effect=_mock_agent_converse(hass, _slow_agent(hass, freezer))
+    )
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, converse, intent_input=blank_input
+    )
+    await _async_pass_waiting_phrase_delay(hass, freezer)
+
+    converse.assert_not_called()
+    assert [event.type for event in run.events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.ERROR,
+        PipelineEventType.RUN_END,
+    ]
+    assert run.received_tts == []
+    assert not _started_streaming(run.events)
+
+
+@pytest.mark.parametrize("blank_transcript", ["", " \n"])
+@pytest.mark.usefixtures("init_components")
+async def test_no_waiting_phrase_for_blank_transcript(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    blank_transcript: str,
+) -> None:
+    """Test a blank transcript stops before the agent and speaks no phrase."""
+    mock_stt_provider_entity.text = blank_transcript
+    converse = AsyncMock(
+        side_effect=_mock_agent_converse(hass, _slow_agent(hass, freezer))
+    )
+
+    with patch(
+        "homeassistant.components.assist_pipeline.default_pipeline.conversation.async_prepare_agent"
+    ):
+        run = await _async_run_waiting_phrase_pipeline(
+            hass, mock_chat_session, mock_tts_entity, converse, from_speech=True
+        )
+    await _async_pass_waiting_phrase_delay(hass, freezer)
+
+    converse.assert_not_called()
+    assert PipelineEventType.INTENT_START not in [event.type for event in run.events]
+    assert _event_data(run.events, PipelineEventType.ERROR) == [
+        {"code": "stt-no-text-recognized", "message": "No text recognized"}
+    ]
+    assert run.received_tts == []
+    assert not _started_streaming(run.events)
+
+
+@pytest.mark.parametrize(
+    (
+        "waiting_phrases",
+        "conversation_engine",
+        "supports_streaming_input",
+        "stream_response",
+    ),
+    [
+        pytest.param((WAITING_PHRASE,), "test-agent", True, True, id="phrases"),
+        pytest.param((), "test-agent", True, False, id="no_phrases"),
+        pytest.param(
+            (WAITING_PHRASE,),
+            conversation.HOME_ASSISTANT_AGENT,
+            True,
+            False,
+            id="home_assistant_agent",
+        ),
+        pytest.param(
+            (WAITING_PHRASE,),
+            "test-agent",
+            False,
+            False,
+            id="tts_without_streaming_input",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrases_stream_response(
+    hass: HomeAssistant,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+    waiting_phrases: tuple[str, ...],
+    conversation_engine: str,
+    supports_streaming_input: bool,
+    stream_response: bool,
+) -> None:
+    """Test the run says the response is streamed when it may start with a phrase."""
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, _fast_agent),
+        waiting_phrases=waiting_phrases,
+        conversation_engine=conversation_engine,
+        supports_streaming_input=supports_streaming_input,
+    )
+
+    (run_start,) = _event_data(run.events, PipelineEventType.RUN_START)
+    assert run_start["tts_output"]["stream_response"] is stream_response
 
 
 @pytest.mark.parametrize(("use_satellite_entity"), [True, False])

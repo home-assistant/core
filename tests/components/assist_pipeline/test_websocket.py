@@ -1053,6 +1053,7 @@ async def test_add_pipeline(
             "wake_word_entity": "wakeword_entity_1",
             "wake_word_id": "wakeword_id_1",
             "prefer_local_intents": True,
+            "waiting_phrases": [" One moment. ", "Let me check."],
         }
     )
     msg = await client.receive_json()
@@ -1071,6 +1072,7 @@ async def test_add_pipeline(
         "wake_word_entity": "wakeword_entity_1",
         "wake_word_id": "wakeword_id_1",
         "prefer_local_intents": True,
+        "waiting_phrases": ["One moment.", "Let me check."],
     }
 
     assert len(pipeline_store.data) == 2
@@ -1089,7 +1091,30 @@ async def test_add_pipeline(
         wake_word_entity="wakeword_entity_1",
         wake_word_id="wakeword_id_1",
         prefer_local_intents=True,
+        waiting_phrases=("One moment.", "Let me check."),
     )
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/pipeline/create",
+            "conversation_engine": "test_conversation_engine",
+            "conversation_language": "test_language",
+            "language": "test_language",
+            "name": "no_phrases",
+            "stt_engine": "test_stt_engine",
+            "stt_language": "test_language",
+            "tts_engine": "test_tts_engine",
+            "tts_language": "test_language",
+            "tts_voice": "Arnold Schwarzenegger",
+            "wake_word_entity": "wakeword_entity_1",
+            "wake_word_id": "wakeword_id_1",
+            "waiting_phrases": [],
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"]["waiting_phrases"] == []
+    assert pipeline_store.data[msg["result"]["id"]].waiting_phrases == ()
 
     await client.send_json_auto_id(
         {
@@ -1150,6 +1175,61 @@ async def test_add_pipeline_missing_language(
     msg = await client.receive_json()
     assert not msg["success"]
     assert len(pipeline_store.data) == 1
+
+
+@pytest.mark.parametrize(
+    "waiting_phrases",
+    [
+        pytest.param([""], id="empty"),
+        pytest.param(["   "], id="blank"),
+        pytest.param(["Ok", " "], id="blank_after_valid"),
+        pytest.param("One moment.", id="string"),
+        pytest.param([123], id="not_a_string"),
+        pytest.param(None, id="none"),
+    ],
+)
+@pytest.mark.usefixtures("init_components")
+async def test_invalid_waiting_phrases(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    waiting_phrases: object,
+) -> None:
+    """Test we can't create or update a pipeline with invalid waiting phrases."""
+    client = await hass_ws_client(hass)
+    pipeline_store = hass.data[DOMAIN].pipeline_store
+    default_pipeline_id = pipeline_store.async_get_preferred_item()
+    pipeline_fields = {
+        "conversation_engine": "test_conversation_engine",
+        "conversation_language": "test_language",
+        "language": "test_language",
+        "name": "test_name",
+        "stt_engine": "test_stt_engine",
+        "stt_language": "test_language",
+        "tts_engine": "test_tts_engine",
+        "tts_language": "test_language",
+        "tts_voice": "Arnold Schwarzenegger",
+        "wake_word_entity": "wakeword_entity_1",
+        "wake_word_id": "wakeword_id_1",
+        "waiting_phrases": waiting_phrases,
+    }
+
+    await client.send_json_auto_id(
+        {"type": "assist_pipeline/pipeline/create"} | pipeline_fields
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert len(pipeline_store.data) == 1
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/pipeline/update",
+            "pipeline_id": default_pipeline_id,
+        }
+        | pipeline_fields
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert pipeline_store.data[default_pipeline_id].waiting_phrases == ()
 
 
 async def test_delete_pipeline(
@@ -1277,6 +1357,7 @@ async def test_get_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
 
     # Get conversation agent as pipeline
@@ -1303,6 +1384,7 @@ async def test_get_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
 
     await client.send_json_auto_id(
@@ -1362,6 +1444,7 @@ async def test_get_pipeline(
         "wake_word_entity": "wakeword_entity_1",
         "wake_word_id": "wakeword_id_1",
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
 
 
@@ -1390,6 +1473,7 @@ async def test_list_pipelines(
                 "wake_word_entity": None,
                 "wake_word_id": None,
                 "prefer_local_intents": False,
+                "waiting_phrases": [],
             }
         ],
         "preferred_pipeline": ANY,
@@ -1424,6 +1508,7 @@ async def test_list_pipelines_conversation_entity(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
 
 
@@ -1495,6 +1580,7 @@ async def test_update_pipeline(
             "tts_voice": "new_tts_voice",
             "wake_word_entity": "new_wakeword_entity",
             "wake_word_id": "new_wakeword_id",
+            "waiting_phrases": ["One moment."],
         }
     )
     msg = await client.receive_json()
@@ -1513,6 +1599,7 @@ async def test_update_pipeline(
         "wake_word_entity": "new_wakeword_entity",
         "wake_word_id": "new_wakeword_id",
         "prefer_local_intents": False,
+        "waiting_phrases": ["One moment."],
     }
 
     assert len(pipeline_store.data) == 2
@@ -1530,7 +1617,54 @@ async def test_update_pipeline(
         tts_voice="new_tts_voice",
         wake_word_entity="new_wakeword_entity",
         wake_word_id="new_wakeword_id",
+        waiting_phrases=("One moment.",),
     )
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/pipeline/update",
+            "language": "new_language",
+            "name": "new_name",
+            "pipeline_id": pipeline_id,
+            "conversation_engine": "new_conversation_engine",
+            "conversation_language": "new_conversation_language",
+            "stt_engine": "new_stt_engine",
+            "stt_language": "new_stt_language",
+            "tts_engine": "new_tts_engine",
+            "tts_language": "new_tts_language",
+            "tts_voice": "new_tts_voice",
+            "wake_word_entity": "new_wakeword_entity",
+            "wake_word_id": "new_wakeword_id",
+            "waiting_phrases": [],
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"]["waiting_phrases"] == []
+    assert pipeline_store.data[pipeline_id].waiting_phrases == ()
+
+    await client.send_json_auto_id(
+        {
+            "type": "assist_pipeline/pipeline/update",
+            "language": "new_language",
+            "name": "new_name",
+            "pipeline_id": pipeline_id,
+            "conversation_engine": "new_conversation_engine",
+            "conversation_language": "new_conversation_language",
+            "stt_engine": "new_stt_engine",
+            "stt_language": "new_stt_language",
+            "tts_engine": "new_tts_engine",
+            "tts_language": "new_tts_language",
+            "tts_voice": "new_tts_voice",
+            "wake_word_entity": "new_wakeword_entity",
+            "wake_word_id": "new_wakeword_id",
+            "waiting_phrases": [" One moment. "],
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert msg["result"]["waiting_phrases"] == ["One moment."]
+    assert pipeline_store.data[pipeline_id].waiting_phrases == ("One moment.",)
 
     await client.send_json_auto_id(
         {
@@ -1565,6 +1699,7 @@ async def test_update_pipeline(
         "wake_word_entity": None,
         "wake_word_id": None,
         "prefer_local_intents": False,
+        "waiting_phrases": [],
     }
 
     pipeline = pipeline_store.data[pipeline_id]

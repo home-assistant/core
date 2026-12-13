@@ -56,6 +56,7 @@ class Pipeline:
     wake_word_entity: str | None
     wake_word_id: str | None
     prefer_local_intents: bool = False
+    waiting_phrases: tuple[str, ...] = ()
 
     id: str = field(default_factory=ulid_util.ulid_now)
 
@@ -80,6 +81,7 @@ class Pipeline:
             wake_word_entity=data["wake_word_entity"],
             wake_word_id=data["wake_word_id"],
             prefer_local_intents=data.get("prefer_local_intents", False),
+            waiting_phrases=tuple(data.get("waiting_phrases", ())),
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -98,6 +100,7 @@ class Pipeline:
             "wake_word_entity": self.wake_word_entity,
             "wake_word_id": self.wake_word_id,
             "prefer_local_intents": self.prefer_local_intents,
+            "waiting_phrases": list(self.waiting_phrases),
         }
 
 

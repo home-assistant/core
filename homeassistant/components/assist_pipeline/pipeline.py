@@ -60,6 +60,9 @@ PIPELINE_FIELDS: VolDictType = {
     probatio.Required("wake_word_entity"): probatio.Any(str, None),
     probatio.Required("wake_word_id"): probatio.Any(str, None),
     probatio.Optional("prefer_local_intents"): bool,
+    probatio.Optional("waiting_phrases"): [
+        probatio.All(str, probatio.Strip, probatio.Length(min=1))
+    ],
 }
 
 
@@ -282,6 +285,7 @@ class _PipelineUpdates(TypedDict, total=False):
     wake_word_entity: str | None
     wake_word_id: str | None
     prefer_local_intents: bool
+    waiting_phrases: tuple[str, ...]
 
 
 async def async_update_pipeline(
@@ -294,6 +298,13 @@ async def async_update_pipeline(
     item.pop("id")
 
     await pipeline_data.pipeline_store.async_update_item(pipeline.id, item | updates)
+
+
+def _create_pipeline(pipeline_id: str, data: dict[str, Any]) -> Pipeline:
+    """Create a pipeline from validated data."""
+    if "waiting_phrases" in data:
+        data = data | {"waiting_phrases": tuple(data["waiting_phrases"])}
+    return Pipeline(id=pipeline_id, **data)
 
 
 class PipelinePreferred(CollectionError):
@@ -346,12 +357,12 @@ class PipelineStorageCollection(
     async def _update_data(self, item: Pipeline, update_data: dict) -> Pipeline:
         """Return a new updated item."""
         update_data = validate_language(update_data)
-        return Pipeline(id=item.id, **update_data)
+        return _create_pipeline(item.id, update_data)
 
     @override
     def _create_item(self, item_id: str, data: dict) -> Pipeline:
         """Create an item from validated config."""
-        return Pipeline(id=item_id, **data)
+        return _create_pipeline(item_id, data)
 
     @override
     def _deserialize_item(self, data: dict) -> Pipeline:

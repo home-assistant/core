@@ -36,6 +36,7 @@ PIPELINE_DATA = {
             "wake_word_entity": None,
             "wake_word_id": None,
             "prefer_local_intents": False,
+            "waiting_phrases": [],
         },
         {
             "conversation_engine": "conversation_engine_2",
@@ -51,6 +52,7 @@ PIPELINE_DATA = {
             "wake_word_entity": None,
             "wake_word_id": None,
             "prefer_local_intents": False,
+            "waiting_phrases": [],
         },
         {
             "conversation_engine": "conversation_engine_3",
@@ -66,6 +68,7 @@ PIPELINE_DATA = {
             "wake_word_entity": None,
             "wake_word_id": None,
             "prefer_local_intents": False,
+            "waiting_phrases": [],
         },
         {
             "conversation_engine": "conversation_engine_4",
@@ -81,6 +84,7 @@ PIPELINE_DATA = {
             "wake_word_entity": None,
             "wake_word_id": None,
             "prefer_local_intents": False,
+            "waiting_phrases": [],
         },
     ],
     "preferred_item": "01GX8ZWBAQYWNB1XV3EXEZ75DY",

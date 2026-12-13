@@ -4,8 +4,11 @@ import asyncio
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from functools import partial
 import logging
 from pathlib import Path
+import random
 from typing import TYPE_CHECKING, Any, cast
 
 import hass_nabucasa
@@ -19,13 +22,14 @@ from homeassistant.components import (
     wake_word,
 )
 from homeassistant.const import EntityStateAttribute
-from homeassistant.core import callback
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers import (
     chat_session,
     device_registry as dr,
     entity_registry as er,
     intent,
 )
+from homeassistant.helpers.event import async_call_later
 
 from .audio_enhancer import EnhancedAudioChunk
 from .audio_input import AudioInput, validate_audio_input
@@ -65,6 +69,8 @@ _LOGGER = logging.getLogger(__name__)
 STREAM_RESPONSE_CHARS = 60
 RUN_COMMAND_TIMEOUT_MS = 15_000
 """The segmenter's cap, kept while a run says where the command ends."""
+WAITING_PHRASE_DELAY = 1.0
+"""Seconds the conversation agent may take before a waiting phrase is spoken."""
 
 
 @callback
@@ -94,6 +100,7 @@ class _DefaultPipelineProcessor:
     _invalidated: bool = field(init=False, default=False)
     _stt_last_timestamp_ms: int | None = field(init=False, default=None)
     _sent_stt_vad_end: bool = field(init=False, default=False)
+    _spoke_waiting_phrase: bool = field(init=False, default=False)
     intent_agent: conversation.AgentInfo | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
@@ -114,7 +121,16 @@ class _DefaultPipelineProcessor:
             return False
         if self.intent_agent is None:
             return None
-        return self.intent_agent.supports_streaming
+        return self.intent_agent.supports_streaming or self._may_speak_waiting_phrase
+
+    @property
+    def _may_speak_waiting_phrase(self) -> bool:
+        """Return whether a slow conversation agent gets a waiting phrase."""
+        return (
+            bool(self.host.pipeline.waiting_phrases)
+            and self.intent_agent is not None
+            and self.intent_agent.id != conversation.HOME_ASSISTANT_AGENT
+        )
 
     @callback
     def invalidate(self) -> None:
@@ -665,36 +681,7 @@ class _DefaultPipelineProcessor:
                 if not start_streaming:
                     return
 
-                self._streamed_response_text = True
-
-                self.host.process_event(
-                    PipelineEvent(
-                        PipelineEventType.INTENT_PROGRESS,
-                        {
-                            "tts_start_streaming": True,
-                        },
-                    )
-                )
-
-                async def tts_input_stream_generator() -> AsyncGenerator[str]:
-                    """Yield TTS input stream."""
-                    while (tts_input := await tts_input_stream.get()) is not None:
-                        yield tts_input
-
-                # Concatenate all existing queue items
-                parts = []
-                while not tts_input_stream.empty():
-                    parts.append(tts_input_stream.get_nowait())
-                tts_input_stream.put_nowait(
-                    "".join(
-                        # At this point parts is only strings,
-                        # None indicates end of queue
-                        cast(list[str], parts)
-                    )
-                )
-
-                assert self.tts_stream is not None
-                self.tts_stream.async_set_message_stream(tts_input_stream_generator())
+                self._async_start_response_stream(tts_input_stream)
 
             user_input = conversation.ConversationInput(
                 text=intent_input,
@@ -787,6 +774,13 @@ class _DefaultPipelineProcessor:
 
                 else:
                     # Fall back to pipeline conversation agent
+                    cancel_waiting_phrase: CALLBACK_TYPE | None = None
+                    if tts_input_stream is not None and self._may_speak_waiting_phrase:
+                        cancel_waiting_phrase = async_call_later(
+                            self.host.hass,
+                            WAITING_PHRASE_DELAY,
+                            partial(self._async_speak_waiting_phrase, tts_input_stream),
+                        )
                     try:
                         conversation_result = await conversation.async_converse(
                             hass=self.host.hass,
@@ -799,14 +793,25 @@ class _DefaultPipelineProcessor:
                             agent_id=user_input.agent_id,
                             extra_system_prompt=user_input.extra_system_prompt,
                         )
+                        speech = conversation_result.response.speech.get(
+                            "plain", {}
+                        ).get("speech", "")
+                        # The waiting phrase started the response before the
+                        # agent streamed any text, so the answer follows it
+                        if (
+                            tts_input_stream is not None
+                            and self._spoke_waiting_phrase
+                            and not last_assistant_content
+                            and speech
+                        ):
+                            tts_input_stream.put_nowait(speech)
                     finally:
+                        if cancel_waiting_phrase is not None:
+                            cancel_waiting_phrase()
                         # Text-to-speech waits for the end of a streamed response,
                         # also when the agent fails or the run is cancelled
                         if tts_input_stream and self._streamed_response_text:
                             tts_input_stream.put_nowait(None)
-                    speech = conversation_result.response.speech.get("plain", {}).get(
-                        "speech", ""
-                    )
                     # Agents that do not use the chat log only answer in their result.
                     if chat_log.content[-1].role == "user" and speech:
                         chat_log.async_add_assistant_content_without_tools(
@@ -845,6 +850,59 @@ class _DefaultPipelineProcessor:
             self._conversation_data.continue_conversation_agent = agent_id
 
         return (speech, all_targets_in_satellite_area)
+
+    @callback
+    def _async_speak_waiting_phrase(
+        self, tts_input_stream: asyncio.Queue[str | None], _now: datetime
+    ) -> None:
+        """Speak a waiting phrase unless the agent has started to answer."""
+        # Text in the queue is the start of an answer that is not streamed yet
+        if self._streamed_response_text or not tts_input_stream.empty():
+            return
+
+        phrase = random.choice(self.host.pipeline.waiting_phrases)
+        _LOGGER.debug("Speaking waiting phrase: %s", phrase)
+        # A paragraph break lets engines that split the text into sentences
+        # speak the phrase before the answer arrives
+        self._async_start_response_stream(tts_input_stream, f"{phrase}\n\n")
+        self._spoke_waiting_phrase = True
+
+    @callback
+    def _async_start_response_stream(
+        self, tts_input_stream: asyncio.Queue[str | None], text: str = ""
+    ) -> None:
+        """Stream the response to text-to-speech, starting with the given text."""
+        self._streamed_response_text = True
+
+        self.host.process_event(
+            PipelineEvent(
+                PipelineEventType.INTENT_PROGRESS,
+                {
+                    "tts_start_streaming": True,
+                },
+            )
+        )
+
+        async def tts_input_stream_generator() -> AsyncGenerator[str]:
+            """Yield TTS input stream."""
+            while (tts_input := await tts_input_stream.get()) is not None:
+                yield tts_input
+
+        # Concatenate all existing queue items
+        parts: list[str | None] = [text]
+        while not tts_input_stream.empty():
+            parts.append(tts_input_stream.get_nowait())
+        tts_input_stream.put_nowait(
+            "".join(
+                # At this point parts is only strings,
+                # None indicates end of queue
+                cast(list[str], parts)
+            )
+        )
+
+        if TYPE_CHECKING:
+            assert self.tts_stream is not None
+        self.tts_stream.async_set_message_stream(tts_input_stream_generator())
 
     def _get_all_targets_in_satellite_area(
         self,
@@ -1016,7 +1074,11 @@ class _DefaultPipelineProcessor:
                     request.session.conversation_id,
                     request.conversation_extra_system_prompt,
                 )
-                if all_targets_in_satellite_area or tts_input.strip():
+                if (
+                    all_targets_in_satellite_area
+                    or tts_input.strip()
+                    or self._spoke_waiting_phrase
+                ):
                     current_stage = PipelineStage.TTS
                 else:
                     # Skip TTS
