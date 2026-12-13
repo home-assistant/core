@@ -40,7 +40,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
-from homeassistant.util.json import load_json
+from homeassistant.util.json import JSON_DECODE_EXCEPTIONS, load_json
 
 from .const import (
     BATTERY_CHARGE_DIRECTIONS,
@@ -1238,6 +1238,101 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
         # Store would otherwise rewrite a newer minor version on load.
         raise HomeAssistantError("Unsupported thermal storage version")
 
+    @override
+    async def _async_move_corrupt(self, postfix: str) -> str:
+        """Recheck the file before Store reports JSON corruption."""
+        has_store, backups = await self.hass.async_add_executor_job(
+            self.inspect_storage, postfix
+        )
+        expected = f"{self.path}{postfix}"
+        if has_store or expected not in backups:
+            raise HomeAssistantError("Thermal system storage changed during quarantine")
+        return expected
+
+    def storage_files(self) -> tuple[bool, tuple[str, ...]]:
+        """Check for the active store and a backup left by corruption quarantine."""
+        directory, filename = os.path.split(self.path)
+        prefix = f"{filename}.corrupt."
+        try:
+            with os.scandir(directory) as entries:
+                has_store = False
+                backups = []
+                for entry in entries:
+                    if entry.name == filename:
+                        has_store = True
+                    elif entry.name.startswith(prefix) and entry.is_file(
+                        follow_symlinks=False
+                    ):
+                        backups.append(entry.path)
+        except FileNotFoundError:
+            return False, ()
+        return has_store, tuple(sorted(backups))
+
+    def inspect_storage(
+        self, postfix: str | None = None
+    ) -> tuple[bool, tuple[str, ...]]:
+        """Quarantine an invalid on-disk snapshot and preserve its raw bytes."""
+        has_store, backups = self.storage_files()
+        if not has_store:
+            return False, backups
+
+        path = self.path
+        before = os.stat(path, follow_symlinks=False)
+        if not stat_util.S_ISREG(before.st_mode):
+            return True, backups
+        try:
+            envelope = load_json(path, default=None)
+        except HomeAssistantError as err:
+            if not isinstance(err.__cause__, JSON_DECODE_EXCEPTIONS):
+                raise
+            envelope = None
+        else:
+            if postfix is not None:
+                # The file no longer has the decode error Store encountered.
+                return True, backups
+        if (
+            isinstance(envelope, dict)
+            and "version" in envelope
+            and (
+                envelope["version"] != THERMAL_STORAGE_VERSION
+                or envelope.get("minor_version", 1) != 1
+                or _valid_thermal_systems(envelope.get("data"))
+            )
+        ):
+            return True, backups
+        after = os.stat(path, follow_symlinks=False)
+        if (after.st_dev, after.st_ino, after.st_ctime_ns, after.st_mtime_ns) != (
+            before.st_dev,
+            before.st_ino,
+            before.st_ctime_ns,
+            before.st_mtime_ns,
+        ):
+            return True, backups
+
+        backup = path + (postfix or f".corrupt.{uuid4().hex}")
+        os.rename(path, backup)
+        moved = os.stat(backup, follow_symlinks=False)
+        # Rename changes ctime, so compare identity and mtime after the move.
+        if (moved.st_dev, moved.st_ino, moved.st_mtime_ns) != (
+            after.st_dev,
+            after.st_ino,
+            after.st_mtime_ns,
+        ):
+            try:
+                os.link(backup, path, follow_symlinks=False)
+            except OSError:
+                _LOGGER.warning(
+                    "Thermal system storage changed during quarantine and was "
+                    "preserved as %s",
+                    backup,
+                    exc_info=True,
+                )
+                return True, backups
+            os.unlink(backup)
+            return True, backups
+        _LOGGER.warning("Invalid thermal system storage saved as %s", backup)
+        return False, (backup,)
+
     async def async_save_recovery(self, systems: dict[str, ThermalSystem]) -> None:
         """Create a replacement only if the active path is still absent."""
         mode, encoded = self._prepare_data(
@@ -1296,9 +1391,10 @@ class EnergyManager:
             if _valid_thermal_systems(systems):
                 self._thermal_systems = systems
                 self._thermal_storage_available = True
+                self._async_clear_core_thermal_corruption_issues()
             else:
                 has_store, backups = await self._hass.async_add_executor_job(
-                    self._inspect_thermal_storage
+                    self._thermal_store.inspect_storage
                 )
                 self._thermal_quarantined = bool(backups) and not has_store
                 self._thermal_storage_available = systems is None and not (
@@ -1339,9 +1435,18 @@ class EnergyManager:
             self._thermal_storage_available
             and self.data is not None
             and (
-                pruned := self._thermal_presence_changes(self._heat_outputs(self.data))
+                pruned := self._thermal_presence_changes(
+                    outputs := self._heat_outputs(self.data)
+                )
             )
         ):
+            # A native-first retarget can leave its new output without a revision.
+            pruned.update(
+                {
+                    output: {"revision": uuid4().hex}
+                    for output in outputs - self._thermal_systems.keys()
+                }
+            )
             try:
                 await self._async_save_thermal_systems(pruned)
             except ThermalSystemError:
@@ -1361,86 +1466,13 @@ class EnergyManager:
             event_filter=self._async_filter_power_sensor_registry_updated,
         )
 
-    def _thermal_store_files(self) -> tuple[bool, tuple[str, ...]]:
-        """Check for the active store and a backup left by corruption quarantine."""
-        directory, filename = os.path.split(self._thermal_store.path)
-        prefix = f"{filename}.corrupt."
-        try:
-            with os.scandir(directory) as entries:
-                has_store = False
-                backups = []
-                for entry in entries:
-                    if entry.name == filename:
-                        has_store = True
-                    elif entry.name.startswith(prefix) and entry.is_file(
-                        follow_symlinks=False
-                    ):
-                        backups.append(entry.path)
-        except FileNotFoundError:
-            return False, ()
-        return has_store, tuple(sorted(backups))
-
-    def _inspect_thermal_storage(self) -> tuple[bool, tuple[str, ...]]:
-        """Quarantine an invalid on-disk snapshot and preserve its raw bytes."""
-        has_store, backups = self._thermal_store_files()
-        if not has_store:
-            return False, backups
-
-        path = self._thermal_store.path
-        before = os.stat(path, follow_symlinks=False)
-        if not stat_util.S_ISREG(before.st_mode):
-            return True, backups
-        envelope = load_json(path, default=None)
-        if (
-            isinstance(envelope, dict)
-            and "version" in envelope
-            and (
-                envelope["version"] != THERMAL_STORAGE_VERSION
-                or envelope.get("minor_version", 1) != 1
-                or _valid_thermal_systems(envelope.get("data"))
-            )
-        ):
-            return True, backups
-        after = os.stat(path, follow_symlinks=False)
-        if (after.st_dev, after.st_ino, after.st_ctime_ns, after.st_mtime_ns) != (
-            before.st_dev,
-            before.st_ino,
-            before.st_ctime_ns,
-            before.st_mtime_ns,
-        ):
-            return True, backups
-
-        backup = f"{path}.corrupt.{uuid4().hex}"
-        os.rename(path, backup)
-        moved = os.stat(backup, follow_symlinks=False)
-        # Rename changes ctime, so compare identity and mtime after the move.
-        if (moved.st_dev, moved.st_ino, moved.st_mtime_ns) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_mtime_ns,
-        ):
-            try:
-                os.link(backup, path, follow_symlinks=False)
-            except OSError:
-                _LOGGER.warning(
-                    "Thermal system storage changed during quarantine and was "
-                    "preserved as %s",
-                    backup,
-                    exc_info=True,
-                )
-                return True, backups
-            os.unlink(backup)
-            return True, backups
-        _LOGGER.warning("Invalid thermal system storage saved as %s", backup)
-        return False, (backup,)
-
     async def async_recover_thermal_storage(self) -> bool:
         """Reset quarantined attachments after explicit confirmation."""
         async with self._update_lock:
             if not self._thermal_quarantined:
                 return False
             has_store, backups = await self._hass.async_add_executor_job(
-                self._thermal_store_files
+                self._thermal_store.storage_files
             )
             if not has_store and backups:
                 outputs = (
@@ -1561,6 +1593,8 @@ class EnergyManager:
                 )
 
             thermal_changes = None
+            removed = set()
+            reset_orphans = False
             if (
                 self.data is None
                 or source_type_replacements
@@ -1571,9 +1605,24 @@ class EnergyManager:
                     self._heat_outputs(self.data) if self.data is not None else set()
                 )
                 if self._thermal_storage_available:
-                    changes = self._thermal_presence_changes(
-                        outputs, previous_outputs - outputs, outputs - previous_outputs
-                    )
+                    removed = previous_outputs - outputs
+                    reset_orphans = self.data is None and bool(self._thermal_systems)
+                    changes: dict[str, ThermalSystem]
+                    if reset_orphans:
+                        # Without native preferences, no surviving revision has an
+                        # authoritative output, even if this save adds it again.
+                        changes = {
+                            output: (
+                                {"revision": uuid4().hex}
+                                if output in outputs
+                                else {"revision": uuid4().hex, "retired": True}
+                            )
+                            for output in self._thermal_systems.keys() | outputs
+                        }
+                    else:
+                        changes = self._thermal_presence_changes(
+                            outputs, removed, outputs - previous_outputs
+                        )
                     if changes or self._thermal_prune_pending:
                         thermal_changes = changes
                 elif previous_outputs != outputs:
@@ -1583,8 +1632,13 @@ class EnergyManager:
                 self._async_save(data)
             else:
                 try:
-                    await self._async_save_thermal_systems(thermal_changes, data)
-                except asyncio.CancelledError:
+                    await self._async_save_thermal_systems(
+                        thermal_changes,
+                        data,
+                        native_first=bool(removed),
+                        reset_orphans=reset_orphans,
+                    )
+                except asyncio.CancelledError, OSError, WriteError:
                     if self.data is data and not self._hass.is_stopping:
                         self._hass.async_create_task(
                             self._async_notify_updates(),
@@ -1641,7 +1695,7 @@ class EnergyManager:
 
     @callback
     def _async_clear_core_thermal_corruption_issues(self) -> None:
-        """Clear persistent Core repairs for this Store after a committed reset."""
+        """Clear persistent Core repairs after a successful load or reset."""
         registry = ir.async_get(self._hass)
         for (domain, issue_id), issue in list(registry.issues.items()):
             if (
@@ -1660,6 +1714,8 @@ class EnergyManager:
         preferences: EnergyPreferences | None = None,
         *,
         flush_preferences: EnergyPreferences | None = None,
+        native_first: bool = False,
+        reset_orphans: bool = False,
     ) -> None:
         """Persist thermal changes before publishing them."""
         self._require_thermal_storage()
@@ -1667,6 +1723,8 @@ class EnergyManager:
             {**self._thermal_systems, **changes},
             preferences,
             flush_preferences=flush_preferences,
+            native_first=native_first,
+            reset_orphans=reset_orphans,
         )
 
     async def _async_commit_thermal_systems(
@@ -1676,6 +1734,8 @@ class EnergyManager:
         *,
         recovering: bool = False,
         flush_preferences: EnergyPreferences | None = None,
+        native_first: bool = False,
+        reset_orphans: bool = False,
     ) -> None:
         """Track the save through completion before publishing its results."""
 
@@ -1700,10 +1760,27 @@ class EnergyManager:
                         # A timer may already have consumed the pending save.
                         self._async_save(flush_preferences)
                         raise
+                if preferences is not None and native_first:
+                    if self._thermal_prune_pending:
+                        # A prior retirement must be durable before its output can
+                        # appear in another native snapshot.
+                        await self._thermal_store.async_save(self._thermal_systems)
+                        self._thermal_prune_pending = False
+                    await self._store.async_save_immediately(preferences)
+
                 if recovering:
                     await self._thermal_store.async_save_recovery(systems)
                 else:
-                    await self._thermal_store.async_save(systems)
+                    try:
+                        await self._thermal_store.async_save(systems)
+                    except OSError, WriteError:
+                        if preferences is not None and native_first:
+                            # Native membership is already durable. Keep removed
+                            # links hidden and retry retirement before any re-add.
+                            self.data = preferences
+                            self._thermal_systems = systems
+                            self._thermal_prune_pending = True
+                        raise
 
                 self._thermal_systems = systems
                 self._thermal_prune_pending = False
@@ -1713,7 +1790,12 @@ class EnergyManager:
                     ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
                     self._async_clear_core_thermal_corruption_issues()
                 if preferences is not None:
-                    self._async_save(preferences)
+                    if reset_orphans:
+                        await self._store.async_save_immediately(preferences)
+                    if native_first or reset_orphans:
+                        self.data = preferences
+                    else:
+                        self._async_save(preferences)
             finally:
                 unsubscribe()
 

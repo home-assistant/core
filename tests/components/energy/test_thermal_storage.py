@@ -261,16 +261,51 @@ async def test_repair_after_thermal_store_restored(
     (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
     assert backup.read_text(encoding="utf-8") == '{"data":'
 
+    unrelated = "unrelated_storage_corruption"
+    thermal_file.write_text('{"version":2,"data":{}}', encoding="utf-8")
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
-        manager = await data.async_get_manager(hass)
-        assert await manager.async_get_thermal_systems() == {}
-        # pylint: disable-next=home-assistant-tests-registry-fixtures
-        registry = ir.async_get(hass)
-        assert registry.async_get_issue(DOMAIN, issue_id) is None
-        assert (
-            registry.async_get_issue(DOMAIN, "thermal_storage_restart_required") is None
-        )
-        await hass.async_stop(force=True)
+        try:
+            await ir.async_load(hass)
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            (matching,) = (key for key in registry.issues if key[0] == "homeassistant")
+            ir.async_create_issue(
+                hass,
+                "homeassistant",
+                unrelated,
+                is_fixable=True,
+                is_persistent=True,
+                severity=ir.IssueSeverity.CRITICAL,
+                translation_key="storage_corruption",
+                translation_placeholders={
+                    "storage_key": data.THERMAL_STORAGE_KEY,
+                    "original_path": str(directory / "unrelated"),
+                },
+            )
+            manager = await data.async_get_manager(hass)
+            with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
+                await manager.async_get_thermal_systems()
+            assert matching in registry.issues
+        finally:
+            await hass.async_stop(force=True)
+
+    thermal_file.write_text(restored, encoding="utf-8")
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            await ir.async_load(hass)
+            manager = await data.async_get_manager(hass)
+            assert await manager.async_get_thermal_systems() == {}
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            assert registry.async_get_issue(DOMAIN, issue_id) is None
+            assert (
+                registry.async_get_issue(DOMAIN, "thermal_storage_restart_required")
+                is None
+            )
+            assert matching not in registry.issues
+            assert registry.async_get_issue("homeassistant", unrelated) is not None
+        finally:
+            await hass.async_stop(force=True)
 
 
 async def test_save_prefs_thermal_write_error(
@@ -329,7 +364,7 @@ async def test_save_prefs_thermal_write_error(
             await asyncio.wait_for(saving.wait(), timeout=5)
             assert responses == []
             assert manager.data == native["data"]
-            assert hass_storage[data.STORAGE_KEY] == native
+            assert hass_storage[data.STORAGE_KEY]["data"]["energy_sources"] == []
             assert hass_storage[data.THERMAL_STORAGE_KEY] == systems
         finally:
             release.set()
@@ -343,12 +378,15 @@ async def test_save_prefs_thermal_write_error(
             "error": {"code": "home_assistant_error", "message": "Write failed"},
         }
     ]
-    assert manager.data == native["data"]
-    await flush_store(manager._store)
-    assert hass_storage[data.STORAGE_KEY] == native
+    assert manager.data == hass_storage[data.STORAGE_KEY]["data"]
+    assert manager.data["energy_sources"] == []
     assert hass_storage[data.THERMAL_STORAGE_KEY] == systems
-    retained = await manager.async_mutate_thermal_system(OUTPUT, "stored", None)
-    assert retained["revision"] != "stored"
+    reloaded = data.EnergyManager(hass)
+    await reloaded.async_initialize()
+    assert await reloaded.async_get_thermal_systems() == {}
+    retired = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
+    assert retired == {"revision": retired["revision"], "retired": True}
+    assert retired["revision"] != systems["data"][OUTPUT]["revision"]
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -724,17 +762,18 @@ async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -
             await hass.async_stop(force=True)
 
 
+@pytest.mark.parametrize("raw", [b'{"version":1,"data":[]}', b'{"data":'])
 @pytest.mark.parametrize(
     "replace_again", [False, True], ids=["restore", "second-replacement"]
 )
 async def test_replacement_at_thermal_quarantine_rename(
-    tmp_path: Path, replace_again: bool
+    tmp_path: Path, replace_again: bool, raw: bytes
 ) -> None:
     """Preserve a valid file swapped in immediately before quarantine renames it."""
     directory = tmp_path / ".storage"
     directory.mkdir()
     thermal_file = directory / data.THERMAL_STORAGE_KEY
-    thermal_file.write_bytes(b'{"version":1,"data":[]}')
+    thermal_file.write_bytes(raw)
     restored = b'{"version":1,"data":{"sensor.delivered_heat":{"revision":"restored"}}}'
     replacement = directory / "restored"
     replacement.write_bytes(restored)
@@ -838,7 +877,6 @@ async def test_shutdown_drains_thermal_commit(
         )
         original = (await manager.async_get_thermal_systems())[OUTPUT]
         await flush_store(manager._store)
-        native = native_file.read_bytes()
         thermal = thermal_file.read_bytes()
         writing = asyncio.Event()
         stopped = asyncio.Event()
@@ -916,9 +954,9 @@ async def test_shutdown_drains_thermal_commit(
             assert result is None
 
         if fail:
-            assert native_file.read_bytes() == native
+            assert json_loads(native_file.read_bytes())["data"]["energy_sources"] == []
             assert thermal_file.read_bytes() == thermal
-            assert await manager.async_get_thermal_systems() == {OUTPUT: original}
+            assert await manager.async_get_thermal_systems() == {}
         else:
             assert json_loads(native_file.read_bytes())["data"]["energy_sources"] == []
             retired = json_loads(thermal_file.read_bytes())["data"][OUTPUT]
@@ -1038,6 +1076,19 @@ async def test_unreadable_thermal_store_without_native_preferences(
         try:
             manager = await data.async_get_manager(hass)
             assert manager.data is None
+            assert thermal_file.read_bytes() == raw
+            with (
+                patch.object(
+                    manager._thermal_store,
+                    "async_save",
+                    side_effect=WriteError("Failed"),
+                ),
+                pytest.raises(WriteError, match="Failed"),
+            ):
+                await manager.async_update({"energy_sources": sources})
+            assert not (directory / data.STORAGE_KEY).exists()
+            assert thermal_file.read_bytes() == raw
+
             await manager.async_update({"energy_sources": sources})
             await manager.async_update({"device_consumption_water": []})
             with patch(
@@ -1045,9 +1096,10 @@ async def test_unreadable_thermal_store_without_native_preferences(
                 return_value=[],
             ):
                 system = (await manager.async_get_thermal_systems())[OUTPUT]
-            assert system["revision"] == "stored"
-            assert system["heating"]["input"] == VALID_HEATING["input"]
-            assert thermal_file.read_bytes() == raw
+            assert system.keys() == {"revision"}
+            assert system["revision"] != "stored"
+            with pytest.raises(data.ThermalSystemError, match="revision has changed"):
+                await manager.async_mutate_thermal_system(OUTPUT, "stored", None)
         finally:
             await hass.async_stop(force=True)
 

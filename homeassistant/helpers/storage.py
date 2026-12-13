@@ -403,6 +403,10 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         async with self.hass.data[STORAGE_SEMAPHORE]:
             return await self._async_load_data()
 
+    async def _async_move_corrupt(self, postfix: str) -> str:
+        """Quarantine a file after a JSON decode error."""
+        return await self._io.async_move_corrupt(postfix)
+
     async def _async_load_data(self):
         """Load the data."""
         # When load_empty is set, skip loading storage files and use empty
@@ -434,7 +438,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
                     # allow startup to continue so they can restore from a backup.
                     isotime = dt_util.utcnow().isoformat()
                     corrupt_postfix = f".corrupt.{isotime}"
-                    corrupt_path = await self._io.async_move_corrupt(corrupt_postfix)
+                    corrupt_path = await self._async_move_corrupt(corrupt_postfix)
                     storage_key = self.key
                     _LOGGER.error(
                         "Unrecoverable error decoding storage %s at %s; "
