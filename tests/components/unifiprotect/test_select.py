@@ -39,7 +39,10 @@ from uiprotect.data.public_devices import (
 from uiprotect.exceptions import ClientError, GlobalAlarmManagerError
 from uiprotect.websocket import WebsocketState
 
-from homeassistant.components.select import ATTR_OPTIONS, SelectServiceArgument
+from homeassistant.components.select import (
+    SelectEntityCapabilityAttribute,
+    SelectServiceArgument,
+)
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
 from homeassistant.components.unifiprotect.select import (
     CAMERA_SELECTS,
@@ -50,9 +53,9 @@ from homeassistant.components.unifiprotect.select import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -149,7 +152,7 @@ async def test_select_setup_light(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_setup_viewer(
@@ -178,7 +181,7 @@ async def test_select_setup_viewer(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == viewer.liveview.name
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_setup_camera_all(
@@ -213,7 +216,7 @@ async def test_select_setup_camera_all(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_camera_hdr_mode_public_update(
@@ -313,7 +316,7 @@ async def test_select_setup_camera_none(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_update_liveview(
@@ -331,7 +334,7 @@ async def test_select_update_liveview(
 
     state = hass.states.get(entity_id)
     assert state
-    expected_options = state.attributes[ATTR_OPTIONS]
+    expected_options = state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
 
     new_liveview = copy(liveview)
     new_liveview.id = "test_id"
@@ -349,7 +352,7 @@ async def test_select_update_liveview(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_OPTIONS] == expected_options
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == expected_options
 
 
 async def test_select_doorbell_options_follow_public_nvr(
@@ -367,7 +370,9 @@ async def test_select_doorbell_options_follow_public_nvr(
     _, entity_id = await ids_from_device_description(
         hass, Platform.SELECT, doorbell, CAMERA_SELECTS[2]
     )
-    assert hass.states.get(entity_id).attributes[ATTR_OPTIONS] == [
+    assert hass.states.get(entity_id).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == [
         "Default Message (Public Default)",
         "LEAVE PACKAGE AT DOOR",
         "DO NOT DISTURB",
@@ -387,7 +392,12 @@ async def test_select_doorbell_options_follow_public_nvr(
     ufp.devices_ws_subscription(msg)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_OPTIONS][-1] == "Added"
+    assert (
+        hass.states.get(entity_id).attributes[SelectEntityCapabilityAttribute.OPTIONS][
+            -1
+        ]
+        == "Added"
+    )
 
 
 async def test_select_doorbell_options_without_public_settings(
@@ -401,7 +411,9 @@ async def test_select_doorbell_options_without_public_settings(
     _, entity_id = await ids_from_device_description(
         hass, Platform.SELECT, doorbell, CAMERA_SELECTS[2]
     )
-    assert hass.states.get(entity_id).attributes[ATTR_OPTIONS] == [
+    assert hass.states.get(entity_id).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == [
         "Default Message ()",
         "LEAVE PACKAGE AT DOOR",
         "DO NOT DISTURB",
@@ -639,7 +651,7 @@ async def test_select_camera_ir_current_option(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected
-    assert expected in state.attributes[ATTR_OPTIONS]
+    assert expected in state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
 
 
 @pytest.mark.parametrize(
@@ -916,7 +928,7 @@ async def test_select_ptz_patrol_setup(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == PTZ_PATROL_STOP
-    options = state.attributes.get(ATTR_OPTIONS, [])
+    options = state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS, [])
     assert options == ["stop", "Patrol 1", "Patrol 2"]
 
 
@@ -1183,8 +1195,11 @@ async def test_select_nvr_arm_profile_created(
     state = hass.states.get(ARM_PROFILE_ENTITY_ID)
     assert state is not None
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_nvr_arm_profile_duplicate_names(
@@ -1207,7 +1222,7 @@ async def test_select_nvr_arm_profile_duplicate_names(
     assert state is not None
     # All labels always include the last 6 chars of the id for stability.
     assert state.state == "Home (111111)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
         "Home (111111)",
         "Home (222222)",
         "Away (333333)",
@@ -1608,7 +1623,10 @@ async def test_public_only_select_nvr_arm_profile(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
 
     await hass.services.async_call(
         "select",
@@ -1652,7 +1670,10 @@ async def test_public_only_select_nvr_arm_profile_ws_update(
 
     state = hass.states.get(entity_id)
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
 
 
 async def test_public_only_select_nvr_arm_profile_follows_public_ws(
@@ -1727,7 +1748,10 @@ async def test_public_only_select_nvr_arm_profile_follows_public_resync(
 
     state = hass.states.get(entity_id)
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
     ufp_public_only.api.update_public.assert_not_awaited()
 
 

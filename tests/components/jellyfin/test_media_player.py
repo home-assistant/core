@@ -1,41 +1,31 @@
 """Tests for the Jellyfin media_player platform."""
 
+from collections.abc import Generator
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.jellyfin.const import DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ALBUM_ARTIST,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_EPISODE,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_SEASON,
-    ATTR_MEDIA_SERIES_TITLE,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
     MediaClass,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerState,
     MediaType,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
-    ATTR_SUPPORTED_FEATURES,
     CommonServiceArgument,
+    EntityStateAttribute,
+    Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -45,6 +35,20 @@ from homeassistant.util.dt import utcnow
 from . import async_load_json_fixture
 
 
+@pytest.fixture(autouse=True)
+def override_platforms() -> Generator[None]:
+    """Override PLATFORMS."""
+    with patch("homeassistant.components.jellyfin.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def media_proxy_token() -> Generator[None]:
+    """Freeze the media proxy token, which otherwise varies per run."""
+    with patch("secrets.token_hex", return_value="mock_token"):
+        yield
+
+
 async def test_media_player(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -52,31 +56,13 @@ async def test_media_player(
     init_integration: MockConfigEntry,
     mock_jellyfin: MagicMock,
     mock_api: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the Jellyfin media player."""
-    state = hass.states.get("media_player.jellyfin_device")
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
-    assert state
-    assert state.state == MediaPlayerState.PAUSED
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "JELLYFIN-DEVICE"
-    assert state.attributes.get(ATTR_ICON) is None
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 0.0
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_MUTED) is True
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 60
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 10
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) == "EPISODE-UUID"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.TVSHOW
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) == "SERIES"
-    assert state.attributes.get(ATTR_MEDIA_SEASON) == 1
-    assert state.attributes.get(ATTR_MEDIA_EPISODE) == 3
-
-    entry = entity_registry.async_get(state.entity_id)
+    entry = entity_registry.async_get("media_player.jellyfin_device")
     assert entry
-    assert entry.device_id
-    assert entry.entity_category is None
-    assert entry.unique_id == "SERVER-UUID-SESSION-UUID"
 
     assert len(mock_api.sessions.mock_calls) == 1
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
@@ -112,24 +98,51 @@ async def test_media_player_music(
 
     assert state
     assert state.state == MediaPlayerState.PLAYING
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "JELLYFIN DEVICE FOUR"
-    assert state.attributes.get(ATTR_ICON) is None
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == 1.0
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_MUTED) is False
-    assert state.attributes.get(ATTR_MEDIA_DURATION) == 73
-    assert state.attributes.get(ATTR_MEDIA_POSITION) == 22
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT)
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_ID) == "MUSIC-UUID"
-    assert state.attributes.get(ATTR_MEDIA_CONTENT_TYPE) == MediaType.MUSIC
-    assert state.attributes.get(ATTR_MEDIA_ALBUM_NAME) == "ALBUM"
-    assert state.attributes.get(ATTR_MEDIA_ALBUM_ARTIST) == "Album Artist"
-    assert state.attributes.get(ATTR_MEDIA_ARTIST) == "Contributing Artist"
-    assert state.attributes.get(ATTR_MEDIA_TRACK) == 1
-    assert state.attributes.get(ATTR_MEDIA_SERIES_TITLE) is None
-    assert state.attributes.get(ATTR_MEDIA_SEASON) is None
-    assert state.attributes.get(ATTR_MEDIA_EPISODE) is None
-    entity_picture = state.attributes.get(ATTR_ENTITY_PICTURE)
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "JELLYFIN DEVICE FOUR"
+    )
+    assert state.attributes.get(EntityStateAttribute.ICON) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) == 1.0
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED)
+        is False
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_DURATION) == 73
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION) == 22
+    assert state.attributes.get(
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID)
+        == "MUSIC-UUID"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE)
+        == MediaType.MUSIC
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME)
+        == "ALBUM"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST)
+        == "Album Artist"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_ARTIST)
+        == "Contributing Artist"
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TRACK) == 1
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE) is None
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_SEASON) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_EPISODE) is None
+    entity_picture = state.attributes.get(EntityStateAttribute.ENTITY_PICTURE)
     assert entity_picture is not None
     assert entity_picture.startswith(
         "/api/media_player_proxy/media_player.jellyfin_device_four?token="
@@ -377,7 +390,7 @@ async def test_browse_media(
         response["result"]["children"][1]["thumbnail"]
         == "/api/brands/integration/jellyfin/logo.png"
     )
-    assert response["result"]["can_search"] is False
+    assert response["result"]["can_search"] is True
     assert response["result"]["children"][0] == expected_child_item
 
     # browse collection folder
@@ -843,7 +856,7 @@ async def test_capabilities_updated(
 
     state = hass.states.get("media_player.jellyfin_device")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     mock_api.sessions.return_value = sessions
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
@@ -851,7 +864,7 @@ async def test_capabilities_updated(
 
     state = hass.states.get("media_player.jellyfin_device")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         MediaPlayerEntityFeature.BROWSE_MEDIA
         | MediaPlayerEntityFeature.PLAY_MEDIA
         | MediaPlayerEntityFeature.PAUSE

@@ -10,7 +10,10 @@ from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
 )
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -36,7 +39,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     )
     assert (
         hass.states.get("sensor.smart_water_shutoff_today_s_water_usage").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.TOTAL_INCREASING
     )
@@ -44,7 +47,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     assert hass.states.get("sensor.smart_water_shutoff_water_flow_rate").state == "0"
     assert (
         hass.states.get("sensor.smart_water_shutoff_water_flow_rate").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.MEASUREMENT
     )
@@ -52,7 +55,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     assert hass.states.get("sensor.smart_water_shutoff_water_pressure").state == "54.2"
     assert (
         hass.states.get("sensor.smart_water_shutoff_water_pressure").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.MEASUREMENT
     )
@@ -60,7 +63,7 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     assert hass.states.get("sensor.smart_water_shutoff_water_temperature").state == "70"
     assert (
         hass.states.get("sensor.smart_water_shutoff_water_temperature").attributes[
-            ATTR_STATE_CLASS
+            SensorEntityCapabilityAttribute.STATE_CLASS
         ]
         == SensorStateClass.MEASUREMENT
     )
@@ -68,19 +71,25 @@ async def test_sensors(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
     # and 3 entities for the detector
     assert hass.states.get("sensor.kitchen_sink_temperature").state == "61"
     assert (
-        hass.states.get("sensor.kitchen_sink_temperature").attributes[ATTR_STATE_CLASS]
+        hass.states.get("sensor.kitchen_sink_temperature").attributes[
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        ]
         == SensorStateClass.MEASUREMENT
     )
 
     assert hass.states.get("sensor.kitchen_sink_humidity").state == "43"
     assert (
-        hass.states.get("sensor.kitchen_sink_humidity").attributes[ATTR_STATE_CLASS]
+        hass.states.get("sensor.kitchen_sink_humidity").attributes[
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        ]
         == SensorStateClass.MEASUREMENT
     )
 
     assert hass.states.get("sensor.kitchen_sink_battery").state == "100"
     assert (
-        hass.states.get("sensor.kitchen_sink_battery").attributes[ATTR_STATE_CLASS]
+        hass.states.get("sensor.kitchen_sink_battery").attributes[
+            SensorEntityCapabilityAttribute.STATE_CLASS
+        ]
         == SensorStateClass.MEASUREMENT
     )
 

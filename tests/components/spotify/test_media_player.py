@@ -27,11 +27,11 @@ from spotifyaio.models import Devices, ProductType
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEnqueue,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -42,8 +42,8 @@ from homeassistant.components.spotify import DOMAIN
 from homeassistant.components.spotify.media_player import SUPPORT_SPOTIFY
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -180,7 +180,7 @@ async def test_unknown_volume(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert state.state == MediaPlayerState.PLAYING
-    assert ATTR_MEDIA_VOLUME_LEVEL not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -683,7 +683,9 @@ async def test_source_devices(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
 
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["DESKTOP-BKC5SIK"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "DESKTOP-BKC5SIK"
+    ]
 
     mock_spotify.return_value.get_devices.side_effect = SpotifyConnectionError
     freezer.tick(timedelta(minutes=5))
@@ -693,7 +695,9 @@ async def test_source_devices(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["DESKTOP-BKC5SIK"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "DESKTOP-BKC5SIK"
+    ]
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -727,7 +731,7 @@ async def test_fallback_show_image(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE]
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
         == "/api/media_player_proxy/media_player.spotify_spotify_1"
         "?token=mock-token&cache=16ff384dbae94fea"
     )
@@ -749,7 +753,7 @@ async def test_no_episode_images(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
-    assert ATTR_ENTITY_PICTURE not in state.attributes
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -763,7 +767,7 @@ async def test_no_album_images(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
-    assert ATTR_ENTITY_PICTURE not in state.attributes
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -957,7 +961,9 @@ async def test_source_list_is_stable(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get("media_player.spotify_spotify_1"))
-    source_list = state.attributes[ATTR_INPUT_SOURCE_LIST]
+    source_list = state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert set(source_list) == {"DESKTOP-BKC5SIK", "Kitchen"}
 
     # The Spotify API does not guarantee an order, so the same devices can come
@@ -968,4 +974,7 @@ async def test_source_list_is_stable(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get("media_player.spotify_spotify_1"))
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == source_list
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == source_list
+    )

@@ -8,7 +8,7 @@ import pytest
 from homeassistant.components.broadlink.const import BROADLINK_DATA, DOMAIN
 from homeassistant.components.broadlink.device import get_domains
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_FRIENDLY_NAME, Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -315,7 +315,7 @@ async def test_device_setup_registry(
     for entry in er.async_entries_for_device(entity_registry, device_entry.id):
         assert (
             hass.states.get(entry.entity_id)
-            .attributes[ATTR_FRIENDLY_NAME]
+            .attributes[EntityStateAttribute.FRIENDLY_NAME]
             .startswith(device.name)
         )
 
@@ -418,6 +418,6 @@ async def test_device_update_listener(
     for entry in er.async_entries_for_device(entity_registry, device_entry.id):
         assert (
             hass.states.get(entry.entity_id)
-            .attributes[ATTR_FRIENDLY_NAME]
+            .attributes[EntityStateAttribute.FRIENDLY_NAME]
             .startswith("New Name")
         )

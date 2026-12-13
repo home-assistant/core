@@ -25,10 +25,10 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -36,7 +36,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.melcloud_home.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, Platform, TargetKey
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -103,6 +103,17 @@ async def test_climate_platform(
             },
             [HVACMode.OFF, HVACMode.HEAT],
             id="heat_only",
+        ),
+        pytest.param(
+            lambda caps: {**caps, "hasHeatOperationMode": False},
+            [
+                HVACMode.OFF,
+                HVACMode.COOL,
+                HVACMode.AUTO,
+                HVACMode.DRY,
+                HVACMode.FAN_ONLY,
+            ],
+            id="no_heat",
         ),
     ],
 )
@@ -214,6 +225,55 @@ async def test_ata_set_fan_mode(
 
 
 @pytest.mark.parametrize(
+    ("apply_capabilities", "expected_fan_modes"),
+    [
+        pytest.param(
+            lambda _: None,
+            ["auto", "speed_1", "speed_2", "speed_3", "speed_4", "speed_5"],
+            id="no_capabilities",
+        ),
+        pytest.param(
+            lambda caps: {**caps, "hasAutomaticFanSpeed": None},
+            ["auto", "speed_1", "speed_2", "speed_3", "speed_4", "speed_5"],
+            id="unknown_automatic_fan_speed",
+        ),
+        pytest.param(
+            lambda caps: {**caps, "numberOfFanSpeeds": 3},
+            ["auto", "speed_1", "speed_2", "speed_3"],
+            id="three_speeds",
+        ),
+        pytest.param(
+            lambda caps: {**caps, "hasAutomaticFanSpeed": False},
+            ["speed_1", "speed_2", "speed_3", "speed_4", "speed_5"],
+            id="no_automatic_fan_speed",
+        ),
+    ],
+)
+async def test_ata_fan_modes(
+    hass: HomeAssistant,
+    mock_melcloud_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    apply_capabilities: Callable[[dict[str, Any]], dict[str, Any] | None],
+    expected_fan_modes: list[str],
+) -> None:
+    """Test ATA fan modes follow the unit's capabilities."""
+    context: dict[str, Any] = await async_load_json_object_fixture(
+        hass, "context.json", DOMAIN
+    )
+    ata_unit = context["buildings"][0]["airToAirUnits"][0]
+    ata_unit["capabilities"] = apply_capabilities(ata_unit["capabilities"])
+    mock_melcloud_client.get_context.return_value = UserContext.model_validate(context)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ATA_ENTITY_ID))
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+        == expected_fan_modes
+    )
+
+
+@pytest.mark.parametrize(
     ("apply_capabilities", "expected_features"),
     [
         pytest.param(
@@ -263,7 +323,8 @@ async def test_ata_swing_features(
         ClimateEntityFeature.SWING_MODE | ClimateEntityFeature.SWING_HORIZONTAL_MODE
     )
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES] & swing_features == expected_features
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & swing_features
+        == expected_features
     )
 
 
@@ -666,7 +727,7 @@ async def test_ata_no_capabilities_temperature_range(
     assert (state := hass.states.get(ATA_ENTITY_ID))
     assert state.attributes["min_temp"] == 7
     assert state.attributes["max_temp"] == 35
-    assert ATTR_TARGET_TEMP_STEP not in state.attributes
+    assert ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP not in state.attributes
     assert HVACMode.FAN_ONLY in state.attributes["hvac_modes"]
 
 
@@ -711,7 +772,10 @@ async def test_target_temperature_step(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(entity_id))
-    assert state.attributes.get(ATTR_TARGET_TEMP_STEP) == expected_step
+    assert (
+        state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
+        == expected_step
+    )
 
 
 async def test_atw_zone_temperature_range(
@@ -792,7 +856,9 @@ async def test_atw_zone_hvac_action(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ATW_ZONE1_ENTITY_ID))
-    assert state.attributes.get(ATTR_HVAC_ACTION) == expected_action
+    assert (
+        state.attributes.get(ClimateEntityStateAttribute.HVAC_ACTION) == expected_action
+    )
 
 
 @pytest.mark.parametrize(

@@ -3,158 +3,1400 @@
   "mqtt_connected": true,
   "disabled_by": null,
   "disabled_polling": false,
-  "name": "测试无回路-多路计量cat.1",
+  "name": "多回路电能表 20 路",
   "category": "zndb",
   "product_id": "qxlwffgv8avf5rrw",
-  "product_name": "Test No Loop-Multi-Channel Metering Cat.1",
+  "product_name": "Multi-Channel Metering Cat.1",
   "online": true,
   "sub": false,
-  "time_zone": "+8:00",
-  "function": {},
-  "status_range": {
-    "phase_s1": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+  "time_zone": "+08:00",
+  "active_time": "2026-10-22T03:41:13+00:00",
+  "create_time": "2026-10-22T03:41:13+00:00",
+  "update_time": "2026-10-22T03:41:13+00:00",
+  "function": {
+    "event_clear": {
+      "type": "Boolean",
+      "value": {}
+    }
+  },
+  "local_strategy": {
+    "1": {
+      "value_convert": "default",
+      "status_code": "forward_energy_1",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_1\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s2": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "2": {
+      "value_convert": "default",
+      "status_code": "forward_energy_2",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_2\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s3": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "3": {
+      "value_convert": "default",
+      "status_code": "forward_energy_3",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_3\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s4": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "4": {
+      "value_convert": "default",
+      "status_code": "forward_energy_4",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_4\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s5": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "5": {
+      "value_convert": "default",
+      "status_code": "forward_energy_5",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_5\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s6": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "6": {
+      "value_convert": "default",
+      "status_code": "forward_energy_6",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_6\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s7": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "7": {
+      "value_convert": "default",
+      "status_code": "forward_energy_7",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_7\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s8": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "8": {
+      "value_convert": "default",
+      "status_code": "forward_energy_8",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_8\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s9": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "9": {
+      "value_convert": "default",
+      "status_code": "forward_energy_9",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_9\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s10": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "10": {
+      "value_convert": "default",
+      "status_code": "forward_energy_10",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_10\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s11": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "11": {
+      "value_convert": "default",
+      "status_code": "forward_energy_11",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_11\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s12": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "12": {
+      "value_convert": "default",
+      "status_code": "forward_energy_12",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_12\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s13": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "13": {
+      "value_convert": "default",
+      "status_code": "forward_energy_13",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_13\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s14": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "14": {
+      "value_convert": "default",
+      "status_code": "forward_energy_14",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_14\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s15": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "15": {
+      "value_convert": "default",
+      "status_code": "forward_energy_15",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_15\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s16": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "16": {
+      "value_convert": "default",
+      "status_code": "forward_energy_16",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_16\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s17": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "17": {
+      "value_convert": "default",
+      "status_code": "forward_energy_17",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_17\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s18": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "18": {
+      "value_convert": "default",
+      "status_code": "forward_energy_18",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_18\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s19": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "19": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_1",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_1\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     },
-    "phase_s20": {
-      "type": "String",
-      "value": {
-        "maxlen": 255
+    "20": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_2",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_2\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "21": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_3",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_3\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "22": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_4",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_4\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "23": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_5",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_5\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "24": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_6",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_6\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "25": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_7",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_7\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "26": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_8",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_8\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "27": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_9",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_9\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "28": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_10",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_10\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "29": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_11",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_11\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "30": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_12",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_12\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "31": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_13",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_13\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "32": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_14",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_14\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "33": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_15",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_15\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "34": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_16",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_16\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "35": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_17",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_17\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "36": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_18",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_18\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "37": {
+      "value_convert": "default",
+      "status_code": "phase_s1",
+      "config_item": {
+        "statusFormat": "{\"phase_s1\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "38": {
+      "value_convert": "default",
+      "status_code": "phase_s2",
+      "config_item": {
+        "statusFormat": "{\"phase_s2\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "39": {
+      "value_convert": "default",
+      "status_code": "phase_s3",
+      "config_item": {
+        "statusFormat": "{\"phase_s3\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "40": {
+      "value_convert": "default",
+      "status_code": "phase_s4",
+      "config_item": {
+        "statusFormat": "{\"phase_s4\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "41": {
+      "value_convert": "default",
+      "status_code": "phase_s5",
+      "config_item": {
+        "statusFormat": "{\"phase_s5\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "42": {
+      "value_convert": "default",
+      "status_code": "phase_s6",
+      "config_item": {
+        "statusFormat": "{\"phase_s6\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "43": {
+      "value_convert": "default",
+      "status_code": "phase_s7",
+      "config_item": {
+        "statusFormat": "{\"phase_s7\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "44": {
+      "value_convert": "default",
+      "status_code": "phase_s8",
+      "config_item": {
+        "statusFormat": "{\"phase_s8\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "45": {
+      "value_convert": "default",
+      "status_code": "phase_s9",
+      "config_item": {
+        "statusFormat": "{\"phase_s9\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "46": {
+      "value_convert": "default",
+      "status_code": "phase_s10",
+      "config_item": {
+        "statusFormat": "{\"phase_s10\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "47": {
+      "value_convert": "default",
+      "status_code": "phase_s11",
+      "config_item": {
+        "statusFormat": "{\"phase_s11\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "48": {
+      "value_convert": "default",
+      "status_code": "phase_s12",
+      "config_item": {
+        "statusFormat": "{\"phase_s12\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "49": {
+      "value_convert": "default",
+      "status_code": "phase_s13",
+      "config_item": {
+        "statusFormat": "{\"phase_s13\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "50": {
+      "value_convert": "default",
+      "status_code": "phase_s14",
+      "config_item": {
+        "statusFormat": "{\"phase_s14\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "51": {
+      "value_convert": "default",
+      "status_code": "phase_s15",
+      "config_item": {
+        "statusFormat": "{\"phase_s15\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "52": {
+      "value_convert": "default",
+      "status_code": "phase_s16",
+      "config_item": {
+        "statusFormat": "{\"phase_s16\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "53": {
+      "value_convert": "default",
+      "status_code": "phase_s17",
+      "config_item": {
+        "statusFormat": "{\"phase_s17\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "54": {
+      "value_convert": "default",
+      "status_code": "phase_s18",
+      "config_item": {
+        "statusFormat": "{\"phase_s18\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "73": {
+      "value_convert": "default",
+      "status_code": "meter_id",
+      "config_item": {
+        "statusFormat": "{\"meter_id\":\"$\"}",
+        "valueDesc": "{\"maxlen\":255}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "74": {
+      "value_convert": "default",
+      "status_code": "imei_imsi",
+      "config_item": {
+        "statusFormat": "{\"imei_imsi\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "76": {
+      "value_convert": "default",
+      "status_code": "supply_frequency",
+      "config_item": {
+        "statusFormat": "{\"supply_frequency\":\"$\"}",
+        "valueDesc": "{\"unit\":\"Hz\",\"min\":0,\"max\":9999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "77": {
+      "value_convert": "default",
+      "status_code": "ct_ration",
+      "config_item": {
+        "statusFormat": "{\"ct_ration\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Raw",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "79": {
+      "value_convert": "default",
+      "status_code": "event_clear",
+      "config_item": {
+        "statusFormat": "{\"event_clear\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "81": {
+      "value_convert": "default",
+      "status_code": "online_state",
+      "config_item": {
+        "statusFormat": "{\"online_state\":\"$\"}",
+        "valueDesc": "{\"range\":[\"online\",\"offline\"]}",
+        "valueType": "Enum",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "108": {
+      "value_convert": "default",
+      "status_code": "forward_energy_19",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_19\":\"$\"}",
+        "valueDesc": "{\"unit\":\"\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "109": {
+      "value_convert": "default",
+      "status_code": "forward_energy_20",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_20\":\"$\"}",
+        "valueDesc": "{\"unit\":\"\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "110": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_19",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_19\":\"$\"}",
+        "valueDesc": "{\"unit\":\"\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "111": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_20",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_20\":\"$\"}",
+        "valueDesc": "{\"unit\":\"\",\"min\":0,\"max\":9999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "114": {
+      "value_convert": "default",
+      "status_code": "phase_s19",
+      "config_item": {
+        "statusFormat": "{\"phase_s19\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
+      }
+    },
+    "115": {
+      "value_convert": "default",
+      "status_code": "phase_s20",
+      "config_item": {
+        "statusFormat": "{\"phase_s20\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "qxlwffgv8avf5rrw"
       }
     }
   },
-  "status": {
-    "phase_s1": "020F08FD00044C0000D20000320000DC5F00",
-    "phase_s2": "020F08FE0008980001A40000640001B86000",
-    "phase_s3": "020F08FF000CE40002760000960002946100",
-    "phase_s4": "020F09000011300003480000C80003706200",
-    "phase_s5": "020F090100157C00041A0000FA00044C6300",
-    "phase_s6": "020F09020019C80004EC00012C0005285E00",
-    "phase_s7": "020F0903001E140005BE00015E0006045F00",
-    "phase_s8": "020F09040022600006900001900006E06000",
-    "phase_s9": "020F09050026AC0007620001C20007BC6100",
-    "phase_s10": "020F0906002AF80008340001F40008986200",
-    "phase_s11": "020F0907002F440009060002260009746300",
-    "phase_s12": "020F09080033900009D8000258000A505E00",
-    "phase_s13": "020F09090037DC000AAA00028A000B2C5F00",
-    "phase_s14": "020F090A003C28000B7C0002BC000C086000",
-    "phase_s15": "020F090B004074000C4E0002EE000CE46100",
-    "phase_s16": "020F090C0044C0000D20000320000DC06200",
-    "phase_s17": "020F090D00490C000DF2000352000E9C6300",
-    "phase_s18": "020F090E004D58000EC4000384000F785E00",
-    "phase_s19": "020F090D00490C000DF2000352000E9C6300",
-    "phase_s20": "020F090E004D58000EC4000384000F785E00"
+  "status_range": {
+    "forward_energy_1": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_2": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_3": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_4": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_5": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_6": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_7": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_8": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_9": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_10": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_11": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_12": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_13": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_14": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_15": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_16": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_17": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_18": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_1": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_2": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_3": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_4": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_5": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_6": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_7": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_8": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_9": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_10": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_11": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_12": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_13": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_14": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_15": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_16": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_17": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_18": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "phase_s1": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s2": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s3": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s4": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s5": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s6": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s7": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s8": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s9": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s10": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s11": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s12": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s13": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s14": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s15": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s16": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s17": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s18": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "meter_id": {
+      "type": "String",
+      "value": {
+        "maxlen": 255
+      },
+      "report_type": null
+    },
+    "imei_imsi": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "supply_frequency": {
+      "type": "Integer",
+      "value": {
+        "unit": "Hz",
+        "min": 0,
+        "max": 9999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "ct_ration": {
+      "type": "Raw",
+      "value": {},
+      "report_type": null
+    },
+    "event_clear": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "online_state": {
+      "type": "Enum",
+      "value": {
+        "range": ["online", "offline"]
+      },
+      "report_type": null
+    },
+    "forward_energy_19": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "forward_energy_20": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_19": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_20": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": 0,
+        "max": 9999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "phase_s19": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "phase_s20": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    }
   },
-  "set_up": false,
+  "status": {
+    "forward_energy_1": 18267,
+    "forward_energy_2": 58813,
+    "forward_energy_3": 47572,
+    "forward_energy_4": 5376,
+    "forward_energy_5": 54218,
+    "forward_energy_6": 29420,
+    "forward_energy_7": 15379,
+    "forward_energy_8": 15897,
+    "forward_energy_9": 46936,
+    "forward_energy_10": 7352,
+    "forward_energy_11": 34951,
+    "forward_energy_12": 34209,
+    "forward_energy_13": 15919,
+    "forward_energy_14": 11419,
+    "forward_energy_15": 39086,
+    "forward_energy_16": 7853,
+    "forward_energy_17": 38664,
+    "forward_energy_18": 22860,
+    "reverse_energy_1": 0,
+    "reverse_energy_2": 0,
+    "reverse_energy_3": 0,
+    "reverse_energy_4": 40,
+    "reverse_energy_5": 0,
+    "reverse_energy_6": 0,
+    "reverse_energy_7": 0,
+    "reverse_energy_8": 0,
+    "reverse_energy_9": 0,
+    "reverse_energy_10": 0,
+    "reverse_energy_11": 0,
+    "reverse_energy_12": 0,
+    "reverse_energy_13": 1260,
+    "reverse_energy_14": 0,
+    "reverse_energy_15": 0,
+    "reverse_energy_16": 0,
+    "reverse_energy_17": 0,
+    "reverse_energy_18": 80,
+    "phase_s1": "020F090000065B0001600000810001775E00",
+    "phase_s2": "020F08FC0010F10003C80000F30003E66100",
+    "phase_s3": "020F08F7001AA50005A000026500061D5C00",
+    "phase_s4": "020F090000018200004000003E0000594800",
+    "phase_s5": "020F08EF0021B90007B60000000007B66400",
+    "phase_s6": "020F08FF000D650002B70001780003165800",
+    "phase_s7": "020F09000004280000E400005A0000F55D00",
+    "phase_s8": "020F08F80004F800011500005C0001245F00",
+    "phase_s9": "020F08F4000F1F0003540000F70003776000",
+    "phase_s10": "020F08F60008690001A40001040001EE5500",
+    "phase_s11": "020F08EE00150000045E0001FE0004CD5B00",
+    "phase_s12": "020F08F70010140003490001AF0003B15900",
+    "phase_s13": "020F08F900052300012B00002A00012E6300",
+    "phase_s14": "020F08F90003680000BC0000440000C85E00",
+    "phase_s15": "020F0903000B7D0002920000A30002A66100",
+    "phase_s16": "020F090700027E00007300005C0000934E00",
+    "phase_s17": "020F0903001EE40007200000000007206400",
+    "phase_s18": "020F090700058A0001380000650001485F00",
+    "meter_id": "",
+    "imei_imsi": "",
+    "supply_frequency": 5000,
+    "ct_ration": "",
+    "event_clear": false,
+    "online_state": "online",
+    "forward_energy_19": 41121,
+    "forward_energy_20": 4295,
+    "reverse_energy_19": 0,
+    "reverse_energy_20": 0,
+    "phase_s19": "020F0904000CEA0002DC0000D70002FB6000",
+    "phase_s20": "020F090800011E00002E00002F0000424600"
+  },
+  "set_up": true,
   "support_local": true
 }

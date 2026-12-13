@@ -14,15 +14,10 @@ from pytradfri.const import (
 from pytradfri.device import Device
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -80,41 +75,48 @@ def bulb_cws_color_temp() -> str:
             "bulb_w",
             "light.test_w",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS],
-                ATTR_COLOR_MODE: ColorMode.BRIGHTNESS,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.BRIGHTNESS
+                ],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.BRIGHTNESS,
             },
         ),
         (
             "bulb_ws",
             "light.test_ws",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_COLOR_TEMP_KELVIN: 2500,
-                ATTR_MAX_COLOR_TEMP_KELVIN: 4000,
-                ATTR_MIN_COLOR_TEMP_KELVIN: 2202,
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
-                ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityStateAttribute.COLOR_TEMP_KELVIN: 2500,
+                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 4000,
+                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2202,
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.COLOR_TEMP
+                ],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.COLOR_TEMP,
             },
         ),
         (
             "bulb_cws",
             "light.test_cws",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_HS_COLOR: (29.812, 65.252),
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS],
-                ATTR_COLOR_MODE: ColorMode.HS,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityStateAttribute.HS_COLOR: (29.812, 65.252),
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
             },
         ),
         (
             "bulb_cws_color_temp",
             "light.test_cws_color_temp",
             {
-                ATTR_BRIGHTNESS: 250,
-                ATTR_HS_COLOR: (29.812, 65.252),
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP, ColorMode.HS],
-                ATTR_COLOR_MODE: ColorMode.HS,
+                LightEntityStateAttribute.BRIGHTNESS: 250,
+                LightEntityStateAttribute.HS_COLOR: (29.812, 65.252),
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.COLOR_TEMP,
+                    ColorMode.HS,
+                ],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
             },
         ),
     ],
@@ -507,7 +509,9 @@ async def test_light_without_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
 
     await command_store.trigger_observe_callback(
         hass,
@@ -518,7 +522,11 @@ async def test_light_without_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_BRIGHTNESS] == 250
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 2500
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 250
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 2500

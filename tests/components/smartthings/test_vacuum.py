@@ -10,9 +10,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smartthings import MAIN
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
     DOMAIN as VACUUM_DOMAIN,
     VacuumActivity,
+    VacuumEntityStateAttribute,
     VacuumService,
     VacuumServiceArgument,
 )
@@ -142,7 +142,10 @@ async def test_fan_speed_update(
     await setup_integration(hass, mock_config_entry)
 
     assert (
-        hass.states.get("vacuum.robot_vacuum").attributes[ATTR_FAN_SPEED] == "maximum"
+        hass.states.get("vacuum.robot_vacuum").attributes[
+            VacuumEntityStateAttribute.FAN_SPEED
+        ]
+        == "maximum"
     )
 
     await trigger_update(
@@ -154,7 +157,12 @@ async def test_fan_speed_update(
         "extraSilence",
     )
 
-    assert hass.states.get("vacuum.robot_vacuum").attributes[ATTR_FAN_SPEED] == "quiet"
+    assert (
+        hass.states.get("vacuum.robot_vacuum").attributes[
+            VacuumEntityStateAttribute.FAN_SPEED
+        ]
+        == "quiet"
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["da_rvc_map_01011"])

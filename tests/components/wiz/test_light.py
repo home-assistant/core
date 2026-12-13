@@ -9,14 +9,9 @@ from pywizlight.exceptions import (
 )
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -127,7 +122,7 @@ async def test_rgbww_light(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_RGBWW_COLOR] == (1, 2, 3, 4, 5)
+    assert state.attributes[LightEntityStateAttribute.RGBWW_COLOR] == (1, 2, 3, 4, 5)
 
     bulb.turn_on.reset_mock()
     await hass.services.async_call(
@@ -147,7 +142,7 @@ async def test_rgbww_light(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 6535
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 6535
 
     bulb.turn_on.reset_mock()
     await hass.services.async_call(
@@ -167,8 +162,8 @@ async def test_rgbww_light(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Ocean"
-    assert state.attributes[ATTR_COLOR_MODE] == "brightness"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Ocean"
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
 
     bulb.turn_on.reset_mock()
     await hass.services.async_call(
@@ -184,8 +179,8 @@ async def test_rgbww_light(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Forest"
-    assert state.attributes[ATTR_COLOR_MODE] == "onoff"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Forest"
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == "onoff"
 
     bulb.turn_on.reset_mock()
     await hass.services.async_call(
@@ -216,7 +211,7 @@ async def test_rgbw_light(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_RGBW_COLOR] == (1, 2, 3, 4)
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (1, 2, 3, 4)
 
     bulb.turn_on.reset_mock()
     await hass.services.async_call(
@@ -255,7 +250,7 @@ async def test_turnable_light(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 6535
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 6535
 
 
 async def test_old_firmware_dimmable_light(hass: HomeAssistant) -> None:
@@ -278,7 +273,7 @@ async def test_old_firmware_dimmable_light(hass: HomeAssistant) -> None:
     )
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     bulb.turn_on.reset_mock()
     await hass.services.async_call(
@@ -302,7 +297,7 @@ async def test_light_without_any_color_state(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.mock_title")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.UNKNOWN
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.UNKNOWN
 
 
 async def test_light_without_state(hass: HomeAssistant) -> None:

@@ -12,7 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator
 import respx
 
-from homeassistant.const import ATTR_ENTITY_PICTURE, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 
 from . import COVER_IMAGE, USERNAME_1, MockNetwork, MockUser, mock_track
@@ -44,7 +44,9 @@ async def _async_get_image(
 ) -> tuple[HTTPStatus, bytes]:
     """Return the status and body of the image served by Home Assistant."""
     client = await hass_client()
-    resp = await client.get(hass.states.get(ENTITY_ID).attributes[ATTR_ENTITY_PICTURE])
+    resp = await client.get(
+        hass.states.get(ENTITY_ID).attributes[EntityStateAttribute.ENTITY_PICTURE]
+    )
     return resp.status, await resp.read()
 
 

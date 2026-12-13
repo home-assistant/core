@@ -164,6 +164,14 @@ async def test_save_preferences(
                 "number_energy_price": None,
                 "name": "My water",
             },
+            {
+                "type": "heat",
+                "stat_energy_from": "sensor.heat",
+                "stat_cost": None,
+                "entity_energy_price": None,
+                "number_energy_price": None,
+                "name": "My heat",
+            },
         ],
         "device_consumption": [
             {
@@ -183,6 +191,13 @@ async def test_save_preferences(
             {
                 "stat_consumption": "sensor.gas_meter",
                 "name": "Gas Meter",
+            }
+        ],
+        "device_consumption_heat": [
+            {
+                "stat_consumption": "sensor.heat_meter",
+                "stat_rate": "sensor.heat_meter_power",
+                "name": "Heat Meter",
             }
         ],
         "fixed_costs": [
@@ -396,6 +411,7 @@ async def test_validate(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 

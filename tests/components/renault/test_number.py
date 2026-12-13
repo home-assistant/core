@@ -16,7 +16,7 @@ from homeassistant.components.number import (
 )
 from homeassistant.components.renault.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ASSUMED_STATE, Platform, TargetKey
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -142,8 +142,8 @@ async def test_number_action(
     target_charge_level = hass.states.get("number.reg_zoe_40_target_charge_level")
     assert min_charge_level.state == "15"
     assert target_charge_level.state == "80"
-    assert not min_charge_level.attributes.get(ATTR_ASSUMED_STATE)
-    assert not target_charge_level.attributes.get(ATTR_ASSUMED_STATE)
+    assert not min_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
+    assert not target_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     with patch(
         "renault_api.renault_vehicle.RenaultVehicle.set_battery_soc",
@@ -167,8 +167,8 @@ async def test_number_action(
     target_charge_level = hass.states.get("number.reg_zoe_40_target_charge_level")
     assert min_charge_level.state == str(expected_min)
     assert target_charge_level.state == str(expected_target)
-    assert min_charge_level.attributes.get(ATTR_ASSUMED_STATE)
-    assert target_charge_level.attributes.get(ATTR_ASSUMED_STATE)
+    assert min_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
+    assert target_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.usefixtures("fixtures_with_no_data")

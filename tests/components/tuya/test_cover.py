@@ -9,8 +9,8 @@ from syrupy.assertion import SnapshotAssertion
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
 )
@@ -170,7 +170,7 @@ async def test_percent_state_on_cover(
 
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} does not exist"
-    assert state.attributes[ATTR_CURRENT_POSITION] == percent_state
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == percent_state
 
 
 @pytest.mark.parametrize(
@@ -238,7 +238,10 @@ async def test_clkg_wltqkykhni0papzj_state(
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} does not exist"
     assert state.state == expected_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == expected_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
 
 
 @pytest.mark.parametrize(

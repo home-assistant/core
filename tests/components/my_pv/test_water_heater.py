@@ -12,11 +12,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.water_heater import (
-    ATTR_TEMPERATURE,
     DOMAIN as WATER_HEATER_DOMAIN,
     STATE_ELECTRIC,
     WaterHeaterService,
     WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -251,7 +251,7 @@ async def test_water_heater_set_temp(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("water_heater.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 62.1
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 62.1
 
     mock_my_pv_client.target_temperature = 35
 
@@ -267,7 +267,7 @@ async def test_water_heater_set_temp(
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(35)
 
     state = hass.states.get("water_heater.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 35
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 35
 
 
 async def test_water_heater_set_temp_false(
@@ -293,7 +293,7 @@ async def test_water_heater_set_temp_false(
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(35)
 
     state = hass.states.get("water_heater.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 62.1
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 62.1
 
 
 @pytest.mark.parametrize(
@@ -329,4 +329,4 @@ async def test_water_heater_set_temp_raises_error(
     mock_my_pv_client.set_target_temperature.assert_awaited_once_with(35)
 
     state = hass.states.get("water_heater.my_pv_ac_elwa_2")
-    assert state.attributes[ATTR_TEMPERATURE] == 62.1
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 62.1

@@ -1,6 +1,6 @@
 """Coordinator to handle Opower connections."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 from typing import Any, cast, override
@@ -42,7 +42,51 @@ from .const import CONF_LOGIN_DATA, CONF_TOTP_SECRET, CONF_UTILITY, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
+# How far before now hourly reads go, and how far back the fetch reaches for cost
+# that lags usage. Cost lagging further is left, so an account whose pricing
+# stopped isn't refetched at length on every update.
+MAX_COST_LAG = timedelta(days=2 * 30)
+
 type OpowerConfigEntry = ConfigEntry[OpowerCoordinator]
+
+
+@dataclass
+class _StatisticSeries:
+    """Rows for one statistic and the start of its last stored row, if any."""
+
+    metadata: StatisticMetaData
+    rows: list[tuple[datetime, float]]
+    last_start: float | None
+
+
+@dataclass
+class _Baseline:
+    """Where a statistic resumes from.
+
+    Rows at or before `after` are not written; None means every row is
+    written. `kept` holds stored rows after it that no new row replaces.
+    """
+
+    total: float
+    after: float | None
+    kept: list[tuple[datetime, float]] = field(default_factory=list)
+
+
+def _should_update(series: _StatisticSeries) -> bool:
+    """Whether a statistic has rows that can be written without a discontinuity."""
+    if not series.rows:
+        return False
+    if (
+        series.last_start is not None
+        and series.rows[-1][0].timestamp() < series.last_start
+    ):
+        # Likely a truncated response
+        _LOGGER.debug(
+            "Reads for %s end before its last statistic; skipping",
+            series.metadata["statistic_id"],
+        )
+        return False
+    return True
 
 
 @dataclass
@@ -222,194 +266,257 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 unit_of_measurement=consumption_unit,
             )
 
-            last_stat = await get_instance(self.hass).async_add_executor_job(
-                get_last_statistics, self.hass, 1, consumption_statistic_id, True, set()
+            last_starts = await get_instance(self.hass).async_add_executor_job(
+                self._get_last_stat_starts,
+                [
+                    consumption_statistic_id,
+                    return_statistic_id,
+                    cost_statistic_id,
+                    compensation_statistic_id,
+                ],
             )
-            if not last_stat:
-                _LOGGER.debug("Updating statistic for the first time")
-                cost_reads = await self._async_get_cost_reads(
-                    account, self.api.utility.timezone()
-                )
-                cost_sum = 0.0
-                compensation_sum = 0.0
-                consumption_sum = 0.0
-                return_sum = 0.0
-                last_stats_time = None
-            else:
-                migrated = await self._async_maybe_migrate_statistics(
-                    account.utility_account_id,
-                    {
-                        cost_statistic_id: compensation_statistic_id,
-                        consumption_statistic_id: return_statistic_id,
-                    },
-                    {
-                        cost_statistic_id: cost_metadata,
-                        compensation_statistic_id: compensation_metadata,
-                        consumption_statistic_id: consumption_metadata,
-                        return_statistic_id: return_metadata,
-                    },
-                )
-                if migrated:
-                    # Skip update to avoid working on old data since
-                    # the migration is done
-                    # asynchronously. Update the statistics in the next refresh in 12h.
-                    _LOGGER.debug(
-                        "Statistics migration completed. Skipping update for now"
-                    )
-                    continue
-                cost_reads = await self._async_get_cost_reads(
-                    account,
-                    self.api.utility.timezone(),
-                    last_stat[consumption_statistic_id][0]["start"],
-                )
-                if not cost_reads:
-                    _LOGGER.debug("No recent usage/cost data. Skipping update")
-                    continue
-                start = min(
-                    cost_reads[0].start_time,
-                    dt_util.utc_from_timestamp(
-                        last_stat[consumption_statistic_id][0]["start"]
-                    ),
-                )
-                _LOGGER.debug("Getting statistics at: %s", start)
-                # In the common case there should be a previous statistic at start time
-                # so we only need to fetch one statistic. If there isn't any, fetch all.
-                stats = await get_instance(self.hass).async_add_executor_job(
-                    self._get_statistics,
-                    start,
-                    {
-                        cost_statistic_id,
-                        compensation_statistic_id,
-                        consumption_statistic_id,
-                        return_statistic_id,
-                    },
-                )
-                # We are in this code path only if get_last_statistics found a stat
-                # so statistics_during_period should also have found at least one.
-                assert stats
-
-                def _safe_get_sum(records: list[Any]) -> float:
-                    if records and "sum" in records[0]:
-                        return float(records[0]["sum"])
-                    return 0.0
-
-                cost_sum = _safe_get_sum(stats.get(cost_statistic_id, []))
-                compensation_sum = _safe_get_sum(
-                    stats.get(compensation_statistic_id, [])
-                )
-                consumption_sum = _safe_get_sum(stats.get(consumption_statistic_id, []))
-                return_sum = _safe_get_sum(stats.get(return_statistic_id, []))
-                last_stats_time = stats[consumption_statistic_id][0]["start"]
-
-            if cost_reads:
-                last_changed_per_account[account.utility_account_id] = cost_reads[
-                    -1
-                ].start_time
-            elif last_stats_time is not None:
+            last_consumption_start = last_starts[consumption_statistic_id]
+            last_cost_start = last_starts[cost_statistic_id]
+            if last_consumption_start is not None:
+                # Advanced below only by consumption that is actually written
                 last_changed_per_account[account.utility_account_id] = (
-                    dt_util.utc_from_timestamp(last_stats_time)
+                    dt_util.utc_from_timestamp(last_consumption_start)
                 )
+            # Before a backfill too: it keeps stored rows, so they're migrated first
+            migrated = await self._async_maybe_migrate_statistics(
+                account.utility_account_id,
+                # Only a source with statistics and a target without needs it
+                {
+                    source_id: target_id
+                    for source_id, target_id in (
+                        (cost_statistic_id, compensation_statistic_id),
+                        (consumption_statistic_id, return_statistic_id),
+                    )
+                    if last_starts[source_id] is not None
+                    and last_starts[target_id] is None
+                },
+                {
+                    cost_statistic_id: cost_metadata,
+                    compensation_statistic_id: compensation_metadata,
+                    consumption_statistic_id: consumption_metadata,
+                    return_statistic_id: return_metadata,
+                },
+            )
+            if migrated:
+                # Skip update to avoid working on old data since
+                # the migration is done
+                # asynchronously. Update the statistics in the next refresh in 12h.
+                _LOGGER.debug("Statistics migration completed. Skipping update for now")
+                continue
+            if last_consumption_start is None:
+                _LOGGER.debug("Updating statistic for the first time")
+                start_time = None
+            else:
+                start_time = last_consumption_start
+                if (
+                    last_cost_start is not None
+                    and (dt_util.utcnow() - MAX_COST_LAG).timestamp()
+                    <= last_cost_start
+                    < start_time
+                ):
+                    # Cost lags usage (the utility hasn't priced the latest reads
+                    # yet): reach back far enough to fill it in.
+                    start_time = last_cost_start
+            cost_reads = await self._async_get_cost_reads(
+                account, self.api.utility.timezone(), start_time
+            )
+            if not cost_reads:
+                _LOGGER.debug("No recent usage/cost data. Skipping update")
+                continue
 
-            cost_statistics = []
-            compensation_statistics = []
-            consumption_statistics = []
-            return_statistics = []
-
+            # Usage for every read; cost only for the reads the utility has priced.
+            # Each statistic resumes from its own rows, so cost fills in once it's
+            # published.
+            consumption_rows: list[tuple[datetime, float]] = []
+            return_rows: list[tuple[datetime, float]] = []
             for cost_read in cost_reads:
-                start = cost_read.start_time
-                if last_stats_time is not None and start.timestamp() <= last_stats_time:
-                    continue
-
-                cost_state = max(0, cost_read.provided_cost)
-                compensation_state = max(0, -cost_read.provided_cost)
                 # Prefer the meter's own import and export registers when the
                 # utility publishes them. Splitting the net consumption on its
                 # sign undercounts both directions on a net-metered site,
                 # because an interval that is net-export can still contain real
                 # import (and vice versa).
                 if cost_read.imported is not None and cost_read.exported is not None:
-                    consumption_state = cost_read.imported
-                    return_state = cost_read.exported
+                    consumption_rows.append((cost_read.start_time, cost_read.imported))
+                    return_rows.append((cost_read.start_time, cost_read.exported))
                 else:
-                    consumption_state = max(0, cost_read.consumption)
-                    return_state = max(0, -cost_read.consumption)
-
-                cost_sum += cost_state
-                compensation_sum += compensation_state
-                consumption_sum += consumption_state
-                return_sum += return_state
-
-                cost_statistics.append(
-                    StatisticData(start=start, state=cost_state, sum=cost_sum)
-                )
-                compensation_statistics.append(
-                    StatisticData(
-                        start=start, state=compensation_state, sum=compensation_sum
+                    consumption_rows.append(
+                        (cost_read.start_time, max(0, cost_read.consumption))
                     )
-                )
-                consumption_statistics.append(
-                    StatisticData(
-                        start=start, state=consumption_state, sum=consumption_sum
+                    return_rows.append(
+                        (cost_read.start_time, max(0, -cost_read.consumption))
                     )
+            priced = [
+                (cost_read.start_time, cost_read.provided_cost)
+                for cost_read in cost_reads
+                if cost_read.provided_cost is not None
+            ]
+            all_series = [
+                _StatisticSeries(
+                    consumption_metadata, consumption_rows, last_consumption_start
+                ),
+                _StatisticSeries(
+                    return_metadata, return_rows, last_starts[return_statistic_id]
+                ),
+                _StatisticSeries(
+                    cost_metadata,
+                    [(start, max(0, cost)) for start, cost in priced],
+                    last_cost_start,
+                ),
+                _StatisticSeries(
+                    compensation_metadata,
+                    [(start, max(0, -cost)) for start, cost in priced],
+                    last_starts[compensation_statistic_id],
+                ),
+            ]
+            if last_consumption_start is None:
+                # A backfill fetches the full history at coarse resolution (bill,
+                # then day, then hour): a statistic already stored keeps its finer
+                # rows and is written only after its last one.
+                for series in all_series:
+                    if series.last_start is not None:
+                        series.rows = [
+                            row
+                            for row in series.rows
+                            if row[0].timestamp() > series.last_start
+                        ]
+            written = await self._async_add_statistics(
+                [series for series in all_series if _should_update(series)]
+            )
+            if consumption_written := written.get(consumption_statistic_id):
+                last_changed_per_account[account.utility_account_id] = max(
+                    consumption_written,
+                    last_changed_per_account.get(
+                        account.utility_account_id, consumption_written
+                    ),
                 )
-                return_statistics.append(
-                    StatisticData(start=start, state=return_state, sum=return_sum)
-                )
-
-            _LOGGER.debug(
-                "Adding %s statistics for %s",
-                len(cost_statistics),
-                cost_statistic_id,
-            )
-            async_add_external_statistics(self.hass, cost_metadata, cost_statistics)
-            _LOGGER.debug(
-                "Adding %s statistics for %s",
-                len(compensation_statistics),
-                compensation_statistic_id,
-            )
-            async_add_external_statistics(
-                self.hass, compensation_metadata, compensation_statistics
-            )
-            _LOGGER.debug(
-                "Adding %s statistics for %s",
-                len(consumption_statistics),
-                consumption_statistic_id,
-            )
-            async_add_external_statistics(
-                self.hass, consumption_metadata, consumption_statistics
-            )
-            _LOGGER.debug(
-                "Adding %s statistics for %s",
-                len(return_statistics),
-                return_statistic_id,
-            )
-            async_add_external_statistics(self.hass, return_metadata, return_statistics)
 
         return last_changed_per_account
 
-    def _get_statistics(
-        self, start: datetime, statistic_ids: set[str]
-    ) -> dict[str, list[Any]]:
-        """Get the statistics at start, or the oldest statistics after start."""
-        stats: dict[str, list[Any]] = {}
-        for end in (start + timedelta(seconds=1), None):
-            stats = statistics_during_period(
+    def _get_last_stat_starts(
+        self, statistic_ids: list[str]
+    ) -> dict[str, float | None]:
+        """Return the start of the last statistic of each statistic_id.
+
+        Runs in the recorder executor; all lookups share one job.
+        """
+        starts: dict[str, float | None] = {}
+        for statistic_id in statistic_ids:
+            last_stat = get_last_statistics(self.hass, 1, statistic_id, True, set())
+            starts[statistic_id] = (
+                last_stat[statistic_id][0]["start"] if last_stat else None
+            )
+        return starts
+
+    def _get_baselines(
+        self, all_series: list[_StatisticSeries]
+    ) -> list[_Baseline | None]:
+        """Return where each statistic resumes from.
+
+        Runs in the recorder executor, so all statistics share one job, and those
+        that resume from the same time share one query. None for a statistic that
+        had rows when the update started but has none now (cleared during the
+        update): writing it from 0 for this window alone would leave its older
+        history missing for good, so it waits for the next update.
+        """
+        by_start: dict[datetime, list[_StatisticSeries]] = {}
+        starts: list[datetime | None] = []
+        for series in all_series:
+            if series.last_start is None:
+                starts.append(None)
+                continue
+            start = min(
+                series.rows[0][0], dt_util.utc_from_timestamp(series.last_start)
+            )
+            starts.append(start)
+            by_start.setdefault(start, []).append(series)
+        stats_by_start: dict[datetime, dict[str, list[Any]]] = {}
+        for start, group in by_start.items():
+            _LOGGER.debug("Getting statistics from: %s", start)
+            stats_by_start[start] = statistics_during_period(
                 self.hass,
                 start,
-                end,
-                statistic_ids,
+                dt_util.utc_from_timestamp(
+                    max(cast(float, series.last_start) for series in group)
+                )
+                + timedelta(seconds=1),
+                {series.metadata["statistic_id"] for series in group},
                 "hour",
                 None,
-                {"sum"},
+                {"state", "sum"},
             )
-            if stats:
-                break
-            if end:
-                _LOGGER.debug(
-                    "Not found. Trying to find the oldest statistic after %s",
-                    start,
+        baselines: list[_Baseline | None] = []
+        for series, series_start in zip(all_series, starts, strict=True):
+            if series_start is None:
+                baselines.append(_Baseline(0.0, None))
+                continue
+            records = stats_by_start[series_start].get(series.metadata["statistic_id"])
+            if not records:
+                baselines.append(None)
+                continue
+            # A stored row the response has no new value for (unpriced, or the
+            # read is missing) is written back, so the sums after it stay right
+            new_starts = {start.timestamp() for start, _ in series.rows}
+            baselines.append(
+                _Baseline(
+                    float(records[0].get("sum") or 0.0),
+                    records[0]["start"],
+                    [
+                        (
+                            dt_util.utc_from_timestamp(record["start"]),
+                            float(record.get("state") or 0.0),
+                        )
+                        for record in records[1:]
+                        if record["start"] not in new_starts
+                    ],
                 )
-        return stats
+            )
+        return baselines
+
+    async def _async_add_statistics(
+        self, all_series: list[_StatisticSeries]
+    ) -> dict[str, datetime]:
+        """Add statistics, each resuming from its own stored rows.
+
+        Rows at or before the statistic it resumes from are skipped; the rest
+        replace what's there, so data the utility corrects or prices later is
+        picked up. Returns the start of the last row written per statistic.
+        """
+        if not all_series:
+            return {}
+        baselines = await get_instance(self.hass).async_add_executor_job(
+            self._get_baselines, all_series
+        )
+        written: dict[str, datetime] = {}
+        for series, baseline in zip(all_series, baselines, strict=True):
+            statistic_id = series.metadata["statistic_id"]
+            if baseline is None:
+                _LOGGER.debug(
+                    "Statistics for %s were removed during the update; skipping",
+                    statistic_id,
+                )
+                continue
+            total = baseline.total
+            statistics = []
+            # New rows replace kept ones, and a later duplicate an earlier one
+            for start, state in sorted(
+                {**dict(baseline.kept), **dict(series.rows)}.items()
+            ):
+                if baseline.after is None or start.timestamp() > baseline.after:
+                    total += state
+                    statistics.append(
+                        StatisticData(start=start, state=state, sum=total)
+                    )
+            if not statistics:
+                continue
+            _LOGGER.debug("Adding %s statistics for %s", len(statistics), statistic_id)
+            async_add_external_statistics(self.hass, series.metadata, statistics)
+            written[statistic_id] = statistics[-1]["start"]
+        return written
 
     async def _async_maybe_migrate_statistics(
         self,
@@ -424,7 +531,8 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         Args:
             utility_account_id: The account ID (for issue_id).
             migration_map: Map from source statistic ID to target statistic ID
-                           (e.g., {cost_id: compensation_id}).
+                           (e.g., {cost_id: compensation_id}), for targets
+                           without statistics.
             metadata_map: Map of all statistic IDs (source and target)
                          to their metadata.
 
@@ -432,14 +540,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         if not migration_map:
             return False
 
-        need_migration_source_ids = await get_instance(
-            self.hass
-        ).async_add_executor_job(self._get_need_migration_source_ids, migration_map)
-        if not need_migration_source_ids:
-            return False
-
-        _LOGGER.info("Starting one-time migration for: %s", need_migration_source_ids)
-
+        need_migration_source_ids = set(migration_map)
         processed_stats: dict[str, list[StatisticData]] = {}
 
         existing_stats = await get_instance(self.hass).async_add_executor_job(
@@ -452,8 +553,12 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             None,
             {"start", "state", "sum"},
         )
-        for source_id, source_stats in existing_stats.items():
-            _LOGGER.debug("Found %d statistics for %s", len(source_stats), source_id)
+        for source_id in list(need_migration_source_ids):
+            # statistics_during_period leaves out a statistic without rows
+            source_stats = existing_stats.get(source_id)
+            _LOGGER.debug(
+                "Found %d statistics for %s", len(source_stats or []), source_id
+            )
             if not source_stats:
                 need_migration_source_ids.remove(source_id)
                 continue
@@ -501,6 +606,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             _LOGGER.debug("No migration needed")
             return False
 
+        _LOGGER.info("Starting one-time migration for: %s", need_migration_source_ids)
         for stat_id, stats in processed_stats.items():
             _LOGGER.debug("Applying %d migrated stats for %s", len(stats), stat_id)
             async_add_external_statistics(self.hass, metadata_map[stat_id], stats)
@@ -527,21 +633,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         )
 
         return True
-
-    def _get_need_migration_source_ids(self, migration_map: dict[str, str]) -> set[str]:
-        """Return the source IDs whose target statistic does not exist yet."""
-        need_migration_source_ids = set()
-        for source_id, target_id in migration_map.items():
-            last_target_stat = get_last_statistics(
-                self.hass,
-                1,
-                target_id,
-                True,
-                set(),
-            )
-            if not last_target_stat:
-                need_migration_source_ids.add(source_id)
-        return need_migration_source_ids
 
     async def _async_get_cost_reads(
         self, account: Account, time_zone_str: str, start_time: float | None = None
@@ -609,7 +700,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             if account.read_resolution is ReadResolution.DAY:
                 return cost_reads
 
-        hourly_start = end - timedelta(days=2 * 30)
+        hourly_start = end - MAX_COST_LAG
         if start is not None:
             hourly_start = max(start, hourly_start)
         _LOGGER.debug("Getting hourly cost reads: %s - %s", hourly_start, end)

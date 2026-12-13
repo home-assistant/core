@@ -45,11 +45,10 @@ from homeassistant.components.unifi.coordinator import (
 from homeassistant.components.unifi.sensor import TELEMETRY_UPDATE_INTERVAL
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -1094,7 +1093,10 @@ async def test_poe_port_switches(
     # Validate state object
     poe_sensor = hass.states.get("sensor.mock_name_port_1_poe_power")
     assert poe_sensor.state == "2.56"
-    assert poe_sensor.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.POWER
+    assert (
+        poe_sensor.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.POWER
+    )
 
     # Update state object
     device_1 = deepcopy(DEVICE_1)
@@ -1405,8 +1407,11 @@ async def test_ups_battery_pool_sensors(
     power_factor = hass.states.get(f"sensor.{device_name}_output_power_factor")
     assert power_factor is not None
     assert power_factor.state == "0.98"
-    assert power_factor.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER_FACTOR
-    assert power_factor.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert (
+        power_factor.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.POWER_FACTOR
+    )
+    assert power_factor.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     updated_device_data = deepcopy(device_payload[0])
     updated_device_data["vbms_table"]["battpool"]["batteryLevel"] = 95
@@ -2000,16 +2005,14 @@ async def test_port_link_speed_sensors(
     p2_reg_entry = entity_registry.async_get("sensor.mock_name_port_2_link_speed")
     assert p2_reg_entry.disabled_by == RegistryEntryDisabler.INTEGRATION
 
-    # Port with speed 0 should not create an entity
-    assert not entity_registry.async_get("sensor.mock_name_port_3_link_speed")
+    p3_reg_entry = entity_registry.async_get("sensor.mock_name_port_3_link_speed")
+    assert p3_reg_entry.disabled_by == RegistryEntryDisabler.INTEGRATION
 
     # Enable entity
-    entity_registry.async_update_entity(
-        entity_id="sensor.mock_name_port_1_link_speed", disabled_by=None
-    )
-    entity_registry.async_update_entity(
-        entity_id="sensor.mock_name_port_2_link_speed", disabled_by=None
-    )
+    for port in (1, 2, 3):
+        entity_registry.async_update_entity(
+            entity_id=f"sensor.mock_name_port_{port}_link_speed", disabled_by=None
+        )
     await hass.async_block_till_done()
 
     async_fire_time_changed(
@@ -2021,15 +2024,28 @@ async def test_port_link_speed_sensors(
     # Verify sensor state
     assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "1000"
     assert hass.states.get("sensor.mock_name_port_2_link_speed").state == "100"
+    assert hass.states.get("sensor.mock_name_port_3_link_speed").state == "0"
 
     # Verify state update
     device_1 = device_payload[0]
     device_1["port_table"][0]["speed"] = 100
+    device_1["port_table"][2]["up"] = True
+    device_1["port_table"][2]["speed"] = 1000
 
     mock_websocket_message(message=MessageKey.DEVICE, data=device_1)
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "100"
+    assert hass.states.get("sensor.mock_name_port_3_link_speed").state == "1000"
+
+    # Verify a port that loses its link keeps its entity
+    device_1["port_table"][0]["up"] = False
+    device_1["port_table"][0]["speed"] = 0
+
+    mock_websocket_message(message=MessageKey.DEVICE, data=device_1)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "0"
 
 
 @pytest.mark.parametrize(
@@ -2495,6 +2511,63 @@ async def test_wan_monitor_latency(
     mock_websocket_message(message=MessageKey.DEVICE, data=device)
 
     # Verify state update
+    assert hass.states.get(entity_id).state == updated_state
+
+
+@pytest.mark.parametrize(
+    "device_payload",
+    [
+        [
+            {
+                "device_id": "mock-id",
+                "mac": "00:00:00:00:01:01",
+                "model": "US16P150",
+                "name": "Device",
+                "state": 1,
+                "type": "usw",
+                "version": "4.0.42.10433",
+                "temperatures": [{"name": "CPU", "type": "cpu", "value": 54000.0}],
+            }
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("updated_value", "updated_state"),
+    [
+        pytest.param(55500.0, "55.5", id="millidegrees"),
+        pytest.param("55500", "55.5", id="string-millidegrees"),
+        pytest.param(1000.0, "1000.0", id="at-threshold"),
+        pytest.param(1001.0, "1.001", id="above-threshold"),
+    ],
+)
+@pytest.mark.usefixtures("config_entry_setup")
+async def test_device_temperature_conversion(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    mock_websocket_message: WebsocketMessageMock,
+    device_payload: list[dict[str, Any]],
+    updated_value: float | str,
+    updated_state: str,
+) -> None:
+    """Verify large temperature readings are converted to degrees."""
+    device = deepcopy(device_payload[0])
+
+    entity_id = "sensor.device_cpu_temperature"
+    entity_registry.async_update_entity(entity_id=entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass,
+        dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1),
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "54.0"
+
+    freezer.tick(TELEMETRY_UPDATE_INTERVAL)
+    device["temperatures"][0]["value"] = updated_value
+    mock_websocket_message(message=MessageKey.DEVICE, data=device)
+
     assert hass.states.get(entity_id).state == updated_state
 
 

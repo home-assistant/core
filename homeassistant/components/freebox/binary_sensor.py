@@ -174,6 +174,12 @@ class FreeboxRaidDegradedSensor(BinarySensorEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return True if the last update of the Freebox succeeded."""
+        return self._router.available and super().available
+
+    @property
+    @override
     def is_on(self) -> bool:
         """Return true if degraded."""
         return self._raid["degraded"]
@@ -214,6 +220,12 @@ class FreeboxLanPortLinkSensor(BinarySensorEntity):
             lan_port_translation(router.lan_ports[port_id], "port_link")
         )
         self._attr_unique_id = f"{router.mac} lan_port {port_id} link"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if the last update of the Freebox succeeded."""
+        return self._router.available and super().available
 
     @property
     @override

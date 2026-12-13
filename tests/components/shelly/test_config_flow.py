@@ -56,6 +56,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import SelectSelectorMode
 from homeassistant.helpers.service_info.zeroconf import (
     ATTR_PROPERTIES_ID,
     ZeroconfServiceInfo,
@@ -3086,6 +3087,10 @@ async def test_options_flow_ble(hass: HomeAssistant, mock_rpc_device: Mock) -> N
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
     assert result["errors"] is None
+    assert (
+        result["data_schema"].schema[CONF_BLE_SCANNER_MODE].config["mode"]
+        == SelectSelectorMode.DROPDOWN
+    )
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
