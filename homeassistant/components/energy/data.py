@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import probatio
 
-from homeassistant.components import recorder
+from homeassistant.components import recorder, sensor
 from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -1322,7 +1322,7 @@ class EnergyManager:
                 )
                 or (
                     source["type"] in ("grid", "home")
-                    and source["stat_energy_to"] == stat
+                    and source.get("stat_energy_to") == stat
                 )
                 or (
                     source["type"] == "battery"
@@ -1395,9 +1395,16 @@ class EnergyManager:
             or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
         ):
             return "unavailable"
-        if (
-            state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
-            not in UnitOfEnergy
+        attributes = state.attributes
+        if attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) not in UnitOfEnergy:
+            return "invalid"
+        state_class = attributes.get(sensor.SensorEntityCapabilityAttribute.STATE_CLASS)
+        if state_class not in (
+            sensor.SensorStateClass.TOTAL,
+            sensor.SensorStateClass.TOTAL_INCREASING,
+        ) and not (
+            state_class == sensor.SensorStateClass.MEASUREMENT
+            and sensor.SensorEntityStateAttribute.LAST_RESET in attributes
         ):
             return "invalid"
         return "available"

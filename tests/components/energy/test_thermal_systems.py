@@ -12,7 +12,11 @@ from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerato
 
 from homeassistant.components.energy import DOMAIN, data
 from homeassistant.components.recorder import Recorder
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -50,6 +54,10 @@ UNLISTED = "sensor.unlisted"
 NO_METADATA = "sensor.no_metadata"
 POWER = "sensor.power"
 NO_SUM = "sensor.no_sum"
+ENERGY_ATTRIBUTES = {
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: "kWh",
+    SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
+}
 
 
 @pytest.fixture
@@ -94,7 +102,7 @@ async def configured_client(
         new=AsyncMock(side_effect=list_statistics),
     ):
         for stat in (INPUT, REPLACEMENT):
-            hass.states.async_set(stat, "12", {"unit_of_measurement": "kWh"})
+            hass.states.async_set(stat, "12", ENERGY_ATTRIBUTES)
         client = await hass_ws_client(hass)
         prefs = await _command(
             client,
@@ -328,7 +336,11 @@ async def test_link_diagnostics(
     assert (await _set_link(client, INPUT, output=DISTRICT))["error"]["code"] == (
         "ambiguous"
     )
-    hass.states.async_set(INPUT, "12", {"unit_of_measurement": "W"})
+    hass.states.async_set(
+        INPUT,
+        "12",
+        {**ENERGY_ATTRIBUTES, EntityStateAttribute.UNIT_OF_MEASUREMENT: "W"},
+    )
     assert (await _command(client, "get_thermal_systems"))["result"][OUTPUT] == {
         **linked,
         "heating": {**linked["heating"], "status": "invalid"},
@@ -434,7 +446,7 @@ async def test_legacy_update_during_validation(hass: HomeAssistant) -> None:
                 "device_consumption": [{"stat_consumption": INPUT}],
             }
         )
-        hass.states.async_set(INPUT, "12", {"unit_of_measurement": "kWh"})
+        hass.states.async_set(INPUT, "12", ENERGY_ATTRIBUTES)
         linked = await manager.async_mutate_thermal_system(
             OUTPUT, None, {"type": "electricity", "stat_consumption": INPUT}
         )

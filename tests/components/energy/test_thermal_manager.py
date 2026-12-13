@@ -10,6 +10,12 @@ from pytest_homeassistant.common import flush_store
 
 from homeassistant.components.energy import data
 from homeassistant.components.energy.helpers import generate_power_sensor_unique_id
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
+    SensorStateClass,
+)
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, storage
 from homeassistant.util.file import WriteError
@@ -18,6 +24,12 @@ OUTPUT = "sensor.delivered_heat"
 REMOVED_OUTPUT = "sensor.removed_heat"
 INPUT = "external:heating_electricity"
 OTHER_INPUT = "external:other_electricity"
+ENTITY_INPUT = "sensor.heating_electricity"
+ENTITY_THERMAL_INPUT: data.ThermalInput = {
+    "type": "electricity",
+    "stat_consumption": ENTITY_INPUT,
+}
+ENERGY_ATTRIBUTES = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "kWh"}
 THERMAL_INPUT: data.ThermalInput = {"type": "electricity", "stat_consumption": INPUT}
 HEAT_SOURCE = {"type": "heat", "stat_energy_from": OUTPUT}
 
@@ -29,10 +41,11 @@ def thermal_metadata() -> Iterator[None]:
         "homeassistant.components.recorder.statistics.async_list_statistic_ids",
         return_value=[
             {
-                "statistic_id": INPUT,
+                "statistic_id": stat,
                 "statistics_unit_of_measurement": "kWh",
                 "has_sum": True,
             }
+            for stat in (INPUT, ENTITY_INPUT)
         ],
     ):
         yield
@@ -229,6 +242,10 @@ async def test_concurrent_mutations_use_persisted_revision(
             id="battery-direction",
         ),
         pytest.param({"type": "home", "stat_energy_to": INPUT}, id="home-to"),
+        pytest.param(
+            {"type": "grid", "stat_energy_from": OTHER_INPUT, "stat_energy_to": INPUT},
+            id="grid-to",
+        ),
     ],
 )
 async def test_reject_reused_source_meter(
@@ -246,6 +263,145 @@ async def test_reject_reused_source_meter(
     with pytest.raises(data.ThermalSystemError) as err:
         await manager.async_mutate_thermal_system(OUTPUT, None, THERMAL_INPUT)
     assert err.value.code == "ambiguous"
+
+
+@pytest.mark.usefixtures("thermal_metadata")
+async def test_import_only_grid_from_storage(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Read and mutate a link alongside a migrated import-only grid."""
+    grid = {"type": "grid", "stat_energy_from": "external:grid_import"}
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "minor_version": 6,
+        "key": data.STORAGE_KEY,
+        "data": {
+            **data.EnergyManager.default_preferences(),
+            "energy_sources": [*data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE]), grid],
+            "device_consumption": [{"stat_consumption": INPUT}],
+        },
+    }
+    heating: data.ThermalHeating = {
+        "input": THERMAL_INPUT,
+        "effective_from": "2026-01-01T00:00:00+00:00",
+    }
+    hass_storage[data.THERMAL_STORAGE_KEY] = {
+        "version": data.THERMAL_STORAGE_VERSION,
+        "minor_version": 1,
+        "key": data.THERMAL_STORAGE_KEY,
+        "data": {OUTPUT: {"revision": "stored", "heating": heating}},
+    }
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    assert manager.data is not None
+    assert manager.data["energy_sources"][1] == grid
+    assert await manager.async_get_thermal_systems() == {
+        OUTPUT: {"revision": "stored", "heating": {**heating, "status": "available"}}
+    }
+
+    updated = await manager.async_mutate_thermal_system(OUTPUT, "stored", THERMAL_INPUT)
+    assert updated["revision"] != "stored"
+    assert updated["heating"] == {**heating, "status": "available"}
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == {
+        OUTPUT: {"revision": updated["revision"], "heating": heating}
+    }
+
+
+@pytest.fixture
+async def entity_input_manager(
+    hass: HomeAssistant,
+    thermal_metadata: None,
+    mock_is_entity_recorded: dict[str, bool],
+) -> data.EnergyManager:
+    """Configure a real entity with cumulative statistics as a candidate input."""
+    manager = data.EnergyManager(hass)
+    await manager.async_initialize()
+    await manager.async_update(
+        {
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE]),
+            "device_consumption": [{"stat_consumption": ENTITY_INPUT}],
+        }
+    )
+    return manager
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param({}, id="missing"),
+        pytest.param(
+            {SensorEntityCapabilityAttribute.STATE_CLASS: "invalid"}, id="invalid"
+        ),
+        pytest.param(
+            {SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT},
+            id="measurement-without-last-reset",
+        ),
+    ],
+)
+async def test_invalid_live_state_class(
+    hass: HomeAssistant,
+    entity_input_manager: data.EnergyManager,
+    attributes: dict[str, str],
+) -> None:
+    """Keep the saved link and revision when live sensor validation fails."""
+    manager = entity_input_manager
+    hass.states.async_set(
+        ENTITY_INPUT,
+        "12",
+        {
+            **ENERGY_ATTRIBUTES,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
+        },
+    )
+    linked = await manager.async_mutate_thermal_system(
+        OUTPUT, None, ENTITY_THERMAL_INPUT
+    )
+    hass.states.async_set(ENTITY_INPUT, "12", {**ENERGY_ATTRIBUTES, **attributes})
+    expected = {**linked, "heating": {**linked["heating"], "status": "invalid"}}
+    assert await manager.async_get_thermal_systems() == {OUTPUT: expected}
+
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(
+            OUTPUT, linked["revision"], ENTITY_THERMAL_INPUT
+        )
+    assert err.value.code == "invalid"
+    assert await manager.async_get_thermal_systems() == {OUTPUT: expected}
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param(
+            {SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL},
+            id="total",
+        ),
+        pytest.param(
+            {
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING
+            },
+            id="total-increasing",
+        ),
+        pytest.param(
+            {
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+                SensorEntityStateAttribute.LAST_RESET: "2026-01-01T00:00:00+00:00",
+            },
+            id="legacy-measurement",
+        ),
+    ],
+)
+async def test_valid_live_state_class(
+    hass: HomeAssistant,
+    entity_input_manager: data.EnergyManager,
+    attributes: dict[str, str],
+) -> None:
+    """Accept the same cumulative state classes as native Energy validation."""
+    hass.states.async_set(ENTITY_INPUT, "12", {**ENERGY_ATTRIBUTES, **attributes})
+    linked = await entity_input_manager.async_mutate_thermal_system(
+        OUTPUT, None, ENTITY_THERMAL_INPUT
+    )
+    assert linked["heating"]["status"] == "available"
+    assert await entity_input_manager.async_get_thermal_systems() == {OUTPUT: linked}
 
 
 @pytest.fixture
