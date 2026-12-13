@@ -11,8 +11,10 @@ from pytest_homeassistant.common import MockUser, flush_store
 
 from homeassistant.components import websocket_api
 from homeassistant.components.energy import DOMAIN, data
+from homeassistant.components.energy.llm import UpdatePreferencesTool
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.llm import LLMContext, ToolInput
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
 from homeassistant.util.json import json_loads
@@ -69,8 +71,11 @@ async def test_unavailable_thermal_storage(
     with (
         patch.object(Store, "async_load", autospec=True, side_effect=fail_thermal_load),
         patch.object(
-            Store, "async_save", autospec=True, side_effect=Store.async_save
-        ) as save,
+            Store,
+            "_async_write_data",
+            autospec=True,
+            side_effect=Store._async_write_data,
+        ) as write,
     ):
         assert await async_setup_component(hass, DOMAIN, {})
         responses: asyncio.Queue[bytes | str | dict[str, Any]] = asyncio.Queue()
@@ -95,7 +100,7 @@ async def test_unavailable_thermal_storage(
         assert response["result"] == prefs
 
         unavailable = {
-            "code": "unavailable",
+            "code": "storage_unavailable",
             "message": "Thermal system storage is unavailable",
         }
         assert (await command("get_thermal_systems"))["error"] == unavailable
@@ -117,14 +122,101 @@ async def test_unavailable_thermal_storage(
             )
         )["error"] == unavailable
 
-        updated = {**prefs, "energy_sources": []}
-        assert (await command("save_prefs", energy_sources=[]))["result"] == updated
-        assert (await command("get_prefs"))["result"] == updated
         manager = await data.async_get_manager(hass)
+        assert (await command("save_prefs", energy_sources=[]))["error"] == unavailable
+        assert (
+            await command(
+                "save_prefs",
+                energy_sources=[
+                    {"type": "heat", "stat_energy_from": "sensor.other_heat"}
+                ],
+            )
+        )["error"] == unavailable
+        tool = UpdatePreferencesTool()
+        result = await tool.async_call(
+            hass,
+            ToolInput(tool.name, {"heat_sources": []}),
+            LLMContext(
+                platform=DOMAIN,
+                context=None,
+                language="*",
+                assistant="conversation",
+                device_id=None,
+            ),
+        )
+        assert result.error
+        assert result.data == {
+            "code": unavailable["code"],
+            "error": unavailable["message"],
+        }
+        assert (await command("get_prefs"))["result"] == prefs
+        await flush_store(manager._store)
+        assert hass_storage[data.STORAGE_KEY]["data"] == prefs
+        assert not any(
+            call.args[0].key in (data.STORAGE_KEY, data.THERMAL_STORAGE_KEY)
+            for call in write.call_args_list
+        )
+
+        sources = data.ENERGY_SOURCE_SCHEMA(
+            [
+                *prefs["energy_sources"],
+                {"type": "solar", "stat_energy_from": "sensor.solar"},
+            ]
+        )
+        updated = {
+            **prefs,
+            "energy_sources": sources,
+            "device_consumption_water": [{"stat_consumption": "sensor.water"}],
+        }
+        assert (
+            await command(
+                "save_prefs",
+                energy_sources=sources,
+                device_consumption_water=updated["device_consumption_water"],
+            )
+        )["result"] == updated
+        assert (await command("get_prefs"))["result"] == updated
         await flush_store(manager._store)
 
     assert hass_storage[data.STORAGE_KEY]["data"] == updated
     assert hass_storage[data.THERMAL_STORAGE_KEY] == thermal_file
     assert not any(
-        call.args[0].key == data.THERMAL_STORAGE_KEY for call in save.call_args_list
+        call.args[0].key == data.THERMAL_STORAGE_KEY for call in write.call_args_list
     )
+
+    recovered = data.EnergyManager(hass)
+    await recovered.async_initialize()
+    assert (await recovered.async_get_thermal_systems())[OUTPUT]["revision"] == "stored"
+
+    with (
+        patch(
+            "homeassistant.components.energy.websocket_api.async_get_manager",
+            return_value=recovered,
+        ),
+        patch(
+            "homeassistant.components.recorder.statistics.async_list_statistic_ids",
+            return_value=[],
+        ),
+    ):
+        assert (
+            await command(
+                "mutate_thermal_system",
+                action="set",
+                output_statistic_id=OUTPUT,
+                revision="stored",
+                input={"type": "electricity", "stat_consumption": INPUT},
+            )
+        )["error"] == {
+            "code": "unavailable",
+            "message": "Invalid heating input statistic",
+        }
+
+    await recovered.async_update({"energy_sources": sources[1:]})
+    await flush_store(recovered._store)
+    await recovered.async_update({"energy_sources": sources})
+    await flush_store(recovered._store)
+    restarted = data.EnergyManager(hass)
+    await restarted.async_initialize()
+    link = (await restarted.async_get_thermal_systems())[OUTPUT]
+    assert link.keys() == {"revision"}
+    assert link["revision"] != "stored"

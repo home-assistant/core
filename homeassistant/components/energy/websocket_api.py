@@ -148,11 +148,15 @@ async def ws_save_prefs(
     msg: dict[str, Any],
     manager: EnergyManager,
 ) -> None:
-    """Handle get prefs command."""
+    """Handle save prefs command."""
     msg_id = msg.pop("id")
     msg.pop("type")
-    await manager.async_update(cast(EnergyPreferencesUpdate, msg))
-    connection.send_result(msg_id, manager.data)
+    try:
+        await manager.async_update(cast(EnergyPreferencesUpdate, msg))
+    except ThermalSystemError as err:
+        connection.send_error(msg_id, err.code, str(err))
+    else:
+        connection.send_result(msg_id, manager.data)
 
 
 @websocket_api.websocket_command(

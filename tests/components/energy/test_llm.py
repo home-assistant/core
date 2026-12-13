@@ -1,5 +1,6 @@
 """Tests for energy LLM tools."""
 
+import asyncio
 import json
 from typing import Any
 import uuid
@@ -390,6 +391,30 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
 
     assert not result.error
     assert manager.data["fixed_costs"] == fixed_costs
+
+
+async def test_solar_update_concurrent_with_heat_removal(
+    hass: HomeAssistant, api: llm.APIInstance
+) -> None:
+    """Merge a partial source update after a queued Heat removal."""
+    manager = await async_get_manager(hass)
+    await manager.async_update({"energy_sources": [{"type": "heat", **HEAT_SOURCE}]})
+
+    async with manager._update_lock:
+        removal = hass.async_create_task(
+            manager.async_update({"energy_sources": []}), eager_start=True
+        )
+        solar = hass.async_create_task(
+            api.async_call_tool(
+                llm.ToolInput(UPDATE_TOOL, {"solar_sources": [SOLAR_SOURCE]})
+            ),
+            eager_start=True,
+        )
+
+    _, result = await asyncio.gather(removal, solar)
+    assert not result.error
+    assert result.data["preferences"]["heat_sources"] == []
+    assert result.data["preferences"]["solar_sources"] == [SOLAR_SOURCE]
 
 
 async def test_update_fixed_costs_same_name(

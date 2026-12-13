@@ -1244,13 +1244,20 @@ class EnergyManager:
             "fixed_costs": [],
         }
 
-    async def async_update(self, update: EnergyPreferencesUpdate) -> None:
-        """Update the preferences."""
+    async def async_update(
+        self,
+        update: EnergyPreferencesUpdate
+        | Callable[[EnergyPreferences], EnergyPreferencesUpdate],
+    ) -> None:
+        """Apply an update or build it from the current preferences under lock."""
         async with self._update_lock:
             if self.data is None:
                 data = EnergyManager.default_preferences()
             else:
                 data = self.data.copy()
+
+            if callable(update):
+                update = update(data)
 
             for key in (
                 "energy_sources",
@@ -1273,6 +1280,10 @@ class EnergyManager:
                     pruned = self._orphaned_thermal_systems(data)
                     if pruned or self._thermal_prune_pending:
                         await self._async_save_thermal_systems(pruned)
+                elif self.data is not None and (
+                    self._heat_outputs(self.data) - self._heat_outputs(data)
+                ):
+                    self._require_thermal_storage()
 
             self._async_save(data)
         await self._async_notify_updates()
@@ -1322,7 +1333,7 @@ class EnergyManager:
         """Raise if thermal storage could not be loaded."""
         if not self._thermal_storage_available:
             raise ThermalSystemError(
-                "unavailable", "Thermal system storage is unavailable"
+                "storage_unavailable", "Thermal system storage is unavailable"
             )
 
     @staticmethod
