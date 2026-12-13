@@ -95,6 +95,8 @@ SPECIAL_SENSOR_TYPES: Final[dict[tuple[str, SensorType], SensorEntityDescription
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         translation_key="cpu_temperature",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
     )
 }
 

@@ -821,6 +821,23 @@ async def test_sensor_without_param_exception(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_sensors_not_loaded_without_battery(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_psutil: Mock,
+) -> None:
+    """Test the battery sensors are not created when the host has no battery."""
+    mock_psutil.sensors_battery.return_value = None
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.system_monitor_processor_use")
+    assert hass.states.get("sensor.system_monitor_battery") is None
+    assert hass.states.get("sensor.system_monitor_battery_empty") is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_psi_sensor_unavailable(
     hass: HomeAssistant,
     mock_psutil: Mock,

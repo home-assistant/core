@@ -471,7 +471,7 @@ class XboxSource(MediaSource):
                 domain=DOMAIN,
                 identifier=f"{identifier}/{gameclip.game_clip_id}",
                 media_class=MediaClass.VIDEO,
-                media_content_type=MediaClass.VIDEO,
+                media_content_type=MIME_TYPE_MAP[ATTR_GAMECLIPS],
                 title=(
                     f"{gameclip.user_caption}"
                     f"{' | ' if gameclip.user_caption else ''}"
@@ -515,7 +515,7 @@ class XboxSource(MediaSource):
                 domain=DOMAIN,
                 identifier=f"{identifier}/{gameclip.game_clip_id}",
                 media_class=MediaClass.VIDEO,
-                media_content_type=MediaClass.VIDEO,
+                media_content_type=MIME_TYPE_MAP[ATTR_COMMUNITY_GAMECLIPS],
                 title=(
                     f"{gameclip.user_caption}"
                     f"{' | ' if gameclip.user_caption else ''}"
@@ -558,8 +558,8 @@ class XboxSource(MediaSource):
             BrowseMediaSource(
                 domain=DOMAIN,
                 identifier=f"{identifier}/{screenshot.screenshot_id}",
-                media_class=MediaClass.VIDEO,
-                media_content_type=MediaClass.VIDEO,
+                media_class=MediaClass.IMAGE,
+                media_content_type=MIME_TYPE_MAP[ATTR_SCREENSHOTS],
                 title=(
                     f"{screenshot.user_caption}"
                     f"{' | ' if screenshot.user_caption else ''}"
@@ -603,8 +603,8 @@ class XboxSource(MediaSource):
             BrowseMediaSource(
                 domain=DOMAIN,
                 identifier=f"{identifier}/{screenshot.screenshot_id}",
-                media_class=MediaClass.VIDEO,
-                media_content_type=MediaClass.VIDEO,
+                media_class=MediaClass.IMAGE,
+                media_content_type=MIME_TYPE_MAP[ATTR_COMMUNITY_SCREENSHOTS],
                 title=(
                     f"{screenshot.user_caption}"
                     f"{' | ' if screenshot.user_caption else ''}"
@@ -631,8 +631,8 @@ class XboxSource(MediaSource):
                 BrowseMediaSource(
                     domain=DOMAIN,
                     identifier=f"{identifier}/{game.images.index(image)}",
-                    media_class=MediaClass.VIDEO,
-                    media_content_type=MediaClass.VIDEO,
+                    media_class=MediaClass.IMAGE,
+                    media_content_type=MIME_TYPE_MAP[ATTR_SCREENSHOTS],
                     title=image.type,
                     can_play=True,
                     can_expand=False,

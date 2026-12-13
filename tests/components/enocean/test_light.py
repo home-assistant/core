@@ -5,7 +5,10 @@ from enocean_async.protocol.erp1.rorg import RORG
 from enocean_async.protocol.erp1.telegram import ERP1Telegram
 
 from homeassistant.components.enocean import DOMAIN
-from homeassistant.components.light import ATTR_BRIGHTNESS, DOMAIN as LIGHT_DOMAIN
+from homeassistant.components.light import (
+    DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
+)
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -41,4 +44,4 @@ async def test_dimmer_status(
 
     state = hass.states.get("light.dimmer")
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128

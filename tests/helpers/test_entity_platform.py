@@ -2747,6 +2747,58 @@ async def test_area_influences_entity_id(
     )
 
 
+async def test_legacy_entity_added_to_user_renamed_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a legacy entity added to a user-renamed device gets one device name."""
+    config_entry = MockConfigEntry(entry_id="super-mock-id")
+    config_entry.add_to_hass(hass)
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "abcd")},
+        identifiers={("hue", "1234")},
+        name="Kitchen Plug",
+    )
+    device_registry.async_update_device(device.id, name_by_user="Espresso")
+
+    async def async_setup_entry(
+        hass: HomeAssistant,
+        config_entry: ConfigEntry,
+        async_add_entities: AddConfigEntryEntitiesCallback,
+    ) -> None:
+        """Mock setup entry method."""
+        async_add_entities(
+            [
+                MockEntity(
+                    unique_id="frequency",
+                    device_info={
+                        "identifiers": {("hue", "1234")},
+                        "connections": {(dr.CONNECTION_NETWORK_MAC, "abcd")},
+                        "name": "Kitchen Plug",
+                    },
+                    has_entity_name=False,
+                    name="Kitchen Plug Frequency",
+                ),
+            ],
+        )
+
+    platform = MockPlatform(async_setup_entry=async_setup_entry)
+    entity_platform = MockEntityPlatform(
+        hass, platform_name=config_entry.domain, platform=platform
+    )
+
+    assert await entity_platform.async_setup_entry(config_entry)
+    await hass.async_block_till_done()
+
+    states = hass.states.async_all()
+    assert [(state.entity_id, state.name) for state in states] == [
+        ("test_domain.espresso_frequency", "Espresso Frequency")
+    ]
+
+
 @pytest.mark.parametrize(
     ("language", "has_entity_name", "expected_entity_id"),
     [

@@ -17,17 +17,10 @@ from syrupy.assertion import SnapshotAssertion
 from wled import Device as WLEDDevice, WLEDConnectionError, WLEDError
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -37,10 +30,10 @@ from homeassistant.components.wled.const import (
     SCAN_INTERVAL,
 )
 from homeassistant.const import (
-    ATTR_GROUP_ENTITIES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityCapabilityAttribute,
     Platform,
     TargetKey,
 )
@@ -85,7 +78,9 @@ async def test_segment_with_sparse_ids(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get("light.wled_rgb_light_segment_2"))
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGB]
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.RGB
+    ]
 
 
 async def test_segment_change_state(
@@ -265,7 +260,7 @@ async def test_single_segment_behavior(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get("light.wled_rgb_light"))
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 100
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 100
 
     # Test segment is off when main is off
     device.state.on = False
@@ -351,9 +346,16 @@ async def test_rgbw_light(hass: HomeAssistant, mock_wled: MagicMock) -> None:
     """Test RGBW support for WLED."""
     assert (state := hass.states.get("light.wled_rgbw_light"))
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [ColorMode.RGBW]
-    assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.RGBW
-    assert state.attributes.get(ATTR_RGBW_COLOR) == (255, 0, 0, 139)
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [ColorMode.RGBW]
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) == ColorMode.RGBW
+    assert state.attributes.get(LightEntityStateAttribute.RGBW_COLOR) == (
+        255,
+        0,
+        0,
+        139,
+    )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -396,14 +398,25 @@ async def test_cct_light(hass: HomeAssistant, mock_wled: MagicMock) -> None:
     """Test CCT support for WLED."""
     assert (state := hass.states.get("light.wled_cct_light"))
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) == [
+    assert state.attributes.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [
         ColorMode.COLOR_TEMP,
         ColorMode.RGBW,
     ]
-    assert state.attributes.get(ATTR_COLOR_MODE) == ColorMode.COLOR_TEMP
-    assert state.attributes.get(ATTR_MIN_COLOR_TEMP_KELVIN) == 2000
-    assert state.attributes.get(ATTR_MAX_COLOR_TEMP_KELVIN) == 6535
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == 2942
+    assert (
+        state.attributes.get(LightEntityStateAttribute.COLOR_MODE)
+        == ColorMode.COLOR_TEMP
+    )
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN)
+        == 2000
+    )
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN)
+        == 6535
+    )
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 2942
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -446,7 +459,9 @@ async def test_main_light_group_updates_when_segments_change(
     # 1 segment: group should contain only segment 0
     assert (state := hass.states.get("light.wled_rgb_light_main"))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_GROUP_ENTITIES] == ["light.wled_rgb_light"]
+    assert state.attributes[EntityCapabilityAttribute.GROUP_ENTITIES] == [
+        "light.wled_rgb_light"
+    ]
 
     # Add a second segment
     mock_wled.update.return_value = two_segment_data
@@ -456,7 +471,7 @@ async def test_main_light_group_updates_when_segments_change(
 
     # 2 segments: group should contain both
     assert (state := hass.states.get("light.wled_rgb_light_main"))
-    assert state.attributes[ATTR_GROUP_ENTITIES] == [
+    assert state.attributes[EntityCapabilityAttribute.GROUP_ENTITIES] == [
         "light.wled_rgb_light",
         "light.wled_rgb_light_segment_1",
     ]
@@ -469,7 +484,9 @@ async def test_main_light_group_updates_when_segments_change(
 
     # Back to 1 segment: group should contain only segment 0 again
     assert (state := hass.states.get("light.wled_rgb_light_main"))
-    assert state.attributes[ATTR_GROUP_ENTITIES] == ["light.wled_rgb_light"]
+    assert state.attributes[EntityCapabilityAttribute.GROUP_ENTITIES] == [
+        "light.wled_rgb_light"
+    ]
 
 
 async def _async_load_segment(
@@ -547,8 +564,11 @@ async def test_color_mode_follows_color(
     )
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == supported_color_modes
-    assert state.attributes[ATTR_COLOR_MODE] == color_mode
+    assert (
+        state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+        == supported_color_modes
+    )
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == color_mode
 
 
 @pytest.mark.parametrize("device_fixture", ["cct"])
@@ -561,7 +581,9 @@ async def test_color_mode_changes_with_the_device(
     """Test the color mode follows a color change on the device."""
     await _async_load_segment(hass, mock_wled, mock_config_entry, 7, [0, 0, 0, 255])
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
     data = await async_load_json_object_fixture(hass, "cct.json", DOMAIN)
     data["state"]["seg"][0]["col"] = [[255, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
@@ -571,8 +593,8 @@ async def test_color_mode_changes_with_the_device(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBW
-    assert state.attributes[ATTR_RGBW_COLOR] == (255, 0, 0, 0)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBW
+    assert state.attributes[LightEntityStateAttribute.RGBW_COLOR] == (255, 0, 0, 0)
 
 
 @pytest.mark.parametrize("device_fixture", ["cct"])
@@ -616,8 +638,18 @@ async def test_color_temp_sets_white(
 @pytest.mark.parametrize(
     ("light_capabilities", "color", "service_data", "color_primary"),
     [
-        (7, [0, 0, 0, 255], {ATTR_RGBW_COLOR: (255, 0, 0, 0)}, (255, 0, 0, 0)),
-        (5, [255, 255, 255], {ATTR_RGB_COLOR: (255, 0, 0)}, (255, 0, 0)),
+        (
+            7,
+            [0, 0, 0, 255],
+            {LightServiceArgument.RGBW_COLOR: (255, 0, 0, 0)},
+            (255, 0, 0, 0),
+        ),
+        (
+            5,
+            [255, 255, 255],
+            {LightServiceArgument.RGB_COLOR: (255, 0, 0)},
+            (255, 0, 0),
+        ),
     ],
 )
 async def test_color_leaves_color_temp_alone(
@@ -662,14 +694,20 @@ async def test_rgbww_light(
     )
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.RGBWW,
     ]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBWW
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBWW
     # WLED splits full white at the middle color temperature into 150 warm
     # and 149 cold with a 30% blend.
-    assert state.attributes[ATTR_RGBWW_COLOR] == (255, 0, 0, 149, 150)
+    assert state.attributes[LightEntityStateAttribute.RGBWW_COLOR] == (
+        255,
+        0,
+        0,
+        149,
+        150,
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["cct"])
@@ -684,7 +722,9 @@ async def test_rgbww_light_color_temp(
     )
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["cct"])
@@ -745,11 +785,11 @@ async def test_no_rgbww_light(
     )
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.RGBW,
     ]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBW
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBW
 
 
 async def _async_refresh_with(
@@ -787,12 +827,18 @@ async def test_color_modes_follow_led_type_change(
         hass, mock_wled, mock_config_entry, 7, [255, 0, 0, 255], sk6812
     )
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert ColorMode.RGBW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    assert (
+        ColorMode.RGBW
+        in state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    )
 
     await _async_refresh_with(hass, freezer, mock_wled, mock_config_entry, 7, WS2805)
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert ColorMode.RGBWW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    assert (
+        ColorMode.RGBWW
+        in state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["cct"])
@@ -805,12 +851,14 @@ async def test_color_modes_follow_light_capabilities_change(
     """Test the color modes follow a change of a segment's capabilities."""
     await _async_load_segment(hass, mock_wled, mock_config_entry, 1, [255, 0, 0])
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGB]
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.RGB
+    ]
 
     await _async_refresh_with(hass, freezer, mock_wled, mock_config_entry, 7, None)
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.RGBW,
     ]
@@ -835,7 +883,10 @@ async def test_color_modes_kept_when_led_setup_not_known(
     assert mock_wled.update.call_count > updates
     reload.assert_not_called()
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert ColorMode.RGBWW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    assert (
+        ColorMode.RGBWW
+        in state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["cct"])
@@ -848,12 +899,18 @@ async def test_color_modes_once_led_setup_is_known(
     """Test an LED setup not known at setup is picked up once it is."""
     await _async_load_segment(hass, mock_wled, mock_config_entry, 7, [255, 0, 0, 255])
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert ColorMode.RGBW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    assert (
+        ColorMode.RGBW
+        in state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    )
 
     await _async_refresh_with(hass, freezer, mock_wled, mock_config_entry, 7, WS2805)
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert ColorMode.RGBWW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    assert (
+        ColorMode.RGBWW
+        in state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    )
 
 
 async def test_color_modes_follow_segment_coming_back(
@@ -910,7 +967,10 @@ async def test_color_modes_follow_segment_moving_to_other_leds(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get("light.wled_cct_light"))
-    assert ColorMode.RGBWW in state.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    assert (
+        ColorMode.RGBWW
+        in state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
+    )
 
     # The segment now covers the RGBW output too, same capabilities.
     data = await async_load_json_object_fixture(hass, "cct.json", DOMAIN)

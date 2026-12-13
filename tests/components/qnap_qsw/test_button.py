@@ -2,21 +2,34 @@
 
 from unittest.mock import patch
 
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
+
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.const import STATE_UNKNOWN, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from .util import SYSTEM_COMMAND_MOCK, USERS_VERIFICATION_MOCK, async_init_integration
+from .util import (
+    SYSTEM_COMMAND_MOCK,
+    USERS_VERIFICATION_MOCK,
+    async_init_integration,
+    init_config_entry,
+)
 
 
-async def test_qnap_buttons(hass: HomeAssistant) -> None:
+async def test_qnap_buttons(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test buttons."""
 
-    await async_init_integration(hass)
+    config_entry = init_config_entry(hass)
+    with patch("homeassistant.components.qnap_qsw.PLATFORMS", [Platform.BUTTON]):
+        await async_init_integration(hass, config_entry)
 
-    state = hass.states.get("button.qsw_m408_4c_restart")
-    assert state
-    assert state.state == STATE_UNKNOWN
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     with (
         patch(

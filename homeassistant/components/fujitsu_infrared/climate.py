@@ -16,9 +16,6 @@ from infrared_protocols.commands.fujitsu_ac import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
-    ATTR_SWING_MODE,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -27,10 +24,11 @@ from homeassistant.components.climate import (
     SWING_HORIZONTAL,
     SWING_OFF,
     SWING_VERTICAL,
-    ClimateEntity,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACMode,
+    RestoreClimate,
 )
 from homeassistant.components.infrared import (
     InfraredEmitterConsumerEntity,
@@ -39,7 +37,6 @@ from homeassistant.components.infrared import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
     CONF_PROTOCOL,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -47,7 +44,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
@@ -120,7 +116,7 @@ async def async_setup_entry(
 
 
 class FujitsuAcClimateEntity(
-    FujitsuIrEntity, InfraredEmitterConsumerEntity, ClimateEntity, RestoreEntity
+    FujitsuIrEntity, InfraredEmitterConsumerEntity, RestoreClimate
 ):
     """Fujitsu AC climate entity controlled via infrared emitter."""
 
@@ -170,21 +166,18 @@ class FujitsuAcClimateEntity(
         attributes = last_state.attributes
         if last_state.state in self._attr_hvac_modes:
             self._attr_hvac_mode = HVACMode(last_state.state)
-        if (fan_mode := attributes.get(ATTR_FAN_MODE)) in self._attr_fan_modes:
+        if (
+            fan_mode := attributes.get(ClimateEntityStateAttribute.FAN_MODE)
+        ) in self._attr_fan_modes:
             self._attr_fan_mode = fan_mode
-        if (swing_mode := attributes.get(ATTR_SWING_MODE)) in self._attr_swing_modes:
+        if (
+            swing_mode := attributes.get(ClimateEntityStateAttribute.SWING_MODE)
+        ) in self._attr_swing_modes:
             self._attr_swing_mode = swing_mode
-        if (temperature := attributes.get(ATTR_TEMPERATURE)) is not None:
-            self._attr_native_target_temperature = self._snap_temperature(
-                TemperatureConverter.convert(
-                    float(temperature),
-                    attributes.get(
-                        ClimateEntityStateAttribute.TEMPERATURE_UNIT,
-                        self.hass.config.units.temperature_unit,
-                    ),
-                    self.native_temperature_unit,
-                )
-            )
+        if (climate_data := await self.async_get_last_climate_data()) is not None and (
+            temperature := climate_data.native_target_temperature
+        ) is not None:
+            self._attr_native_target_temperature = self._snap_temperature(temperature)
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -196,8 +189,10 @@ class FujitsuAcClimateEntity(
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature, switching the HVAC mode when one is given."""
-        temperature = self._snap_temperature(float(kwargs[ATTR_TEMPERATURE]))
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        temperature = self._snap_temperature(
+            float(kwargs[ClimateServiceArgument.TEMPERATURE])
+        )
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
 
@@ -302,24 +297,26 @@ class FujitsuAcClimateWithReceiver(
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update state from a physical remote signal."""
         command = FujitsuAcCommand.from_raw_timings(signal.timings)
         if command is None:
+            fixed = FujitsuAcFixedCommand.from_raw_timings(signal.timings)
+            if fixed is None or fixed.code not in FujitsuACCode:
+                return False
             # The other message a remote sends that changes this entity's state is
             # power off, which carries nothing but its own type.
-            fixed = FujitsuAcFixedCommand.from_raw_timings(signal.timings)
-            if fixed is not None and fixed.code == FujitsuACCode.POWER_OFF:
+            if fixed.code == FujitsuACCode.POWER_OFF:
                 self._attr_hvac_mode = HVACMode.OFF
                 self.async_write_ha_state()
-            return
+            return True
 
         if command.protocol is not self._protocol:
-            return
+            return False
 
         hvac_mode = _LIB_MODE_TO_HA[command.mode]
         if hvac_mode not in self._attr_hvac_modes:
-            return
+            return True
 
         self._attr_hvac_mode = hvac_mode
         # A remote set to Fahrenheit sends its own scale, and this entity is Celsius.
@@ -336,3 +333,4 @@ class FujitsuAcClimateWithReceiver(
         self._attr_swing_mode = _LIB_SWING_TO_HA[command.swing]
 
         self.async_write_ha_state()
+        return True

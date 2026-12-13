@@ -4,7 +4,6 @@ from typing import Any
 
 from aiogithubapi import GitHubAPI, GitHubException
 
-from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import (
     SERVER_SOFTWARE,
@@ -21,7 +20,7 @@ async def async_get_config_entry_diagnostics(
     """Return diagnostics for a config entry."""
     data: dict[str, Any] = {}
     client = GitHubAPI(
-        token=config_entry.data[CONF_ACCESS_TOKEN],
+        token=config_entry.data["token"]["access_token"],
         session=async_get_clientsession(hass),
         client_name=SERVER_SOFTWARE,
     )

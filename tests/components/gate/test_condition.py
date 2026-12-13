@@ -17,9 +17,9 @@ from pytest_homeassistant.components.common import (
     target_entities,
 )
 
-from homeassistant.components.cover import ATTR_IS_CLOSED, CoverState
+from homeassistant.components.cover import CoverEntityStateAttribute, CoverState
 from homeassistant.components.gate.condition import CONDITIONS
-from homeassistant.const import ATTR_DEVICE_CLASS, TargetKey
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -74,28 +74,28 @@ def test_condition_target_support() -> None:
         *parametrize_condition_states_any(
             condition="gate.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
         *parametrize_condition_states_any(
             condition="gate.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
     ],
 )
@@ -132,28 +132,28 @@ async def test_gate_cover_condition_behavior_any(
         *parametrize_condition_states_all(
             condition="gate.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
         *parametrize_condition_states_all(
             condition="gate.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "gate"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "gate"},
         ),
     ],
 )
@@ -224,12 +224,18 @@ async def test_gate_condition_excludes_non_gate_device_class(
     hass.states.async_set(
         entity_id_gate,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "gate", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "gate",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     hass.states.async_set(
         entity_id_door,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "door", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "door",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 
@@ -247,7 +253,10 @@ async def test_gate_condition_excludes_non_gate_device_class(
     hass.states.async_set(
         entity_id_gate,
         cover_non_matching,
-        {ATTR_DEVICE_CLASS: "gate", ATTR_IS_CLOSED: cover_non_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "gate",
+            CoverEntityStateAttribute.IS_CLOSED: cover_non_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 

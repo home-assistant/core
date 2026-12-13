@@ -9,13 +9,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     ClimateService,
     HVACMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -71,9 +68,9 @@ async def test_hvac_modes(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_power"),
     [
-        (SERVICE_TURN_ON, {}, True),
-        (SERVICE_TURN_OFF, {}, False),
-        (SERVICE_SET_HVAC_MODE, {"hvac_mode": HVACMode.OFF}, False),
+        (ClimateService.TURN_ON, {}, True),
+        (ClimateService.TURN_OFF, {}, False),
+        (ClimateService.SET_HVAC_MODE, {"hvac_mode": HVACMode.OFF}, False),
     ],
 )
 @pytest.mark.usefixtures("mock_get_devices")
@@ -90,7 +87,7 @@ async def test_power(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ZONE_CLIMATE_ENTITY, **service_data},
+        {TargetKey.ENTITY_ID: ZONE_CLIMATE_ENTITY, **service_data},
         blocking=True,
     )
     mock_atw_device.set.assert_awaited_with({"power": expected_power})
