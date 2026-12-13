@@ -408,7 +408,12 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         return await self._io.async_move_corrupt(postfix)
 
     def _valid_envelope(self, data: json_util.JsonValueType) -> bool:
-        """Check the envelope before comparing its versions."""
+        """Check the envelope before comparing its versions.
+
+        Returning False makes the load return None without migrating or changing
+        the file. A subclass that rejects a file is responsible for handling it
+        before allowing a save to replace it.
+        """
         return True
 
     async def _async_load_data(self):

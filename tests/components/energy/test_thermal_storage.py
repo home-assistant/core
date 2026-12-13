@@ -872,6 +872,8 @@ async def test_replacement_at_thermal_quarantine_rename(
 @pytest.mark.parametrize(
     "value",
     [
+        pytest.param(0, id="zero"),
+        pytest.param(-1, id="negative"),
         pytest.param(True, id="bool-equal"),
         pytest.param(False, id="bool-unequal"),
         pytest.param(1.0, id="float-equal"),

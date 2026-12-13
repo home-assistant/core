@@ -93,6 +93,23 @@ async def test_loading(hass: HomeAssistant, store: storage.Store) -> None:
     assert data == MOCK_DATA
 
 
+async def test_rejected_envelope_is_not_migrated_or_written(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Leave a rejected file untouched and let the subclass handle recovery."""
+
+    class RejectingStore(storage.Store):
+        def _valid_envelope(self, data: JsonValueType) -> bool:
+            return False
+
+    envelope = {"version": MOCK_VERSION_2, "data": MOCK_DATA}
+    hass_storage[MOCK_KEY] = envelope.copy()
+    store = RejectingStore(hass, MOCK_VERSION, MOCK_KEY)
+
+    assert await store.async_load() is None
+    assert hass_storage[MOCK_KEY] == envelope
+
+
 async def test_remove_pending_save(store: storage.Store) -> None:
     """Removal discards delayed data instead of returning it on the next load."""
     await store.async_save(MOCK_DATA)

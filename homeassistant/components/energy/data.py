@@ -1235,11 +1235,13 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
     def _valid_envelope(
         self, data: JsonValueType
     ) -> TypeGuard[dict[str, JsonValueType]]:
-        """Require integer versions before Store compares or migrates them."""
+        """Require positive integer versions before Store compares them."""
         return (
             isinstance(data, dict)
-            and type(data.get("version")) is int
-            and type(data.get("minor_version", 1)) is int
+            and type(major := data.get("version")) is int
+            and major > 0
+            and type(minor := data.get("minor_version", 1)) is int
+            and minor > 0
         )
 
     @override
