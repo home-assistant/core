@@ -182,10 +182,12 @@ class VoIPDevices:
         ):
             peer_host = call_info.peer_address[0]
             proxy_id = f"via/{peer_host}/{voip_id}"
+            known = self.devices.get(voip_id)
             if proxy_id in self.devices:
                 voip_id = proxy_id
-            elif isinstance(call_info, RegistrationInfo):
-                known = self.devices.get(voip_id)
+            elif isinstance(call_info, RegistrationInfo) or (
+                known and known.incoming_only
+            ):
                 if peer_host == host and host in self.devices:
                     voip_id = host
                 elif peer_host != (
@@ -194,6 +196,7 @@ class VoIPDevices:
                     voip_id = proxy_id
         voip_device = self.devices.get(voip_id)
         first_request_for_uri = voip_device is None
+        peer_scoped = voip_id.startswith("via/")
 
         if isinstance(call_info, RegistrationInfo):
             # An unauthenticated registration can discover a phone, but cannot
@@ -201,8 +204,10 @@ class VoIPDevices:
             if voip_device is not None:
                 return voip_device
             host = call_info.peer_address[0]
+        elif peer_scoped and peer_host:
+            host = peer_host
 
-        if voip_device is None and isinstance(call_info, CallInfo):
+        if voip_device is None and isinstance(call_info, CallInfo) and not peer_scoped:
             old_id = call_info.caller_endpoint.host
             voip_device = self.devices.get(old_id)
             if voip_device is not None:
@@ -246,23 +251,31 @@ class VoIPDevices:
         if voip_device is not None:
             if voip_device.incoming_only:
                 return voip_device
-            if not first_request_for_uri and (
-                contact is None or voip_device.contact == contact
+            learn_peer = (
+                voip_device.call_peer_host is None
+                and peer_host is not None
+                and (first_request_for_uri or voip_device.async_allow_call(self.hass))
+            )
+            if (
+                not first_request_for_uri
+                and not learn_peer
+                and (contact is None or voip_device.contact == contact)
             ):
                 return voip_device
-            if first_request_for_uri:
+            if learn_peer:
                 voip_device.call_peer_host = peer_host
             if contact is not None:
                 voip_device.contact = contact
             self._async_save_device(voip_device)
             return voip_device
 
+        incoming_only = isinstance(call_info, RegistrationInfo) or peer_scoped
         voip_device = self.devices[voip_id] = VoIPDevice(
             voip_id=voip_id,
             device_id=device.id,
-            contact=contact,
-            incoming_only=isinstance(call_info, RegistrationInfo),
-            call_peer_host=peer_host if isinstance(call_info, CallInfo) else None,
+            contact=None if incoming_only else contact,
+            incoming_only=incoming_only,
+            call_peer_host=None if incoming_only else peer_host,
         )
         self._async_save_device(voip_device)
 

@@ -250,6 +250,88 @@ async def test_device_registry_migration(
     )
 
 
+async def test_registered_phone_approval_is_per_peer(
+    hass: HomeAssistant,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+) -> None:
+    """A second peer needs its own approval even if its first request is a call."""
+    direct = (call_info.caller_endpoint.host, 5060)
+    registration = RegistrationInfo(call_info.caller_endpoint, None, {}, direct, 3600)
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    assert not protocol.is_valid_registration(registration)
+    await hass.async_block_till_done()
+    uri = call_info.caller_endpoint.uri
+    switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{uri}-allow_call")
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    assert protocol.is_valid_call(replace(call_info, peer_address=direct))
+
+    other = ("192.168.1.99", 5060)
+    other_call = replace(
+        call_info,
+        peer_address=other,
+        contact_endpoint=SipEndpoint("<sip:192.168.1.99>"),
+    )
+    assert not protocol.is_valid_call(other_call)
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    devices = config_entry.runtime_data.domain_data.devices
+    protocol = HassVoipDatagramProtocol(hass, devices)
+    other_device = devices.async_get_or_create(other_call)
+    assert other_device.incoming_only
+    assert other_device.contact is None
+    assert other_device.device_id != devices.devices[uri].device_id
+    other_registration = replace(registration, peer_address=other)
+    assert devices.async_get_or_create(other_registration) is other_device
+    assert not protocol.is_valid_registration(other_registration)
+    other_switch = entity_registry.async_get_entity_id(
+        "switch", DOMAIN, f"{other_device.voip_id}-allow_call"
+    )
+    assert other_switch != switch
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": other_switch}, blocking=True
+    )
+    assert protocol.is_valid_call(other_call)
+
+
+async def test_restore_call_peer_from_existing_phone(
+    hass: HomeAssistant,
+    voip_devices: VoIPDevices,
+    voip_device: VoIPDevice,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+) -> None:
+    """An approved call supplies the missing peer for a pre-upgrade contact."""
+    uri = voip_device.voip_id
+    contact = SipEndpoint("<sip:phone@192.168.1.210>")
+    await voip_devices.device_store.async_save({uri: {"contact": contact.sip_header}})
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    devices = config_entry.runtime_data.domain_data.devices
+    protocol = HassVoipDatagramProtocol(hass, devices)
+    proxy = ("192.168.1.99", 5060)
+    call = replace(call_info, peer_address=proxy, contact_endpoint=contact)
+    assert not protocol.is_valid_call(call)
+    assert devices.devices[uri].call_peer_host is None
+    switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{uri}-allow_call")
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    assert protocol.is_valid_call(call)
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    devices = config_entry.runtime_data.domain_data.devices
+    protocol = HassVoipDatagramProtocol(hass, devices)
+    registration = RegistrationInfo(call.caller_endpoint, None, {}, proxy, 3600)
+    assert protocol.is_valid_registration(registration)
+    assert devices.async_get_or_create(registration).device_id == voip_device.device_id
+    assert devices.devices[uri].contact == contact
+    devices.async_get_or_create(replace(call, peer_address=("192.168.1.98", 5060)))
+    assert devices.devices[uri].call_peer_host == proxy[0]
+
+
 async def test_host_only_registration_through_proxy(
     hass: HomeAssistant,
     legacy_dev_reg_entry: dr.DeviceEntry,
