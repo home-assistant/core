@@ -19,11 +19,11 @@ from homeassistant.components.fan import (
 )
 from homeassistant.components.zwave_js.fan import ATTR_FAN_STATE
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -977,7 +977,7 @@ async def test_thermostat_fan(
     assert state.attributes.get(ATTR_FAN_STATE) == "Idle / off"
     assert state.attributes.get(FanEntityStateAttribute.PRESET_MODE) == "Auto low"
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         == FanEntityFeature.PRESET_MODE
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON

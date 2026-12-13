@@ -26,8 +26,8 @@ from zwave_js_server.exceptions import FailedZWaveCommand
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.components.zwave_js.const import (
@@ -45,8 +45,6 @@ from homeassistant.components.zwave_js.sensor import (
 )
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_STATE_CHANGED,
     LIGHT_LUX,
     PERCENTAGE,
@@ -56,6 +54,7 @@ from homeassistant.const import (
     UV_INDEX,
     CommonServiceArgument,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
@@ -100,9 +99,14 @@ async def test_battery_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "100.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.BATTERY
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.BATTERY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -137,9 +141,9 @@ async def test_battery_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "Maintaining"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert ATTR_STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
 
     # a value the metadata has no state for is unknown, not an error
     ring_keypad.receive_event(
@@ -171,25 +175,375 @@ async def test_battery_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_id = "sensor.keypad_v2_rechargeorreplace"
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "No"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
-    assert ATTR_STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
 
     entity_id = "sensor.keypad_v2_temperature"
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+
+
+@pytest.mark.parametrize(
+    ("value_property", "entity_id"),
+    [
+        ("level", "sensor.keypad_v2_battery_level"),
+        ("maximumCapacity", "sensor.keypad_v2_maximum_capacity"),
+        ("temperature", "sensor.keypad_v2_temperature"),
+        ("chargingStatus", "sensor.keypad_v2_chargingstatus"),
+        ("rechargeOrReplace", "sensor.keypad_v2_rechargeorreplace"),
+        ("backup", None),
+        ("disconnected", None),
+        ("isLow", None),
+        ("lowFluid", None),
+        ("overheating", None),
+        ("rechargeable", None),
+    ],
+)
+async def test_battery_sensor_discovery(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str | None,
+) -> None:
+    """Test which Battery CC values get a sensor entity."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{ring_keypad.node_id}-128-0-"
+        f"{value_property}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+def _battery_value_updated_event(
+    node: Node, value_property: str, new_value: float | None
+) -> Event:
+    """Return a value updated event for a Battery CC value."""
+    return Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Battery",
+                "commandClass": 128,
+                "endpoint": 0,
+                "property": value_property,
+                "newValue": new_value,
+                "prevValue": None,
+                "propertyName": value_property,
+            },
+        },
+    )
+
+
+def _battery_metadata_updated_event(
+    node: Node, value_property: str, states: dict[str, str]
+) -> Event:
+    """Return a metadata updated event for a Battery CC value."""
+    metadata: dict[str, Any] = {
+        "type": "number",
+        "readable": True,
+        "writeable": False,
+        "label": value_property,
+        "min": 0,
+        "max": 255,
+        "states": states,
+        "stateful": True,
+        "secret": False,
+    }
+    return Event(
+        "metadata updated",
+        {
+            "source": "node",
+            "event": "metadata updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Battery",
+                "commandClass": 128,
+                "endpoint": 0,
+                "property": value_property,
+                "propertyName": value_property,
+                "metadata": metadata,
+            },
+        },
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("value_property", "entity_id", "new_value", "expected_state"),
+    [
+        ("maximumCapacity", "sensor.keypad_v2_maximum_capacity", 80, "80.0"),
+        ("temperature", "sensor.keypad_v2_temperature", 21.5, "21.5"),
+    ],
+)
+async def test_battery_sensor_state_update(
+    hass: HomeAssistant,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str,
+    new_value: float,
+    expected_state: str,
+) -> None:
+    """Test Battery CC maximum capacity and temperature sensor state updates."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, value_property, new_value)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    (
+        "value_property",
+        "entity_id",
+        "initial_state",
+        "new_value",
+        "expected_state",
+        "expected_value_attribute",
+    ),
+    [
+        (
+            "chargingStatus",
+            "sensor.keypad_v2_chargingstatus",
+            "Maintaining",
+            1,
+            "Charging",
+            1,
+        ),
+        (
+            "rechargeOrReplace",
+            "sensor.keypad_v2_rechargeorreplace",
+            "No",
+            2,
+            "Now",
+            2,
+        ),
+        (
+            "chargingStatus",
+            "sensor.keypad_v2_chargingstatus",
+            "Maintaining",
+            None,
+            STATE_UNKNOWN,
+            None,
+        ),
+    ],
+)
+async def test_battery_list_sensor_state_update(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_property: str,
+    entity_id: str,
+    initial_state: str,
+    new_value: int | None,
+    expected_state: str,
+    expected_value_attribute: int | None,
+) -> None:
+    """Test Battery CC charging status and recharge or replace sensors."""
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity_entry.original_device_class is SensorDeviceClass.ENUM
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_state
+
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, value_property, new_value)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+    assert state.attributes.get(ATTR_VALUE) == expected_value_attribute
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_list_sensor_metadata_states_change(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a change of metadata states rediscovers the list sensor."""
+    entity_id = "sensor.keypad_v2_chargingstatus"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Discharging",
+        "Charging",
+        "Maintaining",
+    ]
+
+    states = {"0": "Discharging", "1": "Charging", "2": "Maintaining", "3": "Full"}
+    ring_keypad.receive_event(
+        _battery_metadata_updated_event(ring_keypad, "chargingStatus", states)
+    )
+    await hass.async_block_till_done()
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, "chargingStatus", 3)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Full"
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Discharging",
+        "Charging",
+        "Maintaining",
+        "Full",
+    ]
+    new_entity_entry = entity_registry.async_get(entity_id)
+    assert new_entity_entry
+    assert new_entity_entry.unique_id == entity_entry.unique_id
+    assert new_entity_entry.capabilities == {
+        SensorEntityCapabilityAttribute.OPTIONS: [
+            "Discharging",
+            "Charging",
+            "Maintaining",
+            "Full",
+        ]
+    }
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_list_sensor_state_not_in_options(
+    hass: HomeAssistant,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a state the entity has no option for yet is unknown.
+
+    This covers a value update that arrives after the metadata states changed
+    but before the entity is rediscovered with the new options.
+    """
+    entity_id = "sensor.keypad_v2_chargingstatus"
+    value = ring_keypad.values[f"{ring_keypad.node_id}-128-0-chargingStatus"]
+    # The metadata states change without a metadata updated event,
+    # so the entity keeps its old options.
+    value.metadata.data["states"] = {**value.metadata.states, "3": "Full"}
+
+    ring_keypad.receive_event(
+        _battery_value_updated_event(ring_keypad, "chargingStatus", 3)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ATTR_VALUE] == 3
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_list_sensor_without_metadata_states(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a battery list sensor stays an enum sensor without metadata states."""
+    entity_id = "sensor.keypad_v2_chargingstatus"
+    ring_keypad.receive_event(
+        _battery_metadata_updated_event(ring_keypad, "chargingStatus", {})
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+    assert state.attributes[ATTR_VALUE] == 2
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.capabilities is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_battery_list_sensor_metadata_states_added(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a battery list sensor without metadata states picks up added states."""
+    entity_id = "sensor.keypad_v2_chargingstatus"
+    ring_keypad.receive_event(
+        _battery_metadata_updated_event(ring_keypad, "chargingStatus", {})
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    states = {"0": "Discharging", "1": "Charging", "2": "Maintaining"}
+    ring_keypad.receive_event(
+        _battery_metadata_updated_event(ring_keypad, "chargingStatus", states)
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Maintaining"
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Discharging",
+        "Charging",
+        "Maintaining",
+    ]
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.capabilities == {
+        SensorEntityCapabilityAttribute.OPTIONS: [
+            "Discharging",
+            "Charging",
+            "Maintaining",
+        ]
+    }
 
 
 async def test_numeric_sensor(
@@ -204,17 +558,31 @@ async def test_numeric_sensor(
 
     assert state
     assert state.state == "9.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get(BATTERY_SENSOR)
 
     assert state
     assert state.state == "100.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.BATTERY
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.BATTERY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_entry = entity_registry.async_get(BATTERY_SENSOR)
     assert entity_entry
@@ -224,33 +592,51 @@ async def test_numeric_sensor(
 
     assert state
     assert state.state == "65.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.HUMIDITY
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.HUMIDITY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.multisensor_6_ultraviolet")
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UV_INDEX
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UV_INDEX
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.multisensor_6_illuminance")
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == LIGHT_LUX
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ILLUMINANCE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == LIGHT_LUX
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.ILLUMINANCE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get("sensor.basement_hsm200_illuminance")
 
     assert state
     assert state.state == "61.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     event = Event(
         "value updated",
@@ -543,9 +929,12 @@ async def test_multilevel_sensor_with_device_class(
     assert state
     # The psi, inHg and °F cases are converted to the metric unit system.
     assert state.state == expected_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
-    assert state.attributes[ATTR_DEVICE_CLASS] == device_class
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -619,11 +1008,17 @@ async def test_multilevel_sensor_signal_strength(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-70.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == (
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == (
         SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     )
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.SIGNAL_STRENGTH
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.SIGNAL_STRENGTH
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     event = Event(
         "value updated",
@@ -813,9 +1208,12 @@ async def test_legacy_multilevel_sensor_scale_change(
 
     state = hass.states.get(entity_id)
     assert state
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes.get(ATTR_STATE_CLASS) == old_state_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == old_unit
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == old_state_class
+    )
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == old_unit
 
     event = Event(
         "metadata updated",
@@ -865,10 +1263,13 @@ async def test_legacy_multilevel_sensor_scale_change(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "50.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
     # The cached device and state class are not updated on a scale change.
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert state.attributes.get(ATTR_STATE_CLASS) == old_state_class
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == old_state_class
+    )
 
 
 async def test_invalid_multilevel_sensor_scale(
@@ -900,9 +1301,9 @@ async def test_invalid_multilevel_sensor_scale(
 
     assert state
     assert state.state == "9.0"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert ATTR_STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
 
 
 async def test_energy_sensors(
@@ -916,24 +1317,44 @@ async def test_energy_sensors(
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.MEASUREMENT
+    )
 
     state = hass.states.get(ENERGY_SENSOR)
 
     assert state
     assert state.state == "0.164"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.KILO_WATT_HOUR
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENERGY
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL_INCREASING
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.TOTAL_INCREASING
+    )
 
     state = hass.states.get(VOLTAGE_SENSOR)
 
     assert state
     assert state.state == "122.963"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfElectricPotential.VOLT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.VOLTAGE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfElectricPotential.VOLT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.VOLTAGE
+    )
 
     entity_entry = entity_registry.async_get(VOLTAGE_SENSOR)
 
@@ -946,17 +1367,130 @@ async def test_energy_sensors(
 
     assert state
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfElectricCurrent.AMPERE
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.CURRENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfElectricCurrent.AMPERE
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.CURRENT
+    )
 
 
 async def test_basic_cc_sensor(
-    hass: HomeAssistant, client, basic_cc_sensor, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    basic_cc_sensor: Node,
+    integration: MockConfigEntry,
 ) -> None:
     """Test a Basic CC sensor gets discovered correctly."""
-    state = hass.states.get("sensor.foo_basic")
+    entity_id = "sensor.foo_basic"
+    state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "255.0"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "foo Basic"
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
+    basic_cc_sensor.receive_event(
+        Event(
+            "value updated",
+            {
+                "source": "node",
+                "event": "value updated",
+                "nodeId": basic_cc_sensor.node_id,
+                "args": {
+                    "commandClassName": "Basic",
+                    "commandClass": 32,
+                    "endpoint": 0,
+                    "property": "currentValue",
+                    "newValue": 0,
+                    "prevValue": 255,
+                    "propertyName": "currentValue",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "0.0"
+
+
+@pytest.mark.parametrize(
+    ("unique_id_suffix", "entity_id"),
+    [
+        pytest.param(
+            "43-135-0-Test-Sensor",
+            "sensor.this_is_a_fake_device_sensor",
+            id="indicator_read_only_number",
+        ),
+        pytest.param("4-135-0-0-1", None, id="indicator_writeable_number"),
+        pytest.param(
+            "52-32-0-currentValue", "sensor.foo_basic", id="basic_without_target"
+        ),
+    ],
+)
+@pytest.mark.usefixtures(
+    "indicator_test", "ring_keypad", "basic_cc_sensor", "integration"
+)
+async def test_indicator_basic_sensor_discovery(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    unique_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test which Indicator and Basic CC values get a sensor."""
+    unique_id = f"{client.driver.controller.home_id}.{unique_id_suffix}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+@pytest.mark.usefixtures("multisensor_6", "integration")
+async def test_basic_with_target_value_no_sensor(
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a Basic CC value with a target value gets no sensor."""
+    unique_id = f"{client.driver.controller.home_id}.52-32-0-currentValue"
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id) is None
+    )
+
+
+async def test_indicator_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    indicator_test: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an Indicator CC sensor."""
+    entity_id = "sensor.this_is_a_fake_device_sensor"
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert entity_entry.unit_of_measurement is None
+    assert entity_entry.original_device_class is None
+    assert entity_entry.capabilities is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_indicator_sensor_state(
+    hass: HomeAssistant, indicator_test: Node, integration: MockConfigEntry
+) -> None:
+    """Test an Indicator CC sensor state."""
+    state = hass.states.get("sensor.this_is_a_fake_device_sensor")
+    assert state
+    assert state.state == "0.0"
 
 
 async def test_config_parameter_sensor(
@@ -1001,6 +1535,160 @@ async def test_config_parameter_sensor(
     # reload integration and check if entity is correctly there
     await hass.config_entries.async_reload(integration.entry_id)
     await hass.async_block_till_done()
+
+
+def _cool_stages_metadata_updated_event(node: Node, states: dict[str, str]) -> Event:
+    """Return a metadata updated event for the ADC-T3000 cool stages parameter."""
+    return Event(
+        "metadata updated",
+        {
+            "source": "node",
+            "event": "metadata updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Configuration",
+                "commandClass": 112,
+                "endpoint": 0,
+                "property": 50,
+                "propertyKey": 1610612736,
+                "propertyName": "System configuration: Cool Stages",
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "System configuration: Cool Stages",
+                    "min": 0,
+                    "max": 3,
+                    "states": states,
+                    "valueSize": 4,
+                    "format": 1,
+                    "allowManualEntry": False,
+                    "isFromConfig": True,
+                },
+            },
+        },
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_config_parameter_sensor_metadata_states_added_and_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    climate_adc_t3000: Node,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a config parameter sensor is added again when states change.
+
+    A config update can add or remove metadata states at runtime.
+    """
+    entity_id = "sensor.adc_t3000_system_configuration_cool_stages"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "1"
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+
+    climate_adc_t3000.receive_event(
+        _cool_stages_metadata_updated_event(
+            climate_adc_t3000, {"0": "None", "1": "One", "2": "Two"}
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "One"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "None",
+        "One",
+        "Two",
+    ]
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.capabilities == {
+        SensorEntityCapabilityAttribute.OPTIONS: ["None", "One", "Two"]
+    }
+    assert "Error handling event" not in caplog.text
+
+    climate_adc_t3000.receive_event(
+        _cool_stages_metadata_updated_event(climate_adc_t3000, {})
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "1"
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.OPTIONS not in state.attributes
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.capabilities is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_config_parameter_sensor_metadata_states_change(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    climate_adc_t3000: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a config parameter enum sensor picks up changed metadata states."""
+    entity_id = "sensor.adc_t3000_power_source"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "C-Wire"
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Battery",
+        "C-Wire",
+    ]
+
+    climate_adc_t3000.receive_event(
+        Event(
+            "metadata updated",
+            {
+                "source": "node",
+                "event": "metadata updated",
+                "nodeId": climate_adc_t3000.node_id,
+                "args": {
+                    "commandClassName": "Configuration",
+                    "commandClass": 112,
+                    "endpoint": 0,
+                    "property": 26,
+                    "propertyName": "Power Source",
+                    "metadata": {
+                        "type": "number",
+                        "readable": True,
+                        "writeable": False,
+                        "label": "Power Source",
+                        "min": 0,
+                        "max": 1,
+                        "states": {"0": "Battery", "1": "Mains"},
+                        "valueSize": 1,
+                        "format": 0,
+                        "allowManualEntry": False,
+                        "isFromConfig": True,
+                    },
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Mains"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Battery",
+        "Mains",
+    ]
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.capabilities == {
+        SensorEntityCapabilityAttribute.OPTIONS: ["Battery", "Mains"]
+    }
 
 
 async def test_controller_status_sensor(
@@ -1314,9 +2002,9 @@ async def test_meter_attributes(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-    assert state.attributes[ATTR_STATE_CLASS] is state_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS] is state_class
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == unit
     assert state.attributes[ATTR_METER_TYPE] == MeterType.ELECTRIC.value
     assert state.attributes[ATTR_METER_TYPE_NAME] == MeterType.ELECTRIC.name
 
@@ -1369,9 +2057,9 @@ async def test_invalid_meter_scale(
     assert state
     assert state.attributes[ATTR_METER_TYPE] == MeterType.ELECTRIC.value
     assert state.attributes[ATTR_METER_TYPE_NAME] == MeterType.ELECTRIC.name
-    assert ATTR_DEVICE_CLASS not in state.attributes
-    assert ATTR_STATE_CLASS not in state.attributes
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -1599,9 +2287,11 @@ async def test_special_meters(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "659.813"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
-    assert state.attributes.get(ATTR_STATE_CLASS) == state_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS) == state_class
+    )
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == unit
     assert state.attributes[ATTR_METER_TYPE] == meter_type.value
     assert state.attributes[ATTR_METER_TYPE_NAME] == meter_type.name
 
@@ -1688,8 +2378,14 @@ async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> 
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "21.98"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
     event = Event(
         "metadata updated",
         {
@@ -1719,8 +2415,14 @@ async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> 
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "21.98"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
     event = Event(
         "value updated",
         {
@@ -1743,8 +2445,14 @@ async def test_unit_change(hass: HomeAssistant, zp3111, client, integration) -> 
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "100.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
 
 
 def _air_temperature_metadata_updated_event(
@@ -1828,7 +2536,10 @@ async def test_new_sensor_scale_change_rediscovers_entity(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "9.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     state_changed_events = async_capture_events(hass, EVENT_STATE_CHANGED)
 
     # Let a scheduled reload run, so other entities would become unavailable.
@@ -1858,7 +2569,9 @@ async def test_new_sensor_scale_change_rediscovers_entity(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
     # Neither the old value in the new scale nor the new value in the old scale
     # is reported in between.
     assert [
@@ -1905,7 +2618,10 @@ async def test_new_sensor_no_rediscovery_without_scale_change(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "20.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
 
 
 CONTROLLER_STATISTICS_ENTITY_PREFIX = "sensor.z_stick_gen5_usb_controller_"
@@ -2398,3 +3114,159 @@ async def test_energy_production_sensors(
 
         for attr in state_data.get("missing_attributes", []):
             assert attr not in state.attributes
+
+
+async def test_energy_production_sensor_count(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the number of Energy Production sensors and their units for a node."""
+    unique_id_prefix = (
+        f"{client.driver.controller.home_id}.{energy_production.node_id}-144-"
+    )
+    units = Counter(
+        entry.unit_of_measurement
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+        if entry.domain == Platform.SENSOR
+        and entry.unique_id.startswith(unique_id_prefix)
+    )
+    assert units == {
+        UnitOfPower.WATT: 1,
+        UnitOfEnergy.WATT_HOUR: 2,
+        UnitOfTime.SECONDS: 1,
+    }
+
+
+async def test_energy_production_sensor_state_update(
+    hass: HomeAssistant,
+    energy_production: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an Energy Production sensor state update."""
+    entity_id = "sensor.node_2_energy_production_today"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "123.45"
+
+    event = Event(
+        "value updated",
+        {
+            "source": "node",
+            "event": "value updated",
+            "nodeId": energy_production.node_id,
+            "args": {
+                "commandClassName": "Energy Production",
+                "commandClass": 144,
+                "endpoint": 0,
+                "property": "value",
+                "propertyKey": 2,
+                "newValue": 150.5,
+                "prevValue": 123.45,
+                "propertyName": "value",
+                "propertyKeyName": "2",
+            },
+        },
+    )
+    energy_production.receive_event(event)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "150.5"
+
+
+@pytest.fixture(name="energy_production_hours")
+def energy_production_hours_fixture(
+    client: MagicMock, energy_production_state: dict[str, Any]
+) -> Node:
+    """Load the Energy Production node with the total time value in hours."""
+    node_state = copy.deepcopy(energy_production_state)
+    value = next(
+        value
+        for value in node_state["values"]
+        if value["commandClass"] == 144 and value["propertyKey"] == 3
+    )
+    value["metadata"]["ccSpecific"]["scale"] = 1
+    value["metadata"]["unit"] = "hours"
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+async def test_energy_production_time_hours(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production_hours: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the Energy Production total time sensor with the hours scale."""
+    # The hours description has no name, so the entity is named after the value.
+    entity_id = "sensor.node_2_total_time"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "123456.0"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.DURATION
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfTime.HOURS
+    )
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.unique_id == (
+        f"{client.driver.controller.home_id}.2-144-0-value-3"
+    )
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
+
+@pytest.fixture(name="energy_production_unknown")
+def energy_production_unknown_fixture(
+    client: MagicMock,
+    energy_production_state: dict[str, Any],
+    request: pytest.FixtureRequest,
+) -> Node:
+    """Load the Energy Production node with an unknown total time scale or parameter."""
+    key, unknown = request.param
+    node_state = copy.deepcopy(energy_production_state)
+    value = next(
+        value
+        for value in node_state["values"]
+        if value["commandClass"] == 144 and value["propertyKey"] == 3
+    )
+    value["metadata"]["ccSpecific"][key] = unknown
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.mark.parametrize(
+    "energy_production_unknown",
+    [
+        pytest.param(("scale", 2), id="unknown_scale"),
+        pytest.param(("parameter", 9), id="unknown_parameter"),
+    ],
+    indirect=True,
+)
+async def test_energy_production_unknown_scale_or_parameter(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    energy_production_unknown: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an unknown scale or parameter gets no entity and logs no error."""
+    assert not entity_registry.async_get_entity_id(
+        Platform.SENSOR,
+        DOMAIN,
+        f"{client.driver.controller.home_id}.2-144-0-value-3",
+    )

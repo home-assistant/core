@@ -28,12 +28,12 @@ from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
 )
 from homeassistant.components.vacuum import (
-    ATTR_FAN_SPEED,
     Segment,
     VacuumActivity,
     VacuumEntityCapabilityAttribute,
     VacuumEntityFeature,
     VacuumEntityStateAttribute,
+    VacuumService,
 )
 from homeassistant.const import (
     CONF_UNIQUE_ID,
@@ -120,7 +120,7 @@ def _verify(
     state = hass.states.get(TEST_VACUUM.entity_id)
     attributes = state.attributes
     assert state.state == expected_state
-    assert attributes.get(ATTR_FAN_SPEED) == expected_fan_speed
+    assert attributes.get(VacuumEntityStateAttribute.FAN_SPEED) == expected_fan_speed
 
 
 @pytest.fixture
@@ -801,11 +801,11 @@ async def test_empty_action_config(
 @pytest.mark.parametrize(
     ("service", "expected"),
     [
-        (vacuum.SERVICE_START, VacuumActivity.CLEANING),
-        (vacuum.SERVICE_PAUSE, VacuumActivity.PAUSED),
-        (vacuum.SERVICE_STOP, VacuumActivity.IDLE),
-        (vacuum.SERVICE_RETURN_TO_BASE, VacuumActivity.RETURNING),
-        (vacuum.SERVICE_CLEAN_SPOT, VacuumActivity.CLEANING),
+        (VacuumService.START, VacuumActivity.CLEANING),
+        (VacuumService.PAUSE, VacuumActivity.PAUSED),
+        (VacuumService.STOP, VacuumActivity.IDLE),
+        (VacuumService.RETURN_TO_BASE, VacuumActivity.RETURNING),
+        (VacuumService.CLEAN_SPOT, VacuumActivity.CLEANING),
     ],
 )
 @pytest.mark.usefixtures("setup_vacuum")
@@ -851,11 +851,11 @@ async def test_assumed_optimistic(
 @pytest.mark.parametrize(
     ("service", "expected"),
     [
-        (vacuum.SERVICE_START, VacuumActivity.CLEANING),
-        (vacuum.SERVICE_PAUSE, VacuumActivity.PAUSED),
-        (vacuum.SERVICE_STOP, VacuumActivity.IDLE),
-        (vacuum.SERVICE_RETURN_TO_BASE, VacuumActivity.RETURNING),
-        (vacuum.SERVICE_CLEAN_SPOT, VacuumActivity.CLEANING),
+        (VacuumService.START, VacuumActivity.CLEANING),
+        (VacuumService.PAUSE, VacuumActivity.PAUSED),
+        (VacuumService.STOP, VacuumActivity.IDLE),
+        (VacuumService.RETURN_TO_BASE, VacuumActivity.RETURNING),
+        (VacuumService.CLEAN_SPOT, VacuumActivity.CLEANING),
     ],
 )
 @pytest.mark.usefixtures("setup_vacuum")
@@ -915,11 +915,11 @@ async def test_optimistic_option(
 @pytest.mark.parametrize(
     "service",
     [
-        vacuum.SERVICE_START,
-        vacuum.SERVICE_PAUSE,
-        vacuum.SERVICE_STOP,
-        vacuum.SERVICE_RETURN_TO_BASE,
-        vacuum.SERVICE_CLEAN_SPOT,
+        VacuumService.START,
+        VacuumService.PAUSE,
+        VacuumService.STOP,
+        VacuumService.RETURN_TO_BASE,
+        VacuumService.CLEAN_SPOT,
     ],
 )
 @pytest.mark.usefixtures("setup_vacuum")
@@ -1991,7 +1991,12 @@ async def test_optimistic_fan_speed(
     await hass.async_block_till_done()
 
     assert_action(TEST_VACUUM, calls, 1, "set_fan_speed", fan_speed="high")
-    assert hass.states.get(TEST_VACUUM.entity_id).attributes[ATTR_FAN_SPEED] == "high"
+    assert (
+        hass.states.get(TEST_VACUUM.entity_id).attributes[
+            VacuumEntityStateAttribute.FAN_SPEED
+        ]
+        == "high"
+    )
 
 
 def get_deprecated_attributes_issues(

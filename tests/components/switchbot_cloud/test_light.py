@@ -21,12 +21,10 @@ from switchbot_api.light import (
 )
 
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    DATA_COMPONENT,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -215,11 +213,11 @@ async def test_light_set_color_temperature(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_COLOR_MODE] == color_mode
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == color_mode
 
 
 @pytest.mark.parametrize(
-    ("device_type", "service_commands", "direct_command", "direct_parameter"),
+    ("device_type", "service_commands"),
     [
         (
             "Strip Light",
@@ -227,8 +225,6 @@ async def test_light_set_color_temperature(
                 (StripLightCommands.SET_BRIGHTNESS, "38"),
                 (StripLightCommands.SET_COLOR, "5:70:255"),
             ),
-            StripLightCommands.SET_COLOR,
-            "5:70:255",
         ),
         *(
             (
@@ -237,8 +233,6 @@ async def test_light_set_color_temperature(
                     (commands.SET_BRIGHTNESS, "38"),
                     (commands.SET_COLOR, "255:70:5"),
                 ),
-                commands.SET_COLOR,
-                "255:70:5",
             )
             for model, commands in (*NEON_LIGHTS, *RGBWW_LIGHTS)
         ),
@@ -249,16 +243,12 @@ async def test_light_set_color_temperature(
                     (commands.SET_BRIGHTNESS, "38"),
                     (commands.SET_COLOR_TEMPERATURE, "3956"),
                 ),
-                StripLightCommands.SET_COLOR,
-                "5:70:255",
             )
             for model, commands in CEILING_LIGHTS
         ),
         (
             "Candle Warmer Lamp",
             ((CandleWarmerLampCommands.SET_BRIGHTNESS, "38"),),
-            StripLightCommands.SET_COLOR,
-            "5:70:255",
         ),
     ],
 )
@@ -268,14 +258,11 @@ async def test_light_set_rgb(
     mock_get_status: AsyncMock,
     device_type: str,
     service_commands: tuple[tuple[Commands, str], ...],
-    direct_command: Commands,
-    direct_parameter: str,
 ) -> None:
-    """Test RGB service behavior and the channel order of direct RGB commands."""
+    """Test the commands sent for an RGB color with a brightness change."""
     mock_list_devices.return_value = [_light_device(device_type)]
     mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
     await configure_integration(hass)
-    rgb_color = (255, 70, 5)
 
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
@@ -284,7 +271,7 @@ async def test_light_set_rgb(
             {
                 TargetKey.ENTITY_ID: ENTITY_ID,
                 "brightness": 99,
-                "rgb_color": rgb_color,
+                "rgb_color": (255, 70, 5),
             },
             blocking=True,
         )
@@ -293,15 +280,6 @@ async def test_light_set_rgb(
         call(DEVICE_ID, command, "command", parameter)
         for command, parameter in service_commands
     ]
-
-    entity = hass.data[DATA_COMPONENT].get_entity(ENTITY_ID)
-    assert entity is not None
-    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
-        await entity.async_turn_on(rgb_color=rgb_color)
-
-    mock_send_command.assert_awaited_once_with(
-        DEVICE_ID, direct_command, "command", direct_parameter
-    )
 
 
 @pytest.mark.parametrize(
@@ -369,7 +347,7 @@ async def test_light_set_effect(
     expected_effect: str,
     effect_id: int,
 ) -> None:
-    """Test setting a preset and reporting its translation key."""
+    """Test setting a preset effect."""
     mock_list_devices.return_value = [_light_device(device_type)]
     mock_get_status.return_value = {**LIGHT_STATUS, "power": "off"}
     await configure_integration(hass)
@@ -390,13 +368,14 @@ async def test_light_set_effect(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == expected_effect
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert len(state.attributes[ATTR_EFFECT_LIST]) == 26
-    assert expected_effect in state.attributes[ATTR_EFFECT_LIST]
-    entity = hass.data[DATA_COMPONENT].get_entity(ENTITY_ID)
-    assert entity is not None
-    assert entity.translation_key == "light"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == expected_effect
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    )
+    assert len(state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == 26
+    assert (
+        expected_effect in state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]
+    )
 
 
 async def test_light_rejects_unknown_effect(

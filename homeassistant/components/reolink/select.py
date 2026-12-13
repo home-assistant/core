@@ -29,9 +29,9 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import (
     ReolinkChannelCoordinatorEntity,
-    ReolinkChannelEntityDescription,
     ReolinkChimeCoordinatorEntity,
     ReolinkChimeEntityDescription,
+    ReolinkEntityDescription,
     ReolinkHostChimeCoordinatorEntity,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
@@ -45,13 +45,14 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkSelectEntityDescription(
     SelectEntityDescription,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
 ):
-    """A class that describes select entities."""
+    """A class that describes select entities for a camera channel."""
 
-    get_options: list[str] | Callable[[Host, int], list[str]]
-    method: Callable[[Host, int, str], Any]
-    value: Callable[[Host, int], str] | None = None
+    get_options: list[str] | Callable[[Host, int, int | None], list[str]]
+    method: Callable[[Host, int, int | None, str], Any]
+    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
+    value: Callable[[Host, int, int | None], str] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -90,10 +91,10 @@ SELECT_ENTITIES = (
         cmd_id=[289, 438],
         translation_key="floodlight_mode",
         entity_category=EntityCategory.CONFIG,
-        get_options=lambda api, ch: api.whiteled_mode_list(ch),
-        supported=lambda api, ch: api.supported(ch, "floodLight"),
-        value=lambda api, ch: SpotlightModeEnum(api.whiteled_mode(ch)).name,
-        method=lambda api, ch, name: api.set_whiteled(ch, mode=name),
+        get_options=lambda api, ch, sub: api.whiteled_mode_list(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "floodLight", sub),
+        value=lambda api, ch, sub: SpotlightModeEnum(api.whiteled_mode(ch)).name,
+        method=lambda api, ch, sub, name: api.set_whiteled(ch, mode=name),
     ),
     ReolinkSelectEntityDescription(
         key="floodlight_event_mode",
@@ -102,9 +103,11 @@ SELECT_ENTITIES = (
         translation_key="floodlight_event_mode",
         entity_category=EntityCategory.CONFIG,
         get_options=[mode.name for mode in SpotlightEventModeEnum],
-        supported=lambda api, ch: api.supported(ch, "floodlight_event"),
-        value=lambda api, ch: SpotlightEventModeEnum(api.whiteled_event_mode(ch)).name,
-        method=lambda api, ch, name: api.baichuan.set_floodlight(
+        supported=lambda api, ch, sub: api.supported(ch, "floodlight_event", sub),
+        value=lambda api, ch, sub: (
+            SpotlightEventModeEnum(api.whiteled_event_mode(ch)).name
+        ),
+        method=lambda api, ch, sub, name: api.baichuan.set_floodlight(
             ch, event_mode=SpotlightEventModeEnum[name].value
         ),
     ),
@@ -115,23 +118,25 @@ SELECT_ENTITIES = (
         translation_key="day_night_mode",
         entity_category=EntityCategory.CONFIG,
         get_options=[mode.name for mode in DayNightEnum],
-        supported=lambda api, ch: api.supported(ch, "dayNight"),
-        value=lambda api, ch: DayNightEnum(api.daynight_state(ch)).name,
-        method=lambda api, ch, name: api.set_daynight(ch, DayNightEnum[name].value),
+        supported=lambda api, ch, sub: api.supported(ch, "dayNight", sub),
+        value=lambda api, ch, sub: DayNightEnum(api.daynight_state(ch)).name,
+        method=lambda api, ch, sub, name: api.set_daynight(
+            ch, DayNightEnum[name].value
+        ),
     ),
     ReolinkSelectEntityDescription(
         key="ptz_preset",
         translation_key="ptz_preset",
-        get_options=lambda api, ch: list(api.ptz_presets(ch)),
-        supported=lambda api, ch: api.supported(ch, "ptz_presets"),
-        method=lambda api, ch, name: api.set_ptz_command(ch, preset=name),
+        get_options=lambda api, ch, sub: list(api.ptz_presets(ch, sub)),
+        supported=lambda api, ch, sub: api.supported(ch, "ptz_presets", sub),
+        method=lambda api, ch, sub, name: api.set_ptz_command(ch, sub, preset=name),
     ),
     ReolinkSelectEntityDescription(
         key="play_quick_reply_message",
         translation_key="play_quick_reply_message",
-        get_options=lambda api, ch: list(api.quick_reply_dict(ch).values())[1:],
-        supported=lambda api, ch: api.supported(ch, "play_quick_reply"),
-        method=lambda api, ch, mess: api.play_quick_reply(
+        get_options=lambda api, ch, sub: list(api.quick_reply_dict(ch).values())[1:],
+        supported=lambda api, ch, sub: api.supported(ch, "play_quick_reply", sub),
+        method=lambda api, ch, sub, mess: api.play_quick_reply(
             ch, file_id=_get_quick_reply_id(api, ch, mess)
         ),
     ),
@@ -140,10 +145,10 @@ SELECT_ENTITIES = (
         cmd_key="GetAutoReply",
         translation_key="auto_quick_reply_message",
         entity_category=EntityCategory.CONFIG,
-        get_options=lambda api, ch: list(api.quick_reply_dict(ch).values()),
-        supported=lambda api, ch: api.supported(ch, "quick_reply"),
-        value=lambda api, ch: api.quick_reply_dict(ch)[api.quick_reply_file(ch)],
-        method=lambda api, ch, mess: api.set_quick_reply(
+        get_options=lambda api, ch, sub: list(api.quick_reply_dict(ch).values()),
+        supported=lambda api, ch, sub: api.supported(ch, "quick_reply", sub),
+        value=lambda api, ch, sub: api.quick_reply_dict(ch)[api.quick_reply_file(ch)],
+        method=lambda api, ch, sub, mess: api.set_quick_reply(
             ch, file_id=_get_quick_reply_id(api, ch, mess)
         ),
     ),
@@ -153,9 +158,9 @@ SELECT_ENTITIES = (
         translation_key="hub_alarm_ringtone",
         entity_category=EntityCategory.CONFIG,
         get_options=[mode.name for mode in HubToneEnum],
-        supported=lambda api, ch: api.supported(ch, "hub_audio"),
-        value=lambda api, ch: HubToneEnum(api.hub_alarm_tone_id(ch)).name,
-        method=lambda api, ch, name: api.set_hub_audio(
+        supported=lambda api, ch, sub: api.supported(ch, "hub_audio", sub),
+        value=lambda api, ch, sub: HubToneEnum(api.hub_alarm_tone_id(ch)).name,
+        method=lambda api, ch, sub, name: api.set_hub_audio(
             ch, alarm_tone_id=HubToneEnum[name].value
         ),
     ),
@@ -165,11 +170,11 @@ SELECT_ENTITIES = (
         translation_key="hub_visitor_ringtone",
         entity_category=EntityCategory.CONFIG,
         get_options=[mode.name for mode in HubToneEnum],
-        supported=lambda api, ch: (
-            api.supported(ch, "hub_audio") and api.is_doorbell(ch)
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "hub_audio", sub) and api.is_doorbell(ch)
         ),
-        value=lambda api, ch: HubToneEnum(api.hub_visitor_tone_id(ch)).name,
-        method=lambda api, ch, name: api.set_hub_audio(
+        value=lambda api, ch, sub: HubToneEnum(api.hub_visitor_tone_id(ch)).name,
+        method=lambda api, ch, sub, name: api.set_hub_audio(
             ch, visitor_tone_id=HubToneEnum[name].value
         ),
     ),
@@ -179,9 +184,9 @@ SELECT_ENTITIES = (
         translation_key="auto_track_method",
         entity_category=EntityCategory.CONFIG,
         get_options=[method.name for method in TrackMethodEnum],
-        supported=lambda api, ch: api.supported(ch, "auto_track_method"),
-        value=lambda api, ch: TrackMethodEnum(api.auto_track_method(ch)).name,
-        method=lambda api, ch, name: api.set_auto_tracking(ch, method=name),
+        supported=lambda api, ch, sub: api.supported(ch, "auto_track_method", sub),
+        value=lambda api, ch, sub: TrackMethodEnum(api.auto_track_method(ch)).name,
+        method=lambda api, ch, sub, name: api.set_auto_tracking(ch, method=name),
     ),
     ReolinkSelectEntityDescription(
         key="status_led",
@@ -189,10 +194,10 @@ SELECT_ENTITIES = (
         cmd_id=208,
         translation_key="doorbell_led",
         entity_category=EntityCategory.CONFIG,
-        get_options=lambda api, ch: api.doorbell_led_list(ch),
-        supported=lambda api, ch: api.supported(ch, "doorbell_led"),
-        value=lambda api, ch: StatusLedEnum(api.doorbell_led(ch)).name,
-        method=lambda api, ch, name: api.set_status_led(
+        get_options=lambda api, ch, sub: api.doorbell_led_list(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "doorbell_led", sub),
+        value=lambda api, ch, sub: StatusLedEnum(api.doorbell_led(ch)).name,
+        method=lambda api, ch, sub, name: api.set_status_led(
             ch, StatusLedEnum[name].value, doorbell=True
         ),
     ),
@@ -203,9 +208,9 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         get_options=[method.name for method in HDREnum],
-        supported=lambda api, ch: api.supported(ch, "HDR"),
-        value=lambda api, ch: HDREnum(api.HDR_state(ch)).name,
-        method=lambda api, ch, name: api.set_HDR(ch, HDREnum[name].value),
+        supported=lambda api, ch, sub: api.supported(ch, "HDR", sub),
+        value=lambda api, ch, sub: HDREnum(api.HDR_state(ch)).name,
+        method=lambda api, ch, sub, name: api.set_HDR(ch, HDREnum[name].value),
     ),
     ReolinkSelectEntityDescription(
         key="exposure",
@@ -214,9 +219,11 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         get_options=[method.name for method in ExposureEnum],
-        supported=lambda api, ch: api.supported(ch, "exposure"),
-        value=lambda api, ch: ExposureEnum(api.exposure(ch)).name,
-        method=lambda api, ch, name: api.set_exposure(ch, ExposureEnum[name].value),
+        supported=lambda api, ch, sub: api.supported(ch, "exposure", sub),
+        value=lambda api, ch, sub: ExposureEnum(api.exposure(ch)).name,
+        method=lambda api, ch, sub, name: api.set_exposure(
+            ch, ExposureEnum[name].value
+        ),
     ),
     ReolinkSelectEntityDescription(
         key="anti_flicker",
@@ -225,9 +232,9 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         get_options=[method.name for method in AntiFlickerEnum],
-        supported=lambda api, ch: api.supported(ch, "anti_flicker"),
-        value=lambda api, ch: AntiFlickerEnum(api.anti_flicker_mode(ch)).name,
-        method=lambda api, ch, name: api.set_anti_flicker(
+        supported=lambda api, ch, sub: api.supported(ch, "anti_flicker", sub),
+        value=lambda api, ch, sub: AntiFlickerEnum(api.anti_flicker_mode(ch)).name,
+        method=lambda api, ch, sub, name: api.set_anti_flicker(
             ch, AntiFlickerEnum[name].value
         ),
     ),
@@ -238,9 +245,9 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         get_options=[method.name for method in BinningModeEnum],
-        supported=lambda api, ch: api.supported(ch, "binning_mode"),
-        value=lambda api, ch: BinningModeEnum(api.binning_mode(ch)).name,
-        method=lambda api, ch, name: api.set_binning_mode(
+        supported=lambda api, ch, sub: api.supported(ch, "binning_mode", sub),
+        value=lambda api, ch, sub: BinningModeEnum(api.binning_mode(ch)).name,
+        method=lambda api, ch, sub, name: api.set_binning_mode(
             ch, BinningModeEnum[name].value
         ),
     ),
@@ -252,12 +259,14 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         unit_of_measurement=UnitOfFrequency.HERTZ,
-        get_options=lambda api, ch: [str(v) for v in api.frame_rate_list(ch, "main")],
-        supported=lambda api, ch: (
-            api.supported(ch, "frame_rate") and api.supported(ch, "main")
+        get_options=lambda api, ch, sub: [
+            str(v) for v in api.frame_rate_list(ch, "main")
+        ],
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "frame_rate", sub) and api.supported(ch, "main", sub)
         ),
-        value=lambda api, ch: str(api.frame_rate(ch, "main")),
-        method=lambda api, ch, value: api.set_frame_rate(ch, int(value), "main"),
+        value=lambda api, ch, sub: str(api.frame_rate(ch, "main")),
+        method=lambda api, ch, sub, value: api.set_frame_rate(ch, int(value), "main"),
     ),
     ReolinkSelectEntityDescription(
         key="sub_frame_rate",
@@ -267,12 +276,14 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         unit_of_measurement=UnitOfFrequency.HERTZ,
-        get_options=lambda api, ch: [str(v) for v in api.frame_rate_list(ch, "sub")],
-        supported=lambda api, ch: (
-            api.supported(ch, "frame_rate") and api.supported(ch, "sub")
+        get_options=lambda api, ch, sub: [
+            str(v) for v in api.frame_rate_list(ch, "sub")
+        ],
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "frame_rate", sub) and api.supported(ch, "sub", sub)
         ),
-        value=lambda api, ch: str(api.frame_rate(ch, "sub")),
-        method=lambda api, ch, value: api.set_frame_rate(ch, int(value), "sub"),
+        value=lambda api, ch, sub: str(api.frame_rate(ch, "sub")),
+        method=lambda api, ch, sub, value: api.set_frame_rate(ch, int(value), "sub"),
     ),
     ReolinkSelectEntityDescription(
         key="main_bit_rate",
@@ -282,12 +293,14 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
-        get_options=lambda api, ch: [str(v) for v in api.bit_rate_list(ch, "main")],
-        supported=lambda api, ch: (
-            api.supported(ch, "bit_rate") and api.supported(ch, "main")
+        get_options=lambda api, ch, sub: [
+            str(v) for v in api.bit_rate_list(ch, "main")
+        ],
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "bit_rate", sub) and api.supported(ch, "main", sub)
         ),
-        value=lambda api, ch: str(api.bit_rate(ch, "main")),
-        method=lambda api, ch, value: api.set_bit_rate(ch, int(value), "main"),
+        value=lambda api, ch, sub: str(api.bit_rate(ch, "main")),
+        method=lambda api, ch, sub, value: api.set_bit_rate(ch, int(value), "main"),
     ),
     ReolinkSelectEntityDescription(
         key="sub_bit_rate",
@@ -297,12 +310,12 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         unit_of_measurement=UnitOfDataRate.KILOBITS_PER_SECOND,
-        get_options=lambda api, ch: [str(v) for v in api.bit_rate_list(ch, "sub")],
-        supported=lambda api, ch: (
-            api.supported(ch, "bit_rate") and api.supported(ch, "sub")
+        get_options=lambda api, ch, sub: [str(v) for v in api.bit_rate_list(ch, "sub")],
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "bit_rate", sub) and api.supported(ch, "sub", sub)
         ),
-        value=lambda api, ch: str(api.bit_rate(ch, "sub")),
-        method=lambda api, ch, value: api.set_bit_rate(ch, int(value), "sub"),
+        value=lambda api, ch, sub: str(api.bit_rate(ch, "sub")),
+        method=lambda api, ch, sub, value: api.set_bit_rate(ch, int(value), "sub"),
     ),
     ReolinkSelectEntityDescription(
         key="main_encoding",
@@ -312,11 +325,11 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         get_options=[val.name for val in EncodingEnum],
-        supported=lambda api, ch: (
-            api.supported(ch, "encoding") and api.supported(ch, "main")
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "encoding", sub) and api.supported(ch, "main", sub)
         ),
-        value=lambda api, ch: api.encoding(ch, "main"),
-        method=lambda api, ch, value: api.set_encoding(ch, value, "main"),
+        value=lambda api, ch, sub: api.encoding(ch, "main"),
+        method=lambda api, ch, sub, value: api.set_encoding(ch, value, "main"),
     ),
     ReolinkSelectEntityDescription(
         key="sub_encoding",
@@ -326,11 +339,11 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         get_options=[val.name for val in EncodingEnum],
-        supported=lambda api, ch: (
-            api.supported(ch, "encoding") and api.supported(ch, "sub")
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "encoding", sub) and api.supported(ch, "sub", sub)
         ),
-        value=lambda api, ch: api.encoding(ch, "sub"),
-        method=lambda api, ch, value: api.set_encoding(ch, value, "sub"),
+        value=lambda api, ch, sub: api.encoding(ch, "sub"),
+        method=lambda api, ch, sub, value: api.set_encoding(ch, value, "sub"),
     ),
     ReolinkSelectEntityDescription(
         key="pre_record_fps",
@@ -339,10 +352,10 @@ SELECT_ENTITIES = (
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         unit_of_measurement=UnitOfFrequency.HERTZ,
-        get_options=lambda api, ch: api.baichuan.pre_record_fps_list(ch),
-        supported=lambda api, ch: api.supported(ch, "pre_record"),
-        value=lambda api, ch: str(api.baichuan.pre_record_fps(ch)),
-        method=lambda api, ch, value: api.baichuan.set_pre_recording(
+        get_options=lambda api, ch, sub: api.baichuan.pre_record_fps_list(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "pre_record", sub),
+        value=lambda api, ch, sub: str(api.baichuan.pre_record_fps(ch)),
+        method=lambda api, ch, sub, value: api.baichuan.set_pre_recording(
             ch, fps=int(value)
         ),
     ),
@@ -353,30 +366,34 @@ SELECT_ENTITIES = (
         translation_key="post_rec_time",
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
-        get_options=lambda api, ch: api.post_recording_time_list(ch),
-        supported=lambda api, ch: api.supported(ch, "post_rec_time"),
-        value=lambda api, ch: api.post_recording_time(ch),
-        method=lambda api, ch, value: api.set_post_recording_time(ch, value),
+        get_options=lambda api, ch, sub: api.post_recording_time_list(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "post_rec_time", sub),
+        value=lambda api, ch, sub: api.post_recording_time(ch),
+        method=lambda api, ch, sub, value: api.set_post_recording_time(ch, value),
     ),
     ReolinkSelectEntityDescription(
         key="work_mode_battery",
         cmd_key="626",
         translation_key="work_mode_battery",
         entity_category=EntityCategory.CONFIG,
-        get_options=lambda api, ch: api.work_mode_battery_list(ch),
-        supported=lambda api, ch: api.supported(ch, "work_mode_battery"),
-        value=lambda api, ch: api.work_mode_battery(ch),
-        method=lambda api, ch, value: api.baichuan.set_work_mode_battery(ch, value),
+        get_options=lambda api, ch, sub: api.work_mode_battery_list(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "work_mode_battery", sub),
+        value=lambda api, ch, sub: api.work_mode_battery(ch),
+        method=lambda api, ch, sub, value: api.baichuan.set_work_mode_battery(
+            ch, value
+        ),
     ),
     ReolinkSelectEntityDescription(
         key="work_mode_powered",
         cmd_key="771",
         translation_key="work_mode_powered",
         entity_category=EntityCategory.CONFIG,
-        get_options=lambda api, ch: api.work_mode_powered_list(ch),
-        supported=lambda api, ch: api.supported(ch, "work_mode_powered"),
-        value=lambda api, ch: api.work_mode_powered(ch),
-        method=lambda api, ch, value: api.baichuan.set_work_mode_powered(ch, value),
+        get_options=lambda api, ch, sub: api.work_mode_powered_list(ch),
+        supported=lambda api, ch, sub: api.supported(ch, "work_mode_powered", sub),
+        value=lambda api, ch, sub: api.work_mode_powered(ch),
+        method=lambda api, ch, sub, value: api.baichuan.set_work_mode_powered(
+            ch, value
+        ),
     ),
 )
 
@@ -478,10 +495,11 @@ async def async_setup_entry(
     reolink_data: ReolinkData = config_entry.runtime_data
 
     entities: list[SelectEntity] = [
-        ReolinkSelectEntity(reolink_data, channel, entity_description)
+        ReolinkSelectEntity(reolink_data, channel, sub_channel, entity_description)
         for entity_description in SELECT_ENTITIES
         for channel in reolink_data.host.api.stream_channels
-        if entity_description.supported(reolink_data.host.api, channel)
+        for sub_channel in reolink_data.host.api.sub_channels(channel)
+        if entity_description.supported(reolink_data.host.api, channel, sub_channel)
     ]
     entities.extend(
         ReolinkHostSelectEntity(reolink_data, entity_description)
@@ -512,15 +530,18 @@ class ReolinkSelectEntity(ReolinkChannelCoordinatorEntity, SelectEntity):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None,
         entity_description: ReolinkSelectEntityDescription,
     ) -> None:
         """Initialize Reolink select entity."""
         self.entity_description = entity_description
-        super().__init__(reolink_data, channel)
+        super().__init__(reolink_data, channel, sub_channel)
         self._log_error = True
 
         if callable(entity_description.get_options):
-            self._attr_options = entity_description.get_options(self._host.api, channel)
+            self._attr_options = entity_description.get_options(
+                self._host.api, channel, sub_channel
+            )
         else:
             self._attr_options = entity_description.get_options
 
@@ -532,7 +553,9 @@ class ReolinkSelectEntity(ReolinkChannelCoordinatorEntity, SelectEntity):
             return None
 
         try:
-            option = self.entity_description.value(self._host.api, self._channel)
+            option = self.entity_description.value(
+                self._host.api, self._channel, self._sub_channel
+            )
         except ValueError, KeyError:
             if self._log_error:
                 _LOGGER.exception("Reolink '%s' has an unknown value", self.name)
@@ -546,7 +569,9 @@ class ReolinkSelectEntity(ReolinkChannelCoordinatorEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        await self.entity_description.method(self._host.api, self._channel, option)
+        await self.entity_description.method(
+            self._host.api, self._channel, self._sub_channel, option
+        )
         self.async_write_ha_state()
 
 

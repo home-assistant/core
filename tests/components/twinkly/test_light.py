@@ -15,21 +15,19 @@ from syrupy.assertion import SnapshotAssertion
 from ttls.client import TwinklyError
 
 from homeassistant.components.light import (
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.components.twinkly import DOMAIN
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -145,7 +143,9 @@ async def test_turn_on_with_color_rgbw(
     await setup_integration(hass, mock_config_entry)
     assert (
         LightEntityFeature.EFFECT
-        & hass.states.get("light.tree_1").attributes[ATTR_SUPPORTED_FEATURES]
+        & hass.states.get("light.tree_1").attributes[
+            EntityStateAttribute.SUPPORTED_FEATURES
+        ]
     )
 
     await hass.services.async_call(
@@ -176,7 +176,9 @@ async def test_turn_on_with_color_rgb(
     await setup_integration(hass, mock_config_entry)
     assert (
         LightEntityFeature.EFFECT
-        & hass.states.get("light.tree_1").attributes[ATTR_SUPPORTED_FEATURES]
+        & hass.states.get("light.tree_1").attributes[
+            EntityStateAttribute.SUPPORTED_FEATURES
+        ]
     )
 
     await hass.services.async_call(
@@ -207,7 +209,9 @@ async def test_turn_on_with_effect(
     await setup_integration(hass, mock_config_entry)
     assert (
         LightEntityFeature.EFFECT
-        & hass.states.get("light.tree_1").attributes[ATTR_SUPPORTED_FEATURES]
+        & hass.states.get("light.tree_1").attributes[
+            EntityStateAttribute.SUPPORTED_FEATURES
+        ]
     )
 
     await hass.services.async_call(
@@ -235,8 +239,8 @@ async def test_color_mode_reports_effect_off(
     await setup_integration(hass, mock_config_entry)
 
     attributes = hass.states.get("light.tree_1").attributes
-    assert attributes[ATTR_EFFECT] == EFFECT_OFF
-    assert attributes[ATTR_EFFECT_LIST][0] == EFFECT_OFF
+    assert attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert attributes[LightEntityCapabilityAttribute.EFFECT_LIST][0] == EFFECT_OFF
 
 
 async def test_turn_on_reapplies_current_effect(
@@ -246,7 +250,10 @@ async def test_turn_on_reapplies_current_effect(
 ) -> None:
     """Test that the current movie is sent again after a solid color."""
     await setup_integration(hass, mock_config_entry)
-    assert hass.states.get("light.tree_1").attributes[ATTR_EFFECT] == EFFECT_OFF
+    assert (
+        hass.states.get("light.tree_1").attributes[LightEntityStateAttribute.EFFECT]
+        == EFFECT_OFF
+    )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -317,8 +324,8 @@ async def test_turn_on_with_current_movie_in_movie_mode(
 @pytest.mark.parametrize(
     ("led_profile", "data"),
     [
-        ("RGBW", {ATTR_RGBW_COLOR: (128, 64, 32, 0)}),
-        ("RGB", {ATTR_RGB_COLOR: (128, 64, 32)}),
+        ("RGBW", {LightServiceArgument.RGBW_COLOR: (128, 64, 32, 0)}),
+        ("RGB", {LightServiceArgument.RGB_COLOR: (128, 64, 32)}),
     ],
 )
 async def test_turn_on_with_color_and_current_movie(
@@ -381,8 +388,8 @@ async def test_turn_on_with_no_effect(
 @pytest.mark.parametrize(
     ("data"),
     [
-        {ATTR_RGBW_COLOR: (128, 64, 32, 0)},
-        {ATTR_RGB_COLOR: (128, 64, 32)},
+        {LightServiceArgument.RGBW_COLOR: (128, 64, 32, 0)},
+        {LightServiceArgument.RGB_COLOR: (128, 64, 32)},
     ],
 )
 async def test_turn_on_with_missing_effect(
@@ -398,7 +405,9 @@ async def test_turn_on_with_missing_effect(
     await setup_integration(hass, mock_config_entry)
     assert (
         LightEntityFeature.EFFECT
-        ^ hass.states.get("light.tree_1").attributes[ATTR_SUPPORTED_FEATURES]
+        ^ hass.states.get("light.tree_1").attributes[
+            EntityStateAttribute.SUPPORTED_FEATURES
+        ]
     )
 
     await hass.services.async_call(
@@ -427,7 +436,9 @@ async def test_turn_on_with_color_rgbw_and_missing_effect(
     await setup_integration(hass, mock_config_entry)
     assert (
         LightEntityFeature.EFFECT
-        ^ hass.states.get("light.tree_1").attributes[ATTR_SUPPORTED_FEATURES]
+        ^ hass.states.get("light.tree_1").attributes[
+            EntityStateAttribute.SUPPORTED_FEATURES
+        ]
     )
 
     await hass.services.async_call(
@@ -471,7 +482,10 @@ async def test_no_current_movie(
 
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("light.tree_1").attributes[ATTR_EFFECT] == "1 Rainbow"
+    assert (
+        hass.states.get("light.tree_1").attributes[LightEntityStateAttribute.EFFECT]
+        == "1 Rainbow"
+    )
 
     mock_twinkly_client.get_current_movie.side_effect = TwinklyError
 
@@ -480,7 +494,10 @@ async def test_no_current_movie(
     await hass.async_block_till_done()
 
     assert hass.states.get("light.tree_1").state != STATE_UNAVAILABLE
-    assert hass.states.get("light.tree_1").attributes[ATTR_EFFECT] is None
+    assert (
+        hass.states.get("light.tree_1").attributes[LightEntityStateAttribute.EFFECT]
+        is None
+    )
 
 
 async def test_update_name(

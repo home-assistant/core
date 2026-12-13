@@ -234,15 +234,16 @@ class SmFirmwareUpdateCoordinator(SmBaseDataUpdateCoordinator[SmFwData]):
 
         esp_firmware: FirmwareList = []
         zb_firmware: list[FirmwareList] = []
+        channel = info.sel_fw_channel or info.fw_channel
 
         try:
             esp_firmware = await self.client.get_firmware_version(
-                info.fw_channel, device=info.model
+                channel, device=info.model
             )
             zb_firmware.extend(
                 [
                     await self.client.get_firmware_version(
-                        info.fw_channel,
+                        channel,
                         device=info.model,
                         mode="zigbee",
                         zb_type=r.zb_type,

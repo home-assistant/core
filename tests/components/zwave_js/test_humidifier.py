@@ -11,23 +11,21 @@ from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.humidifier import (
-    ATTR_HUMIDITY,
-    ATTR_MAX_HUMIDITY,
-    ATTR_MIN_HUMIDITY,
     DEFAULT_MAX_HUMIDITY,
     DEFAULT_MIN_HUMIDITY,
     DOMAIN as HUMIDIFIER_DOMAIN,
     HumidifierDeviceClass,
+    HumidifierEntityCapabilityAttribute,
+    HumidifierEntityStateAttribute,
     HumidifierService,
     HumidifierServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -218,7 +216,7 @@ async def test_humidifier_entity_names(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_FRIENDLY_NAME] == friendly_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
 
 
 async def test_humidifier(
@@ -231,10 +229,13 @@ async def test_humidifier(
 
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == HumidifierDeviceClass.HUMIDIFIER
-    assert state.attributes[ATTR_HUMIDITY] == 35
-    assert state.attributes[ATTR_MIN_HUMIDITY] == 10
-    assert state.attributes[ATTR_MAX_HUMIDITY] == 70
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == HumidifierDeviceClass.HUMIDIFIER
+    )
+    assert state.attributes[HumidifierEntityStateAttribute.HUMIDITY] == 35
+    assert state.attributes[HumidifierEntityCapabilityAttribute.MIN_HUMIDITY] == 10
+    assert state.attributes[HumidifierEntityCapabilityAttribute.MAX_HUMIDITY] == 70
 
     client.async_send_command.reset_mock()
 
@@ -630,9 +631,15 @@ async def test_dehumidifier_missing_setpoint(
     state = hass.states.get(entity_id)
 
     assert state
-    assert ATTR_HUMIDITY not in state.attributes
-    assert state.attributes[ATTR_MIN_HUMIDITY] == DEFAULT_MIN_HUMIDITY
-    assert state.attributes[ATTR_MAX_HUMIDITY] == DEFAULT_MAX_HUMIDITY
+    assert HumidifierEntityStateAttribute.HUMIDITY not in state.attributes
+    assert (
+        state.attributes[HumidifierEntityCapabilityAttribute.MIN_HUMIDITY]
+        == DEFAULT_MIN_HUMIDITY
+    )
+    assert (
+        state.attributes[HumidifierEntityCapabilityAttribute.MAX_HUMIDITY]
+        == DEFAULT_MAX_HUMIDITY
+    )
 
     client.async_send_command.reset_mock()
 
@@ -722,10 +729,13 @@ async def test_dehumidifier(
 
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == HumidifierDeviceClass.DEHUMIDIFIER
-    assert state.attributes[ATTR_HUMIDITY] == 60
-    assert state.attributes[ATTR_MIN_HUMIDITY] == 30
-    assert state.attributes[ATTR_MAX_HUMIDITY] == 90
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == HumidifierDeviceClass.DEHUMIDIFIER
+    )
+    assert state.attributes[HumidifierEntityStateAttribute.HUMIDITY] == 60
+    assert state.attributes[HumidifierEntityCapabilityAttribute.MIN_HUMIDITY] == 30
+    assert state.attributes[HumidifierEntityCapabilityAttribute.MAX_HUMIDITY] == 90
 
     client.async_send_command.reset_mock()
 
