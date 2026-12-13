@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pizone import (
+    ControllerAlreadyClaimedError,
     ControllerCommandError,
     ControllerEndpoint,
     DeviceReconfigurationError,
@@ -1042,3 +1043,113 @@ async def test_setup_after_last_unload_recreates_discovery(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_create_discovery.assert_awaited_once()
     mock_discovery_service.create_controller.assert_awaited()
+
+
+def _reoffer_flows(hass: HomeAssistant) -> list[tuple[str, str]]:
+    """Return (unique_id, host) of each discovery flow offering a controller."""
+    return [
+        (flow["context"]["unique_id"], flow["context"]["title_placeholders"]["host"])
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        if flow["context"]["source"] == SOURCE_INTEGRATION_DISCOVERY
+    ]
+
+
+async def test_removed_entry_offered_again(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_discovery_service: Mock,
+) -> None:
+    """Removing a controller's entry puts the controller back on the shelf."""
+    await hass.config_entries.async_remove(init_integration.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_discovery_service.discover_by_uid.assert_awaited_with("000000001")
+    assert _reoffer_flows(hass) == [("000000001", "192.0.2.1")]
+
+
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_removed_ignore_offered_again(
+    hass: HomeAssistant, mock_discovery_service: Mock
+) -> None:
+    """Removing an Ignore of a controller offers it again."""
+    ignored = MockConfigEntry(
+        domain=DOMAIN, unique_id="000000001", source=SOURCE_IGNORE, data={}
+    )
+    ignored.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    await hass.config_entries.async_remove(ignored.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_discovery_service.discover_by_uid.assert_awaited_once_with("000000001")
+    assert _reoffer_flows(hass) == [("000000001", "192.0.2.1")]
+
+
+@pytest.mark.usefixtures("mock_create_discovery")
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        pytest.param({"return_value": None}, id="not_found"),
+        pytest.param({"side_effect": OSError}, id="discovery_unavailable"),
+        pytest.param(
+            {"side_effect": EndpointVerifyError("192.0.2.1", VerifyFailure.NO_REPLY)},
+            id="verify_failed",
+        ),
+        pytest.param(
+            {"side_effect": ControllerAlreadyClaimedError("000000001")},
+            id="claimed",
+        ),
+        pytest.param({"side_effect": UnpairedBridgeError}, id="unpaired"),
+    ],
+)
+async def test_removed_entry_not_offered_when_lookup_fails(
+    hass: HomeAssistant, mock_discovery_service: Mock, lookup: dict[str, object]
+) -> None:
+    """A removed controller that can't be found isn't offered again."""
+    ignored = MockConfigEntry(
+        domain=DOMAIN, unique_id="000000001", source=SOURCE_IGNORE, data={}
+    )
+    ignored.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    mock_discovery_service.discover_by_uid.configure_mock(**lookup)
+
+    await hass.config_entries.async_remove(ignored.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_discovery_service.discover_by_uid.assert_awaited_once_with("000000001")
+    assert _reoffer_flows(hass) == []
+
+
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_removed_entry_not_offered_when_uid_taken_over(
+    hass: HomeAssistant, mock_discovery_service: Mock
+) -> None:
+    """No lookup when another entry claims the UID as the old one goes."""
+    ignored = MockConfigEntry(
+        domain=DOMAIN, unique_id="000000001", source=SOURCE_IGNORE, data={}
+    )
+    ignored.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    await hass.config_entries.async_remove(ignored.entry_id)
+    MockConfigEntry(
+        domain=DOMAIN, unique_id="000000001", source=SOURCE_IGNORE, data={}
+    ).add_to_hass(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_discovery_service.discover_by_uid.assert_not_awaited()
+    assert _reoffer_flows(hass) == []
+
+
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_removed_legacy_entry_not_offered(
+    hass: HomeAssistant, mock_discovery_service: Mock
+) -> None:
+    """Pre-2026.8 entries have no controller UID to look up."""
+    legacy = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, source=SOURCE_IGNORE)
+    legacy.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.config_entries.async_get_entry(legacy.entry_id) is None
+    mock_discovery_service.discover_by_uid.assert_not_awaited()

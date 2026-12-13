@@ -21,10 +21,12 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, async_noop, callback
 from homeassistant.helpers import aiohttp_client, discovery_flow
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DISCOVERY_IDLE_SECONDS, DISCOVERY_SCAN_INTERVAL, DOMAIN
+from .coordinator import IZoneConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +75,49 @@ def async_note_integration_discovery(
         },
         data={CONF_HOST: endpoint.host},
     )
+
+
+@callback
+def async_setup_entry_removed_listener(hass: HomeAssistant) -> None:
+    """Offer setup again when a controller's entry, or its Ignore, is removed."""
+
+    @callback
+    def _async_entry_changed(
+        change: config_entries.ConfigEntryChange,
+        entry: IZoneConfigEntry,
+    ) -> None:
+        if change is not config_entries.ConfigEntryChange.REMOVED:
+            return
+        if entry.domain != DOMAIN or entry.unique_id in (None, DOMAIN):
+            return
+        # Not eager: whoever removed the entry may hand the UID straight on.
+        hass.async_create_background_task(
+            _async_reoffer(hass, entry.unique_id),
+            f"izone re-offer {entry.unique_id}",
+            eager_start=False,
+        )
+
+    async_dispatcher_connect(
+        hass, config_entries.SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed
+    )
+
+
+async def _async_reoffer(hass: HomeAssistant, uid: str) -> None:
+    """Find a removed controller on the LAN and put it back on the shelf."""
+    if hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, uid):
+        return
+    try:
+        endpoint = await async_discover_endpoint(hass, uid)
+    except (
+        OSError,
+        RuntimeError,
+        pizone.ControllerAlreadyClaimedError,
+        pizone.UnpairedBridgeError,
+    ) as err:
+        _LOGGER.debug("Not offering iZone %s again: %s", uid, err)
+        return
+    if endpoint is not None:
+        async_note_integration_discovery(hass, endpoint)
 
 
 @callback

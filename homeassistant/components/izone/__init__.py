@@ -23,6 +23,7 @@ from .coordinator import IZoneConfigEntry, IZoneCoordinator
 from .discovery import (
     async_discover_endpoint,
     async_ensure_discovery,
+    async_setup_entry_removed_listener,
     async_stop_discovery,
 )
 from .services import async_setup_services
@@ -55,6 +56,7 @@ CONFIG_SCHEMA = probatio.Schema(
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the iZone component config."""
     async_setup_services(hass)
+    async_setup_entry_removed_listener(hass)
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.unique_id != DOMAIN:
             continue
