@@ -11,14 +11,14 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.emoncms.const import DOMAIN
+from homeassistant.components.emoncms.const import CONF_ONLY_INCLUDE_FEEDID, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
-from .conftest import EMONCMS_FAILURE, UNIQUE_ID, get_feed
+from .conftest import EMONCMS_FAILURE, FLOW_RESULT, UNIQUE_ID, get_feed
 
 
 async def test_no_feed_selected(
@@ -126,13 +126,15 @@ async def test_feeds_grouped_by_tag(
 
 async def test_retagged_feeds_move_device(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     emoncms_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test retagged feeds move to the new tag's device with a single reload."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={**FLOW_RESULT, CONF_ONLY_INCLUDE_FEEDID: ["1", "2"]}
+    )
     emoncms_client.async_request.return_value = {
         "success": True,
         "message": [{**get_feed(i, unit="°C"), "tag": "garage"} for i in (1, 2)],
@@ -157,6 +159,35 @@ async def test_retagged_feeds_move_device(
     entities = er.async_entries_for_device(entity_registry, device.id)
     assert len(entities) == 2
     assert hass.states.get(entities[0].entity_id).name.startswith("kitchen ")
+
+
+async def test_reload_missing_feed_keeps_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    emoncms_client: AsyncMock,
+) -> None:
+    """Test a reload response missing a selected feed keeps its device."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={**FLOW_RESULT, CONF_ONLY_INCLUDE_FEEDID: ["1", "2"]}
+    )
+    emoncms_client.async_request.return_value = {
+        "success": True,
+        "message": [
+            {**get_feed(1, unit="°C"), "tag": "garage"},
+            {**get_feed(2, unit="°C"), "tag": "kitchen"},
+        ],
+    }
+    await setup_integration(hass, config_entry)
+
+    emoncms_client.async_request.return_value = {
+        "success": True,
+        "message": [{**get_feed(1, unit="°C"), "tag": "garage"}],
+    }
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    devices = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
+    assert sorted(device.name for device in devices) == ["garage", "kitchen"]
 
 
 async def test_retag_after_empty_poll_reloads(
