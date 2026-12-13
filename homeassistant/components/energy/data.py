@@ -1354,6 +1354,25 @@ class EnergyManager:
 
         backup = f"{path}.corrupt.{uuid4().hex}"
         os.rename(path, backup)
+        moved = os.stat(backup, follow_symlinks=False)
+        # Rename changes ctime, so compare identity and mtime after the move.
+        if (moved.st_dev, moved.st_ino, moved.st_mtime_ns) != (
+            after.st_dev,
+            after.st_ino,
+            after.st_mtime_ns,
+        ):
+            try:
+                os.link(backup, path, follow_symlinks=False)
+            except OSError:
+                _LOGGER.warning(
+                    "Thermal system storage changed during quarantine and was "
+                    "preserved as %s",
+                    backup,
+                    exc_info=True,
+                )
+                return True, True
+            os.unlink(backup)
+            return True, has_backup
         _LOGGER.warning("Invalid thermal system storage saved as %s", backup)
         return False, True
 
@@ -1365,22 +1384,31 @@ class EnergyManager:
             has_store, has_backup = await self._hass.async_add_executor_job(
                 self._thermal_store_files
             )
-            if has_store or not has_backup:
-                self._thermal_quarantined = False
-                ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
-                return False
-
-            outputs = self._heat_outputs(self.data) if self.data is not None else set()
-            try:
-                await self._async_commit_thermal_systems(
-                    {output: {"revision": uuid4().hex} for output in outputs},
-                    recovering=True,
+            if not has_store and has_backup:
+                outputs = (
+                    self._heat_outputs(self.data) if self.data is not None else set()
                 )
-            except FileExistsError:
-                self._thermal_quarantined = False
-                ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
-                return False
-            return True
+                try:
+                    await self._async_commit_thermal_systems(
+                        {output: {"revision": uuid4().hex} for output in outputs},
+                        recovering=True,
+                    )
+                except FileExistsError:
+                    pass
+                else:
+                    return True
+
+            self._thermal_quarantined = False
+            ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                "thermal_storage_restart_required",
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="thermal_storage_restart_required",
+            )
+            return False
 
     @callback
     def _async_filter_power_sensor_registry_updated(

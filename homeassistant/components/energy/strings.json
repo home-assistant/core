@@ -123,6 +123,10 @@
         }
       },
       "title": "Thermal system storage is corrupt"
+    },
+    "thermal_storage_restart_required": {
+      "description": "The thermal storage files changed while the reset was pending. Restart Home Assistant to load the current storage before editing your Heat sources or their electrical input links.",
+      "title": "Restart Home Assistant to reload thermal system storage"
     }
   },
   "title": "Energy"

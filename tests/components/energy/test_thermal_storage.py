@@ -4,6 +4,7 @@ import asyncio
 from copy import deepcopy
 import json
 import logging
+import os
 from pathlib import Path
 import threading
 from typing import Any
@@ -130,6 +131,7 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
         ):
             failed = await flows.async_configure(form["flow_id"], {})
         assert failed["errors"] == {"base": "write_failed"}
+        assert registry.async_get_issue(DOMAIN, issue_id) is not None
         assert not thermal_file.exists()
         with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
             await manager.async_get_thermal_systems()
@@ -213,7 +215,7 @@ async def test_repair_after_thermal_store_restored(
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         issue_handler.async_setup(hass)
         hass.config.components.add(DOMAIN)
-        await data.async_get_manager(hass)
+        manager = await data.async_get_manager(hass)
         issue_id = "thermal_storage_corrupt"
         flows = repairs.repairs_flow_manager(hass)
         form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
@@ -238,13 +240,31 @@ async def test_repair_after_thermal_store_restored(
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "no_longer_quarantined"
             # pylint: disable-next=home-assistant-tests-registry-fixtures
-            assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+            registry = ir.async_get(hass)
+            assert registry.async_get_issue(DOMAIN, issue_id) is None
+            issue = registry.async_get_issue(DOMAIN, "thermal_storage_restart_required")
+            assert issue is not None
+            assert not issue.is_fixable
+            assert issue.translation_key == "thermal_storage_restart_required"
+            with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
+                await manager.async_get_thermal_systems()
         finally:
             await hass.async_stop(force=True)
 
     assert thermal_file.read_text(encoding="utf-8") == restored
     (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
     assert backup.read_text(encoding="utf-8") == '{"data":'
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        manager = await data.async_get_manager(hass)
+        assert await manager.async_get_thermal_systems() == {}
+        # pylint: disable-next=home-assistant-tests-registry-fixtures
+        registry = ir.async_get(hass)
+        assert registry.async_get_issue(DOMAIN, issue_id) is None
+        assert (
+            registry.async_get_issue(DOMAIN, "thermal_storage_restart_required") is None
+        )
+        await hass.async_stop(force=True)
 
 
 async def test_save_prefs_thermal_write_error(
@@ -688,6 +708,51 @@ async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -
                 await manager.async_get_thermal_systems()
             assert thermal_file.read_bytes() == (valid if restore else invalid)
             assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
+        finally:
+            await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize(
+    "replace_again", [False, True], ids=["restore", "second-replacement"]
+)
+async def test_replacement_at_thermal_quarantine_rename(
+    tmp_path: Path, replace_again: bool
+) -> None:
+    """Preserve a valid file swapped in immediately before quarantine renames it."""
+    directory = tmp_path / ".storage"
+    directory.mkdir()
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    thermal_file.write_bytes(b'{"version":1,"data":[]}')
+    restored = b'{"version":1,"data":{"sensor.delivered_heat":{"revision":"restored"}}}'
+    replacement = directory / "restored"
+    replacement.write_bytes(restored)
+    latest = b'{"version":1,"data":{"sensor.delivered_heat":{"revision":"latest"}}}'
+    real_rename = os.rename
+
+    def replace_before_rename(src: str, dst: str) -> None:
+        if src == str(thermal_file):
+            replacement.replace(thermal_file)
+            real_rename(src, dst)
+            if replace_again:
+                thermal_file.write_bytes(latest)
+            return
+        real_rename(src, dst)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            with patch.object(data.os, "rename", side_effect=replace_before_rename):
+                manager = await data.async_get_manager(hass)
+            assert thermal_file.read_bytes() == (latest if replace_again else restored)
+            assert [
+                backup.read_bytes()
+                for backup in directory.glob(f"{thermal_file.name}.corrupt.*")
+            ] == ([restored] if replace_again else [])
+            # This test uses a standalone Home Assistant instance.
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            issue_registry = ir.async_get(hass)
+            issue = issue_registry.async_get_issue(DOMAIN, "thermal_storage_corrupt")
+            assert issue is None
+            assert not await manager.async_recover_thermal_storage()
         finally:
             await hass.async_stop(force=True)
 
