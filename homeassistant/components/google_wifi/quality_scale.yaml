@@ -5,7 +5,7 @@ rules:
     comment: The integration does not provide actions.
   appropriate-polling: done
   brands: todo
-  common-modules: todo
+  common-modules: done
   config-flow: done
   config-flow-test-coverage: done
   dependency-transparency: done
