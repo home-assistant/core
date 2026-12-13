@@ -1114,7 +1114,10 @@ async def test_set_position_cover(
 
     assert len(cover_result_json) == 2
     assert cover_result_json[0]["success"][f"/lights/{cover_number}/state/on"] is True
-    assert cover_result_json[1]["success"][f"/lights/{cover_number}/state/bri"] == brightness
+    assert (
+        cover_result_json[1]["success"][f"/lights/{cover_number}/state/bri"]
+        == brightness
+    )
 
     cover_json = await perform_get_light_state(hue_client, cover_id, HTTPStatus.OK)
     assert cover_json["state"][HUE_API_STATE_BRI] == brightness
@@ -1128,7 +1131,6 @@ async def test_set_position_cover(
     cover_test_2 = hass_hue.states.get(cover_id)
     assert cover_test_2.state == "open"
     assert cover_test_2.attributes.get("current_position") == level
-
 
     # Closing to zero must report the requested off state while moving.
     cover_result = await perform_put_light_state(
