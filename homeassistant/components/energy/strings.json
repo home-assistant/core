@@ -117,7 +117,7 @@
         },
         "step": {
           "confirm": {
-            "description": "Energy cannot load the electrical input links for your Heat sources. Confirm to reset the links, then open Energy settings to link the inputs again. Your Energy preferences and a copy of the corrupt file will be kept.",
+            "description": "Energy found invalid data in the electrical input links for your Heat sources and saved the original file as a backup. Until you reset the links or restore the file from a backup, you cannot add or remove Heat sources or change their output meters. Confirm to reset the links, then open Energy settings to link the inputs again. Your Energy preferences will be kept.",
             "title": "Reset thermal system links"
           }
         }

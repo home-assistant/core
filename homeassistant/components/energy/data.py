@@ -7,13 +7,16 @@ from itertools import chain
 import logging
 import math
 import os
-from typing import Any, Literal, NotRequired, TypedDict, override
+import stat as stat_util
+from typing import Any, Literal, NotRequired, TypedDict, TypeIs, override
 from uuid import uuid4
 
+from atomicwrites import AtomicWriter
 import probatio
 
 from homeassistant.components import recorder, sensor
 from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -31,6 +34,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
+from homeassistant.util.json import load_json
 
 from .const import (
     BATTERY_CHARGE_DIRECTIONS,
@@ -1151,6 +1155,83 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         return data
 
 
+def _valid_thermal_systems(value: object) -> TypeIs[dict[str, ThermalSystem]]:
+    """Validate persisted attachments without changing revisions or links."""
+    if not isinstance(value, dict):
+        return False
+
+    for output, system in value.items():
+        if (
+            not isinstance(output, str)
+            or not isinstance(system, dict)
+            or system.keys() - {"revision", "retired", "heating"}
+            or not isinstance(revision := system.get("revision"), str)
+            or not revision
+        ):
+            return False
+        if "retired" in system:
+            if system["retired"] is not True or "heating" in system:
+                return False
+        if "heating" not in system:
+            continue
+        heating = system["heating"]
+        if (
+            not isinstance(heating, dict)
+            or heating.keys() != {"input", "effective_from"}
+            or not isinstance(start := heating["effective_from"], str)
+        ):
+            return False
+        try:
+            effective_from = dt_util.parse_datetime(start)
+        except ValueError:
+            return False
+        if effective_from is None or effective_from.tzinfo is None:
+            return False
+        thermal_input = heating["input"]
+        if (
+            not isinstance(thermal_input, dict)
+            or thermal_input.keys() != {"type", "stat_consumption"}
+            or thermal_input["type"] != "electricity"
+            or not isinstance(stat := thermal_input["stat_consumption"], str)
+            or not (
+                valid_entity_id(stat) or recorder.statistics.valid_statistic_id(stat)
+            )
+        ):
+            return False
+    return True
+
+
+class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
+    """Store versioned thermal attachments separately from native preferences."""
+
+    @override
+    async def _async_migrate_func(
+        self, old_major_version: int, old_minor_version: int, old_data: Any
+    ) -> dict[str, ThermalSystem]:
+        # Store would otherwise rewrite a newer minor version on load.
+        raise HomeAssistantError("Unsupported thermal storage version")
+
+    async def async_save_recovery(self, systems: dict[str, ThermalSystem]) -> None:
+        """Create a replacement only if the active path is still absent."""
+        mode, encoded = self._prepare_data(
+            {
+                "version": self.version,
+                "minor_version": self.minor_version,
+                "key": self.key,
+                "data": systems,
+            }
+        )
+        await self.hass.async_add_executor_job(self._write_recovery, mode, encoded)
+        self._io.async_invalidate_cache()
+
+    def _write_recovery(self, mode: str, encoded: bytes | str) -> None:
+        encoding = "utf-8" if "b" not in mode else None
+        with AtomicWriter(  # type: ignore[call-arg]  # Stubs omit encoding.
+            self.path, mode=mode, overwrite=False, encoding=encoding
+        ).open() as file:
+            file.write(encoded)
+
+
 class EnergyManager:
     """Manage the instance energy prefs."""
 
@@ -1160,7 +1241,7 @@ class EnergyManager:
         self._store = _EnergyPreferencesStore(
             hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_MINOR_VERSION
         )
-        self._thermal_store = storage.Store[dict[str, ThermalSystem]](
+        self._thermal_store = _ThermalSystemsStore(
             hass, THERMAL_STORAGE_VERSION, THERMAL_STORAGE_KEY, atomic_writes=True
         )
         self._update_lock = asyncio.Lock()
@@ -1175,16 +1256,22 @@ class EnergyManager:
         """Initialize the energy integration."""
         self.data = await self._store.async_load()
         try:
-            systems = await self._thermal_store.async_load()
-            if systems is None:
-                has_store, has_backup = await self._hass.async_add_executor_job(
-                    self._thermal_store_files
-                )
-                self._thermal_quarantined = has_backup and not has_store
-                self._thermal_storage_available = not has_backup
-            else:
+            try:
+                systems = await self._thermal_store.async_load()
+            except KeyError, TypeError:
+                # A malformed Store envelope can fail before returning its payload.
+                systems = None
+            if _valid_thermal_systems(systems):
                 self._thermal_systems = systems
                 self._thermal_storage_available = True
+            else:
+                has_store, has_backup = await self._hass.async_add_executor_job(
+                    self._inspect_thermal_storage
+                )
+                self._thermal_quarantined = has_backup and not has_store
+                self._thermal_storage_available = systems is None and not (
+                    has_store or has_backup
+                )
         except HomeAssistantError, OSError:
             _LOGGER.warning("Unable to load thermal system storage", exc_info=True)
         if self._thermal_quarantined:
@@ -1237,6 +1324,39 @@ class EnergyManager:
             return False, False
         return filename in names, any(name.startswith(prefix) for name in names)
 
+    def _inspect_thermal_storage(self) -> tuple[bool, bool]:
+        """Quarantine an invalid on-disk snapshot and preserve its raw bytes."""
+        has_store, has_backup = self._thermal_store_files()
+        if not has_store:
+            return False, has_backup
+
+        path = self._thermal_store.path
+        before = os.stat(path, follow_symlinks=False)
+        if not stat_util.S_ISREG(before.st_mode):
+            return True, has_backup
+        envelope = load_json(path, default=None)
+        if isinstance(envelope, dict):
+            if (
+                envelope.get("version", THERMAL_STORAGE_VERSION)
+                != THERMAL_STORAGE_VERSION
+                or envelope.get("minor_version", 1) != 1
+                or _valid_thermal_systems(envelope.get("data"))
+            ):
+                return True, has_backup
+        after = os.stat(path, follow_symlinks=False)
+        if (after.st_dev, after.st_ino, after.st_ctime_ns, after.st_mtime_ns) != (
+            before.st_dev,
+            before.st_ino,
+            before.st_ctime_ns,
+            before.st_mtime_ns,
+        ):
+            return True, has_backup
+
+        backup = f"{path}.corrupt.{uuid4().hex}"
+        os.rename(path, backup)
+        _LOGGER.warning("Invalid thermal system storage saved as %s", backup)
+        return False, True
+
     async def async_recover_thermal_storage(self) -> bool:
         """Reset quarantined attachments after explicit confirmation."""
         async with self._update_lock:
@@ -1251,10 +1371,15 @@ class EnergyManager:
                 return False
 
             outputs = self._heat_outputs(self.data) if self.data is not None else set()
-            await self._async_commit_thermal_systems(
-                {output: {"revision": uuid4().hex} for output in outputs},
-                recovering=True,
-            )
+            try:
+                await self._async_commit_thermal_systems(
+                    {output: {"revision": uuid4().hex} for output in outputs},
+                    recovering=True,
+                )
+            except FileExistsError:
+                self._thermal_quarantined = False
+                ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
+                return False
             return True
 
     @callback
@@ -1374,7 +1499,7 @@ class EnergyManager:
                 try:
                     await self._async_save_thermal_systems(pruned, data)
                 except asyncio.CancelledError:
-                    if self.data is data:
+                    if self.data is data and not self._hass.is_stopping:
                         self._hass.async_create_task(
                             self._async_notify_updates(),
                             "energy preference update listeners",
@@ -1441,23 +1566,39 @@ class EnergyManager:
     ) -> None:
         """Track the save through completion before publishing its results."""
 
-        async def save() -> None:
-            # During shutdown Store may defer the thermal write, or the native
-            # preferences store may already have run its final write.
+        async def drain(_event: Event) -> None:
+            await asyncio.wait((task,))
+
+        async def commit() -> None:
             if self._hass.is_stopping:
                 raise ThermalSystemError(
                     "storage_unavailable",
                     "Thermal system storage cannot save during shutdown",
                 )
-            await self._thermal_store.async_save(systems)
+            unsubscribe = self._hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, drain)
+            try:
+                if recovering:
+                    await self._thermal_store.async_save_recovery(systems)
+                else:
+                    await self._thermal_store.async_save(systems)
 
+                self._thermal_systems = systems
+                self._thermal_prune_pending = False
+                if recovering:
+                    self._thermal_storage_available = True
+                    self._thermal_quarantined = False
+                    ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
+                if preferences is not None:
+                    self._async_save(preferences)
+            finally:
+                unsubscribe()
+
+        # Core must track the task before Store submits its executor write.
         task = self._hass.async_create_task(
-            save(),
-            "energy thermal storage save",
-            eager_start=False,
+            commit(), "energy thermal storage commit", eager_start=False
         )
         cancellation = None
-        # The executor can still write after cancellation, so keep the lock held.
+        # Keep the caller's lock held even if it is cancelled repeatedly.
         while not task.done():
             try:
                 await asyncio.wait((task,))
@@ -1467,14 +1608,6 @@ class EnergyManager:
 
         try:
             task.result()
-            self._thermal_systems = systems
-            self._thermal_prune_pending = False
-            if recovering:
-                self._thermal_storage_available = True
-                self._thermal_quarantined = False
-                ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
-            if preferences is not None:
-                self._async_save(preferences)
         finally:
             if cancellation is not None:
                 raise cancellation

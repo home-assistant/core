@@ -499,14 +499,13 @@ async def _cancel_blocked_thermal_write(
     *,
     write_error: WriteError | None = None,
 ) -> tuple[asyncio.Task[data.ThermalSystemStatus], asyncio.CancelledError]:
-    """Cancel twice while the tracked executor write holds the update lock."""
+    """Cancel twice while the thermal write is still in progress."""
     original = await manager.async_get_thermal_systems()
     revision = original[OUTPUT]["revision"]
     writing = asyncio.Event()
     release = threading.Event()
     finished = asyncio.Event()
     real_write = manager._thermal_store._io.async_write
-    write_future: asyncio.Future[None] | None = None
 
     def write(json_data: str | bytes) -> None:
         hass.loop.call_soon_threadsafe(writing.set)
@@ -519,12 +518,10 @@ async def _cancel_blocked_thermal_write(
             hass.loop.call_soon_threadsafe(finished.set)
 
     async def write_in_executor(mode: str, json_data: str | bytes) -> None:
-        nonlocal write_future
         if writing.is_set():
             await real_write(mode, json_data)
         else:
-            write_future = hass.async_add_executor_job(write, json_data)
-            await write_future
+            await hass.async_add_executor_job(write, json_data)
 
     with patch.object(
         manager._thermal_store._io, "async_write", side_effect=write_in_executor
@@ -532,7 +529,6 @@ async def _cancel_blocked_thermal_write(
         update = hass.async_create_task(operation)
         try:
             await writing.wait()
-            write_tracked = write_future in hass._tasks
             assert manager.data is not None
             assert manager.data["energy_sources"]
             assert await manager.async_get_thermal_systems() == original
@@ -553,7 +549,6 @@ async def _cancel_blocked_thermal_write(
             ) as cancelled:
                 await update
 
-    assert write_tracked, "Thermal storage executor job must be foreground tracked"
     assert cancelled_again
     assert blocked
     return waiting, cancelled.value
@@ -605,7 +600,6 @@ async def test_cancel_during_native_removal(
     retired_revision = systems[OUTPUT]["revision"]
     assert retired_revision != revision
     assert systems == {OUTPUT: {"revision": retired_revision, "retired": True}}
-    assert manager._thermal_systems == systems
     assert await manager.async_get_thermal_systems() == {}
     await flush_store(manager._store)
     assert manager.data is not None
@@ -817,26 +811,35 @@ async def test_lazy_thermal_save_during_shutdown(
     assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == persisted
 
 
-async def test_thermal_save_during_final_write(
+@pytest.mark.parametrize(
+    ("shutdown_event", "state"),
+    [
+        (EVENT_HOMEASSISTANT_STOP, CoreState.stopping),
+        (EVENT_HOMEASSISTANT_FINAL_WRITE, CoreState.final_write),
+    ],
+)
+async def test_reject_thermal_save_during_shutdown(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     linked_manager: data.EnergyManager,
+    shutdown_event: str,
+    state: CoreState,
 ) -> None:
-    """Do not start a thermal commit after native final writes have been scheduled."""
+    """Reject a thermal commit first requested during shutdown."""
     native = linked_manager.data
     systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def hold_final_write(event: Event) -> None:
+    async def hold_shutdown(event: Event) -> None:
         started.set()
         await release.wait()
 
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_FINAL_WRITE, hold_final_write)
+    hass.bus.async_listen_once(shutdown_event, hold_shutdown)
     stop = asyncio.create_task(hass.async_stop(force=True))
     try:
         await asyncio.wait_for(started.wait(), timeout=5)
-        assert hass.state is CoreState.final_write
+        assert hass.state is state
         with pytest.raises(data.ThermalSystemError) as err:
             await linked_manager.async_update({"energy_sources": []})
         assert err.value.code == "storage_unavailable"

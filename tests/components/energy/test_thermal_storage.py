@@ -2,8 +2,10 @@
 
 import asyncio
 from copy import deepcopy
+import json
 import logging
 from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import patch
 
@@ -14,15 +16,19 @@ from homeassistant.components import repairs, websocket_api
 from homeassistant.components.energy import DOMAIN, data, websocket_api as energy_ws
 from homeassistant.components.energy.llm import UpdatePreferencesTool
 from homeassistant.components.repairs import issue_handler
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_FINAL_WRITE,
+    EVENT_HOMEASSISTANT_STOP,
+)
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.llm import LLMContext, ToolInput
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
-from homeassistant.util.file import WriteError
-from homeassistant.util.json import json_loads
+from homeassistant.util.file import WriteError, write_utf8_file_atomic
+from homeassistant.util.json import json_loads, load_json
 
 OUTPUT = "sensor.delivered_heat"
 INPUT = "sensor.heating_electricity"
@@ -69,12 +75,20 @@ async def test_corrupt_thermal_storage(tmp_path: Path) -> None:
     assert backup.read_text(encoding="utf-8") == corrupt_json
 
 
-async def test_recover_quarantined_thermal_storage(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"data":',
+        '{"version": 1, "data": {"sensor.delivered_heat": {"revision": null}}}',
+    ],
+    ids=["invalid-json", "invalid-payload"],
+)
+async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> None:
     """Reset only thermal attachments after confirming the Repair."""
     directory = tmp_path / ".storage"
     directory.mkdir()
     thermal_file = directory / data.THERMAL_STORAGE_KEY
-    thermal_file.write_text('{"data":', encoding="utf-8")
+    thermal_file.write_text(raw, encoding="utf-8")
     outputs = {OUTPUT, OBSOLETE_OUTPUT}
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
@@ -110,7 +124,9 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path) -> None:
         assert not thermal_file.exists()
 
         with patch.object(
-            manager._thermal_store, "async_save", side_effect=WriteError("Write failed")
+            manager._thermal_store,
+            "async_save_recovery",
+            side_effect=WriteError("Write failed"),
         ):
             failed = await flows.async_configure(form["flow_id"], {})
         assert failed["errors"] == {"base": "write_failed"}
@@ -120,14 +136,16 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path) -> None:
 
         saving = asyncio.Event()
         release = asyncio.Event()
-        real_save = manager._thermal_store.async_save
+        real_save = manager._thermal_store.async_save_recovery
 
         async def pause_save(systems: dict[str, data.ThermalSystem]) -> None:
             saving.set()
             await release.wait()
             await real_save(systems)
 
-        with patch.object(manager._thermal_store, "async_save", side_effect=pause_save):
+        with patch.object(
+            manager._thermal_store, "async_save_recovery", side_effect=pause_save
+        ):
             recovery = hass.async_create_task(
                 flows.async_configure(form["flow_id"], {})
             )
@@ -176,10 +194,13 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path) -> None:
 
     assert (directory / data.STORAGE_KEY).read_bytes() == native
     (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
-    assert backup.read_text(encoding="utf-8") == '{"data":'
+    assert backup.read_text(encoding="utf-8") == raw
 
 
-async def test_repair_after_thermal_store_restored(tmp_path: Path) -> None:
+@pytest.mark.parametrize("restore_during_write", [False, True])
+async def test_repair_after_thermal_store_restored(
+    tmp_path: Path, restore_during_write: bool
+) -> None:
     """Keep the replacement store when an already opened repair is submitted."""
     directory = tmp_path / ".storage"
     directory.mkdir()
@@ -196,9 +217,24 @@ async def test_repair_after_thermal_store_restored(tmp_path: Path) -> None:
         issue_id = "thermal_storage_corrupt"
         flows = repairs.repairs_flow_manager(hass)
         form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
-        thermal_file.write_text(restored, encoding="utf-8")
+        real_open = data.AtomicWriter.open
+
+        def restore_before_commit(writer: data.AtomicWriter) -> Any:
+            thermal_file.write_text(restored, encoding="utf-8")
+            return real_open(writer)
+
         try:
-            result = await flows.async_configure(form["flow_id"], {})
+            if restore_during_write:
+                with patch.object(
+                    data.AtomicWriter,
+                    "open",
+                    autospec=True,
+                    side_effect=restore_before_commit,
+                ):
+                    result = await flows.async_configure(form["flow_id"], {})
+            else:
+                thermal_file.write_text(restored, encoding="utf-8")
+                result = await flows.async_configure(form["flow_id"], {})
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "no_longer_quarantined"
             # pylint: disable-next=home-assistant-tests-registry-fixtures
@@ -520,3 +556,268 @@ async def test_unavailable_thermal_storage(
     link = systems[OUTPUT]
     assert link.keys() == {"revision"}
     assert link["revision"] != "stored"
+
+
+VALID_HEATING = {
+    "input": {"type": "electricity", "stat_consumption": INPUT},
+    "effective_from": "2026-01-01T00:00:00+00:00",
+}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(None, id="null"),
+        pytest.param([], id="list"),
+        pytest.param({OUTPUT: None}, id="null-entry"),
+        pytest.param({OUTPUT: {}}, id="missing-revision"),
+        pytest.param({OUTPUT: {"revision": 1}}, id="numeric-revision"),
+        pytest.param({OUTPUT: {"revision": ""}}, id="empty-revision"),
+        pytest.param({OUTPUT: {"revision": "old", "retired": False}}, id="retired"),
+        pytest.param(
+            {OUTPUT: {"revision": "old", "retired": True, "heating": VALID_HEATING}},
+            id="retired-with-heating",
+        ),
+        pytest.param({OUTPUT: {"revision": "old", "heating": []}}, id="heating"),
+        pytest.param(
+            {OUTPUT: {"revision": "old", "heating": {**VALID_HEATING, "input": []}}},
+            id="input",
+        ),
+        pytest.param(
+            {
+                OUTPUT: {
+                    "revision": "old",
+                    "heating": {
+                        **VALID_HEATING,
+                        "input": {"type": "gas", "stat_consumption": INPUT},
+                    },
+                }
+            },
+            id="input-type",
+        ),
+        pytest.param(
+            {
+                OUTPUT: {
+                    "revision": "old",
+                    "heating": {
+                        **VALID_HEATING,
+                        "input": {"type": "electricity", "stat_consumption": 1},
+                    },
+                }
+            },
+            id="input-statistic",
+        ),
+        pytest.param(
+            {
+                OUTPUT: {
+                    "revision": "old",
+                    "heating": {
+                        **VALID_HEATING,
+                        "effective_from": "2026-02-31T00:00:00+00:00",
+                    },
+                }
+            },
+            id="effective-from",
+        ),
+    ],
+)
+async def test_invalid_thermal_payload(tmp_path: Path, payload: object) -> None:
+    """Quarantine valid JSON with an invalid thermal payload."""
+    directory = tmp_path / ".storage"
+    directory.mkdir()
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    raw = json.dumps(
+        {"version": 1, "minor_version": 1, "key": thermal_file.name, "data": payload},
+        indent=4,
+    ).encode()
+    thermal_file.write_bytes(raw)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            energy_ws.async_setup(hass)
+            responses: asyncio.Queue[bytes | str | dict[str, Any]] = asyncio.Queue()
+            connection = websocket_api.ActiveConnection(
+                logging.getLogger(__name__),
+                hass,
+                responses.put_nowait,
+                MockUser(is_owner=True),
+                None,
+                remote=None,
+            )
+            connection.async_handle({"id": 1, "type": "energy/get_thermal_systems"})
+            response = await asyncio.wait_for(responses.get(), timeout=5)
+            if not isinstance(response, dict):
+                response = json_loads(response)
+            assert response == {
+                "id": 1,
+                "type": "result",
+                "success": False,
+                "error": {
+                    "code": "storage_unavailable",
+                    "message": "Thermal system storage is unavailable",
+                },
+            }
+            assert not thermal_file.exists()
+            (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
+            assert backup.read_bytes() == raw
+        finally:
+            await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize("restore", [False, True], ids=["unreadable", "restored"])
+async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -> None:
+    """Preserve the active file if the quarantine recheck cannot confirm corruption."""
+    directory = tmp_path / ".storage"
+    directory.mkdir()
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    invalid = b'{"version":1,"data":[]}'
+    valid = b'{"version":1,"data":{}}'
+    thermal_file.write_bytes(invalid)
+
+    def recheck(path: str, *, default: None) -> object:
+        if restore:
+            thermal_file.write_bytes(valid)
+            return load_json(path, default=default)
+        raise PermissionError("Read failed")
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            with patch("homeassistant.components.energy.data.load_json", new=recheck):
+                manager = await data.async_get_manager(hass)
+            with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
+                await manager.async_get_thermal_systems()
+            assert thermal_file.read_bytes() == (valid if restore else invalid)
+            assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
+        finally:
+            await hass.async_stop(force=True)
+
+
+async def test_newer_thermal_minor_version(tmp_path: Path) -> None:
+    """Keep unknown versions intact, including their storage metadata."""
+    directory = tmp_path / ".storage"
+    directory.mkdir()
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    original = b'{"version":1,"minor_version":2,"data":{}}'
+    thermal_file.write_bytes(original)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            manager = await data.async_get_manager(hass)
+            with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
+                await manager.async_get_thermal_systems()
+        finally:
+            await hass.async_stop(force=True)
+
+    assert thermal_file.read_bytes() == original
+    assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
+
+
+@pytest.mark.parametrize(
+    ("cancel", "fail"),
+    [(False, False), (True, False), (False, True), (True, True)],
+)
+async def test_shutdown_drains_thermal_commit(
+    tmp_path: Path, cancel: bool, fail: bool
+) -> None:
+    """The native final write sees the outcome of an already admitted commit."""
+    directory = tmp_path / ".storage"
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    native_file = directory / data.STORAGE_KEY
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        manager = await data.async_get_manager(hass)
+        await manager.async_update(
+            {
+                "energy_sources": data.ENERGY_SOURCE_SCHEMA(
+                    [{"type": "heat", "stat_energy_from": OUTPUT}]
+                )
+            }
+        )
+        original = await manager.async_mutate_thermal_system(OUTPUT, None, None)
+        await flush_store(manager._store)
+        native = native_file.read_bytes()
+        thermal = thermal_file.read_bytes()
+        writing = asyncio.Event()
+        stopped = asyncio.Event()
+        final_write = asyncio.Event()
+        release = threading.Event()
+        release_listener = asyncio.Event()
+        listener_finished = asyncio.Event()
+        writes: list[str] = []
+
+        async def preference_listener() -> None:
+            await release_listener.wait()
+            listener_finished.set()
+
+        manager.async_listen_updates(preference_listener)
+
+        def write(path: str, *args: Any, **kwargs: Any) -> None:
+            if path == str(thermal_file):
+                writes.append(path)
+                hass.loop.call_soon_threadsafe(writing.set)
+                if not release.wait(5):
+                    raise AssertionError("Test did not release the thermal write")
+                if fail:
+                    raise WriteError("Write failed")
+            write_utf8_file_atomic(path, *args, **kwargs)
+
+        @callback
+        def on_stop(event: Event) -> None:
+            stopped.set()
+
+        @callback
+        def on_final_write(event: Event) -> None:
+            final_write.set()
+
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop)
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_FINAL_WRITE, on_final_write)
+        with patch(
+            "homeassistant.helpers.storage.write_utf8_file_atomic", side_effect=write
+        ):
+            update = asyncio.create_task(manager.async_update({"energy_sources": []}))
+            await asyncio.wait_for(writing.wait(), 5)
+            if cancel:
+                update.cancel("test cancellation")
+                await asyncio.sleep(0)
+                assert update.cancel("second cancellation")
+            stop = asyncio.create_task(hass.async_stop(force=True))
+            final = asyncio.create_task(final_write.wait())
+            try:
+                await asyncio.wait_for(stopped.wait(), 5)
+                await asyncio.wait((final,), timeout=0.1)
+                advanced = final_write.is_set()
+                assert await manager.async_get_thermal_systems() == {OUTPUT: original}
+            finally:
+                release.set()
+                try:
+                    await asyncio.wait_for(asyncio.shield(final), timeout=1)
+                    assert not listener_finished.is_set()
+                finally:
+                    release_listener.set()
+                    try:
+                        result = await update
+                    except (asyncio.CancelledError, WriteError) as err:
+                        result = err
+                    finally:
+                        await stop
+                        await final
+
+        assert not advanced, "Final write started before thermal I/O completed"
+        assert writes == [str(thermal_file)]
+        if cancel:
+            assert isinstance(result, asyncio.CancelledError)
+            assert str(result) == "test cancellation"
+        elif fail:
+            assert isinstance(result, WriteError)
+        else:
+            assert result is None
+
+        if fail:
+            assert native_file.read_bytes() == native
+            assert thermal_file.read_bytes() == thermal
+            assert await manager.async_get_thermal_systems() == {OUTPUT: original}
+        else:
+            assert json_loads(native_file.read_bytes())["data"]["energy_sources"] == []
+            retired = json_loads(thermal_file.read_bytes())["data"][OUTPUT]
+            assert retired == {"revision": retired["revision"], "retired": True}
+            assert retired["revision"] != original["revision"]
+            assert await manager.async_get_thermal_systems() == {}
