@@ -32,6 +32,7 @@ from .const import (
 from .entity import CODES
 
 DEVICE_NAMES = {
+    LEDIrDeviceType.GENERIC_8_KEY: "8-key remote",
     LEDIrDeviceType.GENERIC_10_KEY: "10-key remote",
     LEDIrDeviceType.GENERIC_10_KEY_B708: "10-key remote",
     LEDIrDeviceType.GENERIC_13_KEY: "13-key remote",

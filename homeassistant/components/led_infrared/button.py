@@ -51,6 +51,12 @@ SUPPORTED_BUTTONS = {
         "quick",
         "slow",
     ],
+    LEDIrDeviceType.GENERIC_8_KEY: [
+        "brightness_up",
+        "brightness_down",
+        "timer_4h",
+        "timer_8h",
+    ],
     LEDIrDeviceType.GENERIC_10_KEY: GENERIC_10_KEY_BUTTONS,
     LEDIrDeviceType.GENERIC_10_KEY_B708: GENERIC_10_KEY_BUTTONS,
     LEDIrDeviceType.GENERIC_21_KEY: [
