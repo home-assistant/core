@@ -19,7 +19,7 @@ mock-open==1.4.0
 mypy==2.4.1
 prek==0.6.0
 pydantic==2.14.4
-PyGithub==2.10.0
+PyGithub==2.11.0
 pylint==4.1.5
 pylint-per-file-ignores==4.0.0
 pipdeptree==4.2.18
