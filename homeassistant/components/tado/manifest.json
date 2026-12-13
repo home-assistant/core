@@ -5,7 +5,7 @@
     "climate.thermostats_heating",
     "climate.heat_pumps_air_conditioning"
   ],
-  "codeowners": ["@erwindouna"],
+  "codeowners": [],
   "config_flow": true,
   "connectivity": ["cloud"],
   "dhcp": [

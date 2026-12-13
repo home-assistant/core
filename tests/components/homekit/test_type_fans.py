@@ -4,16 +4,13 @@ from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VAL
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PERCENTAGE_STEP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityCapabilityAttribute,
     FanEntityFeature,
+    FanEntityStateAttribute,
+    FanServiceArgument,
 )
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
@@ -24,12 +21,12 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.type_fans import Fan
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -39,7 +36,9 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     """Test fan with char state."""
     entity_id = "fan.demo"
 
-    hass.states.async_set(entity_id, STATE_ON, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        entity_id, STATE_ON, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     await hass.async_block_till_done()
     acc = Fan(hass, hk_driver, "Fan", entity_id, 1, None)
     hk_driver.add_accessory(acc)
@@ -55,7 +54,9 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     await hass.async_block_till_done()
     assert acc.char_active.value == 1
 
-    hass.states.async_set(entity_id, STATE_OFF, {ATTR_SUPPORTED_FEATURES: 0})
+    hass.states.async_set(
+        entity_id, STATE_OFF, {EntityStateAttribute.SUPPORTED_FEATURES: 0}
+    )
     await hass.async_block_till_done()
     assert acc.char_active.value == 0
 
@@ -87,7 +88,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     )
     await hass.async_block_till_done()
     assert call_turn_on
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -108,7 +109,7 @@ async def test_fan_basic(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     )
     await hass.async_block_till_done()
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
 
@@ -123,8 +124,8 @@ async def test_fan_direction(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
         },
     )
     await hass.async_block_till_done()
@@ -141,8 +142,8 @@ async def test_fan_direction(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
-            ATTR_DIRECTION: DIRECTION_REVERSE,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.DIRECTION,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_REVERSE,
         },
     )
     await hass.async_block_till_done()
@@ -167,8 +168,8 @@ async def test_fan_direction(
     )
     await hass.async_block_till_done()
     assert call_set_direction[0]
-    assert call_set_direction[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_direction[0].data[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert call_set_direction[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_direction[0].data[FanServiceArgument.DIRECTION] == DIRECTION_FORWARD
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == DIRECTION_FORWARD
 
@@ -187,8 +188,8 @@ async def test_fan_direction(
     acc.char_direction.client_update_value(1)
     await hass.async_block_till_done()
     assert call_set_direction[1]
-    assert call_set_direction[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_direction[1].data[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert call_set_direction[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_direction[1].data[FanServiceArgument.DIRECTION] == DIRECTION_REVERSE
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == DIRECTION_REVERSE
 
@@ -202,7 +203,10 @@ async def test_fan_oscillate(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE, ATTR_OSCILLATING: False},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE,
+            FanEntityStateAttribute.OSCILLATING: False,
+        },
     )
     await hass.async_block_till_done()
     acc = Fan(hass, hk_driver, "Fan", entity_id, 1, None)
@@ -217,7 +221,10 @@ async def test_fan_oscillate(
     hass.states.async_set(
         entity_id,
         STATE_ON,
-        {ATTR_SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE, ATTR_OSCILLATING: True},
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.OSCILLATE,
+            FanEntityStateAttribute.OSCILLATING: True,
+        },
     )
     await hass.async_block_till_done()
     assert acc.char_swing.value == 1
@@ -242,8 +249,8 @@ async def test_fan_oscillate(
     acc.char_swing.client_update_value(0)
     await hass.async_block_till_done()
     assert call_oscillate[0]
-    assert call_oscillate[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_oscillate[0].data[ATTR_OSCILLATING] is False
+    assert call_oscillate[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_oscillate[0].data[FanServiceArgument.OSCILLATING] is False
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] is False
 
@@ -262,8 +269,8 @@ async def test_fan_oscillate(
     acc.char_swing.client_update_value(1)
     await hass.async_block_till_done()
     assert call_oscillate[1]
-    assert call_oscillate[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_oscillate[1].data[ATTR_OSCILLATING] is True
+    assert call_oscillate[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_oscillate[1].data[FanServiceArgument.OSCILLATING] is True
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is True
 
@@ -276,9 +283,9 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
-            ATTR_PERCENTAGE: 0,
-            ATTR_PERCENTAGE_STEP: 25,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            FanEntityStateAttribute.PERCENTAGE: 0,
+            FanEntityStateAttribute.PERCENTAGE_STEP: 25,
         },
     )
     await hass.async_block_till_done()
@@ -297,9 +304,9 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
         entity_id,
         STATE_ON,
         {
-            ATTR_PERCENTAGE_STEP: 25,
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
-            ATTR_PERCENTAGE: 100,
+            FanEntityStateAttribute.PERCENTAGE_STEP: 25,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            FanEntityStateAttribute.PERCENTAGE: 100,
         },
     )
     await hass.async_block_till_done()
@@ -329,8 +336,8 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     assert acc.char_active.value == 1
 
     assert call_set_percentage[0]
-    assert call_set_percentage[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_percentage[0].data[ATTR_PERCENTAGE] == 42
+    assert call_set_percentage[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_percentage[0].data[FanServiceArgument.PERCENTAGE] == 42
     assert len(events) == 1
     assert events[-1].data[ATTR_VALUE] == 42
 
@@ -339,9 +346,9 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
         entity_id,
         STATE_OFF,
         {
-            ATTR_PERCENTAGE_STEP: 25,
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
-            ATTR_PERCENTAGE: 42,
+            FanEntityStateAttribute.PERCENTAGE_STEP: 25,
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED,
+            FanEntityStateAttribute.PERCENTAGE: 42,
         },
     )
     await hass.async_block_till_done()
@@ -367,7 +374,7 @@ async def test_fan_speed(hass: HomeAssistant, hk_driver, events: list[Event]) ->
     assert acc.char_active.value == 1
 
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
 
 
 async def test_fan_set_all_one_shot(
@@ -380,12 +387,12 @@ async def test_fan_set_all_one_shot(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
             | FanEntityFeature.OSCILLATE
             | FanEntityFeature.DIRECTION,
-            ATTR_PERCENTAGE: 0,
-            ATTR_OSCILLATING: False,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
+            FanEntityStateAttribute.PERCENTAGE: 0,
+            FanEntityStateAttribute.OSCILLATING: False,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
         },
     )
     await hass.async_block_till_done()
@@ -402,12 +409,12 @@ async def test_fan_set_all_one_shot(
         entity_id,
         STATE_OFF,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
             | FanEntityFeature.OSCILLATE
             | FanEntityFeature.DIRECTION,
-            ATTR_PERCENTAGE: 0,
-            ATTR_OSCILLATING: False,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
+            FanEntityStateAttribute.PERCENTAGE: 0,
+            FanEntityStateAttribute.OSCILLATING: False,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
         },
     )
     await hass.async_block_till_done()
@@ -455,14 +462,14 @@ async def test_fan_set_all_one_shot(
     await hass.async_block_till_done()
     assert not call_turn_on
     assert call_set_percentage[0]
-    assert call_set_percentage[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_percentage[0].data[ATTR_PERCENTAGE] == 42
+    assert call_set_percentage[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_percentage[0].data[FanServiceArgument.PERCENTAGE] == 42
     assert call_oscillate[0]
-    assert call_oscillate[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_oscillate[0].data[ATTR_OSCILLATING] is True
+    assert call_oscillate[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_oscillate[0].data[FanServiceArgument.OSCILLATING] is True
     assert call_set_direction[0]
-    assert call_set_direction[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_direction[0].data[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert call_set_direction[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_direction[0].data[FanServiceArgument.DIRECTION] == DIRECTION_REVERSE
     assert len(events) == 3
 
     assert events[0].data[ATTR_VALUE] is True
@@ -473,12 +480,12 @@ async def test_fan_set_all_one_shot(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.SET_SPEED
             | FanEntityFeature.OSCILLATE
             | FanEntityFeature.DIRECTION,
-            ATTR_PERCENTAGE: 0,
-            ATTR_OSCILLATING: False,
-            ATTR_DIRECTION: DIRECTION_FORWARD,
+            FanEntityStateAttribute.PERCENTAGE: 0,
+            FanEntityStateAttribute.OSCILLATING: False,
+            FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
         },
     )
     await hass.async_block_till_done()
@@ -515,14 +522,14 @@ async def test_fan_set_all_one_shot(
     await hass.async_block_till_done()
     assert len(events) == 6
     assert call_set_percentage[1]
-    assert call_set_percentage[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_percentage[1].data[ATTR_PERCENTAGE] == 42
+    assert call_set_percentage[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_percentage[1].data[FanServiceArgument.PERCENTAGE] == 42
     assert call_oscillate[1]
-    assert call_oscillate[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_oscillate[1].data[ATTR_OSCILLATING] is True
+    assert call_oscillate[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_oscillate[1].data[FanServiceArgument.OSCILLATING] is True
     assert call_set_direction[1]
-    assert call_set_direction[1].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_direction[1].data[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert call_set_direction[1].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_direction[1].data[FanServiceArgument.DIRECTION] == DIRECTION_REVERSE
 
     assert events[-3].data[ATTR_VALUE] is True
     assert events[-2].data[ATTR_VALUE] == DIRECTION_REVERSE
@@ -559,7 +566,7 @@ async def test_fan_set_all_one_shot(
 
     assert len(events) == 7
     assert call_turn_off
-    assert call_turn_off[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(call_set_percentage) == 2
     assert len(call_oscillate) == 2
     assert len(call_set_direction) == 2
@@ -617,9 +624,9 @@ async def test_fan_multiple_preset_modes(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
-            ATTR_PRESET_MODE: "auto",
-            ATTR_PRESET_MODES: ["auto", "smart"],
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
+            FanEntityStateAttribute.PRESET_MODE: "auto",
+            FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "smart"],
         },
     )
     await hass.async_block_till_done()
@@ -639,9 +646,9 @@ async def test_fan_multiple_preset_modes(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
-            ATTR_PRESET_MODE: "smart",
-            ATTR_PRESET_MODES: ["auto", "smart"],
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE,
+            FanEntityStateAttribute.PRESET_MODE: "smart",
+            FanEntityCapabilityAttribute.PRESET_MODES: ["auto", "smart"],
         },
     )
     await hass.async_block_till_done()
@@ -668,8 +675,8 @@ async def test_fan_multiple_preset_modes(
     )
     await hass.async_block_till_done()
     assert call_set_preset_mode[0]
-    assert call_set_preset_mode[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_preset_mode[0].data[ATTR_PRESET_MODE] == "auto"
+    assert call_set_preset_mode[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_preset_mode[0].data[FanServiceArgument.PRESET_MODE] == "auto"
     assert len(events) == 1
     assert events[-1].data["service"] == "set_preset_mode"
 
@@ -687,7 +694,7 @@ async def test_fan_multiple_preset_modes(
     )
     await hass.async_block_till_done()
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
     assert events[-1].data["service"] == "turn_on"
     assert len(events) == 2
 
@@ -702,11 +709,11 @@ async def test_fan_single_preset_mode(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
-            ATTR_PERCENTAGE: 42,
-            ATTR_PRESET_MODE: "smart",
-            ATTR_PRESET_MODES: ["smart"],
+            FanEntityStateAttribute.PERCENTAGE: 42,
+            FanEntityStateAttribute.PRESET_MODE: "smart",
+            FanEntityCapabilityAttribute.PRESET_MODES: ["smart"],
         },
     )
     await hass.async_block_till_done()
@@ -738,8 +745,8 @@ async def test_fan_single_preset_mode(
     )
     await hass.async_block_till_done()
     assert call_turn_on[0]
-    assert call_turn_on[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_turn_on[0].data[ATTR_PERCENTAGE] == 42
+    assert call_turn_on[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_turn_on[0].data[FanServiceArgument.PERCENTAGE] == 42
     assert len(events) == 1
     assert events[-1].data["service"] == "turn_on"
 
@@ -757,8 +764,8 @@ async def test_fan_single_preset_mode(
     )
     await hass.async_block_till_done()
     assert call_set_preset_mode[0]
-    assert call_set_preset_mode[0].data[ATTR_ENTITY_ID] == entity_id
-    assert call_set_preset_mode[0].data[ATTR_PRESET_MODE] == "smart"
+    assert call_set_preset_mode[0].data[TargetKey.ENTITY_ID] == entity_id
+    assert call_set_preset_mode[0].data[FanServiceArgument.PRESET_MODE] == "smart"
     assert events[-1].data["service"] == "set_preset_mode"
     assert len(events) == 2
 
@@ -766,11 +773,11 @@ async def test_fan_single_preset_mode(
         entity_id,
         STATE_ON,
         {
-            ATTR_SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
+            EntityStateAttribute.SUPPORTED_FEATURES: FanEntityFeature.PRESET_MODE
             | FanEntityFeature.SET_SPEED,
-            ATTR_PERCENTAGE: 42,
-            ATTR_PRESET_MODE: None,
-            ATTR_PRESET_MODES: ["smart"],
+            FanEntityStateAttribute.PERCENTAGE: 42,
+            FanEntityStateAttribute.PRESET_MODE: None,
+            FanEntityCapabilityAttribute.PRESET_MODES: ["smart"],
         },
     )
     await hass.async_block_till_done()

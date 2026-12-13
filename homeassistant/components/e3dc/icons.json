@@ -1,22 +1,96 @@
 {
   "entity": {
     "binary_sensor": {
+      "charge_lock_time": {
+        "default": "mdi:battery-clock"
+      },
       "charging_limited_by_forecast": {
         "default": "mdi:weather-partly-cloudy"
       },
       "charging_locked": {
-        "default": "mdi:battery-lock"
+        "default": "mdi:battery-lock-open",
+        "state": {
+          "on": "mdi:battery-lock"
+        }
+      },
+      "discharge_lock_time": {
+        "default": "mdi:battery-clock"
       },
       "discharging_locked": {
-        "default": "mdi:battery-lock"
+        "default": "mdi:battery-lock-open",
+        "state": {
+          "on": "mdi:battery-lock"
+        }
+      },
+      "emergency_power_ready": {
+        "default": "mdi:power-plug-battery-outline",
+        "state": {
+          "on": "mdi:power-plug-battery"
+        }
       },
       "feed_in_limited": {
         "default": "mdi:transmission-tower-export"
       }
     },
     "sensor": {
+      "additional_power": {
+        "default": "mdi:solar-power-variant"
+      },
+      "autarky": {
+        "default": "mdi:home-percent"
+      },
+      "battery_power": {
+        "default": "mdi:home-battery"
+      },
+      "dc_power": {
+        "default": "mdi:solar-panel"
+      },
+      "emergency_power_status": {
+        "default": "mdi:power-plug-battery-outline",
+        "state": {
+          "active": "mdi:power-plug-battery",
+          "not_available": "mdi:power-plug-off-outline",
+          "not_supported": "mdi:power-plug-off-outline"
+        }
+      },
+      "grid_power": {
+        "default": "mdi:transmission-tower"
+      },
+      "grid_power_phase": {
+        "default": "mdi:transmission-tower"
+      },
+      "house_power": {
+        "default": "mdi:home-lightning-bolt"
+      },
       "inverter_mode": {
         "default": "mdi:sine-wave"
+      },
+      "max_charge_power": {
+        "default": "mdi:battery-arrow-up"
+      },
+      "max_discharge_power": {
+        "default": "mdi:battery-arrow-down"
+      },
+      "power_meter_type": {
+        "default": "mdi:meter-electric"
+      },
+      "pv_power": {
+        "default": "mdi:solar-power"
+      },
+      "self_consumption": {
+        "default": "mdi:home-import-outline"
+      },
+      "sg_ready_status": {
+        "default": "mdi:heat-pump",
+        "state": {
+          "blocked": "mdi:heat-pump-outline"
+        }
+      },
+      "wallbox_power": {
+        "default": "mdi:ev-station"
+      },
+      "wallbox_solar_power": {
+        "default": "mdi:ev-station"
       }
     }
   }

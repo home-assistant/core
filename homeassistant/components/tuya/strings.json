@@ -253,6 +253,9 @@
       },
       "snooze": {
         "name": "Snooze"
+      },
+      "start_cleaning": {
+        "name": "Start cleaning"
       }
     },
     "cover": {
@@ -333,6 +336,9 @@
       },
       "cook_time": {
         "name": "Cooking time"
+      },
+      "countdown": {
+        "name": "[%key:component::tuya::entity::select::countdown::name%]"
       },
       "delay_clean_time": {
         "name": "Delay clean time"

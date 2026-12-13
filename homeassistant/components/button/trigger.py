@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Final, override
 import probatio
 
 from homeassistant.components.event import (
-    ATTR_PRESS_COUNT,
     DOMAIN as EVENT_DOMAIN,
     ButtonEventType,
     EventDeviceClass,
@@ -148,7 +147,8 @@ class ButtonPressedTrigger(StatelessEntityTriggerBase):
             return False
         return (
             self._press_count == 1
-            or state.attributes.get(ATTR_PRESS_COUNT) == self._press_count
+            or state.attributes.get(EventEntityStateAttribute.PRESS_COUNT)
+            == self._press_count
         )
 
 

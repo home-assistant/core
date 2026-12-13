@@ -12,24 +12,21 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SHUFFLE,
     DOMAIN as MP_DOMAIN,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     STATE_BUFFERING,
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
     STATE_PAUSED,
     STATE_PLAYING,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -59,7 +56,7 @@ async def test_entity_supported_features(
         MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.VOLUME_STEP
         | MediaPlayerEntityFeature.VOLUME_MUTE
-        not in attrs[ATTR_SUPPORTED_FEATURES]
+        not in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     # Check for basic media controls
@@ -73,13 +70,13 @@ async def test_entity_supported_features(
         | MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.NEXT_TRACK
         | MediaPlayerEntityFeature.PREVIOUS_TRACK
-        in attrs[ATTR_SUPPORTED_FEATURES]
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
     assert (
         MediaPlayerEntityFeature.SHUFFLE_SET
         | MediaPlayerEntityFeature.REPEAT_SET
         | MediaPlayerEntityFeature.SEEK
-        not in attrs[ATTR_SUPPORTED_FEATURES]
+        not in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     mock_stream_magic_client.now_playing.controls = [
@@ -97,7 +94,7 @@ async def test_entity_supported_features(
         MediaPlayerEntityFeature.SHUFFLE_SET
         | MediaPlayerEntityFeature.REPEAT_SET
         | MediaPlayerEntityFeature.SEEK
-        in attrs[ATTR_SUPPORTED_FEATURES]
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     mock_stream_magic_client.state.pre_amp_mode = True
@@ -110,7 +107,7 @@ async def test_entity_supported_features(
         MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.VOLUME_STEP
         | MediaPlayerEntityFeature.VOLUME_MUTE
-        in attrs[ATTR_SUPPORTED_FEATURES]
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
 
@@ -130,10 +127,13 @@ async def test_entity_supported_features_with_control_bus(
 
     state = hass.states.get(ENTITY_ID)
     attrs = state.attributes
-    assert MediaPlayerEntityFeature.VOLUME_STEP in attrs[ATTR_SUPPORTED_FEATURES]
+    assert (
+        MediaPlayerEntityFeature.VOLUME_STEP
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
     assert (
         MediaPlayerEntityFeature.VOLUME_SET | MediaPlayerEntityFeature.VOLUME_MUTE
-        not in attrs[ATTR_SUPPORTED_FEATURES]
+        not in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
 
@@ -178,7 +178,7 @@ async def test_media_play_pause_stop(
     """Test media next previous track service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     # Test for play/pause command when separate play and pause controls are unavailable
     await hass.services.async_call(
@@ -218,7 +218,7 @@ async def test_media_next_previous_track(
     """Test media next previous track service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     await hass.services.async_call(
         MP_DOMAIN, MediaPlayerService.MEDIA_NEXT_TRACK, data, True
@@ -298,7 +298,7 @@ async def test_shuffle_repeat_get(
     mock_stream_magic_client.play_state.mode_shuffle = None
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is False
 
     mock_stream_magic_client.play_state.mode_shuffle = ShuffleMode.ALL
 
@@ -306,7 +306,7 @@ async def test_shuffle_repeat_get(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is True
 
     mock_stream_magic_client.play_state.mode_repeat = CambridgeRepeatMode.ALL
 
@@ -314,7 +314,9 @@ async def test_shuffle_repeat_get(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.ALL
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
 
 
 async def test_power_service(
@@ -325,7 +327,7 @@ async def test_power_service(
     """Test power service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_ON, data, True)
 
@@ -550,6 +552,6 @@ async def test_media_artist(
     if (artist is None and source_id != "IR") or (
         source_id == "IR" and station is None
     ):
-        assert ATTR_MEDIA_ARTIST not in state.attributes
+        assert MediaPlayerEntityStateAttribute.MEDIA_ARTIST not in state.attributes
     else:
-        assert state.attributes[ATTR_MEDIA_ARTIST] == display
+        assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == display

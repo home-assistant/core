@@ -32,7 +32,7 @@
       'CO_PERCENT': 4.06,
       'DESCRIPTION': 'Great air here today!',
       'HUMIDITY': 68.35,
-      'LEVEL': 'very low',
+      'LEVEL': 'very_low',
       'NO2': 16.04,
       'NO2_LIMIT': 25,
       'NO2_PERCENT': 64.17,
