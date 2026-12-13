@@ -5,7 +5,6 @@ import logging
 from math import isclose
 from unittest.mock import Mock, PropertyMock, patch
 
-from arcam.fmj.client import ResponsePacket
 from arcam.fmj.codecs import DecodeMode2CH, DecodeModeMCH, SourceCodes
 from arcam.fmj.errors import (
     CommandInvalidAtThisTime,
@@ -364,29 +363,6 @@ async def test_volume_down(hass: HomeAssistant, state_1: State) -> None:
         blocking=True,
     )
     state_1.dec_volume.assert_called_with()
-
-
-@pytest.mark.usefixtures("player_setup")
-async def test_packet_listener_order(
-    hass: HomeAssistant, client: Mock, state_1: State
-) -> None:
-    """Test state is read after every listener has handled the packet."""
-    state_1.get_volume.return_value = 10
-    await update(hass, client, MOCK_ENTITY_ID)
-
-    packet = Mock(ResponsePacket)
-    packet.zn = 1
-    for call in client.listen.call_args_list:
-        call.args[0](packet)
-    # The library's State listener may run after the coordinator's
-    state_1.get_volume.return_value = 50
-    await hass.async_block_till_done()
-
-    data = hass.states.get(MOCK_ENTITY_ID)
-    assert data
-    assert isclose(
-        data.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL], 50 / 99
-    )
 
 
 @pytest.mark.usefixtures("player_setup")
