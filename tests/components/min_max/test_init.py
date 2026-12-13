@@ -65,7 +65,7 @@ async def test_setup_migrates_to_groups(
     )
     assert issue is not None
     assert issue.is_fixable is True
-    assert issue.breaks_in_ha_version == "2027.5.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
 
     ws_client = await hass_ws_client(hass)
     client = await hass_client()
@@ -202,7 +202,7 @@ async def test_migrate_helper_is_manually_removed(
     )
     assert issue is not None
     assert issue.is_fixable is True
-    assert issue.breaks_in_ha_version == "2027.5.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
 
     ws_client = await hass_ws_client(hass)
     client = await hass_client()
@@ -271,7 +271,7 @@ async def test_migrate_helper_broken_config(
     )
     assert issue is not None
     assert issue.is_fixable is True
-    assert issue.breaks_in_ha_version == "2027.5.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
 
     ws_client = await hass_ws_client(hass)
     client = await hass_client()
@@ -336,7 +336,7 @@ async def test_issue_is_deleted_on_removal(
     )
     assert issue is not None
     assert issue.is_fixable is True
-    assert issue.breaks_in_ha_version == "2027.5.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
 
     assert await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -387,7 +387,7 @@ async def test_issue_is_aborted_on_could_not_start_group(
     )
     assert issue is not None
     assert issue.is_fixable is True
-    assert issue.breaks_in_ha_version == "2027.5.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
 
     ws_client = await hass_ws_client(hass)
     client = await hass_client()
@@ -407,7 +407,6 @@ async def test_issue_is_aborted_on_could_not_start_group(
         patch(
             "homeassistant.components.group.async_setup_entry", return_value=False
         ) as mock_setup_entry,
-        patch("homeassistant.components.min_max.repairs.asyncio.sleep"),
     ):
         data = await process_repair_fix_flow(client, flow_id, json={})
         await hass.async_block_till_done()
@@ -464,7 +463,7 @@ async def test_min_max_restored_when_group_setup_fails(
     )
     assert issue is not None
     assert issue.is_fixable is True
-    assert issue.breaks_in_ha_version == "2027.5.0"
+    assert issue.breaks_in_ha_version == "2027.8.0"
 
     ws_client = await hass_ws_client(hass)
     client = await hass_client()
@@ -493,7 +492,6 @@ async def test_min_max_restored_when_group_setup_fails(
             "async_forward_entry_setups",
             side_effect=fail_group_setup,
         ) as mock_load_platforms,
-        patch("homeassistant.components.min_max.repairs.asyncio.sleep"),
     ):
         data = await process_repair_fix_flow(client, flow_id, json={})
         await hass.async_block_till_done()
@@ -547,7 +545,6 @@ async def test_min_max_restored_when_entity_migration_fails(
         patch.object(
             entity_registry, "async_update_entity_platform", side_effect=ValueError
         ),
-        patch("homeassistant.components.min_max.repairs.asyncio.sleep"),
     ):
         data = await process_repair_fix_flow(client, data["flow_id"], json={})
         await hass.async_block_till_done()

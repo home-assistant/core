@@ -7,7 +7,7 @@ DOMAIN = "min_max"
 CONF_ENTITY_IDS = "entity_ids"
 CONF_ROUND_DIGITS = "round_digits"
 
-DEPRECATION_BREAKS_IN_HA_VERSION = "2027.5.0"
+DEPRECATION_BREAKS_IN_HA_VERSION = "2027.8.0"
 
 
 class MinMaxEntityStateAttribute(StrEnum):

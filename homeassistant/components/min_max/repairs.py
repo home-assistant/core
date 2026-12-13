@@ -1,6 +1,5 @@
 """Repairs platform for the Min/Max integration."""
 
-import asyncio
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -78,23 +77,12 @@ class MigrateToGroupSensorFlow(RepairsFlow):
                         "error": import_result["description_placeholders"]["error"]
                     },
                 )
-            new_config_entry_id = import_result["result"].entry_id
-            # Wait for the new config entry to be fully set up
-            for i in range(10):
-                new_entry = self.hass.config_entries.async_get_entry(
-                    new_config_entry_id
-                )
-                if TYPE_CHECKING:
-                    assert new_entry
-                if new_entry.state is ConfigEntryState.LOADED:
-                    break
-                if i == 9:
-                    if self.hass.config_entries.async_get_entry(self.entry_id):
-                        await self.hass.config_entries.async_remove(new_config_entry_id)
-                    return self.async_abort(
-                        reason="could_not_start_group_entity",
-                    )
-                await asyncio.sleep(1)
+            # The import flow sets up the new entry before it returns
+            new_entry = import_result["result"]
+            if new_entry.state is not ConfigEntryState.LOADED:
+                if self.hass.config_entries.async_get_entry(self.entry_id):
+                    await self.hass.config_entries.async_remove(new_entry.entry_id)
+                return self.async_abort(reason="could_not_start_group_entity")
 
             return self.async_create_entry(data={})
 
