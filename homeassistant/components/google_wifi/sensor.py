@@ -9,6 +9,7 @@ from googlewifiapi import GoogleWifiStatus
 import probatio
 
 from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     SensorEntity,
     SensorEntityDescription,
@@ -24,12 +25,14 @@ from homeassistant.const import (
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
 from . import GoogleWifiConfigEntry
 from .const import (
@@ -182,17 +185,18 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
             f"{description.key.replace('_', ' ').title()}"
         )
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
-
-    @property
-    @override
-    def suggested_object_id(self) -> str | None:
-        """Return the entity id, including a legacy YAML namespace."""
-        if namespace := self.coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
-            return (
-                f"{namespace} {self.coordinator.config_entry.title}_"
-                f"{self.entity_description.key}"
+        # Metadata is registered in async_setup_entry and refreshed with the
+        # coordinator. Identifiers link each sensor to that device.
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
+        )
+        # A device name is prefixed onto object_id_base. Set the entity id so a
+        # legacy YAML namespace stays the full id, for example sensor.lab_google_wifi_uptime.
+        if namespace := coordinator.config_entry.data.get(CONF_ENTITY_NAMESPACE):
+            self.entity_id = (
+                f"{SENSOR_DOMAIN}."
+                f"{slugify(f'{namespace} {coordinator.config_entry.title}_{description.key}')}"
             )
-        return super().suggested_object_id
 
     @property
     @override

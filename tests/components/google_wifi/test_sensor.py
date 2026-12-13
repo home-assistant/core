@@ -1,6 +1,7 @@
 """The tests for the Google Wifi sensor platform."""
 
 from datetime import timedelta
+import logging
 from typing import Any
 from unittest.mock import patch
 
@@ -24,7 +25,11 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -82,15 +87,26 @@ async def test_all_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the sensors created for a config entry."""
+    """Test the sensors created for a config entry are linked to its device."""
     mock_config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+    device = device_registry.async_get_device_by_identifier(
+        (const.DOMAIN, mock_config_entry.entry_id),
+        mock_config_entry.entry_id,
+    )
+    assert device is not None
+    assert device.manufacturer == "Google"
+    assert device.model_id == "modelId"
+    assert device.name == "Google Wifi"
+    assert device.sw_version == "softwareVersion"
 
 
 async def test_invalid_host_on_update(
@@ -111,7 +127,7 @@ async def test_config_entries_keep_separate_unique_ids(
     aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test each config entry gets its own entity unique IDs."""
+    """Test each config entry gets its own entity ids and device."""
     second_host = "192.168.86.2"
     aioclient_mock.get(RESOURCE_URL, json=DEFAULT_RESPONSE)
     aioclient_mock.get(f"http://{second_host}/api/v1/status", json=DEFAULT_RESPONSE)
@@ -134,8 +150,9 @@ async def test_config_entries_keep_separate_unique_ids(
         for entry in entries
     ]
     assert entity_entries[0].unique_id != entity_entries[1].unique_id
-    assert entity_entries[0].device_id is None
-    assert entity_entries[1].device_id is None
+    assert entity_entries[0].device_id is not None
+    assert entity_entries[1].device_id is not None
+    assert entity_entries[0].device_id != entity_entries[1].device_id
 
 
 @pytest.mark.usefixtures("mock_success")
@@ -314,32 +331,136 @@ async def test_local_ip_sensor_is_created_when_router_is_offline(
 
 @pytest.mark.usefixtures("mock_success")
 async def test_sensor_updates_after_failure_and_recovery(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test the sensors become unavailable on failure and recover on the next poll."""
+    """Test sensors recover after a failed poll and the device firmware stays current."""
+    caplog.set_level(logging.INFO)
     await setup_sensor_platform(
         hass,
         name="Test Wifi",
     )
+
+    entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+    device = device_registry.async_get_device_by_identifier(
+        (const.DOMAIN, entry.entry_id), entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == "softwareVersion"
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(
         RESOURCE_URL,
         exc=aiohttp.ClientConnectionError("connection refused"),
     )
+    caplog.clear()
     await fire_polling_update(hass, 31)
     assert hass.states.get("sensor.test_wifi_uptime").state == STATE_UNAVAILABLE
     assert hass.states.get("sensor.test_wifi_status").state == STATE_UNAVAILABLE
+    assert "google_wifi is unavailable" in caplog.text
+    assert "Error fetching google_wifi data" not in caplog.text
+    device = device_registry.async_get(device.id)
+    assert device is not None
+    assert device.sw_version == "softwareVersion"
 
     aioclient_mock.clear_requests()
     aioclient_mock.get(RESOURCE_URL, json=UPDATED_RESPONSE)
     await fire_polling_update(hass, 62)
 
+    device = device_registry.async_get(device.id)
+    assert device is not None
+    assert device.sw_version == "newVersion"
+    assert "Fetching google_wifi data recovered" in caplog.text
     assert hass.states.get("sensor.test_wifi_current_version").state == "newVersion"
     assert hass.states.get("sensor.test_wifi_new_version").state == "1.2.3.4"
     assert hass.states.get("sensor.test_wifi_uptime").state == "2.0"
     assert hass.states.get("sensor.test_wifi_local_ip").state == STATE_UNKNOWN
     assert hass.states.get("sensor.test_wifi_status").state == "Offline"
+
+
+@pytest.mark.usefixtures("mock_success")
+async def test_http_error_is_logged_once(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an HTTP error from the router is logged once at error level."""
+    caplog.set_level(logging.INFO)
+    await setup_sensor_platform(hass)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(RESOURCE_URL, status=503)
+    caplog.clear()
+
+    await fire_polling_update(hass, 31)
+
+    assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
+    assert "Error fetching google_wifi data" in caplog.text
+    assert "HTTP 503" in caplog.text
+    assert "is unavailable" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("failure", "log_fragment", "logs_as_unavailable"),
+    [
+        pytest.param("timeout", "did not respond in time", True, id="timeout"),
+        pytest.param(
+            "invalid_response",
+            "could not be read",
+            False,
+            id="invalid_response",
+        ),
+        pytest.param(
+            "validation",
+            "could not be read",
+            False,
+            id="validation",
+        ),
+        pytest.param("unexpected", "Something went wrong", False, id="unexpected"),
+    ],
+)
+@pytest.mark.usefixtures("mock_success")
+async def test_poll_failure_logs_the_matching_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    failure: str,
+    log_fragment: str,
+    logs_as_unavailable: bool,
+) -> None:
+    """Test each coordinator failure is logged once at the right level."""
+    caplog.set_level(logging.INFO)
+    await setup_sensor_platform(hass)
+    aioclient_mock.clear_requests()
+    caplog.clear()
+
+    if failure == "timeout":
+        aioclient_mock.get(RESOURCE_URL, exc=TimeoutError())
+        await fire_polling_update(hass, 31)
+    elif failure == "invalid_response":
+        aioclient_mock.get(RESOURCE_URL, text="not-json")
+        await fire_polling_update(hass, 31)
+    elif failure == "validation":
+        aioclient_mock.get(RESOURCE_URL, json={"setupState": "bad"})
+        await fire_polling_update(hass, 31)
+    else:
+        entry = hass.config_entries.async_entries(const.DOMAIN)[0]
+        with patch.object(
+            entry.runtime_data.api,
+            "async_update",
+            side_effect=GoogleWifiException("boom"),
+        ):
+            await fire_polling_update(hass, 31)
+
+    assert hass.states.get("sensor.google_wifi_status").state == STATE_UNAVAILABLE
+    assert log_fragment in caplog.text
+    if logs_as_unavailable:
+        assert "google_wifi is unavailable" in caplog.text
+        assert "Error fetching google_wifi data" not in caplog.text
+        return
+    assert "Error fetching google_wifi data" in caplog.text
+    assert "is unavailable" not in caplog.text
 
 
 @pytest.mark.usefixtures("mock_success")

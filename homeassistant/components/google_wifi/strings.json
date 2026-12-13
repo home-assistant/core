@@ -32,6 +32,26 @@
       }
     }
   },
+  "exceptions": {
+    "http_error": {
+      "message": "The Google Wifi router at {host} returned HTTP {status}."
+    },
+    "invalid_host": {
+      "message": "{host} is not a valid Google Wifi address."
+    },
+    "invalid_response": {
+      "message": "The Google Wifi router at {host} returned a status that could not be read."
+    },
+    "timeout": {
+      "message": "The Google Wifi router at {host} did not respond in time."
+    },
+    "unknown": {
+      "message": "Something went wrong while reading the Google Wifi router at {host}."
+    },
+    "unreachable": {
+      "message": "Could not connect to the Google Wifi router at {host}."
+    }
+  },
   "issues": {
     "deprecated_yaml_import_issue_invalid_host": {
       "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe host in your YAML is not a valid address, so the configuration could not be imported. Correct the host and restart Home Assistant, or remove the {domain} sensor YAML and add the integration from the UI.",
