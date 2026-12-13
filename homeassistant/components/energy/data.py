@@ -20,6 +20,7 @@ from homeassistant.const import (
     UnitOfEnergy,
 )
 from homeassistant.core import Event, HomeAssistant, callback, valid_entity_id
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
@@ -402,7 +403,7 @@ class ThermalSystemStatus(TypedDict):
 
 
 class ThermalSystemError(Exception):
-    """A thermal mutation could not be applied."""
+    """A thermal operation could not be completed."""
 
     def __init__(self, code: str, message: str) -> None:
         """Store the error code for the client."""
@@ -1161,17 +1162,26 @@ class EnergyManager:
         self._update_lock = asyncio.Lock()
         self.data: EnergyPreferences | None = None
         self._thermal_systems: dict[str, ThermalSystem] = {}
+        self._thermal_storage_available = False
         self._thermal_prune_pending = False
         self._update_listeners: list[Callable[[], Awaitable]] = []
 
     async def async_initialize(self) -> None:
         """Initialize the energy integration."""
         self.data = await self._store.async_load()
-        self._thermal_systems = await self._thermal_store.async_load() or {}
+        try:
+            self._thermal_systems = await self._thermal_store.async_load() or {}
+        except HomeAssistantError:
+            self._thermal_storage_available = False
+            _LOGGER.warning("Unable to load thermal system storage", exc_info=True)
+        else:
+            self._thermal_storage_available = True
         # A missing native store does not establish that its outputs were removed.
         # We can only detect removals on older Core if the output is still absent.
-        if self.data is not None and (
-            pruned := self._orphaned_thermal_systems(self.data)
+        if (
+            self._thermal_storage_available
+            and self.data is not None
+            and (pruned := self._orphaned_thermal_systems(self.data))
         ):
             try:
                 await self._async_save_thermal_systems(pruned)
@@ -1258,10 +1268,11 @@ class EnergyManager:
                 data["energy_sources"] = self._process_energy_sources(
                     data["energy_sources"]
                 )
-                # Persist invalidation before the native output change can reach disk.
-                pruned = self._orphaned_thermal_systems(data)
-                if pruned or self._thermal_prune_pending:
-                    await self._async_save_thermal_systems(pruned)
+                if self._thermal_storage_available:
+                    # Persist invalidation before the native output change can reach disk.
+                    pruned = self._orphaned_thermal_systems(data)
+                    if pruned or self._thermal_prune_pending:
+                        await self._async_save_thermal_systems(pruned)
 
             self._async_save(data)
         await self._async_notify_updates()
@@ -1301,10 +1312,18 @@ class EnergyManager:
         self, changes: dict[str, ThermalSystem]
     ) -> None:
         """Persist thermal changes before publishing them."""
+        self._require_thermal_storage()
         systems = {**self._thermal_systems, **changes}
         await self._thermal_store.async_save(systems)
         self._thermal_systems = systems
         self._thermal_prune_pending = False
+
+    def _require_thermal_storage(self) -> None:
+        """Raise if thermal storage could not be loaded."""
+        if not self._thermal_storage_available:
+            raise ThermalSystemError(
+                "unavailable", "Thermal system storage is unavailable"
+            )
 
     @staticmethod
     def _thermal_input_config_status(
@@ -1417,6 +1436,7 @@ class EnergyManager:
 
     async def async_get_thermal_systems(self) -> dict[str, ThermalSystemStatus]:
         """Read configured output attachments and their input status."""
+        self._require_thermal_storage()
         if self.data is None:
             return {}
         data = self.data
@@ -1448,6 +1468,7 @@ class EnergyManager:
         self, output: str, revision: str | None, thermal_input: ThermalInput | None
     ) -> ThermalSystemStatus:
         """Compare and set a heating attachment against the latest preferences."""
+        self._require_thermal_storage()
         stat = thermal_input["stat_consumption"] if thermal_input is not None else None
         statistics = await self._async_thermal_statistics({stat} if stat else set())
 

@@ -191,7 +191,12 @@ async def ws_get_thermal_systems(
     manager: EnergyManager,
 ) -> None:
     """Return thermal attachments keyed by heat output statistic ID."""
-    connection.send_result(msg["id"], await manager.async_get_thermal_systems())
+    try:
+        result = await manager.async_get_thermal_systems()
+    except ThermalSystemError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+    else:
+        connection.send_result(msg["id"], result)
 
 
 _STATISTIC_ID_SCHEMA = probatio.All(
