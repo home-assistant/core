@@ -288,26 +288,29 @@ async def test_estimate(
 async def test_estimated_done_hysteresis(
     hass: HomeAssistant,
     mock_entry: MockConfigEntry,
+    mock_client: Mock,
     offsets: list[int | None],
     expected: str,
 ) -> None:
     """Test estimated done only changes when it moves more than a minute."""
     inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
-    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+    with patch(
+        "homeassistant.components.togrill.coordinator.DeviceEstimator", autospec=True
+    ) as estimator:
+        estimator.return_value.estimate.return_value = None
+        await setup_entry(hass, mock_entry, [Platform.SENSOR])
 
-    coordinator = mock_entry.runtime_data
     done = dt_util.parse_datetime("2026-01-01T12:30:00+00:00")
-    with patch.object(coordinator.estimator, "estimate") as estimate:
-        for offset in offsets:
-            estimate.return_value = Estimate(
-                phase=Phase.HEATING,
-                temperature=40.0,
-                rate=1.0,
-                remaining=None,
-                done=None if offset is None else done + timedelta(seconds=offset),
-                ambient=None,
-            )
-            coordinator.async_update_listeners()
+    for offset in offsets:
+        estimator.return_value.estimate.return_value = Estimate(
+            phase=Phase.HEATING,
+            temperature=40.0,
+            rate=1.0,
+            remaining=None,
+            done=None if offset is None else done + timedelta(seconds=offset),
+            ambient=None,
+        )
+        mock_client.mocked_notify(PacketA1Notify([40.0, None]))
     await hass.async_block_till_done()
 
     state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
