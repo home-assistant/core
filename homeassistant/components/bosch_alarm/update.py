@@ -1,0 +1,169 @@
+"""Firmware update entities for Bosch Alarm panels and their network modules."""
+
+from typing import override
+
+from bosch_alarm_mode2 import Panel
+from bosch_alarm_mode2.firmware import (
+    FirmwareRelease,
+    network_module_in_catalog,
+    panel_in_catalog,
+)
+from bosch_alarm_mode2.panel import NetworkModule
+
+from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from .const import DOMAIN
+from .coordinator import FIRMWARE_COORDINATOR_KEY, BoschAlarmFirmwareCoordinator
+from .entity import BoschAlarmEntity
+from .types import BoschAlarmConfigEntry
+
+PARALLEL_UPDATES = 0
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: BoschAlarmConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up firmware update entities."""
+    panel = config_entry.runtime_data
+    unique_id = config_entry.unique_id or config_entry.entry_id
+    coordinator = hass.data[FIRMWARE_COORDINATOR_KEY]
+
+    entities: list[UpdateEntity] = []
+    if panel_in_catalog(panel.model):
+        entities.append(PanelFirmwareUpdate(panel, unique_id, coordinator))
+    if network_module_in_catalog(panel.model):
+        entities.extend(
+            NetworkModuleFirmwareUpdate(
+                hass, panel, unique_id, config_entry.entry_id, coordinator, module
+            )
+            for module in panel.network_modules
+        )
+    async_add_entities(entities)
+
+
+class BoschAlarmFirmwareUpdate(BoschAlarmEntity, UpdateEntity):
+    """Base firmware update entity backed by the shared firmware catalog."""
+
+    _attr_device_class = UpdateDeviceClass.FIRMWARE
+
+    def __init__(
+        self,
+        panel: Panel,
+        unique_id: str,
+        coordinator: BoschAlarmFirmwareCoordinator,
+    ) -> None:
+        """Set up a firmware update entity."""
+        super().__init__(panel, unique_id)
+        self._coordinator = coordinator
+
+    @property
+    def _release(self) -> FirmwareRelease | None:
+        raise NotImplementedError
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if the panel is connected and the catalog was fetched."""
+        return super().available and self._coordinator.last_update_success
+
+    @property
+    @override
+    def latest_version(self) -> str | None:
+        """Return the latest firmware version in the catalog."""
+        return release.version if (release := self._release) else None
+
+    @property
+    @override
+    def release_url(self) -> str | None:
+        """Return the release notes URL of the latest firmware."""
+        return release.release_notes_url if (release := self._release) else None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Observe the panel and the firmware catalog."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self._coordinator.async_add_listener(self.async_write_ha_state)
+        )
+
+
+class PanelFirmwareUpdate(BoschAlarmFirmwareUpdate):
+    """Firmware update entity for a panel."""
+
+    def __init__(
+        self,
+        panel: Panel,
+        unique_id: str,
+        coordinator: BoschAlarmFirmwareCoordinator,
+    ) -> None:
+        """Set up a panel firmware update entity."""
+        super().__init__(panel, unique_id, coordinator)
+        self._attr_unique_id = f"{unique_id}_firmware"
+
+    @property
+    @override
+    def _release(self) -> FirmwareRelease | None:
+        return self._coordinator.data.panel_release(self.panel.model)
+
+    @property
+    @override
+    def installed_version(self) -> str | None:
+        """Return the firmware version on the panel."""
+        return self.panel.application_version or self.panel.firmware_version
+
+
+class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
+    """Firmware update entity for a network module fitted to a panel."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        panel: Panel,
+        unique_id: str,
+        config_entry_id: str,
+        coordinator: BoschAlarmFirmwareCoordinator,
+        module: NetworkModule,
+    ) -> None:
+        """Set up a network module firmware update entity."""
+        super().__init__(panel, unique_id, coordinator)
+        self._index = module.index
+        module_unique_id = f"{unique_id}_network_module_{module.index}"
+        self._attr_unique_id = f"{module_unique_id}_firmware"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, module_unique_id)},
+            translation_key="network_module",
+            translation_placeholders={
+                "panel": f"Bosch {panel.model.name}",
+                "index": str(module.index),
+            },
+            manufacturer="Bosch Security Systems",
+            serial_number=str(module.serial_number),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                hass, (DOMAIN, unique_id), config_entry_id=config_entry_id
+            ),
+        )
+
+    @property
+    @override
+    def _release(self) -> FirmwareRelease | None:
+        return self._coordinator.data.network_module_release(self.panel.model)
+
+    @property
+    @override
+    def installed_version(self) -> str | None:
+        """Return the firmware version on the network module."""
+        # The panel replaces its module list when it reloads after a reconnect.
+        return next(
+            (
+                module.application_version
+                for module in self.panel.network_modules
+                if module.index == self._index
+            ),
+            None,
+        )

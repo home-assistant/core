@@ -25,6 +25,14 @@ async def async_get_config_entry_diagnostics(
             "serial_number": entry.runtime_data.serial_number,
             "protocol_version": entry.runtime_data.protocol_version,
             "firmware_version": entry.runtime_data.firmware_version,
+            "application_version": entry.runtime_data.application_version,
+            "network_modules": [
+                {
+                    "index": module.index,
+                    "application_version": module.application_version,
+                }
+                for module in entry.runtime_data.network_modules
+            ],
             "areas": [
                 {
                     "id": area_id,

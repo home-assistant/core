@@ -2,6 +2,7 @@
 # name: test_diagnostics[amax_3000-None]
   dict({
     'data': dict({
+      'application_version': None,
       'areas': list([
         dict({
           'alarms': list([
@@ -33,6 +34,8 @@
       'history_events': list([
       ]),
       'model': 'AMAX 3000',
+      'network_modules': list([
+      ]),
       'outputs': list([
         dict({
           'active': False,
@@ -99,6 +102,7 @@
 # name: test_diagnostics[b5512-None]
   dict({
     'data': dict({
+      'application_version': 'v3.14.12',
       'areas': list([
         dict({
           'alarms': list([
@@ -130,6 +134,8 @@
       'history_events': list([
       ]),
       'model': 'B5512 (US1B)',
+      'network_modules': list([
+      ]),
       'outputs': list([
         dict({
           'active': False,
@@ -195,6 +201,7 @@
 # name: test_diagnostics[solution_3000-None]
   dict({
     'data': dict({
+      'application_version': None,
       'areas': list([
         dict({
           'alarms': list([
@@ -226,6 +233,12 @@
       'history_events': list([
       ]),
       'model': 'Solution 3000',
+      'network_modules': list([
+        dict({
+          'application_version': 'v3.13.218',
+          'index': 1,
+        }),
+      ]),
       'outputs': list([
         dict({
           'active': False,

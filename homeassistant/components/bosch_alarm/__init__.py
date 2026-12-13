@@ -14,6 +14,7 @@ from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_INSTALLER_CODE, CONF_USER_CODE, DOMAIN
+from .coordinator import FIRMWARE_COORDINATOR_KEY, BoschAlarmFirmwareCoordinator
 from .services import async_setup_services
 from .types import BoschAlarmConfigEntry
 
@@ -25,6 +26,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.UPDATE,
 ]
 
 
@@ -80,8 +82,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -
         name=f"Bosch {panel.model.name}",
         manufacturer="Bosch Security Systems",
         model=panel.model.name,
-        sw_version=panel.firmware_version,
+        sw_version=panel.application_version or panel.firmware_version,
     )
+
+    if FIRMWARE_COORDINATOR_KEY not in hass.data:
+        coordinator = BoschAlarmFirmwareCoordinator(hass)
+        hass.data[FIRMWARE_COORDINATOR_KEY] = coordinator
+        # A failed catalog fetch only makes the update entities unavailable.
+        await coordinator.async_refresh()
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
