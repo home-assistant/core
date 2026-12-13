@@ -1015,32 +1015,68 @@ async def test_admin_user_gets_all_sessions(
     init_integration: MockConfigEntry,
     mock_api: MagicMock,
 ) -> None:
-    """Test an admin user asks Jellyfin for every session."""
+    """Test an admin user asks Jellyfin for every session in one request."""
     assert mock_api.sessions.mock_calls == [call(params=None)]
     assert hass.states.get("media_player.jellyfin_device")
 
 
-async def test_non_admin_user_gets_controllable_sessions(
+async def test_non_admin_user_gets_own_and_controllable_sessions(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_jellyfin: MagicMock,
     mock_api: MagicMock,
 ) -> None:
-    """Test a non-admin user asks for the sessions it can control.
+    """Test a non-admin user that controls others gets both kinds of sessions.
 
-    Without that filter, Jellyfin returns only the user's own sessions.
+    A plain request returns only the user's own sessions, and a request for
+    controllable sessions leaves out sessions without remote control.
     """
     user = mock_api.get_user.return_value
     mock_api.get_user.return_value = {
         **user,
         "Policy": {**user["Policy"], "IsAdministrator": False},
     }
+    sessions_by_id = {
+        session["Id"]: session for session in mock_api.sessions.return_value
+    }
+    own_sessions = [sessions_by_id["SESSION-UUID-THREE"]]
+    controllable_sessions = [sessions_by_id["SESSION-UUID-TWO"]]
+    controllable_params = {"ControllableByUserId": user["Id"]}
+    mock_api.sessions.side_effect = lambda params: (
+        controllable_sessions if params == controllable_params else own_sessions
+    )
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_api.sessions.mock_calls == [
-        call(params={"ControllableByUserId": user["Id"]})
+        call(params=None),
+        call(params=controllable_params),
     ]
-    assert hass.states.get("media_player.jellyfin_device")
+    assert hass.states.get("media_player.jellyfin_device_three")
+    assert hass.states.get("media_player.jellyfin_device_two")
+
+
+async def test_non_admin_user_without_remote_control_gets_own_sessions(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_jellyfin: MagicMock,
+    mock_api: MagicMock,
+) -> None:
+    """Test a non-admin user that cannot control others makes one request."""
+    user = mock_api.get_user.return_value
+    mock_api.get_user.return_value = {
+        **user,
+        "Policy": {
+            **user["Policy"],
+            "IsAdministrator": False,
+            "EnableRemoteControlOfOtherUsers": False,
+        },
+    }
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_api.sessions.mock_calls == [call(params=None)]
