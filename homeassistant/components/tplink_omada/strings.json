@@ -164,7 +164,7 @@
           "enable_device_trackers": "Enable device trackers"
         },
         "data_description": {
-          "enable_device_trackers": "Track Wi-Fi clients for this site. Disabling this option stops presence updates and removes client-only devices while preserving tracker entity settings."
+          "enable_device_trackers": "Show Wi-Fi device trackers for this site."
         },
         "title": "Omada device trackers"
       }
