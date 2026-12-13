@@ -243,8 +243,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     except Exception, asyncio.CancelledError:
         await _async_rollback_import(hass, old_entity_entry)
         raise
-    # A failing platform setup is logged, not raised
-    if not any(
+    # A failing platform setup is logged, not raised. The platform skips
+    # disabled entities, so they can't be checked.
+    if not old_entity_entry.disabled and not any(
         old_entity_entry.entity_id in platform.entities
         for platform in async_get_platforms(hass, DOMAIN)
         if platform.config_entry is entry

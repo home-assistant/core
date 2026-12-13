@@ -647,3 +647,32 @@ async def test_min_max_removed_during_group_setup(
     entity = entity_registry.async_get("sensor.my_min_max")
     assert entity.platform == GROUP_DOMAIN
     assert hass.states.get("sensor.my_min_max").state == "20.0"
+
+
+async def test_disabled_min_max_entity_migrates(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test a disabled Min/Max entity migrates and stays disabled."""
+    config_entry = await _setup_min_max_entry(hass)
+    entity_registry.async_update_entity(
+        "sensor.my_min_max", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(
+        client, DOMAIN, f"migrate_to_group_sensor-{config_entry.entry_id}"
+    )
+    data = await process_repair_fix_flow(client, data["flow_id"], json={})
+    await hass.async_block_till_done()
+
+    assert data["type"] == FlowResultType.CREATE_ENTRY
+    assert not hass.config_entries.async_entries(DOMAIN)
+    group_entry = hass.config_entries.async_entries(GROUP_DOMAIN)[0]
+    assert group_entry.state is ConfigEntryState.LOADED
+    entity = entity_registry.async_get("sensor.my_min_max")
+    assert entity.platform == GROUP_DOMAIN
+    assert entity.disabled_by is er.RegistryEntryDisabler.USER
+    assert hass.states.get("sensor.my_min_max") is None
