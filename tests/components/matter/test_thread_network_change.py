@@ -24,6 +24,7 @@ from homeassistant.components.thread import (
     async_get_unconfirmed_changes,
     async_list_managed_networks,
     async_merge_network,
+    async_rotate_network_key,
     dataset_store,
 )
 from homeassistant.core import HomeAssistant
@@ -36,6 +37,7 @@ from tests.components.thread import (
     DATASET_1_LARGER_TIMESTAMP,
     DATASET_2,
     DATASET_3,
+    KEY_DELAY,
     LATE_TAKE_S,
 )
 
@@ -363,6 +365,27 @@ async def test_merge_refused_when_the_router_changes_meanwhile(
 
     assert exc_info.value.translation_key == "router_dataset_changed"
     assert _pending_requests(matter_client) == []
+
+
+async def test_rotate_network_key(
+    hass: HomeAssistant, matter_client: MagicMock
+) -> None:
+    """The router gets its own dataset with a new network key."""
+    await setup_integration_with_node_fixture(
+        hass, "thread_border_router", matter_client
+    )
+
+    assert await async_rotate_network_key(hass, ROUTER_XPAN) == KEY_DELAY
+
+    (request,) = _pending_requests(matter_client)
+    pending = tlv_parser.parse_tlv(request.pendingDataset.hex())
+    active = tlv_parser.parse_tlv(DATASET_1)
+    assert str(pending[tlv_parser.MeshcopTLVType.EXTPANID]).lower() == ROUTER_XPAN
+    assert (
+        pending[tlv_parser.MeshcopTLVType.NETWORKKEY].data
+        != active[tlv_parser.MeshcopTLVType.NETWORKKEY].data
+    )
+    assert network_change_pending(hass)
 
 
 async def test_merge_with_pending_dataset(

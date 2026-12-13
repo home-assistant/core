@@ -21,6 +21,7 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_list_datasets)
     websocket_api.async_register_command(hass, ws_list_managed_networks)
     websocket_api.async_register_command(hass, ws_merge_network)
+    websocket_api.async_register_command(hass, ws_rotate_network_key)
     websocket_api.async_register_command(hass, ws_set_preferred_border_agent)
     websocket_api.async_register_command(hass, ws_set_preferred_dataset)
 
@@ -251,7 +252,7 @@ async def ws_list_managed_networks(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """List the networks Home Assistant manages a border router on."""
-    routers = await network_change.async_list_managed_networks(hass)
+    networks = await network_change.async_list_managed_networks_with_others(hass)
     connection.send_result(
         msg["id"],
         {
@@ -262,8 +263,9 @@ async def ws_list_managed_networks(
                         "name": router.name,
                         "integration": router.integration,
                     },
+                    "other_border_routers": others,
                 }
-                for router in routers
+                for router, others in networks
             ]
         },
     )
@@ -282,4 +284,20 @@ async def ws_merge_network(
 ) -> None:
     """Merge a network into the preferred one."""
     delay = await network_change.async_merge_network(hass, msg["extended_pan_id"])
+    connection.send_result(msg["id"], {"delay": delay})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "thread/rotate_network_key",
+        probatio.Required("extended_pan_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_rotate_network_key(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Give a network a new network key."""
+    delay = await network_change.async_rotate_network_key(hass, msg["extended_pan_id"])
     connection.send_result(msg["id"], {"delay": delay})
