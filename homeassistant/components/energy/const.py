@@ -3,6 +3,7 @@
 from typing import Literal
 
 DOMAIN = "energy"
+THERMAL_STORAGE_CORRUPT = "thermal_storage_corrupt"
 
 type BatteryDirection = tuple[
     Literal[

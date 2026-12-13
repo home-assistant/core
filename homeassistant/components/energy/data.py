@@ -20,11 +20,18 @@ from homeassistant.const import (
     Platform,
     UnitOfEnergy,
 )
-from homeassistant.core import Event, HomeAssistant, callback, valid_entity_id
+from homeassistant.core import (
+    CoreState,
+    Event,
+    HomeAssistant,
+    callback,
+    valid_entity_id,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
+    issue_registry as ir,
     singleton,
     storage,
 )
@@ -36,6 +43,7 @@ from .const import (
     BATTERY_DIRECTIONS,
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
+    THERMAL_STORAGE_CORRUPT,
 )
 from .helpers import power_transform_sensors
 
@@ -1165,6 +1173,7 @@ class EnergyManager:
         self.data: EnergyPreferences | None = None
         self._thermal_systems: dict[str, ThermalSystem] = {}
         self._thermal_storage_available = False
+        self._thermal_quarantined = False
         self._thermal_prune_pending = False
         self._update_listeners: list[Callable[[], Awaitable]] = []
 
@@ -1173,16 +1182,28 @@ class EnergyManager:
         self.data = await self._store.async_load()
         try:
             systems = await self._thermal_store.async_load()
-            self._thermal_storage_available = (
-                systems is not None
-                or not await self._hass.async_add_executor_job(
-                    self._thermal_store_has_corrupt_backup
+            if systems is None:
+                has_store, has_backup = await self._hass.async_add_executor_job(
+                    self._thermal_store_files
                 )
-            )
-            self._thermal_systems = systems or {}
+                self._thermal_quarantined = has_backup and not has_store
+                self._thermal_storage_available = not has_backup
+            else:
+                self._thermal_systems = systems
+                self._thermal_storage_available = True
         except HomeAssistantError, OSError:
-            self._thermal_storage_available = False
             _LOGGER.warning("Unable to load thermal system storage", exc_info=True)
+        if self._thermal_quarantined:
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                THERMAL_STORAGE_CORRUPT,
+                is_fixable=True,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=THERMAL_STORAGE_CORRUPT,
+            )
+        else:
+            ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
         # A missing native store does not establish that its outputs were removed.
         # We can only detect removals on older Core if the output is still absent.
         if (
@@ -1194,6 +1215,8 @@ class EnergyManager:
         ):
             try:
                 await self._async_save_thermal_systems(pruned)
+            except ThermalSystemError:
+                self._thermal_prune_pending = True
             except OSError, WriteError:
                 _LOGGER.warning(
                     "Unable to persist orphaned thermal link cleanup", exc_info=True
@@ -1209,15 +1232,36 @@ class EnergyManager:
             event_filter=self._async_filter_power_sensor_registry_updated,
         )
 
-    def _thermal_store_has_corrupt_backup(self) -> bool:
-        """Check for the backup Store leaves when it returns None after corruption."""
+    def _thermal_store_files(self) -> tuple[bool, bool]:
+        """Check for the active store and a backup left by corruption quarantine."""
         directory, filename = os.path.split(self._thermal_store.path)
         prefix = f"{filename}.corrupt."
         try:
             with os.scandir(directory) as entries:
-                return any(entry.name.startswith(prefix) for entry in entries)
+                names = {entry.name for entry in entries}
         except FileNotFoundError:
-            return False
+            return False, False
+        return filename in names, any(name.startswith(prefix) for name in names)
+
+    async def async_recover_thermal_storage(self) -> bool:
+        """Reset quarantined attachments after explicit confirmation."""
+        async with self._update_lock:
+            if not self._thermal_quarantined:
+                return False
+            has_store, has_backup = await self._hass.async_add_executor_job(
+                self._thermal_store_files
+            )
+            if has_store or not has_backup:
+                self._thermal_quarantined = False
+                ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
+                return False
+
+            outputs = self._heat_outputs(self.data) if self.data is not None else set()
+            await self._async_commit_thermal_systems(
+                {output: {"revision": uuid4().hex} for output in outputs},
+                recovering=True,
+            )
+            return True
 
     @callback
     def _async_filter_power_sensor_registry_updated(
@@ -1318,16 +1362,16 @@ class EnergyManager:
                 or "energy_sources" in update
             ):
                 outputs = self._heat_outputs(data)
-                removed = (
-                    self._heat_outputs(self.data) - outputs
-                    if self.data is not None
-                    else set()
+                previous_outputs = (
+                    self._heat_outputs(self.data) if self.data is not None else outputs
                 )
                 if self._thermal_storage_available:
-                    changes = self._thermal_presence_changes(outputs, removed)
+                    changes = self._thermal_presence_changes(
+                        outputs, previous_outputs - outputs
+                    )
                     if changes or self._thermal_prune_pending:
                         pruned = changes
-                elif removed:
+                elif previous_outputs != outputs:
                     self._require_thermal_storage()
 
             if pruned is None:
@@ -1390,10 +1434,30 @@ class EnergyManager:
     ) -> None:
         """Persist thermal changes before publishing them."""
         self._require_thermal_storage()
-        systems = {**self._thermal_systems, **changes}
+        await self._async_commit_thermal_systems(
+            {**self._thermal_systems, **changes}, preferences
+        )
+
+    async def _async_commit_thermal_systems(
+        self,
+        systems: dict[str, ThermalSystem],
+        preferences: EnergyPreferences | None = None,
+        *,
+        recovering: bool = False,
+    ) -> None:
+        """Track the save through completion before publishing its results."""
+
+        async def save() -> None:
+            # Store would otherwise defer the write and return during this phase.
+            if self._hass.state is CoreState.stopping:
+                raise ThermalSystemError(
+                    "storage_unavailable",
+                    "Thermal system storage cannot save during shutdown",
+                )
+            await self._thermal_store.async_save(systems)
 
         task = self._hass.async_create_task(
-            self._thermal_store.async_save(systems),
+            save(),
             "energy thermal storage save",
             eager_start=False,
         )
@@ -1410,6 +1474,10 @@ class EnergyManager:
             task.result()
             self._thermal_systems = systems
             self._thermal_prune_pending = False
+            if recovering:
+                self._thermal_storage_available = True
+                self._thermal_quarantined = False
+                ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
             if preferences is not None:
                 self._async_save(preferences)
         finally:

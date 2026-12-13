@@ -106,6 +106,23 @@
     "statistics_not_defined": {
       "description": "Some entities currently have no statistics metadata. If these are newly created, it may take up to 5 minutes for this to be generated for the following entities:",
       "title": "Statistics not defined"
+    },
+    "thermal_storage_corrupt": {
+      "fix_flow": {
+        "abort": {
+          "no_longer_quarantined": "The thermal storage is no longer quarantined. If you restored it from a backup, restart Home Assistant to load it."
+        },
+        "error": {
+          "write_failed": "Energy could not save the reset. Try again."
+        },
+        "step": {
+          "confirm": {
+            "description": "Energy cannot load the electrical input links for your Heat sources. Confirm to reset the links, then open Energy settings to link the inputs again. Your Energy preferences and a copy of the corrupt file will be kept.",
+            "title": "Reset thermal system links"
+          }
+        }
+      },
+      "title": "Thermal system storage is corrupt"
     }
   },
   "title": "Energy"

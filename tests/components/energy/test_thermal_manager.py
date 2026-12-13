@@ -16,9 +16,9 @@ from homeassistant.components.sensor import (
     SensorEntityStateAttribute,
     SensorStateClass,
 )
-from homeassistant.const import EntityStateAttribute
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er, storage
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EntityStateAttribute
+from homeassistant.core import CoreState, Event, HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.file import WriteError
 from homeassistant.util.json import json_loads
 
@@ -780,36 +780,37 @@ async def test_startup_prune_write_failure(
     assert err.value.code == "conflict"
 
 
-@pytest.mark.parametrize(
-    ("target", "method", "error"),
-    [
-        pytest.param(
-            data.EnergyManager, "_process_energy_sources", RuntimeError, id="processing"
-        ),
-        pytest.param(storage.Store, "async_save", WriteError, id="pruning"),
-    ],
-)
-async def test_failed_output_update_keeps_link(
+async def test_lazy_thermal_save_during_shutdown(
+    hass: HomeAssistant,
     hass_storage: dict[str, Any],
     linked_manager: data.EnergyManager,
-    target: type[data.EnergyManager | storage.Store],
-    method: str,
-    error: type[Exception],
 ) -> None:
-    """Keep native and thermal state if source processing or pruning fails."""
+    """Reject a native removal if Core stops before the thermal save starts."""
     manager = linked_manager
     native = manager.data
-    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
-    with patch.object(target, method, side_effect=error), pytest.raises(error):
-        await manager.async_update({"energy_sources": []})
+    original = await manager.async_get_thermal_systems()
+    persisted = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
+    release = asyncio.Event()
 
-    assert manager.data is native
-    await flush_store(manager._store)
+    async def hold_shutdown(event: Event) -> None:
+        assert hass.state is CoreState.stopping
+        await release.wait()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, hold_shutdown)
+    stop = asyncio.create_task(hass.async_stop(force=True))
+    try:
+        assert hass.state is not CoreState.stopping
+        with pytest.raises(data.ThermalSystemError) as err:
+            await manager.async_update({"energy_sources": []})
+        assert err.value.code == "storage_unavailable"
+        assert manager.data == native
+        assert await manager.async_get_thermal_systems() == original
+    finally:
+        release.set()
+        await stop
+
     assert hass_storage[data.STORAGE_KEY]["data"] == native
-    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
-    assert (await manager.async_get_thermal_systems())[OUTPUT]["heating"]["input"] == (
-        THERMAL_INPUT
-    )
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == persisted
 
 
 async def test_reject_aggregate_electricity_meter(
