@@ -40,7 +40,6 @@ from homeassistant.components.proxmoxve.const import (
 from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
@@ -49,6 +48,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -539,7 +539,7 @@ async def test_guest_follows_migration(
     await hass.services.async_call(
         BUTTON_DOMAIN,
         ButtonService.PRESS,
-        {ATTR_ENTITY_ID: "button.vm_pve2_start"},
+        {TargetKey.ENTITY_ID: "button.vm_pve2_start"},
         blocking=True,
     )
 
