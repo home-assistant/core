@@ -33,7 +33,7 @@ async def platforms() -> AsyncGenerator[None]:
         yield
 
 
-@pytest.mark.parametrize("model", ["solution_3000", "b5512"])
+@pytest.mark.parametrize("model", ["solution_3000", "amax_3000", "b5512"])
 async def test_update(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -45,21 +45,6 @@ async def test_update(
     await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
-
-
-@pytest.mark.parametrize("model", ["amax_3000"])
-async def test_no_catalog_entry(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    mock_panel: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test panels the firmware catalog does not cover get no update entities."""
-    await setup_integration(hass, mock_config_entry)
-
-    assert not er.async_entries_for_config_entry(
-        entity_registry, mock_config_entry.entry_id
-    )
 
 
 @pytest.mark.parametrize("model", ["solution_3000"])

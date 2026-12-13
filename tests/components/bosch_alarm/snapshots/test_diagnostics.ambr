@@ -35,6 +35,10 @@
       ]),
       'model': 'AMAX 3000',
       'network_modules': list([
+        dict({
+          'application_version': 'v3.15.232',
+          'index': 1,
+        }),
       ]),
       'outputs': list([
         dict({
