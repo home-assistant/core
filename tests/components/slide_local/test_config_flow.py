@@ -365,6 +365,33 @@ async def test_reconfigure(
     assert entry.data[CONF_HOST] == "127.0.0.3"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_api_v1_uses_saved_password(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguration uses the stored API v1 password."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_API_VERSION: 1, CONF_PASSWORD: "pwd"},
+    )
+    mock_slide_api.slide_info.side_effect = [None, get_data()]
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "127.0.0.3"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    mock_slide_api.slide_add.assert_awaited_with("127.0.0.3", "pwd", 1)
+    assert mock_config_entry.data[CONF_HOST] == "127.0.0.3"
+    assert mock_config_entry.data[CONF_API_VERSION] == 1
+    assert mock_config_entry.data[CONF_PASSWORD] == "pwd"
+
+
 async def test_reconfigure_mac_mismatch(
     hass: HomeAssistant,
     mock_slide_api: AsyncMock,
@@ -421,6 +448,26 @@ async def test_zeroconf(
     assert result["data"][CONF_HOST] == "127.0.0.2"
     assert not result["options"][CONF_INVERT_POSITION]
     assert result["result"].unique_id == "12:34:56:78:90:ab"
+
+
+@DISCOVERY_PARAMS
+async def test_discovery_rejects_new_api_v1_entry(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Test a newly discovered API v1 device requires manual setup."""
+    mock_slide_api.slide_info.side_effect = [None, get_data()]
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": source}, data=discovery_info
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "discovery_api_v1"
+    assert result["description_placeholders"] == {"host": HOST}
+    assert not hass.config_entries.async_entries(DOMAIN)
 
 
 @DISCOVERY_PARAMS

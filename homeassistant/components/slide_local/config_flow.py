@@ -147,7 +147,10 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
         entry: SlideConfigEntry = self._get_reconfigure_entry()
 
         if user_input is not None:
-            if not (errors := await self.async_test_connection(user_input)):
+            connection_data = user_input | {
+                CONF_PASSWORD: entry.data.get(CONF_PASSWORD, "")
+            }
+            if not (errors := await self.async_test_connection(connection_data)):
                 await self.async_set_unique_id(self._mac)
                 self._abort_if_unique_id_mismatch(
                     description_placeholders={
@@ -233,6 +236,11 @@ class SlideConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         self._abort_if_unique_id_configured({CONF_HOST: ip}, reload_on_update=True)
+
+        if self._api_version != 2:
+            return self.async_abort(
+                reason="discovery_api_v1", description_placeholders={"host": ip}
+            )
 
         self._host = ip
 
