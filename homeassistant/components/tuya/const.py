@@ -18,6 +18,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfPressure,
     UnitOfRatio,
+    UnitOfReactivePower,
     UnitOfTemperature,
     UnitOfVolume,
     UnitOfVolumetricFlux,
@@ -833,6 +834,26 @@ class DPCode(StrEnum):
     PHASE_A = "phase_a"
     PHASE_B = "phase_b"
     PHASE_C = "phase_c"
+    PHASE_1 = "phase_1"
+    PHASE_2 = "phase_2"
+    PHASE_3 = "phase_3"
+    PHASE_4 = "phase_4"
+    PHASE_5 = "phase_5"
+    PHASE_6 = "phase_6"
+    PHASE_7 = "phase_7"
+    PHASE_8 = "phase_8"
+    PHASE_9 = "phase_9"
+    PHASE_10 = "phase_10"
+    PHASE_11 = "phase_11"
+    PHASE_12 = "phase_12"
+    PHASE_13 = "phase_13"
+    PHASE_14 = "phase_14"
+    PHASE_15 = "phase_15"
+    PHASE_16 = "phase_16"
+    PHASE_17 = "phase_17"
+    PHASE_18 = "phase_18"
+    PHASE_19 = "phase_19"
+    PHASE_20 = "phase_20"
     PHASE_S1 = "phase_s1"
     PHASE_S2 = "phase_s2"
     PHASE_S3 = "phase_s3"
@@ -863,6 +884,8 @@ class DPCode(StrEnum):
     POSITION = "position"
     POWDER_SET = "powder_set"  # Powder
     POWER = "power"
+    POWER_APPARENT = "power_apparent"
+    POWER_FACTOR = "power_factor"
     POWER_GO = "power_go"
     POWER_TOTAL = "power_total"
     PREHEAT = "preheat"
@@ -880,6 +903,7 @@ class DPCode(StrEnum):
     PV_POWER_TOTAL = "pv_power_total"
     RAIN_24H = "rain_24h"  # Total daily rainfall in mm
     RAIN_RATE = "rain_rate"  # Rain intensity in mm/h
+    REACTIVE_POWER = "reactive_power"
     REACTIVE_POWER1 = "reactive_power1"
     REACTIVE_POWER2 = "reactive_power2"
     RECORD_MODE = "record_mode"
@@ -1191,6 +1215,11 @@ UNITS = (
         unit=UnitOfPower.KILO_WATT,
         aliases={"kilowatt"},
         device_classes={SensorDeviceClass.POWER},
+    ),
+    UnitOfMeasurement(
+        unit=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
+        aliases={"kVar"},
+        device_classes={SensorDeviceClass.REACTIVE_POWER},
     ),
     UnitOfMeasurement(
         unit=UnitOfPressure.BAR,

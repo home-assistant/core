@@ -17,6 +17,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, State, callback, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError, UnsupportedStorageVersionError
 from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.json import json_loads
 
@@ -750,7 +751,11 @@ class _RestoreStoreManager:
         self._changed = False
         self._store_written = True
         _LOGGER.debug("Dumping restore coordinator data")
-        await self._store.async_save(self._data_to_save())
+        try:
+            await self._store.async_save(self._data_to_save())
+        except WriteError as err:
+            # No caller waits for a dump, and the final write retries it
+            _LOGGER.error("Error saving restore coordinator data: %s", err)
 
     def _is_owner(self, owner: object, scope: RestoreScope, storage_key: str) -> bool:
         """Return if the coordinator currently owns the storage key.

@@ -9,6 +9,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
@@ -21,8 +22,6 @@ from . import setup_integration
 
 TEST_DOMAIN = CLIMATE_DOMAIN
 TEST_ENTITY_ID = "climate.test_room_1"
-SERVICE_SET_TEMPERATURE = "set_temperature"
-SERVICE_SET_HVAC_MODE = "set_hvac_mode"
 
 
 async def test_climate_snapshot(
@@ -58,7 +57,7 @@ async def test_set_target(
         await setup_integration(hass, mock_config_entry)
         await hass.services.async_call(
             TEST_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
                 TargetKey.ENTITY_ID: TEST_ENTITY_ID,
                 ClimateServiceArgument.TEMPERATURE: 17,
@@ -88,7 +87,7 @@ async def test_set_target_fail(
         ):
             await hass.services.async_call(
                 TEST_DOMAIN,
-                SERVICE_SET_TEMPERATURE,
+                ClimateService.SET_TEMPERATURE,
                 {
                     TargetKey.ENTITY_ID: TEST_ENTITY_ID,
                     ClimateServiceArgument.TEMPERATURE: 17,
@@ -126,7 +125,7 @@ async def test_set_hvac_mode(
         await setup_integration(hass, mock_config_entry)
         await hass.services.async_call(
             TEST_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
+            ClimateService.SET_HVAC_MODE,
             {
                 TargetKey.ENTITY_ID: TEST_ENTITY_ID,
                 ClimateServiceArgument.HVAC_MODE: mode,
@@ -157,7 +156,7 @@ async def test_set_hvac_mode_fail(
         ):
             await hass.services.async_call(
                 TEST_DOMAIN,
-                SERVICE_SET_HVAC_MODE,
+                ClimateService.SET_HVAC_MODE,
                 {
                     TargetKey.ENTITY_ID: TEST_ENTITY_ID,
                     ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,

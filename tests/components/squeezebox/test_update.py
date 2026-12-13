@@ -12,8 +12,8 @@ from homeassistant.components.squeezebox.const import (
     STATUS_UPDATE_NEWPLUGINS,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
@@ -96,7 +96,7 @@ async def test_update_plugins_install_fallback(
 
     state = hass.states.get(entity_id)
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS]
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
     with (
         patch(
@@ -115,7 +115,7 @@ async def test_update_plugins_install_fallback(
     assert state.state == STATE_ON
 
     attrs = state.attributes
-    assert not attrs[ATTR_IN_PROGRESS]
+    assert not attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
 
 async def test_update_plugins_install_restart_fail(
@@ -159,7 +159,7 @@ async def test_update_plugins_install_restart_fail(
     assert state.state == STATE_ON
 
     attrs = state.attributes
-    assert not attrs[ATTR_IN_PROGRESS]
+    assert not attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
 
 async def test_update_plugins_install_ok(
@@ -202,7 +202,7 @@ async def test_update_plugins_install_ok(
     assert state.state == STATE_ON
 
     attrs = state.attributes
-    assert attrs[ATTR_IN_PROGRESS]
+    assert attrs[UpdateEntityStateAttribute.IN_PROGRESS]
 
     resp = copy.deepcopy(FAKE_QUERY_RESPONSE)
     del resp[STATUS_UPDATE_NEWPLUGINS]
@@ -228,4 +228,4 @@ async def test_update_plugins_install_ok(
     assert state.state == STATE_OFF
 
     attrs = state.attributes
-    assert not attrs[ATTR_IN_PROGRESS]
+    assert not attrs[UpdateEntityStateAttribute.IN_PROGRESS]

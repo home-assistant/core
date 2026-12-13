@@ -31,7 +31,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway_proxy,
 )
 from homeassistant.components.zha.infrared import ZHAInfraredReceiver
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -180,12 +180,18 @@ async def test_infrared_entities(
     emitter_state = hass.states.get(emitter_id)
     assert emitter_state
     assert emitter_state.state == STATE_UNKNOWN
-    assert emitter_state.attributes[ATTR_DEVICE_CLASS] == InfraredDeviceClass.EMITTER
+    assert (
+        emitter_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == InfraredDeviceClass.EMITTER
+    )
 
     receiver_state = hass.states.get(receiver_id)
     assert receiver_state
     assert receiver_state.state == STATE_UNKNOWN
-    assert receiver_state.attributes[ATTR_DEVICE_CLASS] == InfraredDeviceClass.RECEIVER
+    assert (
+        receiver_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == InfraredDeviceClass.RECEIVER
+    )
 
 
 @pytest.mark.freeze_time("2026-09-29 12:00:00+00:00")

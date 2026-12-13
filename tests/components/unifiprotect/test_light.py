@@ -8,7 +8,10 @@ import pytest
 from uiprotect.data import DeviceState, Light, ModelType, Permission, WSAction
 from uiprotect.websocket import WebsocketState
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, LightServiceArgument
+from homeassistant.components.light import (
+    LightEntityStateAttribute,
+    LightServiceArgument,
+)
 from homeassistant.components.unifiprotect.const import (
     DEFAULT_ATTRIBUTION,
     DEFAULT_BRAND,
@@ -16,10 +19,10 @@ from homeassistant.components.unifiprotect.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -89,7 +92,7 @@ async def test_light_setup(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_light_update(
@@ -109,7 +112,7 @@ async def test_light_update(
     state = hass.states.get("light.test_light")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
 
 async def test_light_unavailable_without_public(
@@ -159,7 +162,7 @@ async def test_light_brightness_none(
     state = hass.states.get("light.test_light")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
 
 
 async def test_light_turn_on(
@@ -591,7 +594,7 @@ async def test_public_only_light_end_to_end(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     # The light hangs off the NVR device the public-only setup registered.
     device = device_registry.async_get(entity.device_id)

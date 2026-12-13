@@ -16,9 +16,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_DIFFUSE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -26,7 +26,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.components.lyric.const import DOMAIN
 from homeassistant.components.lyric.services import LyricService
-from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -85,9 +85,9 @@ async def test_hvac_action_idle(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(LCC_ENTITY_ID).attributes[ATTR_HVAC_ACTION] == (
-        HVACAction.IDLE
-    )
+    assert hass.states.get(LCC_ENTITY_ID).attributes[
+        ClimateEntityStateAttribute.HVAC_ACTION
+    ] == (HVACAction.IDLE)
 
 
 async def test_emergency_heat_mode(
@@ -101,7 +101,7 @@ async def test_emergency_heat_mode(
 
     state = hass.states.get(LCC_ENTITY_ID)
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
 
 @pytest.mark.parametrize(

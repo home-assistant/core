@@ -25,13 +25,14 @@ from homeassistant.components.music_assistant.const import (
     DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_URL
+from homeassistant.const import CONF_URL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.setup import async_setup_component
 
 from .common import (
@@ -580,6 +581,28 @@ async def test_player_added_event(
         (DOMAIN, player.player_id), config_entry.entry_id
     )
     assert (device_entry is not None) is expected_added
+
+
+async def test_player_removed_event(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test a removed player's last queue update, after the client dropped it."""
+    config_entry = await setup_integration_from_fixtures(hass, music_assistant_client)
+    entity_id = "media_player.test_player_1"
+    music_assistant_client.players._players.pop(PLAYER_1_ID)
+
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.QUEUE_UPDATED, PLAYER_1_ID
+    )
+    await async_update_entity(hass, entity_id)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.PLAYER_REMOVED, PLAYER_1_ID
+    )
+    assert PLAYER_1_ID not in config_entry.runtime_data.discovered_players
+    assert hass.states.get(entity_id) is None
 
 
 @pytest.mark.parametrize(

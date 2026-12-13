@@ -10,7 +10,6 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant import setup
 from homeassistant.components import select
 from homeassistant.components.select import (
-    ATTR_OPTIONS as SELECT_ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
     SelectEntityCapabilityAttribute,
     SelectService,
@@ -20,11 +19,10 @@ from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import CONF_PICTURE
 from homeassistant.components.template.select import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     CONF_ICON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -235,7 +233,7 @@ def _verify(
     state = hass.states.get(entity_name)
     attributes = state.attributes
     assert state.state == str(expected_current_option)
-    assert attributes.get(SELECT_ATTR_OPTIONS) == expected_options
+    assert attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == expected_options
 
 
 @pytest.mark.parametrize("count", [1])
@@ -254,7 +252,7 @@ def _verify(
                     "mdi:check{% endif %}"
                 ),
             },
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:check",
         ),
         (
@@ -265,7 +263,7 @@ def _verify(
                     "check.jpg{% endif %}"
                 ),
             },
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "check.jpg",
         ),
     ],

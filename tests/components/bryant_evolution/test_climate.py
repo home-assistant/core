@@ -16,9 +16,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bryant_evolution.climate import SCAN_INTERVAL
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -163,7 +162,10 @@ async def test_set_fan_mode(
             CLIMATE_DOMAIN, ClimateService.SET_FAN_MODE, data, blocking=True
         )
         assert (
-            hass.states.get("climate.system_1_zone_1").attributes[ATTR_FAN_MODE] == mode
+            hass.states.get("climate.system_1_zone_1").attributes[
+                ClimateEntityStateAttribute.FAN_MODE
+            ]
+            == mode
         )
         mock_client.set_fan_mode.assert_called_with(mode)
 
@@ -220,7 +222,7 @@ async def test_read_hvac_action_heat_cool(
     mock_client.read_current_temperature.return_value = curr_temp
     await trigger_polling(hass, freezer)
     state = hass.states.get("climate.system_1_zone_1")
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
 
 
 @pytest.mark.parametrize(
@@ -245,7 +247,9 @@ async def test_read_hvac_action(
     """Test that we can read the current HVAC action."""
     # Initial state should be no action.
     assert (
-        hass.states.get("climate.system_1_zone_1").attributes[ATTR_HVAC_ACTION]
+        hass.states.get("climate.system_1_zone_1").attributes[
+            ClimateEntityStateAttribute.HVAC_ACTION
+        ]
         == HVACAction.OFF
     )
     # Perturb the system and verify we see an action.
@@ -254,6 +258,8 @@ async def test_read_hvac_action(
     mock_client.read_hvac_mode.return_value = (mode, active)
     await trigger_polling(hass, freezer)
     assert (
-        hass.states.get("climate.system_1_zone_1").attributes[ATTR_HVAC_ACTION]
+        hass.states.get("climate.system_1_zone_1").attributes[
+            ClimateEntityStateAttribute.HVAC_ACTION
+        ]
         == expected_action
     )

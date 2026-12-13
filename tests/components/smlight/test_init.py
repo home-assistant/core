@@ -17,7 +17,7 @@ from homeassistant.components.smlight.const import (
     SCAN_FIRMWARE_INTERVAL,
     SCAN_INTERVAL,
 )
-from homeassistant.components.update import ATTR_INSTALLED_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_PASSWORD,
@@ -219,7 +219,7 @@ async def test_async_setup_no_internet(
     entity = hass.states.get("update.mock_title_core_firmware")
     assert entity is not None
     assert entity.state == STATE_ON
-    assert entity.attributes[ATTR_INSTALLED_VERSION] == "v2.3.6"
+    assert entity.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.3.6"
 
 
 async def test_slow_firmware_catalog_does_not_block_setup(
@@ -245,7 +245,7 @@ async def test_slow_firmware_catalog_does_not_block_setup(
     state = hass.states.get("update.mock_title_core_firmware")
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v2.3.6"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v2.3.6"
 
     catalog_ready.set()
     await hass.async_block_till_done(wait_background_tasks=True)

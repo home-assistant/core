@@ -1,25 +1,23 @@
 """Tests for AVM Fritz!Box climate component."""
 
 from datetime import timedelta
+import re
 from unittest.mock import Mock, _Call, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from probatio import MultipleInvalid
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from requests.exceptions import HTTPError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -31,8 +29,12 @@ from homeassistant.components.fritzbox.climate import (
     PRESET_SUMMER,
 )
 from homeassistant.components.fritzbox.const import DOMAIN
+from homeassistant.components.fritzbox.services import (
+    FritzboxService,
+    FritzboxServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_TEMPERATURE, CONF_DEVICES, Platform, TargetKey
+from homeassistant.const import CONF_DEVICES, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -74,7 +76,7 @@ async def test_hkr_wo_temperature_sensor(hass: HomeAssistant, fritz: Mock) -> No
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 18.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18.0
 
 
 async def test_target_temperature_on(hass: HomeAssistant, fritz: Mock) -> None:
@@ -87,7 +89,7 @@ async def test_target_temperature_on(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_target_temperature_off(hass: HomeAssistant, fritz: Mock) -> None:
@@ -100,7 +102,7 @@ async def test_target_temperature_off(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 async def test_update(hass: HomeAssistant, fritz: Mock) -> None:
@@ -112,10 +114,10 @@ async def test_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 18
-    assert state.attributes[ATTR_MAX_TEMP] == 28
-    assert state.attributes[ATTR_MIN_TEMP] == 8
-    assert state.attributes[ATTR_TEMPERATURE] == 19.5
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 28
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 19.5
 
     device.temperature = 19
     device.target_temperature = 20
@@ -127,8 +129,8 @@ async def test_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 2
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 19
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 19
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
 
 async def test_automatic_offset(hass: HomeAssistant, fritz: Mock) -> None:
@@ -143,10 +145,10 @@ async def test_automatic_offset(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 18
-    assert state.attributes[ATTR_MAX_TEMP] == 28
-    assert state.attributes[ATTR_MIN_TEMP] == 8
-    assert state.attributes[ATTR_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 18
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 28
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 8
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
 
 async def test_update_error(hass: HomeAssistant, fritz: Mock) -> None:
@@ -442,7 +444,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
 
     # test comfort preset
     device.target_temperature = 23
@@ -453,7 +455,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 2
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_COMFORT
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_COMFORT
 
     # test eco preset
     device.target_temperature = 20
@@ -464,7 +466,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 3
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
 
     # test boost preset by special temp
     device.target_temperature = 127  # special temp from the api
@@ -475,7 +477,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 4
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
     # test boost preset by boost_active
     device.target_temperature = 21
@@ -487,7 +489,7 @@ async def test_preset_mode_update(hass: HomeAssistant, fritz: Mock) -> None:
 
     assert fritz().update_devices.call_count == 5
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_BOOST
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
 
 
 async def test_discover_new_device(hass: HomeAssistant, fritz: Mock) -> None:
@@ -653,9 +655,12 @@ async def test_holidy_summer_mode(
     # initial state
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert state.attributes[ATTR_PRESET_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_ECO,
         PRESET_COMFORT,
         PRESET_BOOST,
@@ -670,9 +675,14 @@ async def test_holidy_summer_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_HOLIDAY
-    assert state.attributes[ATTR_PRESET_MODES] == [PRESET_HOLIDAY]
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_HOLIDAY
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
+        PRESET_HOLIDAY
+    ]
 
     with pytest.raises(
         HomeAssistantError,
@@ -711,9 +721,14 @@ async def test_holidy_summer_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_SUMMER
-    assert state.attributes[ATTR_PRESET_MODES] == [PRESET_SUMMER]
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_SUMMER
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
+        PRESET_SUMMER
+    ]
 
     with pytest.raises(
         HomeAssistantError,
@@ -749,10 +764,107 @@ async def test_holidy_summer_mode(
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.HEAT, HVACMode.OFF]
-    assert state.attributes[ATTR_PRESET_MODE] is None
-    assert state.attributes[ATTR_PRESET_MODES] == [
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.HEAT,
+        HVACMode.OFF,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
+    assert state.attributes[ClimateEntityCapabilityAttribute.PRESET_MODES] == [
         PRESET_ECO,
         PRESET_COMFORT,
         PRESET_BOOST,
     ]
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        {FritzboxServiceArgument.DURATION: 1},
+        {FritzboxServiceArgument.DURATION: 30},
+        {FritzboxServiceArgument.DURATION: 86400},
+    ],
+)
+async def test_set_window_open_good(
+    hass: HomeAssistant,
+    fritz: Mock,
+    service_data: dict[str, int],
+) -> None:
+    """Test set_window_open action with valid durations."""
+    device = FritzDeviceClimateMock()
+
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        FritzboxService.SET_WINDOW_OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
+        True,
+    )
+    assert device.set_window_open.call_count == 1
+    assert device.set_window_open.call_args.args == (
+        service_data[FritzboxServiceArgument.DURATION],
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        (
+            {FritzboxServiceArgument.DURATION: 0},
+            re.escape("value must be at least 1 at 'duration'"),
+        ),
+        (
+            {FritzboxServiceArgument.DURATION: 86401},
+            re.escape("value must be at most 86400 at 'duration'"),
+        ),
+    ],
+)
+async def test_set_window_open_bad(
+    hass: HomeAssistant,
+    fritz: Mock,
+    service_data: tuple[dict[str, int], str],
+) -> None:
+    """Test set_window_open action with invalid durations."""
+    device = FritzDeviceClimateMock()
+
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    with pytest.raises(MultipleInvalid, match=service_data[1]):
+        await hass.services.async_call(
+            DOMAIN,
+            FritzboxService.SET_WINDOW_OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data[0]},
+            True,
+        )
+
+    assert device.set_window_open.call_count == 0
+
+
+async def test_set_window_close(
+    hass: HomeAssistant,
+    fritz: Mock,
+) -> None:
+    """Test set_window_close action."""
+    device = FritzDeviceClimateMock()
+
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        FritzboxService.SET_WINDOW_CLOSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
+    )
+
+    assert device.set_window_open.call_count == 1
+    assert device.set_window_open.call_args.args == (
+        0,
+        True,
+    )

@@ -593,12 +593,6 @@ async def test_options_flow_multipan_uninstall(hass: HomeAssistant) -> None:
             user_input={"next_step_id": "multipan_settings"},
         )
 
-        # Pick the uninstall option
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={"next_step_id": "uninstall_addon"},
-        )
-
         # Check the box
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], user_input={CONF_DISABLE_MULTI_PAN: True}

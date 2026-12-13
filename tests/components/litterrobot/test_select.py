@@ -7,8 +7,8 @@ from pylitterbot.robot.litterrobot4 import NightLightMode
 import pytest
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -90,7 +90,7 @@ async def test_litterrobot_4_select(
 
     select = hass.states.get(entity_id)
     assert select
-    assert len(select.attributes[ATTR_OPTIONS]) == 3
+    assert len(select.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == 3
     assert select.state == initial_value
 
     entity_entry = entity_registry.async_get(entity_id)
@@ -102,7 +102,9 @@ async def test_litterrobot_4_select(
     robot: LitterRobot4 = mock_account_with_litterrobot_4.robots[0]
     setattr(robot, robot_command, AsyncMock(return_value=True))
 
-    for count, option in enumerate(select.attributes[ATTR_OPTIONS]):
+    for count, option in enumerate(
+        select.attributes[SelectEntityCapabilityAttribute.OPTIONS]
+    ):
         data[SelectServiceArgument.OPTION] = option
 
         await hass.services.async_call(
@@ -144,7 +146,7 @@ async def test_litterrobot_5_globe_light(
 
     select = hass.states.get(entity_id)
     assert select
-    assert len(select.attributes[ATTR_OPTIONS]) == 3
+    assert len(select.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == 3
     assert select.state == "auto"
 
     entity_entry = entity_registry.async_get(entity_id)
@@ -155,7 +157,7 @@ async def test_litterrobot_5_globe_light(
 
     robot: LitterRobot5 = mock_account_with_litterrobot_5.robots[0]
 
-    for option in select.attributes[ATTR_OPTIONS]:
+    for option in select.attributes[SelectEntityCapabilityAttribute.OPTIONS]:
         data[SelectServiceArgument.OPTION] = option
 
         await hass.services.async_call(
@@ -182,7 +184,7 @@ async def test_litterrobot_5_panel_brightness(
 
     select = hass.states.get(entity_id)
     assert select
-    assert len(select.attributes[ATTR_OPTIONS]) == 3
+    assert len(select.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == 3
     assert select.state == "medium"
 
     entity_entry = entity_registry.async_get(entity_id)
@@ -194,7 +196,9 @@ async def test_litterrobot_5_panel_brightness(
     robot: LitterRobot5 = mock_account_with_litterrobot_5.robots[0]
     robot.set_panel_brightness = AsyncMock(return_value=True)
 
-    for count, option in enumerate(select.attributes[ATTR_OPTIONS]):
+    for count, option in enumerate(
+        select.attributes[SelectEntityCapabilityAttribute.OPTIONS]
+    ):
         data[SelectServiceArgument.OPTION] = option
 
         await hass.services.async_call(
