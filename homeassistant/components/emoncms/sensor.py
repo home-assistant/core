@@ -235,6 +235,8 @@ async def async_setup_entry(
         for elem in elems
         if elem[FEED_ID] in include_only_feeds
     }
+    if not set(include_only_feeds) <= {elem[FEED_ID] for elem in elems}:
+        return
     for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
         if not device.identifiers & current:
             device_registry.async_remove_device(device.id)
