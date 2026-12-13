@@ -516,6 +516,12 @@ _REPLACED_ENTITIES: dict[ModelType, _Replacements] = {
     },
 }
 
+# Replacements API key only mode does not create: it loads no text platform,
+# and the public API has no doorbell flag for the ring event.
+_PRIVATE_ONLY_REPLACEMENTS: frozenset[tuple[Platform, str | None]] = frozenset(
+    {(Platform.TEXT, "doorbell"), (Platform.EVENT, "doorbell")}
+)
+
 # Removed device setup and device data entities that only the private API
 # provided, keyed by device model and then by (platform, key).
 _PRIVATE_ONLY_ENTITIES: dict[ModelType, frozenset[tuple[Platform, str]]] = {
@@ -587,6 +593,7 @@ def async_remove_private_api_entities(
     entry: UFPConfigEntry,
     nvr_mac: str,
     devices: dict[ModelType, Iterable[ProtectAdoptableDeviceModel | PublicDeviceModel]],
+    public_only: bool = False,
 ) -> None:
     """Remove the read-only mirrors and the private API only entities.
 
@@ -629,10 +636,15 @@ def async_remove_private_api_entities(
         placeholders: dict[str, str] | None = None
         if replacement is not None:
             platform, replacement_key, replacement_translation_key = replacement
-            if replacement_entity_id := registry.async_get_entity_id(
-                platform,
-                DOMAIN,
-                mac if replacement_key is None else f"{mac}_{replacement_key}",
+            if not (
+                public_only
+                and (platform, replacement_key) in _PRIVATE_ONLY_REPLACEMENTS
+            ) and (
+                replacement_entity_id := registry.async_get_entity_id(
+                    platform,
+                    DOMAIN,
+                    mac if replacement_key is None else f"{mac}_{replacement_key}",
+                )
             ):
                 translation_key = replacement_translation_key
                 placeholders = {"replacement": replacement_entity_id}

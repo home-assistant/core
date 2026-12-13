@@ -39,6 +39,7 @@ from homeassistant.setup import async_setup_component
 from .utils import (
     MockUFPFixture,
     init_entry,
+    make_public_camera,
     make_public_light,
     make_public_sensor,
     setup_public_camera,
@@ -1528,3 +1529,58 @@ async def test_migrate_private_api_entity_removed_public_only(
     )
     assert issue is not None
     assert issue.translation_key == "setting_mirror_removed"
+
+
+@pytest.mark.parametrize(
+    ("platform", "key", "replacement_platform"),
+    [
+        pytest.param(
+            Platform.SENSOR, "doorbell_text", Platform.TEXT, id="doorbell_text"
+        ),
+        pytest.param(
+            Platform.BINARY_SENSOR, "doorbell", Platform.EVENT, id="doorbell_ring"
+        ),
+        pytest.param(
+            Platform.SENSOR,
+            "doorbell_last_trip_time",
+            Platform.EVENT,
+            id="doorbell_last_ring",
+        ),
+    ],
+)
+async def test_migrate_private_api_entity_removed_public_only_no_replacement(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    doorbell: Camera,
+    ufp_public_only: MockUFPFixture,
+    setup_public_only: Callable[[], Coroutine[Any, Any, None]],
+    platform: Platform,
+    key: str,
+    replacement_platform: Platform,
+) -> None:
+    """API key only mode does not name a replacement it does not create."""
+    ufp_public_only.api.public_bootstrap.cameras[doorbell.id] = make_public_camera(
+        doorbell
+    )
+    # Left by an earlier full access setup.
+    entity_registry.async_get_or_create(
+        replacement_platform,
+        DOMAIN,
+        f"{doorbell.mac}_doorbell",
+        config_entry=ufp_public_only.entry,
+    )
+    entity = entity_registry.async_get_or_create(
+        platform, DOMAIN, f"{doorbell.mac}_{key}", config_entry=ufp_public_only.entry
+    )
+    await _load_automation(hass, entity.entity_id)
+
+    await setup_public_only()
+
+    assert entity_registry.async_get(entity.entity_id) is None
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"private_api_entity_removed_{platform}_{doorbell.mac}_{key}"
+    )
+    assert issue is not None
+    assert issue.translation_key == "private_api_entity_removed"
+    assert "replacement" not in issue.translation_placeholders

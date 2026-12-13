@@ -275,6 +275,7 @@ async def _async_setup_public_only_entry(
             ModelType.SENSOR: public_bootstrap.sensors.values(),
             ModelType.CHIME: public_bootstrap.chimes.values(),
         },
+        public_only=True,
     )
 
 
