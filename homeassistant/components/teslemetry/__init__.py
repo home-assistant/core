@@ -116,9 +116,11 @@ from .coordinator import (
     TeslemetryWallConnectorTotalsCoordinator,
 )
 from .helpers import (
+    GatewayMismatchError,
     async_get_ble_parent,
     async_handle_credits,
     async_update_device_sw_version,
+    check_gateway_din,
     create_powerwall_client,
     energy_site_not_paired_issue_id,
     flatten,
@@ -567,6 +569,7 @@ async def _async_resolve_local_control(
     battery: bool,
     site_id: int,
     cloud_energy_site: TeslemetryEnergySite,
+    gateway_din: str | None,
 ) -> tuple[bool, str | None, EnergySite | EnergySiteRouter]:
     """Resolve opt-in local control for an energy site."""
     # Only a battery/Powerwall gateway can pair for local (TEDAPI) control.
@@ -580,7 +583,7 @@ async def _async_resolve_local_control(
     # A local-gateway failure for one site must not tear down the integration.
     try:
         api = await _async_resolve_energy_site_api(
-            hass, entry, subentry_id, cloud_energy_site
+            hass, entry, subentry_id, cloud_energy_site, gateway_din
         )
     except _LOCAL_CONTROL_ERRORS:
         LOGGER.warning(
@@ -615,6 +618,7 @@ async def _async_resolve_energy_site_api(
     entry: TeslemetryConfigEntry,
     subentry_id: str,
     cloud_energy_site: TeslemetryEnergySite,
+    gateway_din: str | None,
 ) -> EnergySite | EnergySiteRouter:
     """Return the API an energy site's platforms should call."""
     subentry = entry.subentries[subentry_id]
@@ -632,7 +636,7 @@ async def _async_resolve_energy_site_api(
         legacy_gateway=subentry.data.get(CONF_LEGACY_GATEWAY, False),
     )
     try:
-        await powerwall_client.connect()
+        check_gateway_din(await powerwall_client.connect(), gateway_din)
     except PowerwallRateLimitError as err:
         LOGGER.debug(
             "Local gateway for energy site %s is rate limiting: %s",
@@ -646,17 +650,46 @@ async def _async_resolve_energy_site_api(
         )
     except PowerwallError as err:
         # Another device may have taken the old address, so any refusal is a lead.
-        powerwall_client = await _async_rediscover_gateway(
-            hass, entry, subentry, powerwall_client, cloud_energy_site, key_pem, err
+        rediscovered_client = await _async_rediscover_gateway(
+            hass,
+            entry,
+            subentry,
+            powerwall_client,
+            cloud_energy_site,
+            key_pem,
+            gateway_din,
+            err,
         )
+        # Not found elsewhere, so the address still reaches another gateway.
+        if (
+            isinstance(err, GatewayMismatchError)
+            and rediscovered_client is powerwall_client
+        ):
+            return cloud_energy_site
+        powerwall_client = rediscovered_client
     else:
         ir.async_delete_issue(
             hass,
             DOMAIN,
             gateway_issue_id(entry.entry_id, cloud_energy_site.energy_site_id),
         )
+
+    async def _async_local_gateway_matches() -> bool:
+        """Check a gateway first connected by a command before sending it anything."""
+        try:
+            check_gateway_din(await powerwall_client.connect(), gateway_din)
+        except GatewayMismatchError:
+            # Setup looks the gateway up again through the cloud.
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+            return False
+        except PowerwallError:
+            return False
+        return True
+
     local_energy_site = PowerwallEnergySite(powerwall_client)
-    return EnergySiteRouter(local_energy_site, cloud_energy_site)
+    return EnergySiteRouter(
+        local_energy_site, cloud_energy_site, health=_async_local_gateway_matches
+    )
 
 
 async def _async_rediscover_gateway(
@@ -666,6 +699,7 @@ async def _async_rediscover_gateway(
     stale_client: PowerwallClient,
     cloud_energy_site: TeslemetryEnergySite,
     key_pem: bytes,
+    gateway_din: str | None,
     error: PowerwallError,
 ) -> PowerwallClient:
     """Return a client at the gateway's new address, or the stale client if not found."""
@@ -697,7 +731,7 @@ async def _async_rediscover_gateway(
             legacy_gateway=subentry.data.get(CONF_LEGACY_GATEWAY, False),
         )
         try:
-            await client.connect()
+            check_gateway_din(await client.connect(), gateway_din)
         except PowerwallError as err:
             LOGGER.debug(
                 "Local gateway for energy site %s unreachable at %s: %s",
@@ -732,7 +766,11 @@ async def _async_rediscover_gateway(
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_GATEWAY_NOT_FOUND,
         translation_placeholders={"site": subentry.title},
-        data={"entry_id": entry.entry_id, "subentry_id": subentry.subentry_id},
+        data={
+            "entry_id": entry.entry_id,
+            "subentry_id": subentry.subentry_id,
+            "gateway_din": gateway_din,
+        },
     )
     return stale_client
 
@@ -1025,7 +1063,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: TeslemetryConfigEntry) -
                 subentry_id,
                 energy_site_api,
             ) = await _async_resolve_local_control(
-                hass, entry, bool(battery), site_id, energy_site
+                hass,
+                entry,
+                bool(battery),
+                site_id,
+                energy_site,
+                product.get("gateway_id"),
             )
 
             if isinstance(energy_site_api, EnergySiteRouter):
