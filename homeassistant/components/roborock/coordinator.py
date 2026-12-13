@@ -1,5 +1,6 @@
 """Roborock Coordinator."""
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
@@ -176,6 +177,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         self._has_connected_locally: bool = False
         self._unsubs: list[Callable[[], None]] = []
         self._setup_completed = False
+        self._map_update_task: asyncio.Task[None] | None = None
+        self._map_update_pending = False
 
     @cached_property
     def dock_device_info(self) -> DeviceInfo:
@@ -253,6 +256,38 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         else:
             self.last_home_update = dt_util.utcnow()
 
+    async def _async_update_map(self, *, notify: bool = True) -> None:
+        """Update the map and optionally notify listeners on completion."""
+        self._last_home_update_attempt = dt_util.utcnow()
+        try:
+            await self.update_map()
+        except HomeAssistantError as err:
+            _LOGGER.debug("Failed to update map: %s", err)
+        else:
+            if notify:
+                self.async_update_listeners()
+
+    async def _async_run_map_updates(self) -> None:
+        """Run queued map updates sequentially without blocking coordinator polls."""
+        try:
+            while self._map_update_pending:
+                self._map_update_pending = False
+                await self._async_update_map(notify=True)
+        finally:
+            self._map_update_task = None
+
+    @callback
+    def _schedule_map_update(self) -> None:
+        """Request a map update, starting the background task if idle."""
+        self._map_update_pending = True
+        if self._map_update_task and not self._map_update_task.done():
+            return
+        self._map_update_task = self.config_entry.async_create_task(
+            self.hass,
+            self._async_run_map_updates(),
+            name=f"roborock_map_update_{self.duid_slug}",
+        )
+
     async def _verify_api(self) -> None:
         """Verify that the api is reachable."""
         if self._device.is_connected:
@@ -316,19 +351,17 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
                 return self.data
             raise
 
-        # If the vacuum is currently cleaning and it has been IMAGE_CACHE_INTERVAL
-        # since the last map update, you can update the map.
+        # Await the initial map fetch so entities have map data at setup; run
+        # subsequent refreshes in a task so cloud map fetches do not block state updates.
         new_status = self.properties_api.status
-        if (
+        if self.last_update_state is None:
+            await self._async_update_map(notify=False)
+        elif (
             new_status.in_cleaning
             and (dt_util.utcnow() - self._last_home_update_attempt)
             > IMAGE_CACHE_INTERVAL
         ) or self.last_update_state != new_status.state_name:
-            self._last_home_update_attempt = dt_util.utcnow()
-            try:
-                await self.update_map()
-            except HomeAssistantError as err:
-                _LOGGER.debug("Failed to update map: %s", err)
+            self._schedule_map_update()
 
         if self.properties_api.status.in_cleaning:
             if self._device.is_local_connected:
@@ -382,6 +415,10 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
     @override
     async def async_shutdown(self) -> None:
         """Shutdown coordinator and unsubscribe update listeners."""
+        self._map_update_pending = False
+        if self._map_update_task and not self._map_update_task.done():
+            self._map_update_task.cancel()
+        self._map_update_task = None
         await super().async_shutdown()
         for unsub in self._unsubs:
             unsub()

@@ -1,5 +1,6 @@
 """Test Roborock Image platform."""
 
+import asyncio
 import copy
 from datetime import timedelta
 from http import HTTPStatus
@@ -14,7 +15,10 @@ from roborock import MultiMapsList, RoborockException
 from roborock.data import CombinedMapInfo, RoborockStateCode
 from roborock.devices.traits.v1.map_content import MapContent
 
-from homeassistant.components.roborock.const import V1_LOCAL_NOT_CLEANING_INTERVAL
+from homeassistant.components.roborock.const import (
+    V1_LOCAL_IN_CLEANING_INTERVAL,
+    V1_LOCAL_NOT_CLEANING_INTERVAL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -472,3 +476,88 @@ async def test_q7_map_initial_fetch_exception(
     assert mock_roborock_entry.state is ConfigEntryState.LOADED
     assert hass.states.get("image.roborock_q7_map") is not None
     assert "Failed to refresh Q7 map: boom" in caplog.text
+
+
+@pytest.mark.parametrize("platforms", [[Platform.IMAGE, Platform.VACUUM]])
+@pytest.mark.usefixtures("setup_entry")
+async def test_map_update_does_not_block_state_updates(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    fake_vacuum: FakeDevice,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test slow map updates run in the background without blocking entity updates."""
+    assert fake_vacuum.v1_properties is not None
+
+    map_started = asyncio.Event()
+    release_map = asyncio.Event()
+
+    async def slow_first_refresh() -> None:
+        map_started.set()
+        await release_map.wait()
+        fake_vacuum.v1_properties.home.home_map_content = {
+            0: MapContent(
+                image_content=b"\x89PNG-updated-1",
+                map_data=copy.deepcopy(MAP_DATA),
+            )
+        }
+
+    async def second_refresh() -> None:
+        fake_vacuum.v1_properties.home.home_map_content = {
+            0: MapContent(
+                image_content=b"\x89PNG-updated-2",
+                map_data=copy.deepcopy(MAP_DATA),
+            )
+        }
+
+    refresh_handlers = iter([slow_first_refresh, second_refresh])
+
+    async def next_refresh() -> None:
+        await next(refresh_handlers)()
+
+    fake_vacuum.v1_properties.home.refresh.reset_mock()
+    fake_vacuum.v1_properties.home.refresh.side_effect = next_refresh
+    # Prevent the fixture's default refresh() from resetting status back to STATUS.
+    fake_vacuum.v1_properties.status.refresh.side_effect = None
+    fake_vacuum.v1_properties.status.state = RoborockStateCode.cleaning
+    fake_vacuum.v1_properties.status.state_name = (
+        RoborockStateCode.cleaning.display_name
+    )
+    fake_vacuum.v1_properties.status.in_cleaning = 1
+
+    try:
+        # Poll completes immediately even though map refresh is still waiting.
+        freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+        async_fire_time_changed(hass)
+        await asyncio.wait_for(map_started.wait(), timeout=1.0)
+        await asyncio.sleep(0)
+
+        vacuum_state = hass.states.get("vacuum.roborock_s7_maxv")
+        assert vacuum_state is not None
+        assert vacuum_state.state == "cleaning"
+        assert fake_vacuum.v1_properties.home.refresh.call_count == 1
+
+        # A state transition during an in-flight map update does not run concurrently,
+        # but queues one follow-up refresh once the first completes.
+        fake_vacuum.v1_properties.status.state = RoborockStateCode.returning_home
+        fake_vacuum.v1_properties.status.state_name = (
+            RoborockStateCode.returning_home.display_name
+        )
+        freezer.tick(V1_LOCAL_IN_CLEANING_INTERVAL)
+        async_fire_time_changed(hass)
+        await asyncio.sleep(0)
+
+        vacuum_state = hass.states.get("vacuum.roborock_s7_maxv")
+        assert vacuum_state is not None
+        assert vacuum_state.state == "returning"
+        assert fake_vacuum.v1_properties.home.refresh.call_count == 1
+    finally:
+        release_map.set()
+
+    await hass.async_block_till_done()
+    assert fake_vacuum.v1_properties.home.refresh.call_count == 2
+
+    client = await hass_client()
+    resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
+    assert resp.status == HTTPStatus.OK
+    assert await resp.read() == b"\x89PNG-updated-2"
