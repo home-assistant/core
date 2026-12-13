@@ -14,7 +14,6 @@ from httpx2 import ConnectError
 import probatio
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -32,6 +31,7 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.httpx_client import get_async_client
 
 from .const import CONF_INVERT_REGISTERS, DOMAIN, LOGGER
+from .coordinator import EgaugeConfigEntry
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -55,7 +55,9 @@ class EgaugeFlowHandler(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     @override
-    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowWithReload:
+    def async_get_options_flow(
+        config_entry: EgaugeConfigEntry,
+    ) -> OptionsFlowWithReload:
         """Return the options flow."""
         return EgaugeOptionsFlowHandler()
 
