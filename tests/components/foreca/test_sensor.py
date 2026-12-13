@@ -27,12 +27,12 @@ from homeassistant.components.foreca.const import (
     UPDATE_INTERVAL,
     symbol_to_condition,
 )
-from homeassistant.components.sensor import ATTR_LAST_RESET
+from homeassistant.components.sensor import SensorEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfLength,
 )
@@ -177,7 +177,9 @@ async def test_observed_visibility_in_miles(
 
     state = hass.states.get("sensor.helsinki_observed_visibility")
     assert state is not None
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfLength.MILES
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfLength.MILES
+    )
     assert float(state.state) == pytest.approx(12.43, abs=0.01)
 
 
@@ -418,7 +420,7 @@ async def test_observed_hourly_precipitation(
     state = hass.states.get(HOURLY_PRECIPITATION)
     assert state is not None
     assert state.state == amount
-    assert state.attributes[ATTR_LAST_RESET] == last_reset
+    assert state.attributes[SensorEntityStateAttribute.LAST_RESET] == last_reset
     assert hass.states.get(PRECIPITATION_TYPE).state == precipitation_type
 
 
@@ -559,7 +561,10 @@ async def test_observed_precipitation_totals(
 
     states = {entity_id: hass.states.get(entity_id) for entity_id in expected}
     assert {
-        entity_id: (state.state, state.attributes.get(ATTR_LAST_RESET))
+        entity_id: (
+            state.state,
+            state.attributes.get(SensorEntityStateAttribute.LAST_RESET),
+        )
         for entity_id, state in states.items()
         if state is not None
     } == expected

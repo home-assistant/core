@@ -14,7 +14,6 @@ from homeassistant.const import (
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
-    SERVICE_SELECT_OPTION,
     TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
@@ -27,11 +26,8 @@ from .const import (
     CONF_CYCLE,
     CONF_OPTION,
     DOMAIN,
-    SERVICE_SELECT_FIRST,
-    SERVICE_SELECT_LAST,
-    SERVICE_SELECT_NEXT,
-    SERVICE_SELECT_PREVIOUS,
     SelectEntityCapabilityAttribute,
+    SelectService,
     SelectServiceArgument,
 )
 
@@ -40,33 +36,33 @@ _ACTION_SCHEMA = probatio.TaggedUnion(
     [
         cv.DEVICE_ACTION_BASE_SCHEMA.extend(
             {
-                probatio.Required(CONF_TYPE): SERVICE_SELECT_FIRST,
+                probatio.Required(CONF_TYPE): SelectService.SELECT_FIRST,
                 probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
             }
         ),
         cv.DEVICE_ACTION_BASE_SCHEMA.extend(
             {
-                probatio.Required(CONF_TYPE): SERVICE_SELECT_LAST,
+                probatio.Required(CONF_TYPE): SelectService.SELECT_LAST,
                 probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
             }
         ),
         cv.DEVICE_ACTION_BASE_SCHEMA.extend(
             {
-                probatio.Required(CONF_TYPE): SERVICE_SELECT_NEXT,
-                probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
-                probatio.Optional(CONF_CYCLE, default=True): cv.boolean,
-            }
-        ),
-        cv.DEVICE_ACTION_BASE_SCHEMA.extend(
-            {
-                probatio.Required(CONF_TYPE): SERVICE_SELECT_PREVIOUS,
+                probatio.Required(CONF_TYPE): SelectService.SELECT_NEXT,
                 probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
                 probatio.Optional(CONF_CYCLE, default=True): cv.boolean,
             }
         ),
         cv.DEVICE_ACTION_BASE_SCHEMA.extend(
             {
-                probatio.Required(CONF_TYPE): SERVICE_SELECT_OPTION,
+                probatio.Required(CONF_TYPE): SelectService.SELECT_PREVIOUS,
+                probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
+                probatio.Optional(CONF_CYCLE, default=True): cv.boolean,
+            }
+        ),
+        cv.DEVICE_ACTION_BASE_SCHEMA.extend(
+            {
+                probatio.Required(CONF_TYPE): SelectService.SELECT_OPTION,
                 probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
                 probatio.Required(CONF_OPTION): cv.string,
             }
@@ -95,11 +91,11 @@ async def async_get_actions(
             CONF_TYPE: service_conf_type,
         }
         for service_conf_type in (
-            SERVICE_SELECT_FIRST,
-            SERVICE_SELECT_LAST,
-            SERVICE_SELECT_NEXT,
-            SERVICE_SELECT_OPTION,
-            SERVICE_SELECT_PREVIOUS,
+            SelectService.SELECT_FIRST,
+            SelectService.SELECT_LAST,
+            SelectService.SELECT_NEXT,
+            SelectService.SELECT_OPTION,
+            SelectService.SELECT_PREVIOUS,
         )
         for entry in er.async_entries_for_device(registry, device_id)
         if entry.domain == DOMAIN
@@ -114,9 +110,9 @@ async def async_call_action_from_config(
 ) -> None:
     """Execute a device action."""
     service_data: dict[str, Any] = {TargetKey.ENTITY_ID: config[CONF_ENTITY_ID]}
-    if config[CONF_TYPE] == SERVICE_SELECT_OPTION:
+    if config[CONF_TYPE] == SelectService.SELECT_OPTION:
         service_data[SelectServiceArgument.OPTION] = config[CONF_OPTION]
-    if config[CONF_TYPE] in {SERVICE_SELECT_NEXT, SERVICE_SELECT_PREVIOUS}:
+    if config[CONF_TYPE] in {SelectService.SELECT_NEXT, SelectService.SELECT_PREVIOUS}:
         service_data[SelectServiceArgument.CYCLE] = config[CONF_CYCLE]
 
     await hass.services.async_call(
@@ -132,14 +128,14 @@ async def async_get_action_capabilities(
     hass: HomeAssistant, config: ConfigType
 ) -> dict[str, probatio.Schema]:
     """List action capabilities."""
-    if config[CONF_TYPE] in {SERVICE_SELECT_NEXT, SERVICE_SELECT_PREVIOUS}:
+    if config[CONF_TYPE] in {SelectService.SELECT_NEXT, SelectService.SELECT_PREVIOUS}:
         return {
             "extra_fields": probatio.Schema(
                 {probatio.Optional(CONF_CYCLE, default=True): cv.boolean}
             )
         }
 
-    if config[CONF_TYPE] == SERVICE_SELECT_OPTION:
+    if config[CONF_TYPE] == SelectService.SELECT_OPTION:
         options: list[str] = []
         with suppress(HomeAssistantError):
             entry = async_get_entity_registry_entry_or_raise(

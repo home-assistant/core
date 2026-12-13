@@ -3,12 +3,13 @@
 from collections.abc import Callable
 from hashlib import sha256
 from ipaddress import ip_address
+from typing import Any
 from unittest.mock import patch
 from urllib.request import parse_http_list, parse_keqv_list
 
 import httpx2
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 import respx
 
 from homeassistant.components import camera
@@ -133,30 +134,137 @@ async def test_credentials_update_camera_authentication(
     reload_entry.assert_awaited_once_with(config_entry_setup.entry_id)
 
 
-@pytest.mark.parametrize(("protocol", "port"), [("https", 80), ("http", 8080)])
+@pytest.mark.parametrize(
+    ("user_input", "expected_port"),
+    [
+        pytest.param({CONF_PROTOCOL: "https"}, 443, id="https_default_port"),
+        pytest.param(
+            {CONF_PROTOCOL: "https", CONF_PORT: 8443}, 8443, id="https_custom_port"
+        ),
+        pytest.param(
+            {CONF_PROTOCOL: "http", CONF_PORT: 8080}, 8080, id="http_custom_port"
+        ),
+    ],
+)
 async def test_reconfigure_connection_settings(
     hass: HomeAssistant,
     config_entry_setup: MockConfigEntry,
-    protocol: str,
-    port: int,
+    user_input: dict[str, Any],
+    expected_port: int,
 ) -> None:
     """Rebuild clients when the protocol or port changes without new credentials."""
     old_hub = config_entry_setup.runtime_data
     result = await config_entry_setup.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_PROTOCOL: protocol, CONF_PORT: port},
+        result["flow_id"], user_input=user_input
     )
     await hass.async_block_till_done()
+    protocol = user_input[CONF_PROTOCOL]
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    assert config_entry_setup.data[CONF_PORT] == expected_port
     assert config_entry_setup.runtime_data is not old_hub
     assert config_entry_setup.runtime_data.api.config.web_proto == protocol
-    assert config_entry_setup.runtime_data.api.config.port == port
+    assert config_entry_setup.runtime_data.api.config.port == expected_port
     camera_entity = camera.helper.get_camera_from_entity_id(hass, f"camera.{NAME}")
     assert camera_entity.image_source == (
-        f"{protocol}://{DEFAULT_HOST}:{port}/axis-cgi/jpg/image.cgi"
+        f"{protocol}://{DEFAULT_HOST}:{expected_port}/axis-cgi/jpg/image.cgi"
     )
+
+
+@pytest.mark.parametrize(
+    ("config_entry_data", "suggested_port"),
+    [
+        pytest.param(
+            {
+                CONF_PROTOCOL: "http",
+                CONF_HOST: DEFAULT_HOST,
+                CONF_USERNAME: "root",
+                CONF_PASSWORD: "pass",
+                CONF_PORT: 80,
+                CONF_MODEL: MODEL,
+                CONF_NAME: NAME,
+            },
+            None,
+            id="default_port",
+        ),
+        pytest.param(
+            {
+                CONF_PROTOCOL: "http",
+                CONF_HOST: DEFAULT_HOST,
+                CONF_USERNAME: "root",
+                CONF_PASSWORD: "pass",
+                CONF_PORT: 8080,
+                CONF_MODEL: MODEL,
+                CONF_NAME: NAME,
+            },
+            8080,
+            id="custom_port",
+        ),
+    ],
+)
+async def test_reconfigure_form_port(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    suggested_port: int | None,
+) -> None:
+    """Pre-fill only a custom port so a default port follows the protocol."""
+    result = await config_entry_setup.start_reconfigure_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_PORT) == suggested_port
+
+
+@pytest.mark.parametrize(
+    "config_entry_data",
+    [
+        {
+            CONF_PROTOCOL: "http",
+            CONF_HOST: DEFAULT_HOST,
+            CONF_USERNAME: "root",
+            CONF_PASSWORD: "pass",
+            CONF_PORT: 8080,
+            CONF_MODEL: MODEL,
+            CONF_NAME: NAME,
+        }
+    ],
+)
+async def test_reconfigure_cleared_port_after_cannot_connect(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Keep a cleared custom port empty after a failed reconfigure attempt."""
+    result = await config_entry_setup.start_reconfigure_flow(hass)
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_PORT) == 8080
+
+    user_input = {
+        CONF_PROTOCOL: "https",
+        CONF_HOST: DEFAULT_HOST,
+        CONF_USERNAME: "root",
+        CONF_PASSWORD: "pass",
+    }
+    with patch(
+        "homeassistant.components.axis.config_flow.get_axis_api",
+        side_effect=config_flow.CannotConnect,
+    ) as mock_get_axis_api:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=user_input
+        )
+
+    assert mock_get_axis_api.call_args.args[1][CONF_PORT] == 443
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_PORT) is None
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry_setup.data[CONF_PROTOCOL] == "https"
+    assert config_entry_setup.data[CONF_PORT] == 443
 
 
 @pytest.mark.usefixtures("mock_default_requests")
@@ -313,6 +421,141 @@ async def test_flow_fails_on_api(
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    ("connection", "expected_port"),
+    [
+        pytest.param({CONF_PROTOCOL: "http"}, 80, id="http_default_port"),
+        pytest.param({CONF_PROTOCOL: "https"}, 443, id="https_default_port"),
+        pytest.param(
+            {CONF_PROTOCOL: "http", CONF_PORT: 8080}, 8080, id="http_custom_port"
+        ),
+        pytest.param(
+            {CONF_PROTOCOL: "https", CONF_PORT: 80}, 80, id="https_custom_port"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_requests")
+async def test_flow_protocol_default_port(
+    hass: HomeAssistant, connection: dict[str, Any], expected_port: int
+) -> None:
+    """Use the protocol's default port unless a port was entered."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_HOST: "1.2.3.4",
+            CONF_USERNAME: "user",
+            CONF_PASSWORD: "pass",
+        }
+        | connection,
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PROTOCOL] == connection[CONF_PROTOCOL]
+    assert result["data"][CONF_PORT] == expected_port
+    assert result["result"].unique_id == dr.format_mac(MAC)
+
+
+@pytest.mark.usefixtures("mock_default_requests")
+async def test_flow_keeps_input_after_cannot_connect(hass: HomeAssistant) -> None:
+    """Show the entered values again after a failed connection attempt."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with patch(
+        "homeassistant.components.axis.config_flow.get_axis_api",
+        side_effect=config_flow.CannotConnect,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_PROTOCOL: "http",
+                CONF_HOST: "1.2.3.4",
+                CONF_USERNAME: "user",
+                CONF_PASSWORD: "pass",
+            },
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_PROTOCOL) == "http"
+    assert get_schema_suggested_value(schema, CONF_HOST) == "1.2.3.4"
+    assert get_schema_suggested_value(schema, CONF_USERNAME) == "user"
+    assert get_schema_suggested_value(schema, CONF_PASSWORD) == "pass"
+    assert get_schema_suggested_value(schema, CONF_PORT) is None
+
+    # The port is still empty, so switching to https uses its default
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_PROTOCOL: "https",
+            CONF_HOST: "1.2.3.4",
+            CONF_USERNAME: "user",
+            CONF_PASSWORD: "pass",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_PORT] == 443
+    assert result["result"].unique_id == dr.format_mac(MAC)
+
+
+async def test_reconfigure_keeps_input_after_cannot_connect(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+    mock_requests: Callable[[str], None],
+) -> None:
+    """Show the entered values again after a failed reconfigure attempt."""
+    result = await config_entry_setup.start_reconfigure_flow(hass)
+
+    with patch(
+        "homeassistant.components.axis.config_flow.get_axis_api",
+        side_effect=config_flow.CannotConnect,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_PROTOCOL: "https",
+                CONF_HOST: "2.3.4.5",
+                CONF_USERNAME: "user2",
+                CONF_PASSWORD: "pass2",
+                CONF_PORT: 8443,
+            },
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+    schema = result["data_schema"].schema
+    assert get_schema_suggested_value(schema, CONF_PROTOCOL) == "https"
+    assert get_schema_suggested_value(schema, CONF_HOST) == "2.3.4.5"
+    assert get_schema_suggested_value(schema, CONF_USERNAME) == "user2"
+    assert get_schema_suggested_value(schema, CONF_PASSWORD) == "pass2"
+    assert get_schema_suggested_value(schema, CONF_PORT) == 8443
+    assert config_entry_setup.data[CONF_HOST] == DEFAULT_HOST
+
+    mock_requests("2.3.4.5")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_PROTOCOL: "https",
+            CONF_HOST: "2.3.4.5",
+            CONF_USERNAME: "user2",
+            CONF_PASSWORD: "pass2",
+            CONF_PORT: 8443,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry_setup.data[CONF_HOST] == "2.3.4.5"
+    assert config_entry_setup.data[CONF_PORT] == 8443
 
 
 @pytest.mark.usefixtures("mock_default_requests")

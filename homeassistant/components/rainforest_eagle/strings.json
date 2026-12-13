@@ -5,13 +5,26 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "gateway_type_mismatch": "This host is a different Rainforest Eagle gateway type than the configured one.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "meter_not_connected": "The configured meter is not connected. Check its connection to the gateway and try again.",
       "no_meters_connected": "No meters are currently connected. Ensure your meter is connected and try again.",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "unknown_device_type": "Unable to determine the type of Rainforest Eagle device. Please ensure your device is supported.",
       "unsupported_device_type": "This type of Rainforest Eagle device is not supported."
     },
     "step": {
+      "reconfigure": {
+        "data": {
+          "cloud_id": "Cloud ID",
+          "host": "[%key:common::config_flow::data::host%]",
+          "install_code": "Installation code"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your Rainforest gateway."
+        },
+        "description": "The Cloud ID identifies your Rainforest Eagle gateway and cannot be changed. If you are replacing the gateway, add it as a new Rainforest Eagle entry."
+      },
       "user": {
         "data": {
           "cloud_id": "Cloud ID",

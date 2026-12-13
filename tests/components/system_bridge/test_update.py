@@ -10,11 +10,7 @@ from syrupy.assertion import SnapshotAssertion
 from systembridgeconnector.models.fixtures.modules.system import FIXTURE_SYSTEM
 from systembridgeconnector.models.modules import Module, ModulesData
 
-from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_URL,
-)
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
@@ -70,8 +66,8 @@ async def test_update_no_latest_version(
 
     state = hass.states.get("update.hostname")
     assert state
-    assert state.attributes[ATTR_LATEST_VERSION] is None
-    assert state.attributes[ATTR_RELEASE_URL] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None
 
 
 @pytest.mark.usefixtures("mock_version", "mock_websocket_client")
@@ -90,6 +86,6 @@ async def test_update_no_system_data(
     state = hass.states.get("update.hostname")
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_INSTALLED_VERSION] is None
-    assert state.attributes[ATTR_LATEST_VERSION] is None
-    assert state.attributes[ATTR_RELEASE_URL] is None
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None

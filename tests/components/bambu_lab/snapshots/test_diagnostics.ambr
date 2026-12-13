@@ -8,6 +8,8 @@
       'serial_number': '**REDACTED**',
     }),
     'info': dict({
+      'ams': list([
+      ]),
       'firmware_version': '01.08.02.00',
       'hardware_version': 'AP05',
       'model': 'X1 Carbon',
@@ -29,14 +31,22 @@
       'current_layer': 96,
       'errors': list([
       ]),
-      'external_spool': None,
-      'external_spool_active': False,
+      'external_spools': list([
+      ]),
+      'extruders': list([
+        dict({
+          'active': True,
+          'filament_source': None,
+          'nozzle': None,
+          'position': 'right',
+          'target_temperature': 220,
+          'temperature': 220,
+        }),
+      ]),
       'heatbreak_fan_speed': None,
       'job_name': '**REDACTED**',
-      'nozzle_diameter': None,
-      'nozzle_target_temperature': 220,
-      'nozzle_temperature': 220,
-      'nozzle_type': None,
+      'nozzle_rack': list([
+      ]),
       'part_fan_speed': None,
       'print_error': None,
       'print_state': 'printing',

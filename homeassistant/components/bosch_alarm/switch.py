@@ -1,19 +1,21 @@
-"""Support for Bosch Alarm Panel outputs and doors as switches."""
+"""Support for Bosch Alarm Panel outputs, doors and point bypass as switches."""
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, override
 
 from bosch_alarm_mode2 import Panel
+from bosch_alarm_mode2.connection import NackError
 from bosch_alarm_mode2.panel import Door
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .entity import BoschAlarmDoorEntity, BoschAlarmOutputEntity
+from .entity import BoschAlarmDoorEntity, BoschAlarmOutputEntity, BoschAlarmPointEntity
 from .types import BoschAlarmConfigEntry
 
 
@@ -76,6 +78,12 @@ async def async_setup_entry(
         )
         for door_id in panel.doors
         for entity_description in DOOR_SWITCH_TYPES
+    )
+
+    entities.extend(
+        PanelPointBypassEntity(hass, panel, point_id, unique_id, config_entry.entry_id)
+        for point_id, point in panel.points.items()
+        if point.is_bypassable()
     )
 
     async_add_entities(entities)
@@ -164,3 +172,48 @@ class PanelOutputEntity(BoschAlarmOutputEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off this output."""
         await self.panel.set_output_inactive(self._output_id)
+
+
+class PanelPointBypassEntity(BoschAlarmPointEntity, SwitchEntity):
+    """A switch entity to bypass a point on a bosch alarm panel."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "bypassed"
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        panel: Panel,
+        point_id: int,
+        unique_id: str,
+        config_entry_id: str,
+    ) -> None:
+        """Set up a bypass switch entity for a point on a bosch alarm panel."""
+        super().__init__(hass, panel, point_id, unique_id, config_entry_id)
+        self._attr_unique_id = f"{self._point_unique_id}_bypassed"
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return if this point is bypassed."""
+        return self._point.is_bypassed()
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Bypass this point."""
+        try:
+            await self.panel.point_bypass(self._point_id)
+        except NackError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="bypass_failed"
+            ) from err
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Unbypass this point."""
+        try:
+            await self.panel.point_unbypass(self._point_id)
+        except NackError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="unbypass_failed"
+            ) from err

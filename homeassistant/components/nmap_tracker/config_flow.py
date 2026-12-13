@@ -152,12 +152,16 @@ async def _async_build_schema_with_user_input(
         probatio.Required(
             CONF_HOME_INTERVAL, default=user_input.get(CONF_HOME_INTERVAL, 0)
         ): int,
-        probatio.Optional(CONF_HOSTS_EXCLUDE, default=ip_exclude): TextSelector(
-            TextSelectorConfig(multiple=True)
-        ),
-        probatio.Optional(CONF_MAC_EXCLUDE, default=mac_exclude): TextSelector(
-            TextSelectorConfig(multiple=True)
-        ),
+        probatio.Optional(
+            CONF_HOSTS_EXCLUDE,
+            default=[],
+            description={"suggested_value": ip_exclude},
+        ): TextSelector(TextSelectorConfig(multiple=True)),
+        probatio.Optional(
+            CONF_MAC_EXCLUDE,
+            default=[],
+            description={"suggested_value": mac_exclude},
+        ): TextSelector(TextSelectorConfig(multiple=True)),
         probatio.Optional(
             CONF_OPTIONS, default=user_input.get(CONF_OPTIONS, DEFAULT_OPTIONS)
         ): str,

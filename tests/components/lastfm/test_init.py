@@ -15,7 +15,6 @@ from homeassistant.components.lastfm.const import (
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.setup import async_setup_component
 
 from . import API_KEY, API_SECRET, SESSION_KEY, MockUser
 from .conftest import ComponentSetup
@@ -63,7 +62,7 @@ async def test_load_entry_with_session_key(
             wraps=LastFMNetwork,
         ) as mock_network,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
     mock_network.assert_called_once_with(
@@ -108,7 +107,9 @@ async def test_invalid_session_key_starts_reauth(
             "homeassistant.components.lastfm.config_flow.SessionKeyGenerator",
         ) as session_key_generator,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert not await hass.config_entries.async_setup(
+            authenticated_config_entry.entry_id
+        )
         await hass.async_block_till_done()
         flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
         assert len(flows) == 1

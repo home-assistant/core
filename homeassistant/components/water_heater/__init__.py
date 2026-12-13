@@ -1,32 +1,33 @@
 """Support for water heater devices."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_AWAY_MODE,
-    ATTR_OPERATION_MODE,
+    _DEPRECATED_ATTR_AWAY_MODE as _DEPRECATED_ATTR_AWAY_MODE,
+    _DEPRECATED_ATTR_OPERATION_MODE as _DEPRECATED_ATTR_OPERATION_MODE,
+    _DEPRECATED_SERVICE_SET_AWAY_MODE as _DEPRECATED_SERVICE_SET_AWAY_MODE,
+    _DEPRECATED_SERVICE_SET_OPERATION_MODE as _DEPRECATED_SERVICE_SET_OPERATION_MODE,
+    _DEPRECATED_SERVICE_SET_TEMPERATURE as _DEPRECATED_SERVICE_SET_TEMPERATURE,
     DATA_COMPONENT,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     DOMAIN,
-    SERVICE_SET_AWAY_MODE,
-    SERVICE_SET_OPERATION_MODE,
-    SERVICE_SET_TEMPERATURE,
     WaterHeaterCapabilityAttribute,
     WaterHeaterEntityFeature,
     WaterHeaterService,
@@ -50,13 +51,38 @@ STATE_HEAT_PUMP = "heat_pump"
 STATE_GAS = "gas"
 
 
-ATTR_MAX_TEMP = "max_temp"
-ATTR_MIN_TEMP = "min_temp"
-ATTR_OPERATION_LIST = "operation_list"
-ATTR_TARGET_TEMP_HIGH = "target_temp_high"
-ATTR_TARGET_TEMP_LOW = "target_temp_low"
-ATTR_TARGET_TEMP_STEP = "target_temp_step"
-ATTR_CURRENT_TEMPERATURE = "current_temperature"
+_DEPRECATED_ATTR_CURRENT_TEMPERATURE = DeprecatedConstantEnum(
+    WaterHeaterStateAttribute.CURRENT_TEMPERATURE, "2028.2.0"
+)
+_DEPRECATED_ATTR_MAX_TEMP = DeprecatedConstantEnum(
+    WaterHeaterCapabilityAttribute.MAX_TEMP, "2028.2.0"
+)
+_DEPRECATED_ATTR_MIN_TEMP = DeprecatedConstantEnum(
+    WaterHeaterCapabilityAttribute.MIN_TEMP, "2028.2.0"
+)
+_DEPRECATED_ATTR_OPERATION_LIST = DeprecatedConstantEnum(
+    WaterHeaterCapabilityAttribute.OPERATION_LIST, "2028.2.0"
+)
+_DEPRECATED_ATTR_TARGET_TEMP_HIGH = DeprecatedConstantEnum(
+    WaterHeaterStateAttribute.TARGET_TEMP_HIGH, "2028.2.0"
+)
+_DEPRECATED_ATTR_TARGET_TEMP_LOW = DeprecatedConstantEnum(
+    WaterHeaterStateAttribute.TARGET_TEMP_LOW, "2028.2.0"
+)
+_DEPRECATED_ATTR_TARGET_TEMP_STEP = DeprecatedConstantEnum(
+    WaterHeaterCapabilityAttribute.TARGET_TEMP_STEP, "2028.2.0"
+)
+_DEPRECATED_ATTR_TEMPERATURE = DeprecatedConstant(
+    WaterHeaterServiceArgument.TEMPERATURE,
+    "WaterHeaterServiceArgument.TEMPERATURE or WaterHeaterStateAttribute.TARGET_TEMPERATURE",
+    "2028.2.0",
+)
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(
+    WaterHeaterService.TURN_OFF, "2028.2.0"
+)
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(
+    WaterHeaterService.TURN_ON, "2028.2.0"
+)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -129,3 +155,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

@@ -5,9 +5,9 @@ from typing import Any, override
 from bleak.exc import BleakError
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -77,7 +77,7 @@ class IdasenDeskCover(IdasenDeskEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover shutter to a specific position."""
         try:
-            await self._desk.move_to(int(kwargs[ATTR_POSITION]))
+            await self._desk.move_to(int(kwargs[CoverServiceArgument.POSITION]))
         except BleakError as err:
             raise HomeAssistantError(
                 "Failed to move to specified position: Bluetooth error"

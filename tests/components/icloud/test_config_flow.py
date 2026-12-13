@@ -19,6 +19,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from requests import Response
 
 from homeassistant.components.icloud.config_flow import (
+    CONF_CODE_FROM_APPLE_DEVICE,
     CONF_REQUEST_NEW_CODE,
     CONF_TRUSTED_DEVICE,
     CONF_VERIFICATION_CODE,
@@ -821,6 +822,100 @@ async def test_2fa_code_success(hass: HomeAssistant, service_2fa: MagicMock) -> 
     assert result["data"][CONF_GPS_ACCURACY_THRESHOLD] == DEFAULT_GPS_ACCURACY_THRESHOLD
 
 
+@pytest.mark.parametrize(
+    ("code_from_apple_device", "expected_device_calls"),
+    [
+        pytest.param(True, 1, id="apple-device-code-after-sms-delivery"),
+        pytest.param(False, 0, id="sms-code"),
+    ],
+)
+async def test_2fa_code_source(
+    hass: HomeAssistant,
+    service_2fa: MagicMock,
+    code_from_apple_device: bool,
+    expected_device_calls: int,
+) -> None:
+    """Route device codes correctly even when the library selected SMS delivery."""
+    service = service_2fa.return_value
+    service.two_factor_delivery_method = "sms"
+    result = await _submit_user_form(hass)
+    assert result["step_id"] == CONF_VERIFICATION_CODE
+
+    _accept_2fa_code(service)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VERIFICATION_CODE: "123456",
+            CONF_CODE_FROM_APPLE_DEVICE: code_from_apple_device,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    assert service.use_existing_trusted_device_code.call_count == expected_device_calls
+    service.validate_2fa_code.assert_called_once_with("123456")
+    service.request_2fa_code.assert_not_called()
+
+
+async def test_2fa_sms_source_survives_failed_code(
+    hass: HomeAssistant, service_validate_2fa_code_failed: MagicMock
+) -> None:
+    """Keep the selected SMS route when redisplaying a rejected code."""
+    service = service_validate_2fa_code_failed.return_value
+    service.two_factor_delivery_method = "sms"
+    result = await _submit_user_form(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VERIFICATION_CODE: "123456",
+            CONF_CODE_FROM_APPLE_DEVICE: False,
+        },
+    )
+    assert result["errors"] == {"base": "validate_verification_code"}
+
+    _accept_2fa_code(service)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_VERIFICATION_CODE: "654321"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    service.use_existing_trusted_device_code.assert_not_called()
+    service.validate_2fa_code.assert_called_once_with("654321")
+
+
+async def test_2fa_sms_code_requires_sms_delivery(
+    hass: HomeAssistant, service_2fa: MagicMock
+) -> None:
+    """Do not send an SMS code through the trusted-device verifier."""
+    service = service_2fa.return_value
+    service.two_factor_delivery_method = "trusted_device"
+    result = await _submit_user_form(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VERIFICATION_CODE: "123456",
+            CONF_CODE_FROM_APPLE_DEVICE: False,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "sms_code_not_requested"}
+    service.validate_2fa_code.assert_not_called()
+    service.request_2fa_code.assert_not_called()
+
+    _accept_2fa_code(service)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_VERIFICATION_CODE: "654321",
+            CONF_CODE_FROM_APPLE_DEVICE: True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    service.use_existing_trusted_device_code.assert_called_once()
+    service.validate_2fa_code.assert_called_once_with("654321")
+
+
 async def test_2fa_new_code_success(
     hass: HomeAssistant, service_2fa: MagicMock
 ) -> None:
@@ -1341,15 +1436,14 @@ async def test_device_fetch_during_an_outage_keeps_the_session(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_device_fetch_challenge_with_no_route_asks_for_the_password(
+async def test_device_fetch_challenge_with_no_route_accepts_an_existing_code(
     hass: HomeAssistant,
 ) -> None:
-    """Test that a challenge from the fetch with no route goes to the password.
+    """Test that an unknown delivery route does not discard a live challenge.
 
-    The same dead end the login path avoids: iCloud reports the challenge but
-    nothing can send a code for it, so the code entry form cannot be
-    completed. A fresh login raises the challenge again with a route behind
-    it.
+    The code may already be displayed on a trusted device, so the flow keeps
+    the challenged session and uses pyicloud's existing-code route instead of
+    clearing the stored session and asking for the password again.
     """
     with _service_rejecting_the_device_fetch(
         PyiCloud2FARequiredException(USERNAME, Mock(spec=Response)),
@@ -1357,15 +1451,21 @@ async def test_device_fetch_challenge_with_no_route_asks_for_the_password(
     ) as service_mock:
         result = await _submit_user_form(hass)
         assert result["type"] is FlowResultType.FORM
-        assert result["errors"] == {"base": "send_verification_code"}
+        assert result["step_id"] == "verification_code"
 
+        service = service_mock.return_value
+        service.use_existing_trusted_device_code.assert_called_once()
+        service.session.clear_persistence.assert_not_called()
+
+        _accept_2fa_code(service)
         _recover_device_fetch(service_mock)
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD},
+            result["flow_id"], user_input={CONF_VERIFICATION_CODE: "123456"}
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    service.validate_2fa_code.assert_called_once_with("123456")
 
 
 async def test_device_fetch_unreachable_keeps_the_session(
@@ -1513,3 +1613,111 @@ async def test_switching_to_a_configured_account_after_an_outage_is_refused(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_setup_challenge_with_no_route_accepts_an_existing_code(
+    hass: HomeAssistant, service_2fa: MagicMock
+) -> None:
+    """Test that a code already on a device can be entered with no known route."""
+    service = service_2fa.return_value
+    service.two_factor_delivery_method = "unknown"
+
+    result = await _submit_user_form(hass)
+    assert result["step_id"] == "verification_code"
+    service.use_existing_trusted_device_code.assert_called_once()
+
+    _accept_2fa_code(service)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_VERIFICATION_CODE: "123456"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    service.validate_2fa_code.assert_called_once_with("123456")
+    service.session.clear_persistence.assert_not_called()
+
+
+async def test_reauth_challenge_with_no_route_keeps_the_session(
+    hass: HomeAssistant,
+) -> None:
+    """Test that background-originated reauth can use an existing device code."""
+    challenged = MagicMock()
+    challenged.requires_2fa = False
+    challenged.requires_2sa = False
+    challenged.two_factor_delivery_method = "unknown"
+    challenged.devices = [MagicMock()]
+    _accept_2fa_code(challenged)
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+    config_entry.runtime_data = MagicMock(
+        api=challenged, requires_verification_code=True
+    )
+
+    result = await config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "verification_code"
+    challenged.use_existing_trusted_device_code.assert_called()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_VERIFICATION_CODE: "123456"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    challenged.validate_2fa_code.assert_called_once_with("123456")
+    challenged.session.clear_persistence.assert_not_called()
+
+
+async def test_failed_new_code_request_keeps_an_existing_code_usable(
+    hass: HomeAssistant, service_2fa_failed_request: MagicMock
+) -> None:
+    """Test that a failed new-code request does not strand an existing challenge."""
+    service = service_2fa_failed_request.return_value
+    service.two_factor_delivery_method = "unknown"
+    _accept_2fa_code(service)
+
+    result = await _submit_user_form(hass)
+    assert result["step_id"] == "verification_code"
+
+    service.request_2fa_code.side_effect = PyiCloudAPIResponseException(
+        reason="PyiCloud error"
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_REQUEST_NEW_CODE: True}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "verification_code"
+    assert result["errors"] == {"base": "send_verification_code"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_VERIFICATION_CODE: "123456"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    service.use_existing_trusted_device_code.assert_called()
+    service.session.clear_persistence.assert_not_called()
+
+
+async def test_sms_challenge_does_not_use_a_trusted_device_code(
+    hass: HomeAssistant, service_2fa: MagicMock
+) -> None:
+    """Test that a known SMS route keeps its own verifier."""
+    service = service_2fa.return_value
+    service.two_factor_delivery_method = "sms"
+
+    result = await _submit_user_form(hass)
+    assert result["step_id"] == "verification_code"
+    service.use_existing_trusted_device_code.assert_not_called()
+
+    _accept_2fa_code(service)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_VERIFICATION_CODE: "123456"}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == USERNAME
+    service.validate_2fa_code.assert_called_once_with("123456")

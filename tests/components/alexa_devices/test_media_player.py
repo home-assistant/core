@@ -27,18 +27,13 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
 from homeassistant.components.media_player import (
     DOMAIN as MP_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
     MediaPlayerEntityFeature,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -528,20 +523,24 @@ async def test_service_unmute_volume_restores_level(
 @pytest.mark.parametrize(
     ("service", "media_controls_attr", "media_state"),
     [
-        (SERVICE_MEDIA_STOP, "Stop", _make_media_state()),
+        (MediaPlayerService.MEDIA_STOP, "Stop", _make_media_state()),
         (
-            SERVICE_MEDIA_PAUSE,
+            MediaPlayerService.MEDIA_PAUSE,
             "Pause",
             _make_media_state(player_state="PLAYING", pause_enabled=True),
         ),
         (
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             "Play",
             _make_media_state(player_state="PAUSED", pause_enabled=True),
         ),
-        (SERVICE_MEDIA_NEXT_TRACK, "Next", _make_media_state(next_enabled=True)),
         (
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            "Next",
+            _make_media_state(next_enabled=True),
+        ),
+        (
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             "Previous",
             _make_media_state(previous_enabled=True),
         ),
@@ -568,7 +567,7 @@ async def test_media_transport_commands(
     await hass.services.async_call(
         MP_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -750,7 +749,7 @@ async def test_standard_features_always_present(
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """VOLUME_SET, VOLUME_STEP, VOLUME_MUTE, STOP, and PLAY_MEDIA are always supported."""
+    """VOLUME_SET, VOLUME_STEP, VOLUME_MUTE, and STOP are always supported."""
     await _setup_media_player_platform(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
@@ -761,9 +760,32 @@ async def test_standard_features_always_present(
         MediaPlayerEntityFeature.VOLUME_STEP,
         MediaPlayerEntityFeature.VOLUME_MUTE,
         MediaPlayerEntityFeature.STOP,
-        MediaPlayerEntityFeature.PLAY_MEDIA,
     ):
         assert raw & feature, f"Expected standard feature {feature!r} to always be set"
+
+
+@pytest.mark.parametrize("voice_control_supported", [True, False])
+async def test_play_media_feature_requires_voice_control(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    voice_control_supported: bool,
+) -> None:
+    """PLAY_MEDIA is offered only for devices that support voice control.
+
+    Speaker groups do not support voice control, so they must not advertise it.
+    """
+    device = deepcopy(TEST_DEVICE_1)
+    device.voice_control_supported = voice_control_supported
+    mock_amazon_devices_client.get_devices_data.return_value = {
+        TEST_DEVICE_1_SN: device
+    }
+
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    raw = state.attributes.get("supported_features", 0)
+    assert bool(raw & MediaPlayerEntityFeature.PLAY_MEDIA) is voice_control_supported
 
 
 async def test_mute_volume_no_volume_state_returns_early(

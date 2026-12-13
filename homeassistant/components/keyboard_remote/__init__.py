@@ -68,7 +68,7 @@ def _list_by_id_links() -> list[str]:
 
 
 def list_input_devices() -> list[str]:
-    """List the event nodes in /dev/input (runs in executor).
+    """List the readable event nodes in /dev/input (runs in executor).
 
     evdev checks each node after listing the directory, which raises if a node
     is removed in between. List again then, as the node is simply gone.
@@ -77,7 +77,7 @@ def list_input_devices() -> list[str]:
 
     for _ in range(3):
         with suppress(FileNotFoundError):
-            return list_devices(DEVINPUT)
+            return list_devices(DEVINPUT, writable=False)
     return []
 
 
@@ -898,6 +898,8 @@ class DeviceHandler:
     def async_device_start_monitoring(self, dev: InputDevice) -> None:
         """Start event monitoring task and fire connected event."""
         _LOGGER.debug("Starting monitoring of %s", dev.name)
+        if TYPE_CHECKING:
+            assert isinstance(dev.path, str)
         self.dev = dev
         # Events carry the path the entry was set up from, so automations
         # written against a YAML setup keep matching: the YAML descriptor, or

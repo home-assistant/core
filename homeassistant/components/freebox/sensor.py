@@ -245,6 +245,12 @@ class FreeboxSensor(SensorEntity):
         else:
             self._attr_native_value = state
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if the last update of the Freebox succeeded."""
+        return self._router.available and super().available
+
     @callback
     def async_on_demand_update(self) -> None:
         """Update state."""

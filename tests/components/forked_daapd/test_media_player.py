@@ -24,54 +24,22 @@ from homeassistant.components.forked_daapd.const import (
     SUPPORTED_FEATURES_ZONE,
 )
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_ARTIST,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_TRACK,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_JOIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_UNJOIN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
     MediaPlayerEnqueue,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     STATE_ON,
     STATE_PAUSED,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import ServiceValidationError
@@ -400,20 +368,34 @@ def test_master_state(hass: HomeAssistant) -> None:
     """Test master state attributes."""
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
     assert state.state == STATE_PAUSED
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "OwnTone server"
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == SUPPORTED_FEATURES
-    assert not state.attributes[ATTR_MEDIA_VOLUME_MUTED]
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
-    assert state.attributes[ATTR_MEDIA_CONTENT_ID] == "12322"
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
-    assert state.attributes[ATTR_MEDIA_DURATION] == 0.05
-    assert state.attributes[ATTR_MEDIA_POSITION] == 0.005
-    assert state.attributes[ATTR_MEDIA_TITLE] == "No album"  # reversed for url
-    assert state.attributes[ATTR_MEDIA_ARTIST] == "Some artist"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "Some song"  # reversed
-    assert state.attributes[ATTR_MEDIA_ALBUM_ARTIST] == "The xx"
-    assert state.attributes[ATTR_MEDIA_TRACK] == 1
-    assert not state.attributes[ATTR_MEDIA_SHUFFLE]
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "OwnTone server"
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORTED_FEATURES
+    )
+    assert not state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED]
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.2
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID] == "12322"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE]
+        == MediaType.MUSIC
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 0.05
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0.005
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "No album"
+    )  # reversed for url
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == "Some artist"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "Some song"
+    )  # reversed
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST] == "The xx"
+    )
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TRACK] == 1
+    assert not state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE]
 
 
 @pytest.mark.parametrize(
@@ -439,7 +421,7 @@ async def test_empty_queue_updates(
 
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
     assert state.state == STATE_PAUSED
-    assert state.attributes[ATTR_MEDIA_TITLE] == ""
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == ""
 
     get_request_return_values["queue"] = SAMPLE_QUEUE
     get_request_return_values["player"] = SAMPLE_PLAYER_PLAYING
@@ -449,8 +431,10 @@ async def test_empty_queue_updates(
 
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
     assert state.state == STATE_PLAYING
-    assert state.attributes[ATTR_MEDIA_TITLE] == "No album"
-    assert state.attributes[ATTR_MEDIA_ARTIST] == "Some artist"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "No album"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == "Some artist"
+    )
 
 
 async def test_no_update_when_get_request_returns_none(
@@ -491,7 +475,7 @@ async def _service_call(
     return await hass.services.async_call(
         MP_DOMAIN,
         service,
-        service_data={ATTR_ENTITY_ID: entity_name, **additional_service_data},
+        service_data={TargetKey.ENTITY_ID: entity_name, **additional_service_data},
         blocking=blocking,
     )
 
@@ -500,27 +484,45 @@ async def test_zone(hass: HomeAssistant, mock_api_object: Mock) -> None:
     """Test zone attributes and methods."""
     zone_entity_name = TEST_ZONE_ENTITY_NAMES[0]
     state = hass.states.get(zone_entity_name)
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "OwnTone output (kitchen)"
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == SUPPORTED_FEATURES_ZONE
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "OwnTone output (kitchen)"
+    )
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == SUPPORTED_FEATURES_ZONE
+    )
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.5
-    assert not state.attributes[ATTR_MEDIA_VOLUME_MUTED]
-    await _service_call(hass, zone_entity_name, SERVICE_TURN_ON)
-    await _service_call(hass, zone_entity_name, SERVICE_TURN_OFF)
-    await _service_call(hass, zone_entity_name, SERVICE_TOGGLE)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.5
+    assert not state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED]
+    await _service_call(hass, zone_entity_name, MediaPlayerService.TURN_ON)
+    await _service_call(hass, zone_entity_name, MediaPlayerService.TURN_OFF)
+    await _service_call(hass, zone_entity_name, MediaPlayerService.TOGGLE)
     await _service_call(
-        hass, zone_entity_name, SERVICE_VOLUME_SET, {ATTR_MEDIA_VOLUME_LEVEL: 0.3}
+        hass,
+        zone_entity_name,
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.3},
     )
     await _service_call(
-        hass, zone_entity_name, SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}
+        hass,
+        zone_entity_name,
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
     )
     await _service_call(
-        hass, zone_entity_name, SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: False}
+        hass,
+        zone_entity_name,
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
     )
     zone_entity_name = TEST_ZONE_ENTITY_NAMES[2]
-    await _service_call(hass, zone_entity_name, SERVICE_TOGGLE)
+    await _service_call(hass, zone_entity_name, MediaPlayerService.TOGGLE)
     await _service_call(
-        hass, zone_entity_name, SERVICE_VOLUME_MUTE, {ATTR_MEDIA_VOLUME_MUTED: True}
+        hass,
+        zone_entity_name,
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
     )
     output_id = SAMPLE_OUTPUTS_ON[0]["id"]
     initial_volume = SAMPLE_OUTPUTS_ON[0]["volume"]
@@ -540,8 +542,13 @@ async def test_join_players(hass: HomeAssistant, mock_api_object: Mock) -> None:
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_JOIN,
-        {ATTR_GROUP_MEMBERS: [TEST_ZONE_ENTITY_NAMES[2], TEST_MASTER_ENTITY_NAME]},
+        MediaPlayerService.JOIN,
+        {
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [
+                TEST_ZONE_ENTITY_NAMES[2],
+                TEST_MASTER_ENTITY_NAME,
+            ]
+        },
     )
     mock_api_object.change_output.assert_called_once_with(
         SAMPLE_OUTPUTS_ON[2]["id"], selected=True
@@ -562,8 +569,13 @@ async def test_join_players_from_zone(
     await _service_call(
         hass,
         TEST_ZONE_ENTITY_NAMES[2],
-        SERVICE_JOIN,
-        {ATTR_GROUP_MEMBERS: [TEST_ZONE_ENTITY_NAMES[0], TEST_MASTER_ENTITY_NAME]},
+        MediaPlayerService.JOIN,
+        {
+            MediaPlayerServiceArgument.GROUP_MEMBERS: [
+                TEST_ZONE_ENTITY_NAMES[0],
+                TEST_MASTER_ENTITY_NAME,
+            ]
+        },
     )
     mock_api_object.change_output.assert_any_call(
         SAMPLE_OUTPUTS_ON[2]["id"], selected=True
@@ -594,8 +606,8 @@ async def test_join_players_unknown_entity(
         await _service_call(
             hass,
             entity_id,
-            SERVICE_JOIN,
-            {ATTR_GROUP_MEMBERS: ["media_player.nonexistent"]},
+            MediaPlayerService.JOIN,
+            {MediaPlayerServiceArgument.GROUP_MEMBERS: ["media_player.nonexistent"]},
         )
     mock_api_object.change_output.assert_not_called()
 
@@ -637,8 +649,8 @@ async def test_join_players_foreign_entity(
         await _service_call(
             hass,
             entity_id,
-            SERVICE_JOIN,
-            {ATTR_GROUP_MEMBERS: [foreign_entity.entity_id]},
+            MediaPlayerService.JOIN,
+            {MediaPlayerServiceArgument.GROUP_MEMBERS: [foreign_entity.entity_id]},
         )
     mock_api_object.change_output.assert_not_called()
 
@@ -668,15 +680,15 @@ async def test_join_players_stale_output(
         await _service_call(
             hass,
             entity_id,
-            SERVICE_JOIN,
-            {ATTR_GROUP_MEMBERS: [TEST_ZONE_ENTITY_NAMES[2]]},
+            MediaPlayerService.JOIN,
+            {MediaPlayerServiceArgument.GROUP_MEMBERS: [TEST_ZONE_ENTITY_NAMES[2]]},
         )
     mock_api_object.change_output.assert_not_called()
 
 
 async def test_unjoin_players(hass: HomeAssistant, mock_api_object: Mock) -> None:
     """Test unjoining disables all outputs."""
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_UNJOIN)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.UNJOIN)
     mock_api_object.set_enabled_outputs.assert_called_once_with([])
 
 
@@ -695,7 +707,9 @@ async def test_unjoin_output(
     hass: HomeAssistant, mock_api_object: Mock, output_index: int
 ) -> None:
     """Test unjoining an output only disables that output."""
-    await _service_call(hass, TEST_ZONE_ENTITY_NAMES[output_index], SERVICE_UNJOIN)
+    await _service_call(
+        hass, TEST_ZONE_ENTITY_NAMES[output_index], MediaPlayerService.UNJOIN
+    )
     mock_api_object.change_output.assert_called_once_with(
         SAMPLE_OUTPUTS_ON[output_index]["id"], selected=False
     )
@@ -708,7 +722,7 @@ async def test_unjoin_output_group_update(
     get_request_return_values: dict[str, Any],
 ) -> None:
     """Test group membership follows output updates after unjoining."""
-    await _service_call(hass, TEST_ZONE_ENTITY_NAMES[0], SERVICE_UNJOIN)
+    await _service_call(hass, TEST_ZONE_ENTITY_NAMES[0], MediaPlayerService.UNJOIN)
     get_request_return_values["outputs"] = [
         SAMPLE_OUTPUTS_UNSELECTED[0],
         SAMPLE_OUTPUTS_ON[1],
@@ -720,14 +734,21 @@ async def test_unjoin_output_group_update(
 
     expected_group = [TEST_MASTER_ENTITY_NAME, TEST_ZONE_ENTITY_NAMES[1]]
     assert (
-        hass.states.get(TEST_MASTER_ENTITY_NAME).attributes[ATTR_GROUP_MEMBERS]
+        hass.states.get(TEST_MASTER_ENTITY_NAME).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
         == expected_group
     )
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[0]).attributes[ATTR_GROUP_MEMBERS] == []
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[0]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == []
     )
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[1]).attributes[ATTR_GROUP_MEMBERS]
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[1]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
         == expected_group
     )
 
@@ -779,7 +800,10 @@ def test_group_members(
 ) -> None:
     """Test initial group membership includes only enabled, selected entities."""
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_GROUP_MEMBERS] == expected_group
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS]
+        == expected_group
+    )
 
 
 @pytest.mark.parametrize(
@@ -826,20 +850,28 @@ async def test_group_members_entity_renamed(
 
     assert hass.states.get(entity_id) is None
     for member in expected_group:
-        assert hass.states.get(member).attributes[ATTR_GROUP_MEMBERS] == expected_group
+        assert (
+            hass.states.get(member).attributes[
+                MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+            ]
+            == expected_group
+        )
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[ATTR_GROUP_MEMBERS] == []
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == []
     )
     mock_api_object.get_request.assert_not_called()
 
     await _service_call(
         hass,
         TEST_ZONE_ENTITY_NAMES[2],
-        SERVICE_JOIN,
+        MediaPlayerService.JOIN,
         {
-            ATTR_GROUP_MEMBERS: hass.states.get(TEST_RENAMED_ENTITY_NAME).attributes[
-                ATTR_GROUP_MEMBERS
-            ]
+            MediaPlayerServiceArgument.GROUP_MEMBERS: hass.states.get(
+                TEST_RENAMED_ENTITY_NAME
+            ).attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS]
         },
     )
     assert mock_api_object.change_output.call_count == 3
@@ -889,20 +921,28 @@ async def test_group_members_entity_removed(
 
     assert hass.states.get(entity_id) is None
     for member in expected_group:
-        assert hass.states.get(member).attributes[ATTR_GROUP_MEMBERS] == expected_group
+        assert (
+            hass.states.get(member).attributes[
+                MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+            ]
+            == expected_group
+        )
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[ATTR_GROUP_MEMBERS] == []
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == []
     )
     mock_api_object.get_request.assert_not_called()
 
     await _service_call(
         hass,
         TEST_ZONE_ENTITY_NAMES[2],
-        SERVICE_JOIN,
+        MediaPlayerService.JOIN,
         {
-            ATTR_GROUP_MEMBERS: hass.states.get(TEST_ZONE_ENTITY_NAMES[1]).attributes[
-                ATTR_GROUP_MEMBERS
-            ]
+            MediaPlayerServiceArgument.GROUP_MEMBERS: hass.states.get(
+                TEST_ZONE_ENTITY_NAMES[1]
+            ).attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS]
         },
     )
     assert mock_api_object.change_output.call_count == len(output_indexes)
@@ -955,16 +995,29 @@ async def test_group_members_entity_disabled_and_enabled(
     await hass.async_block_till_done()
 
     for member in remaining_group:
-        assert hass.states.get(member).attributes[ATTR_GROUP_MEMBERS] == remaining_group
+        assert (
+            hass.states.get(member).attributes[
+                MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+            ]
+            == remaining_group
+        )
 
     entity_registry.async_update_entity(entity_id, disabled_by=None)
     await hass.async_block_till_done()
 
     # Check the remaining entities before Core's delayed reload re-adds the member.
     for member in remaining_group:
-        assert hass.states.get(member).attributes[ATTR_GROUP_MEMBERS] == initial_group
+        assert (
+            hass.states.get(member).attributes[
+                MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+            ]
+            == initial_group
+        )
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[ATTR_GROUP_MEMBERS] == []
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == []
     )
     mock_api_object.get_request.assert_not_called()
 
@@ -1091,7 +1144,10 @@ async def test_updates_with_server_disabled(
 
     state = hass.states.get(TEST_ZONE_ENTITY_NAMES[0])
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_GROUP_MEMBERS] == TEST_ZONE_ENTITY_NAMES[:2]
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.GROUP_MEMBERS]
+        == TEST_ZONE_ENTITY_NAMES[:2]
+    )
 
 
 @pytest.mark.parametrize("disabled_entity_ids", [[TEST_MASTER_ENTITY_NAME]])
@@ -1101,7 +1157,7 @@ async def test_output_group_update_with_server_disabled(
     get_request_return_values: dict[str, Any],
 ) -> None:
     """Test output membership changes without the server entity."""
-    await _service_call(hass, TEST_ZONE_ENTITY_NAMES[0], SERVICE_UNJOIN)
+    await _service_call(hass, TEST_ZONE_ENTITY_NAMES[0], MediaPlayerService.UNJOIN)
     mock_api_object.change_output.assert_called_once_with(
         SAMPLE_OUTPUTS_ON[0]["id"], selected=False
     )
@@ -1116,14 +1172,21 @@ async def test_output_group_update_with_server_disabled(
     await hass.async_block_till_done()
 
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[0]).attributes[ATTR_GROUP_MEMBERS] == []
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[0]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
+        == []
     )
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[1]).attributes[ATTR_GROUP_MEMBERS]
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[1]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
         == TEST_ZONE_ENTITY_NAMES[1:]
     )
     assert (
-        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[ATTR_GROUP_MEMBERS]
+        hass.states.get(TEST_ZONE_ENTITY_NAMES[2]).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ]
         == TEST_ZONE_ENTITY_NAMES[1:]
     )
 
@@ -1161,7 +1224,9 @@ async def test_group_members_new_output(
     await hass.async_block_till_done()
 
     for entity_id in (*expected_group, new_entity_id):
-        assert hass.states.get(entity_id).attributes[ATTR_GROUP_MEMBERS] == [
+        assert hass.states.get(entity_id).attributes[
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS
+        ] == [
             *expected_group,
             new_entity_id,
         ]
@@ -1170,15 +1235,15 @@ async def test_group_members_new_output(
 async def test_last_outputs_master(hass: HomeAssistant, mock_api_object: Mock) -> None:
     """Test restoration of _last_outputs."""
     # Test turning on sends API call
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_TURN_ON)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.TURN_ON)
     assert mock_api_object.change_output.call_count == 0
     assert mock_api_object.set_enabled_outputs.call_count == 1
     await _service_call(
-        hass, TEST_MASTER_ENTITY_NAME, SERVICE_TURN_OFF
+        hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.TURN_OFF
     )  # should have stored last outputs
     assert mock_api_object.change_output.call_count == 0
     assert mock_api_object.set_enabled_outputs.call_count == 2
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_TURN_ON)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.TURN_ON)
     assert mock_api_object.change_output.call_count == 3
     assert mock_api_object.set_enabled_outputs.call_count == 2
 
@@ -1189,64 +1254,73 @@ async def test_bunch_of_stuff_master(
     mock_api_object: Mock,
 ) -> None:
     """Run bunch of stuff."""
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_TURN_ON)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_TURN_OFF)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_TOGGLE)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.TURN_ON)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.TURN_OFF)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.TOGGLE)
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
     )
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: False},
     )
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_VOLUME_SET,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
     )
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_PAUSE)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_PLAY)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_STOP)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_PREVIOUS_TRACK)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_NEXT_TRACK)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_PAUSE)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_PLAY)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_STOP)
+    await _service_call(
+        hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_PREVIOUS_TRACK
+    )
+    await _service_call(
+        hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_NEXT_TRACK
+    )
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_MEDIA_SEEK,
-        {ATTR_MEDIA_SEEK_POSITION: 35},
+        MediaPlayerService.MEDIA_SEEK,
+        {MediaPlayerServiceArgument.SEEK_POSITION: 35},
     )
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_CLEAR_PLAYLIST)
     await _service_call(
-        hass, TEST_MASTER_ENTITY_NAME, SERVICE_SHUFFLE_SET, {ATTR_MEDIA_SHUFFLE: False}
+        hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.CLEAR_PLAYLIST
+    )
+    await _service_call(
+        hass,
+        TEST_MASTER_ENTITY_NAME,
+        MediaPlayerService.SHUFFLE_SET,
+        {MediaPlayerServiceArgument.SHUFFLE: False},
     )
     # stop player and run more stuff
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.2
     get_request_return_values["player"] = SAMPLE_PLAYER_STOPPED
     updater_update = mock_api_object.start_websocket_handler.call_args[0][2]
     await updater_update(["player"])
     await hass.async_block_till_done()
     # mute from volume==0
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
     )
     # now turn off (stopped and all outputs unselected)
     get_request_return_values["outputs"] = SAMPLE_OUTPUTS_UNSELECTED
     await updater_update(["outputs"])
     await hass.async_block_till_done()
     # toggle from off
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_TOGGLE)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.TOGGLE)
     for output in SAMPLE_OUTPUTS_ON:
         mock_api_object.change_output.assert_any_call(
             output["id"],
@@ -1277,10 +1351,10 @@ async def test_async_play_media_from_paused(hass: HomeAssistant) -> None:
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
         },
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1305,11 +1379,11 @@ async def test_async_play_media_announcement_from_stopped(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
-            ATTR_MEDIA_ANNOUNCE: True,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
+            MediaPlayerServiceArgument.ANNOUNCE: True,
         },
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1324,10 +1398,10 @@ async def test_async_play_media_unsupported(hass: HomeAssistant) -> None:
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.TVSHOW,
-            ATTR_MEDIA_CONTENT_ID: "wontwork.mp4",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.TVSHOW,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "wontwork.mp4",
         },
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1344,11 +1418,11 @@ async def test_async_play_media_announcement_tts_timeout(
         await _service_call(
             hass,
             TEST_MASTER_ENTITY_NAME,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-                ATTR_MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
-                ATTR_MEDIA_ANNOUNCE: True,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
+                MediaPlayerServiceArgument.ANNOUNCE: True,
             },
         )
         state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1363,10 +1437,10 @@ async def test_use_pipe_control_with_no_api(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "librespot-java (pipe)"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "librespot-java (pipe)"},
     )
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_PLAY)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_PLAY)
     assert mock_api_object.start_playback.call_count == 0
 
 
@@ -1376,11 +1450,14 @@ async def test_clear_source(hass: HomeAssistant) -> None:
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: SOURCE_NAME_CLEAR},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: SOURCE_NAME_CLEAR},
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
-    assert state.attributes[ATTR_INPUT_SOURCE] == SOURCE_NAME_DEFAULT
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == SOURCE_NAME_DEFAULT
+    )
 
 
 @pytest.fixture(name="pipe_control_api_object")
@@ -1411,8 +1488,8 @@ async def pipe_control_api_object_fixture(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: "librespot-java (pipe)"},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: "librespot-java (pipe)"},
     )
 
     return pipe_control_api.return_value
@@ -1426,12 +1503,19 @@ async def test_librespot_java_stuff(
 ) -> None:
     """Test options update and librespot-java stuff."""
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
-    assert state.attributes[ATTR_INPUT_SOURCE] == "librespot-java (pipe)"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == "librespot-java (pipe)"
+    )
     # call some basic services
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_STOP)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_PREVIOUS_TRACK)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_NEXT_TRACK)
-    await _service_call(hass, TEST_MASTER_ENTITY_NAME, SERVICE_MEDIA_PLAY)
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_STOP)
+    await _service_call(
+        hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_PREVIOUS_TRACK
+    )
+    await _service_call(
+        hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_NEXT_TRACK
+    )
+    await _service_call(hass, TEST_MASTER_ENTITY_NAME, MediaPlayerService.MEDIA_PLAY)
     pipe_control_api_object.player_pause.assert_called_once()
     pipe_control_api_object.player_prev.assert_called_once()
     pipe_control_api_object.player_next.assert_called_once()
@@ -1440,21 +1524,33 @@ async def test_librespot_java_stuff(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_INPUT_SOURCE: SOURCE_NAME_DEFAULT},
+        MediaPlayerService.SELECT_SOURCE,
+        {MediaPlayerServiceArgument.SOURCE: SOURCE_NAME_DEFAULT},
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
-    assert state.attributes[ATTR_INPUT_SOURCE] == SOURCE_NAME_DEFAULT
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == SOURCE_NAME_DEFAULT
+    )
     # test pipe getting queued externally changes source
     get_request_return_values["queue"] = SAMPLE_QUEUE_PIPE
     updater_update = mock_api_object.start_websocket_handler.call_args[0][2]
     await updater_update(["queue"])
     await hass.async_block_till_done()
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
-    assert state.attributes[ATTR_INPUT_SOURCE] == "librespot-java (pipe)"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE]
+        == "librespot-java (pipe)"
+    )
     # test title and album not reversed when data_kind not url
-    assert state.attributes[ATTR_MEDIA_TITLE] == "librespot-java"
-    assert state.attributes[ATTR_MEDIA_ALBUM_NAME] == "some album"
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "librespot-java"
+    )
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME]
+        == "some album"
+    )
 
 
 @pytest.mark.usefixtures("pipe_control_api_object")
@@ -1464,11 +1560,11 @@ async def test_librespot_java_play_announcement(hass: HomeAssistant) -> None:
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
-            ATTR_MEDIA_ANNOUNCE: True,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
+            MediaPlayerServiceArgument.ANNOUNCE: True,
         },
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1489,10 +1585,10 @@ async def test_librespot_java_play_media_pause_timeout(
         await _service_call(
             hass,
             TEST_MASTER_ENTITY_NAME,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-                ATTR_MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/somefile.mp3",
             },
         )
         state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1543,11 +1639,11 @@ async def test_async_play_media_enqueue(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/play.mp3",
-            ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.PLAY,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/play.mp3",
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
         },
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1562,11 +1658,11 @@ async def test_async_play_media_enqueue(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/replace.mp3",
-            ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.REPLACE,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/replace.mp3",
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.REPLACE,
         },
     )
     mock_api_object.add_to_queue.assert_called_with(
@@ -1575,11 +1671,11 @@ async def test_async_play_media_enqueue(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/add.mp3",
-            ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.ADD,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/add.mp3",
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.ADD,
         },
     )
     mock_api_object.add_to_queue.assert_called_with(
@@ -1588,11 +1684,11 @@ async def test_async_play_media_enqueue(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/add.mp3",
-            ATTR_MEDIA_ENQUEUE: True,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/add.mp3",
+            MediaPlayerServiceArgument.ENQUEUE: True,
         },
     )
     mock_api_object.add_to_queue.assert_called_with(
@@ -1601,11 +1697,11 @@ async def test_async_play_media_enqueue(
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: "http://example.com/next.mp3",
-            ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.NEXT,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/next.mp3",
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.NEXT,
         },
     )
     mock_api_object.add_to_queue.assert_called_with(
@@ -1619,13 +1715,13 @@ async def test_play_owntone_media(hass: HomeAssistant, mock_api_object: Mock) ->
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
-            ATTR_MEDIA_CONTENT_ID: create_media_content_id(
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: create_media_content_id(
                 "some song", "library:track:456"
             ),
-            ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.PLAY,
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
         },
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1645,11 +1741,11 @@ async def test_play_spotify_media(hass: HomeAssistant, mock_api_object: Mock) ->
     await _service_call(
         hass,
         TEST_MASTER_ENTITY_NAME,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_MEDIA_CONTENT_TYPE: "spotify://track",
-            ATTR_MEDIA_CONTENT_ID: "spotify://open.spotify.com/spotify:track:abcdefghi",
-            ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.PLAY,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "spotify://track",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify://open.spotify.com/spotify:track:abcdefghi",
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
         },
     )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)
@@ -1673,11 +1769,11 @@ async def test_play_media_source(hass: HomeAssistant, mock_api_object: Mock) -> 
         await _service_call(
             hass,
             TEST_MASTER_ENTITY_NAME,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_MEDIA_CONTENT_TYPE: "audio/aac",
-                ATTR_MEDIA_CONTENT_ID: "media-source://media_source/test_dir/song.m4a",
-                ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.PLAY,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio/aac",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://media_source/test_dir/song.m4a",
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.PLAY,
             },
         )
     state = hass.states.get(TEST_MASTER_ENTITY_NAME)

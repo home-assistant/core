@@ -9,6 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.opnsense.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
+from . import make_arp_table
 from .const import ARP, CONFIG_DATA, INTERFACES
 
 CONF_OPNSENSE_CLIENT = "opnsense_client"
@@ -43,7 +44,7 @@ def mock_opnsense_client() -> Generator[AsyncMock]:
     ):
         client = mock_client.return_value
         client.get_host_firmware_version.return_value = "25.7.8"
-        client.get_arp_table.return_value = ARP
+        client.get_arp_entries.return_value = make_arp_table(*ARP)
         client.get_interfaces.return_value = INTERFACES
         client.get_device_unique_id.return_value = "mocked_unique_id"
         yield client

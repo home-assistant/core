@@ -10,16 +10,16 @@ from boschshcpy import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -162,7 +162,7 @@ class ClimateControl(SHCEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             if hvac_mode not in self.hvac_modes:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -178,7 +178,7 @@ class ClimateControl(SHCEntity, ClimateEntity):
         # The SHC rejects setpoint writes while the room is in eco.
         if self._device.low:
             self._device.low = False
-        self._device.setpoint_temperature = kwargs[ATTR_TEMPERATURE]
+        self._device.setpoint_temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
 
     @override
     def set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -284,7 +284,7 @@ class HeatingCircuit(SHCEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             if hvac_mode not in self.hvac_modes:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -292,7 +292,7 @@ class HeatingCircuit(SHCEntity, ClimateEntity):
                     translation_placeholders={"hvac_mode": hvac_mode},
                 )
             self.set_hvac_mode(hvac_mode)
-        self._device.setpoint_temperature = kwargs[ATTR_TEMPERATURE]
+        self._device.setpoint_temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
 
     @override
     def set_hvac_mode(self, hvac_mode: HVACMode) -> None:

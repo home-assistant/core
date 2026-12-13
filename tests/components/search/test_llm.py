@@ -7,7 +7,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.search import DOMAIN
 from homeassistant.components.search.llm import SearchTool, async_get_tools
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -109,16 +109,24 @@ async def setup_items(
 
     for index in range(1, 7):
         hass.states.async_set(
-            f"light.kitchen_{index}", "on", {ATTR_FRIENDLY_NAME: f"Kitchen {index}"}
+            f"light.kitchen_{index}",
+            "on",
+            {EntityStateAttribute.FRIENDLY_NAME: f"Kitchen {index}"},
         )
-    hass.states.async_set("sensor.kitchen", "21", {ATTR_FRIENDLY_NAME: "Kitchen"})
+    hass.states.async_set(
+        "sensor.kitchen", "21", {EntityStateAttribute.FRIENDLY_NAME: "Kitchen"}
+    )
     lamp = entity_registry.async_get_or_create(
         "light", "test", "lamp", suggested_object_id="lamp"
     )
     entity_registry.async_update_entity(lamp.entity_id, aliases=["Counter light"])
-    hass.states.async_set(lamp.entity_id, "off", {ATTR_FRIENDLY_NAME: "Lamp"})
     hass.states.async_set(
-        "light.counter_strip", "off", {ATTR_FRIENDLY_NAME: "Counter light strip"}
+        lamp.entity_id, "off", {EntityStateAttribute.FRIENDLY_NAME: "Lamp"}
+    )
+    hass.states.async_set(
+        "light.counter_strip",
+        "off",
+        {EntityStateAttribute.FRIENDLY_NAME: "Counter light strip"},
     )
     entity_registry.async_update_entity(
         "automation.kitchen_lights", aliases=["Cooking lights"]
