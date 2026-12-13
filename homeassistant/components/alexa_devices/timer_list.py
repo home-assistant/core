@@ -205,7 +205,10 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             return
         async with alexa_api_call(self.coordinator):
             await self.coordinator.api.delete_timer(timer_id)
-        cancelled = self._timers.pop(timer_id)
+        cancelled = self._timers.pop(timer_id, None)
+        if cancelled is None:
+            # A push removed it mid-request and already reported it as removed.
+            return
         # The coordinator cache still lists it until the next timer sync; hold
         # the id so an unrelated push cannot resurrect it as a new timer.
         self._cancelled.add(timer_id)

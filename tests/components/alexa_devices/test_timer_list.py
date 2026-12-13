@@ -409,6 +409,49 @@ async def test_timer_cancel_survives_unrelated_update(
     assert state.state == "0"
 
 
+async def test_timer_cancel_removed_mid_request(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a push that removes the timer while cancelling reports it as removed."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # The timer disappears from a push that lands while delete_timer is awaiting
+    without_running = deepcopy(TEST_TIMERS)
+    without_running[TEST_DEVICE_1_SN] = [without_running[TEST_DEVICE_1_SN][1]]
+
+    async def _remove_mid_request(timer_id: str) -> None:
+        await event_handler(deepcopy(without_running))
+
+    mock_amazon_devices_client.delete_timer.side_effect = _remove_mid_request
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.CANCEL_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+        blocking=True,
+    )
+
+    # The push already reported it; the cancel reports nothing further
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "removed"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
+
+
 async def _get_timers(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Return the entity's timers via the get_timers service."""
     result = await hass.services.async_call(
