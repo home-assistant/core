@@ -149,6 +149,17 @@ def _mean(*args: float) -> float:
     return sum(args) / len(args)
 
 
+def _clamp(value: float | None, low: float | None, high: float | None) -> float | None:
+    """Return the value limited to the range, if the bounds are known."""
+    if value is None:
+        return None
+    if low is not None:
+        value = max(value, low)
+    if high is not None:
+        value = min(value, high)
+    return value
+
+
 def _most_frequent_attribute(states: list[State], key: str) -> Any | None:
     """Return the most frequent attribute value.
 
@@ -456,6 +467,17 @@ class ClimateGroup(GroupEntity, ClimateEntity):
             )
         ) is not None:
             self._attr_max_temp = max_temp
+        # The average of the members can be outside the overlapping range, and
+        # a scene can only restore a target that the group accepts
+        self._attr_native_target_temperature = _clamp(
+            self._attr_native_target_temperature, min_temp, max_temp
+        )
+        self._attr_native_target_temperature_low = _clamp(
+            self._attr_native_target_temperature_low, min_temp, max_temp
+        )
+        self._attr_native_target_temperature_high = _clamp(
+            self._attr_native_target_temperature_high, min_temp, max_temp
+        )
         self._attr_target_temperature_step = reduce_attribute(
             temperature_setting_states,
             ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP,
@@ -484,6 +506,9 @@ class ClimateGroup(GroupEntity, ClimateEntity):
             )
         ) is not None:
             self._attr_max_humidity = max_humidity
+        self._attr_target_humidity = _clamp(
+            self._attr_target_humidity, min_humidity, max_humidity
+        )
         self._attr_target_humidity_step = reduce_attribute(
             humidity_states,
             ClimateEntityCapabilityAttribute.TARGET_HUMIDITY_STEP,

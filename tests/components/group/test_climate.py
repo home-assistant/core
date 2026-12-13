@@ -191,6 +191,84 @@ async def test_combined_ranges(hass: HomeAssistant) -> None:
     assert attributes["target_humidity_step"] == 5
 
 
+async def test_averaged_targets_within_combined_ranges(hass: HomeAssistant) -> None:
+    """Test averaged targets are limited to the range all members accept."""
+    await _setup_group(hass, [MEMBER_ONE, MEMBER_TWO])
+
+    features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+        | ClimateEntityFeature.TARGET_HUMIDITY
+    )
+    hass.states.async_set(
+        MEMBER_ONE,
+        "heat_cool",
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            "temperature": 10,
+            "target_temp_low": 6,
+            "target_temp_high": 34,
+            "min_temp": 5,
+            "max_temp": 35,
+            "humidity": 30,
+            "min_humidity": 20,
+            "max_humidity": 60,
+        },
+    )
+    hass.states.async_set(
+        MEMBER_TWO,
+        "heat_cool",
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: features,
+            "temperature": 20,
+            "target_temp_low": 20,
+            "target_temp_high": 25,
+            "min_temp": 20,
+            "max_temp": 25,
+            "humidity": 70,
+            "min_humidity": 50,
+            "max_humidity": 80,
+        },
+    )
+    await hass.async_block_till_done()
+
+    attributes = hass.states.get(CLIMATE_GROUP).attributes
+    assert attributes["temperature"] == 20
+    assert attributes["target_temp_low"] == 20
+    assert attributes["target_temp_high"] == 25
+    assert attributes["humidity"] == 50
+
+    # A scene restores the reported targets, so the group must accept them
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_GROUP,
+            ClimateServiceArgument.TEMPERATURE: attributes["temperature"],
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_GROUP,
+            ClimateServiceArgument.TARGET_TEMP_LOW: attributes["target_temp_low"],
+            ClimateServiceArgument.TARGET_TEMP_HIGH: attributes["target_temp_high"],
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HUMIDITY,
+        {
+            TargetKey.ENTITY_ID: CLIMATE_GROUP,
+            ClimateServiceArgument.HUMIDITY: attributes["humidity"],
+        },
+        blocking=True,
+    )
+
+
 @pytest.mark.parametrize(
     ("service", "service_data"),
     [
