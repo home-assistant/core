@@ -1280,6 +1280,7 @@ class EnergyManager:
                     data["energy_sources"]
                 )
 
+            pruned = None
             if self.data is None or "energy_sources" in update:
                 outputs = self._heat_outputs(data)
                 removed = (
@@ -1288,14 +1289,25 @@ class EnergyManager:
                     else set()
                 )
                 if self._thermal_storage_available:
-                    pruned = self._invalidated_thermal_systems(outputs, removed)
-                    if pruned or self._thermal_prune_pending:
-                        # Persist invalidation before the native update can reach disk.
-                        await self._async_save_thermal_systems(pruned)
+                    invalidated = self._invalidated_thermal_systems(outputs, removed)
+                    if invalidated or self._thermal_prune_pending:
+                        pruned = invalidated
                 elif removed:
                     self._require_thermal_storage()
 
-            self._async_save(data)
+            if pruned is None:
+                self._async_save(data)
+            else:
+                try:
+                    await self._async_save_thermal_systems(pruned, data)
+                except asyncio.CancelledError:
+                    if self.data is data:
+                        self._hass.async_create_task(
+                            self._async_notify_updates(),
+                            "energy preference update listeners",
+                            eager_start=False,
+                        )
+                    raise
         await self._async_notify_updates()
 
     @callback
@@ -1330,14 +1342,35 @@ class EnergyManager:
         return {output: {"revision": uuid4().hex} for output in orphaned.union(removed)}
 
     async def _async_save_thermal_systems(
-        self, changes: dict[str, ThermalSystem]
+        self,
+        changes: dict[str, ThermalSystem],
+        preferences: EnergyPreferences | None = None,
     ) -> None:
         """Persist thermal changes before publishing them."""
         self._require_thermal_storage()
         systems = {**self._thermal_systems, **changes}
-        await self._thermal_store.async_save(systems)
-        self._thermal_systems = systems
-        self._thermal_prune_pending = False
+
+        task = self._hass.async_create_task(
+            self._thermal_store.async_save(systems), "energy thermal storage save"
+        )
+        cancellation = None
+        # The executor can still write after cancellation, so keep the lock held.
+        while not task.done():
+            try:
+                await asyncio.wait((task,))
+            except asyncio.CancelledError as err:
+                if cancellation is None:
+                    cancellation = err
+
+        try:
+            task.result()
+            self._thermal_systems = systems
+            self._thermal_prune_pending = False
+            if preferences is not None:
+                self._async_save(preferences)
+        finally:
+            if cancellation is not None:
+                raise cancellation
 
     def _require_thermal_storage(self) -> None:
         """Raise if thermal storage could not be loaded."""

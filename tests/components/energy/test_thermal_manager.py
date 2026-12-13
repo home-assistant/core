@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
+import threading
 from typing import Any
 from unittest.mock import patch
 
@@ -19,6 +20,7 @@ from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, storage
 from homeassistant.util.file import WriteError
+from homeassistant.util.json import json_loads
 
 OUTPUT = "sensor.delivered_heat"
 REMOVED_OUTPUT = "sensor.removed_heat"
@@ -462,6 +464,103 @@ async def linked_manager(
     await flush_store(manager._store)
     await manager.async_mutate_thermal_system(OUTPUT, None, THERMAL_INPUT)
     return manager
+
+
+@pytest.mark.parametrize(
+    ("remove_output", "write_error", "conflict"),
+    [
+        pytest.param(False, False, "conflict", id="mutation"),
+        pytest.param(True, False, "not_found", id="native-removal"),
+        pytest.param(True, True, None, id="failed-native-removal"),
+    ],
+)
+async def test_cancel_during_thermal_write(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+    remove_output: bool,
+    write_error: bool,
+    conflict: str | None,
+) -> None:
+    """Finish the executor write and publish its result before the next update."""
+    manager = linked_manager
+    original = await manager.async_get_thermal_systems()
+    revision = original[OUTPUT]["revision"]
+    writing = asyncio.Event()
+    release = threading.Event()
+    finished = asyncio.Event()
+    real_write = manager._thermal_store._io.async_write
+
+    def write(json_data: str | bytes) -> None:
+        hass.loop.call_soon_threadsafe(writing.set)
+        release.wait()
+        try:
+            if write_error:
+                raise WriteError("Write failed")
+            hass_storage[data.THERMAL_STORAGE_KEY] = json_loads(json_data)
+        finally:
+            hass.loop.call_soon_threadsafe(finished.set)
+
+    async def write_in_executor(mode: str, json_data: str | bytes) -> None:
+        if writing.is_set():
+            await real_write(mode, json_data)
+        else:
+            await hass.async_add_executor_job(write, json_data)
+
+    with patch.object(
+        manager._thermal_store._io, "async_write", side_effect=write_in_executor
+    ):
+        update = hass.async_create_task(
+            manager.async_update({"energy_sources": []})
+            if remove_output
+            else manager.async_mutate_thermal_system(OUTPUT, revision, None)
+        )
+        try:
+            await writing.wait()
+            assert manager.data is not None
+            assert manager.data["energy_sources"]
+            assert await manager.async_get_thermal_systems() == original
+            waiting = hass.async_create_task(
+                manager.async_mutate_thermal_system(OUTPUT, revision, None)
+            )
+            assert not waiting.done()
+            update.cancel("cancel thermal update")
+            await asyncio.sleep(0)
+            cancelled_again = update.cancel("cancel thermal update again")
+            await asyncio.sleep(0)
+            blocked = not waiting.done()
+        finally:
+            release.set()
+            await finished.wait()
+            with pytest.raises(
+                asyncio.CancelledError, match="^cancel thermal update$"
+            ) as cancelled:
+                await update
+
+        if conflict is None:
+            current = await waiting
+        else:
+            with pytest.raises(data.ThermalSystemError) as err:
+                await waiting
+            assert err.value.code == conflict
+            current = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
+
+    assert cancelled_again
+    assert blocked
+    if write_error:
+        assert isinstance(cancelled.value.__context__, WriteError)
+    assert current.keys() == {"revision"}
+    assert current["revision"] != revision
+    assert manager._thermal_systems == {OUTPUT: current}
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == {OUTPUT: current}
+    await flush_store(manager._store)
+    assert hass_storage[data.STORAGE_KEY]["data"] == manager.data
+    if remove_output and not write_error:
+        assert manager.data["energy_sources"] == []
+        assert await manager.async_get_thermal_systems() == {}
+    else:
+        assert manager.data["energy_sources"]
+        assert await manager.async_get_thermal_systems() == {OUTPUT: current}
 
 
 async def test_registry_rename_during_prune(
