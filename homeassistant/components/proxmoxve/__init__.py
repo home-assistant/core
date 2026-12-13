@@ -15,6 +15,7 @@ from .const import (
     DEFAULT_REALM,
 )
 from .coordinator import (
+    ProxmoxAgentCoordinator,
     ProxmoxConfigEntry,
     ProxmoxRuntimeData,
     ProxmoxSoftwareCoordinator,
@@ -39,9 +40,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxmoxConfigEntry) -> N
     await status_coordinator.async_config_entry_first_refresh()
     software_coordinator = ProxmoxSoftwareCoordinator(hass, entry, status_coordinator)
     await software_coordinator.async_config_entry_first_refresh()
+    agent_coordinator = ProxmoxAgentCoordinator(hass, entry, status_coordinator)
+    # Guest agents are optional, so failing to ping them does not fail the setup
+    await agent_coordinator.async_refresh()
 
     entry.runtime_data = ProxmoxRuntimeData(
-        status=status_coordinator, software=software_coordinator
+        status=status_coordinator,
+        software=software_coordinator,
+        agent=agent_coordinator,
     )
 
     # Register node devices before forwarding platforms so that child devices
