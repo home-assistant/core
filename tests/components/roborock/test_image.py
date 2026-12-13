@@ -22,6 +22,7 @@ from homeassistant.components.roborock.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.util import dt as dt_util
 
 from .conftest import FakeDevice, make_home_trait
@@ -488,6 +489,8 @@ async def test_map_update_does_not_block_state_updates(
 ) -> None:
     """Test slow map updates run in the background without blocking entity updates."""
     assert fake_vacuum.v1_properties is not None
+    initial_image_state = hass.states.get("image.roborock_s7_maxv_upstairs")
+    assert initial_image_state is not None
 
     map_started = asyncio.Event()
     release_map = asyncio.Event()
@@ -554,10 +557,27 @@ async def test_map_update_does_not_block_state_updates(
     finally:
         release_map.set()
 
-    await hass.async_block_till_done()
-    assert fake_vacuum.v1_properties.home.refresh.call_count == 2
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    first_image_state = hass.states.get("image.roborock_s7_maxv_upstairs")
+    assert first_image_state is not None
+    assert first_image_state.state != initial_image_state.state
 
     client = await hass_client()
+    resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
+    assert resp.status == HTTPStatus.OK
+    assert await resp.read() == b"\x89PNG-updated-1"
+
+    # Once the debouncer cooldown elapses, the queued follow-up refresh runs.
+    freezer.tick(timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert fake_vacuum.v1_properties.home.refresh.call_count == 2
+
+    second_image_state = hass.states.get("image.roborock_s7_maxv_upstairs")
+    assert second_image_state is not None
+    assert second_image_state.state != first_image_state.state
+
     resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
     assert resp.status == HTTPStatus.OK
     assert await resp.read() == b"\x89PNG-updated-2"

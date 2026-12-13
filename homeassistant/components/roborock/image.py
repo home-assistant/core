@@ -4,7 +4,6 @@ from datetime import datetime
 import logging
 from typing import override
 
-from roborock.devices.traits.v1.home import HomeTrait
 from roborock.devices.traits.v1.map_content import MapContent
 
 from homeassistant.components.image import ImageEntity
@@ -14,6 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
@@ -23,11 +23,12 @@ from .coordinator import (
     RoborockConfigEntry,
     RoborockCoordinatorType,
     RoborockDataUpdateCoordinator,
+    RoborockMapUpdateCoordinator,
 )
 from .entity import (
     RoborockCoordinatedEntityB01Q7,
     RoborockCoordinatedEntityB01Q10,
-    RoborockCoordinatedEntityV1,
+    RoborockEntity,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -65,8 +66,7 @@ async def async_setup_entry(
                     map_info = map_infos[map_flag]
                     entity = RoborockMap(
                         config_entry,
-                        coordinator,
-                        coordinator.properties_api.home,
+                        coordinator.map_coordinator,
                         map_info.map_flag,
                         map_info.name,
                     )
@@ -107,7 +107,9 @@ async def async_setup_entry(
     )
 
 
-class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
+class RoborockMap(
+    RoborockEntity, CoordinatorEntity[RoborockMapUpdateCoordinator], ImageEntity
+):
     """A class to let you visualize the map."""
 
     _attr_has_entity_name = True
@@ -117,8 +119,7 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
     def __init__(
         self,
         config_entry: RoborockConfigEntry,
-        coordinator: RoborockDataUpdateCoordinator,
-        home_trait: HomeTrait,
+        coordinator: RoborockMapUpdateCoordinator,
         map_flag: int,
         map_name: str,
     ) -> None:
@@ -128,11 +129,12 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
         # in the roborock app. This should be migrated to use map flag for
         # the unique id.
         unique_id = f"{coordinator.duid_slug}_map_{map_name}"
-        RoborockCoordinatedEntityV1.__init__(self, unique_id, coordinator)
+        CoordinatorEntity.__init__(self, coordinator=coordinator)
+        RoborockEntity.__init__(self, unique_id, coordinator.device_info)
         ImageEntity.__init__(self, coordinator.hass)
         self.config_entry = config_entry
         self._attr_name = map_name
-        self._home_trait = home_trait
+        self._home_trait = coordinator.home_trait
         self.map_flag = map_flag
         self.cached_map: bytes | None = None
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -142,7 +144,7 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
     async def async_added_to_hass(self) -> None:
         """When entity is added to hass load any previously cached maps from disk."""
         await super().async_added_to_hass()
-        self._attr_image_last_updated = self.coordinator.last_home_update
+        self._attr_image_last_updated = self.coordinator.data
         self.async_write_ha_state()
 
     @property
@@ -164,7 +166,7 @@ class RoborockMap(RoborockCoordinatedEntityV1, ImageEntity):
             return
         if self.cached_map != map_content.image_content:
             self.cached_map = map_content.image_content
-            self._attr_image_last_updated = self.coordinator.last_home_update
+            self._attr_image_last_updated = self.coordinator.data
         super()._handle_coordinator_update()
 
     @override

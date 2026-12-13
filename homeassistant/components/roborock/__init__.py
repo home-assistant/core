@@ -284,6 +284,9 @@ async def async_setup_device(
             err,
         )
 
+    if isinstance(coordinator, RoborockDataUpdateCoordinator):
+        await coordinator.map_coordinator.async_setup()
+
     entry.runtime_data.add(coordinator)
     async_dispatcher_send(
         hass,
