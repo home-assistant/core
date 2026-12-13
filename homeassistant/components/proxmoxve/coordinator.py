@@ -650,6 +650,7 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
         # VMs with a configured guest agent, which have an entity
         self.known_agents: set[int] = set()
         self.new_agents_callbacks: list[Callable[[list[int]], None]] = []
+        self.failed_agents: set[int] = set()
         # Keep pinging without entities listening, to find agents getting configured
         config_entry.async_on_unload(self.async_add_listener(lambda: None))
 
@@ -672,8 +673,13 @@ class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]])
                     for vmid, node in pingable.items()
                 }
             )
-        for vmid, err in failed.items():
-            _LOGGER.debug("Failed to ping the guest agent of VM %s: %s", vmid, err)
+        for vmid in failed.keys() - self.failed_agents:
+            _LOGGER.info(
+                "Failed to ping the guest agent of VM %s: %s", vmid, failed[vmid]
+            )
+        for vmid in self.failed_agents & data.keys():
+            _LOGGER.info("Pinging the guest agent of VM %s works again", vmid)
+        self.failed_agents = set(failed)
         self._async_add_remove_agents(data)
         return data
 

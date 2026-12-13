@@ -248,10 +248,18 @@ async def test_guest_agent_deconfigured_while_unloaded(
 
 
 @pytest.mark.parametrize(
-    "exception",
+    ("exception", "failed_log", "recovered_log"),
     [
-        ProxmoxAPIError(500, "Internal error", "nodes/pve1/qemu/100/agent/ping"),
-        ProxmoxConnectionError("Connection error"),
+        (
+            ProxmoxAPIError(500, "Internal error", "nodes/pve1/qemu/100/agent/ping"),
+            "Failed to ping the guest agent of VM 100",
+            "Pinging the guest agent of VM 100 works again",
+        ),
+        (
+            ProxmoxConnectionError("Connection error"),
+            "proxmoxve_agent is unavailable",
+            "Fetching proxmoxve_agent data recovered",
+        ),
     ],
     ids=["api_error", "connection_error"],
 )
@@ -260,22 +268,32 @@ async def test_guest_agent_ping_fails(
     mock_proxmox_client: MagicMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     exception: Exception,
+    failed_log: str,
+    recovered_log: str,
 ) -> None:
-    """Test a failing ping makes the sensor unavailable, not off, until it works."""
+    """Test a failing ping makes the sensor unavailable, not off, until it works.
+
+    The failure and the recovery are logged once.
+    """
     await setup_integration(hass, mock_config_entry)
 
     ping = mock_proxmox_client._qemu_mocks[100].agent.ping
     ping.side_effect = exception
     await _tick_agent(hass, freezer)
+    await _tick_agent(hass, freezer)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_UNAVAILABLE
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert caplog.text.count(failed_log) == 1
 
     ping.side_effect = None
     await _tick_agent(hass, freezer)
+    await _tick_agent(hass, freezer)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_ON
+    assert caplog.text.count(recovered_log) == 1
 
 
 async def test_guest_agent_ping_fails_on_setup(
