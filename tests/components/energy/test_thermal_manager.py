@@ -326,6 +326,39 @@ async def entity_input_manager(
 
 
 @pytest.mark.parametrize(
+    "state",
+    ["error", "nan", "+inf", "-inf"],
+)
+async def test_invalid_live_state_value(
+    hass: HomeAssistant,
+    entity_input_manager: data.EnergyManager,
+    state: str,
+) -> None:
+    """Reject invalid readings and retain an existing association."""
+    manager = entity_input_manager
+    attributes = {
+        **ENERGY_ATTRIBUTES,
+        SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
+    }
+    hass.states.async_set(ENTITY_INPUT, "0", attributes)
+    linked = await manager.async_mutate_thermal_system(
+        OUTPUT, None, ENTITY_THERMAL_INPUT
+    )
+    assert linked["heating"]["status"] == "available"
+
+    hass.states.async_set(ENTITY_INPUT, state, attributes)
+    expected = {**linked, "heating": {**linked["heating"], "status": "invalid"}}
+    assert await manager.async_get_thermal_systems() == {OUTPUT: expected}
+
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(
+            OUTPUT, linked["revision"], ENTITY_THERMAL_INPUT
+        )
+    assert err.value.code == "invalid"
+    assert await manager.async_get_thermal_systems() == {OUTPUT: expected}
+
+
+@pytest.mark.parametrize(
     "attributes",
     [
         pytest.param({}, id="missing"),

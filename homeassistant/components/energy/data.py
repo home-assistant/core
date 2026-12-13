@@ -1395,6 +1395,12 @@ class EnergyManager:
             or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
         ):
             return "unavailable"
+        try:
+            value = float(state.state)
+        except ValueError:
+            return "invalid"
+        if not math.isfinite(value):
+            return "invalid"
         attributes = state.attributes
         if attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) not in UnitOfEnergy:
             return "invalid"
