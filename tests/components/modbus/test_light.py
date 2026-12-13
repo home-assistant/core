@@ -5,10 +5,10 @@ import pytest
 
 from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.modbus.const import (
     CALL_TYPE_COIL,
@@ -229,8 +229,8 @@ async def test_all_light(hass: HomeAssistant, mock_do_cycle, expected) -> None:
                 ENTITY_ID,
                 STATE_ON,
                 {
-                    ATTR_BRIGHTNESS: 128,
-                    ATTR_COLOR_TEMP_KELVIN: 4000,
+                    LightEntityStateAttribute.BRIGHTNESS: 128,
+                    LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
                 },
             ),
             State(
@@ -272,12 +272,12 @@ async def test_restore_state_light(
     state_2 = hass.states.get(ENTITY_ID2)
 
     assert state_1.state == STATE_ON
-    assert state_1.attributes.get(ATTR_BRIGHTNESS) == mock_test_state[0].attributes.get(
-        ATTR_BRIGHTNESS
-    )
-    assert state_1.attributes.get(ATTR_COLOR_TEMP_KELVIN) == mock_test_state[
-        0
-    ].attributes.get(ATTR_COLOR_TEMP_KELVIN)
+    assert state_1.attributes.get(
+        LightEntityStateAttribute.BRIGHTNESS
+    ) == mock_test_state[0].attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+    assert state_1.attributes.get(
+        LightEntityStateAttribute.COLOR_TEMP_KELVIN
+    ) == mock_test_state[0].attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN)
 
     assert state_2.state == STATE_ON
 
@@ -372,7 +372,10 @@ async def test_light_service_turn(
                     }
                 ]
             },
-            {ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 2000},
+            {
+                LightServiceArgument.BRIGHTNESS: 128,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 2000,
+            },
             [(1, 50), (2, 0)],
         ),
         (
@@ -387,7 +390,7 @@ async def test_light_service_turn(
                     }
                 ]
             },
-            {ATTR_BRIGHTNESS: 256},
+            {LightServiceArgument.BRIGHTNESS: 256},
             [(1, 100)],
         ),
         (
@@ -402,7 +405,10 @@ async def test_light_service_turn(
                     }
                 ]
             },
-            {ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 3000},
+            {
+                LightServiceArgument.BRIGHTNESS: 128,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            },
             [(2, 20)],
         ),
     ],
@@ -527,12 +533,16 @@ async def test_service_light_update(
         )
         assert (
             expected_brightness is None
-            or hass.states.get(ENTITY_ID).attributes.get(ATTR_BRIGHTNESS)
+            or hass.states.get(ENTITY_ID).attributes.get(
+                LightEntityStateAttribute.BRIGHTNESS
+            )
             == expected_brightness
         )
         assert (
             expected_color_temp is None
-            or hass.states.get(ENTITY_ID).attributes.get(ATTR_COLOR_TEMP_KELVIN)
+            or hass.states.get(ENTITY_ID).attributes.get(
+                LightEntityStateAttribute.COLOR_TEMP_KELVIN
+            )
             == expected_color_temp
         )
     assert hass

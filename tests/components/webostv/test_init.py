@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 from aiowebostv import WebOsTvPairError
 import pytest
 
-from homeassistant.components.media_player import ATTR_INPUT_SOURCE_LIST
+from homeassistant.components.media_player import MediaPlayerEntityCapabilityAttribute
 from homeassistant.components.ssdp import SsdpChange
 from homeassistant.components.webostv.const import CONF_SOURCES, DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -72,7 +72,9 @@ async def test_update_options(hass: HomeAssistant, client) -> None:
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert config_entry.update_listeners is not None
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert sources == ["Input01", "Input02", "Live TV"]
 
     # remove Input01 and reload
@@ -83,7 +85,9 @@ async def test_update_options(hass: HomeAssistant, client) -> None:
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.LOADED
-    sources = hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE_LIST]
+    sources = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert sources == ["Input02", "Live TV"]
 
 

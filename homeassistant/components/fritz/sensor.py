@@ -565,6 +565,6 @@ class FritzBoxLinkSensor(FritzDeviceBase, SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the value reported by the sensor."""
-        if (link_info := self._avm_wrapper.devices[self._mac].link_info) is None:
+        if (link_info := self.coordinator.devices[self._mac].link_info) is None:
             return None
         return self.entity_description.value_fn(link_info)

@@ -1,6 +1,7 @@
 """MediaPlayer platform for Music Assistant integration."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import suppress
 import os
@@ -101,6 +102,9 @@ SUPPORTED_FEATURES_BASE = (
     # background info: https://github.com/home-assistant/core/issues/140118
     | MediaPlayerEntityFeature.PAUSE
 )
+
+# Schema version where play_media takes the picked player and routes it to the right queue
+PLAY_MEDIA_ROUTING_SCHEMA_VERSION = 107
 
 QUEUE_OPTION_MAP = {
     # map from HA enqueue options to MA enqueue options
@@ -297,14 +301,20 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         # active source and source list (translate to HA source names)
         source_mappings: dict[str, str] = {}
         active_source_name: str | None = None
+        name_counts = Counter(x.name for x in player.source_list if not x.passive)
         for source in player.source_list:
+            name = source.name
+            if name_counts[name] > 1 and (owner_id := source.owner_player_id):
+                # another speaker's source can share its name with one of this player's
+                owner = self.mass.players.get(owner_id)
+                name = f"{name} ({owner.name if owner else owner_id})"
             if source.id == player.active_source:
-                active_source_name = source.name
+                active_source_name = name
             if source.passive:
                 # ignore passive sources because HA does not differentiate between
                 # active and passive sources
                 continue
-            source_mappings[source.name] = source.id
+            source_mappings[name] = source.id
         self._attr_source_list = list(source_mappings.keys())
         self._source_list_mapping = source_mappings
         self._attr_source = active_source_name
@@ -623,10 +633,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                     f"Could not resolve {media_id} to playable media item"
                 )
 
-            # determine active queue to send the play request to
+            # only newer servers route the picked player's request to the right queue
             if TYPE_CHECKING:
-                assert self.player.active_source is not None
-            if queue := self.mass.player_queues.get(self.player.active_source):
+                assert self.mass.server_info is not None
+            if (
+                self.mass.server_info.schema_version < PLAY_MEDIA_ROUTING_SCHEMA_VERSION
+                and (queue := self.active_queue)
+            ):
                 queue_id = queue.queue_id
             else:
                 queue_id = self.player_id
@@ -788,6 +801,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             self.mass,
             media_content_id,
             media_content_type,
+            self.player_id,
+            user_from_context(self._context),
         )
 
     @override
@@ -842,7 +857,9 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             current_media.album_artist if current_media is not None else None
         )
         self._attr_media_duration = (
-            current_media.duration if current_media is not None else None
+            int(current_media.duration)
+            if current_media is not None and current_media.duration is not None
+            else None
         )
 
         # the server pushes a fresh position anchor on jumps (e.g. seeking)

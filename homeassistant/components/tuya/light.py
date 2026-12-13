@@ -229,6 +229,10 @@ LIGHTS: dict[DeviceCategory, tuple[TuyaLightEntityDescription, ...]] = {
             translation_key="backlight",
             entity_category=EntityCategory.CONFIG,
         ),
+        TuyaLightEntityDescription(
+            key=DPCode.SWITCH_LED,
+            translation_key="light",
+        ),
     ),
     DeviceCategory.KS: (
         TuyaLightEntityDescription(

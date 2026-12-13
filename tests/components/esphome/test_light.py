@@ -13,18 +13,13 @@ from aioesphomeapi import (
 import pytest
 
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT_LIST,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     FLASH_LONG,
     FLASH_SHORT,
     STATE_ON,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -251,7 +246,7 @@ async def test_light_legacy_brightness(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.BRIGHTNESS,
     ]
 
@@ -306,10 +301,12 @@ async def test_light_brightness_on_off(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.BRIGHTNESS,
     ]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -444,7 +441,7 @@ async def test_light_legacy_white_with_rgb(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.RGB,
         ColorMode.WHITE,
     ]
@@ -867,8 +864,10 @@ async def test_light_rgbw(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGBW]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBW
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.RGBW
+    ]
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBW
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1050,15 +1049,21 @@ async def test_light_rgbww_with_cold_warm_white_support(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.RGB,
         ColorMode.RGBW,
         ColorMode.RGBWW,
         ColorMode.WHITE,
     ]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBWW
-    assert state.attributes[ATTR_RGBWW_COLOR] == (255, 255, 255, 255, 255)
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBWW
+    assert state.attributes[LightEntityStateAttribute.RGBWW_COLOR] == (
+        255,
+        255,
+        255,
+        255,
+        255,
+    )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1270,9 +1275,17 @@ async def test_light_rgbww_without_cold_warm_white_support(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGBWW]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.RGBWW
-    assert state.attributes[ATTR_RGBWW_COLOR] == (255, 255, 255, 255, 0)
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.RGBWW
+    ]
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGBWW
+    assert state.attributes[LightEntityStateAttribute.RGBWW_COLOR] == (
+        255,
+        255,
+        255,
+        255,
+        0,
+    )
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1512,8 +1525,8 @@ async def test_light_color_temp(
     assert state.state == STATE_ON
     attributes = state.attributes
 
-    assert attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 2700
-    assert attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 6500
+    assert attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 2700
+    assert attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 6500
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
@@ -1586,8 +1599,8 @@ async def test_light_color_temp_no_mireds_set(
     assert state.state == STATE_ON
     attributes = state.attributes
 
-    assert attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 0
-    assert attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 0
+    assert attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 0
+    assert attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 0
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
@@ -1691,11 +1704,13 @@ async def test_light_color_temp_legacy(
     assert state.state == STATE_ON
     attributes = state.attributes
 
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
 
-    assert attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 2700
-    assert attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 6500
+    assert attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 2700
+    assert attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 6500
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
@@ -1776,8 +1791,10 @@ async def test_light_rgb_legacy(
     assert state is not None
     assert state.state == STATE_ON
     attributes = state.attributes
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.RGB]
-    assert attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.RGB
+    ]
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1864,7 +1881,10 @@ async def test_light_effects(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT_LIST] == ["effect1", "effect2"]
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
+        "effect1",
+        "effect2",
+    ]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -1935,9 +1955,13 @@ async def test_only_cold_warm_white_support(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 0
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 0
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
@@ -2125,7 +2149,9 @@ async def test_light_no_color_modes(
     state = hass.states.get("light.test_my_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,

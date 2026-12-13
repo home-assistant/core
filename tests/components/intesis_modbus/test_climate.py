@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from intesis_gw_modbus import UnsupportedValueError
 from modbus_connection import IllegalDataAddressError, ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection, WriteEvent
 import pytest
@@ -14,16 +15,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_SWING_MODE,
-    ATTR_SWING_MODES,
-    ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -36,11 +31,10 @@ from homeassistant.components.intesis_modbus.const import CONF_HAS_VANE, DOMAIN
 from homeassistant.components.intesis_modbus.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -82,7 +76,12 @@ async def test_fan_mode_powerful_not_offered_on_three_speed_unit(
     """A unit with three speeds does not list powerful."""
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_FAN_MODES] == ["auto", "low", "medium", "high"]
+    assert state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES] == [
+        "auto",
+        "low",
+        "medium",
+        "high",
+    ]
 
 
 @pytest.mark.parametrize("registers", [{21: 3}])
@@ -208,9 +207,9 @@ async def test_set_temperature_fan_swing(
     assert [(w.address, w.values[0]) for w in writes] == [(4, 245), (2, 3), (3, 2)]
     await _poll(hass, freezer)  # the refresh after a write is debounced
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TEMPERATURE] == 24.5
-    assert state.attributes[ATTR_FAN_MODE] == "high"
-    assert state.attributes[ATTR_SWING_MODE] == "position_2"
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.5
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "high"
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == "position_2"
 
 
 @pytest.mark.parametrize("registers", [{0: 0}])
@@ -236,7 +235,7 @@ async def test_set_temperature_with_hvac_mode(
     assert [(w.address, w.values[0]) for w in writes] == [(1, 4), (0, 1), (4, 220)]
     state = hass.states.get(ENTITY_ID)
     assert state.state == HVACMode.COOL
-    assert state.attributes[ATTR_TEMPERATURE] == 22
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
 
 
 async def test_set_temperature_with_unsupported_hvac_mode_raises(
@@ -317,6 +316,27 @@ async def test_write_failure_raises_home_assistant_error(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == "write_failed"
     assert err.value.translation_placeholders is None
+
+
+async def test_value_the_gateway_library_refuses_raises_validation_error(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A value the library refuses before it writes is reported as invalid."""
+    with (
+        patch(
+            "intesis_gw_modbus.IntesisSingleUnitGateway.async_set_setpoint",
+            side_effect=UnsupportedValueError("refused"),
+        ),
+        pytest.raises(ServiceValidationError) as err,
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.TEMPERATURE: 22},
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "unsupported_value"
 
 
 async def test_write_failing_midway_shows_what_was_applied(
@@ -507,12 +527,13 @@ async def test_unit_without_vane_has_no_swing(
     """An entry set up without a vane offers no swing mode at all."""
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert ATTR_SWING_MODE not in state.attributes
-    assert ATTR_SWING_MODES not in state.attributes
+    assert ClimateEntityStateAttribute.SWING_MODE not in state.attributes
+    assert ClimateEntityCapabilityAttribute.SWING_MODES not in state.attributes
     assert (
-        not state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.SWING_MODE
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.SWING_MODE
     )
-    assert state.attributes[ATTR_FAN_MODE] == "medium"
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "medium"
 
 
 async def test_unreachable_indoor_unit_is_unavailable_then_recovers(
@@ -598,11 +619,11 @@ async def test_temperature_format_follows_the_dip_switches(
         unit.holding[address] = value
     await _poll(hass, freezer)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TEMPERATURE] == 22
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20
-    assert state.attributes[ATTR_MIN_TEMP] == 16
-    assert state.attributes[ATTR_MAX_TEMP] == 30
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1
     writes: list[WriteEvent] = []
     unit.on_write(writes.append)
     await hass.services.async_call(

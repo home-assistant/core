@@ -6,7 +6,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.broadlink.const import DOMAIN
 from homeassistant.components.broadlink.updater import BroadlinkSP4UpdateManager
-from homeassistant.const import ATTR_FRIENDLY_NAME, Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
@@ -43,7 +43,9 @@ async def test_a1_sensor_setup(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -94,7 +96,9 @@ async def test_a1_sensor_update(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -130,7 +134,9 @@ async def test_rm_pro_sensor_setup(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -163,7 +169,9 @@ async def test_rm_pro_sensor_update(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -199,7 +207,9 @@ async def test_rm_pro_filter_crazy_temperature(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -250,7 +260,9 @@ async def test_rm4_pro_hts2_sensor_setup(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -286,7 +298,9 @@ async def test_rm4_pro_hts2_sensor_update(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -344,7 +358,9 @@ async def test_rm4_pro_hts2_sensor_added_after_setup(
     sensors = [entry for entry in entries if entry.domain == Platform.SENSOR]
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -387,7 +403,9 @@ async def test_scb1e_sensor_setup(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors
@@ -455,7 +473,9 @@ async def test_scb1e_sensor_update(
 
     sensors_and_states = {
         (
-            hass.states.get(sensor.entity_id).attributes[ATTR_FRIENDLY_NAME],
+            hass.states.get(sensor.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ],
             hass.states.get(sensor.entity_id).state,
         )
         for sensor in sensors

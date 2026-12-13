@@ -14,15 +14,9 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components import light, switch
-from homeassistant.components.light import LightService
+from homeassistant.components.light import LightService, LightServiceArgument
 from homeassistant.components.switch import SwitchService
-from homeassistant.const import (
-    CONF_PLATFORM,
-    SERVICE_TURN_ON,
-    STATE_ON,
-    SUN_EVENT_SUNRISE,
-    TargetKey,
-)
+from homeassistant.const import CONF_PLATFORM, STATE_ON, SUN_EVENT_SUNRISE, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -217,7 +211,7 @@ async def test_flux_when_switch_is_off(
             side_effect=event_date,
         ),
     ):
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         assert await async_setup_component(
             hass,
             switch.DOMAIN,
@@ -287,7 +281,7 @@ async def test_flux_before_sunrise(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -297,8 +291,8 @@ async def test_flux_before_sunrise(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 112
-    assert call.data[light.ATTR_XY_COLOR] == [0.606, 0.379]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 112
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.606, 0.379]
 
 
 async def test_flux_before_sunrise_known_location(
@@ -346,7 +340,7 @@ async def test_flux_before_sunrise_known_location(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -356,8 +350,8 @@ async def test_flux_before_sunrise_known_location(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 112
-    assert call.data[light.ATTR_XY_COLOR] == [0.606, 0.379]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 112
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.606, 0.379]
 
 
 async def test_flux_after_sunrise_before_sunset(
@@ -410,7 +404,7 @@ async def test_flux_after_sunrise_before_sunset(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -420,8 +414,8 @@ async def test_flux_after_sunrise_before_sunset(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 173
-    assert call.data[light.ATTR_XY_COLOR] == [0.439, 0.37]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 173
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.439, 0.37]
 
 
 async def test_flux_after_sunset_before_stop(
@@ -475,7 +469,7 @@ async def test_flux_after_sunset_before_stop(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -485,8 +479,8 @@ async def test_flux_after_sunset_before_stop(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 146
-    assert call.data[light.ATTR_XY_COLOR] == [0.506, 0.385]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 146
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.506, 0.385]
 
 
 async def test_flux_after_stop_before_sunrise(
@@ -539,7 +533,7 @@ async def test_flux_after_stop_before_sunrise(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -549,8 +543,8 @@ async def test_flux_after_stop_before_sunrise(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 112
-    assert call.data[light.ATTR_XY_COLOR] == [0.606, 0.379]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 112
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.606, 0.379]
 
 
 async def test_flux_with_custom_start_stop_times(
@@ -605,7 +599,7 @@ async def test_flux_with_custom_start_stop_times(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -615,8 +609,8 @@ async def test_flux_with_custom_start_stop_times(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 147
-    assert call.data[light.ATTR_XY_COLOR] == [0.504, 0.385]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 147
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.504, 0.385]
 
 
 async def test_flux_before_sunrise_stop_next_day(
@@ -673,7 +667,7 @@ async def test_flux_before_sunrise_stop_next_day(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -683,8 +677,8 @@ async def test_flux_before_sunrise_stop_next_day(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 112
-    assert call.data[light.ATTR_XY_COLOR] == [0.606, 0.379]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 112
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.606, 0.379]
 
 
 async def test_flux_after_sunrise_before_sunset_stop_next_day(
@@ -741,7 +735,7 @@ async def test_flux_after_sunrise_before_sunset_stop_next_day(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -751,8 +745,8 @@ async def test_flux_after_sunrise_before_sunset_stop_next_day(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 173
-    assert call.data[light.ATTR_XY_COLOR] == [0.439, 0.37]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 173
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.439, 0.37]
 
 
 async def test_flux_after_sunset_before_midnight_stop_next_day(
@@ -809,7 +803,7 @@ async def test_flux_after_sunset_before_midnight_stop_next_day(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -819,8 +813,8 @@ async def test_flux_after_sunset_before_midnight_stop_next_day(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 119
-    assert call.data[light.ATTR_XY_COLOR] == [0.588, 0.386]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 119
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.588, 0.386]
 
 
 async def test_flux_after_sunset_after_midnight_stop_next_day(
@@ -877,7 +871,7 @@ async def test_flux_after_sunset_after_midnight_stop_next_day(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -887,8 +881,8 @@ async def test_flux_after_sunset_after_midnight_stop_next_day(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 114
-    assert call.data[light.ATTR_XY_COLOR] == [0.601, 0.382]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 114
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.601, 0.382]
 
 
 async def test_flux_after_stop_before_sunrise_stop_next_day(
@@ -945,7 +939,7 @@ async def test_flux_after_stop_before_sunrise_stop_next_day(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -955,8 +949,8 @@ async def test_flux_after_stop_before_sunrise_stop_next_day(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 112
-    assert call.data[light.ATTR_XY_COLOR] == [0.606, 0.379]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 112
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.606, 0.379]
 
 
 async def test_flux_with_custom_colortemps(
@@ -1012,7 +1006,7 @@ async def test_flux_with_custom_colortemps(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -1022,8 +1016,8 @@ async def test_flux_with_custom_colortemps(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 159
-    assert call.data[light.ATTR_XY_COLOR] == [0.469, 0.378]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 159
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.469, 0.378]
 
 
 async def test_flux_with_custom_brightness(
@@ -1078,7 +1072,7 @@ async def test_flux_with_custom_brightness(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -1088,8 +1082,8 @@ async def test_flux_with_custom_brightness(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 255
-    assert call.data[light.ATTR_XY_COLOR] == [0.506, 0.385]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 255
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.506, 0.385]
 
 
 async def test_flux_with_multiple_lights(
@@ -1165,7 +1159,7 @@ async def test_flux_with_multiple_lights(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -1175,14 +1169,14 @@ async def test_flux_with_multiple_lights(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_BRIGHTNESS] == 163
-    assert call.data[light.ATTR_XY_COLOR] == [0.46, 0.376]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 163
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.46, 0.376]
     call = turn_on_calls[-2]
-    assert call.data[light.ATTR_BRIGHTNESS] == 163
-    assert call.data[light.ATTR_XY_COLOR] == [0.46, 0.376]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 163
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.46, 0.376]
     call = turn_on_calls[-3]
-    assert call.data[light.ATTR_BRIGHTNESS] == 163
-    assert call.data[light.ATTR_XY_COLOR] == [0.46, 0.376]
+    assert call.data[LightServiceArgument.BRIGHTNESS] == 163
+    assert call.data[LightServiceArgument.XY_COLOR] == [0.46, 0.376]
 
 
 async def test_flux_with_temp(
@@ -1235,7 +1229,7 @@ async def test_flux_with_temp(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -1245,7 +1239,7 @@ async def test_flux_with_temp(
         async_fire_time_changed(hass, test_time)
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
-    assert call.data[light.ATTR_COLOR_TEMP_KELVIN] == 3708
+    assert call.data[LightServiceArgument.COLOR_TEMP_KELVIN] == 3708
 
 
 async def test_flux_with_rgb(
@@ -1298,7 +1292,7 @@ async def test_flux_with_rgb(
             },
         )
         await hass.async_block_till_done()
-        turn_on_calls = async_mock_service(hass, light.DOMAIN, SERVICE_TURN_ON)
+        turn_on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
         await hass.services.async_call(
             switch.DOMAIN,
             SwitchService.TURN_ON,
@@ -1309,5 +1303,5 @@ async def test_flux_with_rgb(
         await hass.async_block_till_done()
     call = turn_on_calls[-1]
     rgb = (255, 198, 152)
-    rounded_call = tuple(map(round, call.data[light.ATTR_RGB_COLOR]))
+    rounded_call = tuple(map(round, call.data[LightServiceArgument.RGB_COLOR]))
     assert rounded_call == rgb

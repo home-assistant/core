@@ -80,11 +80,11 @@ from homeassistant.components.homekit.util import (
 from homeassistant.components.persistent_notification import async_create, async_dismiss
 from homeassistant.const import (
     ATTR_CODE,
-    ATTR_SUPPORTED_FEATURES,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, State
@@ -354,7 +354,7 @@ def test_validate_entity_config() -> None:
 def test_validate_media_player_features() -> None:
     """Test validate modes for media players."""
     config = {}
-    attrs = {ATTR_SUPPORTED_FEATURES: 20873}
+    attrs = {EntityStateAttribute.SUPPORTED_FEATURES: 20873}
     entity_state = State("media_player.demo", "on", attrs)
     assert validate_media_player_features(entity_state, config) is True
 

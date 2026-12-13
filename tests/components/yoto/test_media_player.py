@@ -12,17 +12,11 @@ from yoto_api import Chapter, Track, YotoError
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_PLAY_MEDIA,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -73,11 +67,11 @@ async def test_entity_state(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PLAY, "resume"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next_track"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous_track"),
+        (MediaPlayerService.MEDIA_PLAY, "resume"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next_track"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous_track"),
     ],
 )
 async def test_playback_commands(
@@ -93,7 +87,7 @@ async def test_playback_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -692,10 +686,10 @@ async def test_browse_media_card_detail_failure_raises(
 @pytest.mark.parametrize(
     ("client_method", "service", "service_data"),
     [
-        pytest.param("pause", SERVICE_MEDIA_PAUSE, {}, id="playback"),
+        pytest.param("pause", MediaPlayerService.MEDIA_PAUSE, {}, id="playback"),
         pytest.param(
             "play_card",
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
                 "media_content_type": "music",
                 "media_content_id": "yoto://card/card-test",
@@ -720,6 +714,6 @@ async def test_command_error_raises(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             blocking=True,
         )
