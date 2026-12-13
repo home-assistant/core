@@ -1,7 +1,7 @@
 """Test thermal attachments through the Energy manager."""
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Coroutine, Iterator
 import threading
 from typing import Any
 from unittest.mock import patch
@@ -86,8 +86,25 @@ async def test_native_storage_payload(
 
 
 @pytest.mark.usefixtures("thermal_metadata")
+@pytest.mark.parametrize(
+    "attachment",
+    [
+        pytest.param({}, id="revision-only"),
+        pytest.param(
+            {
+                "heating": {
+                    "input": THERMAL_INPUT,
+                    "effective_from": "2026-01-01T00:00:00+00:00",
+                }
+            },
+            id="linked",
+        ),
+    ],
+)
 async def test_prune_orphan_on_load(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    attachment: dict[str, data.ThermalHeating],
 ) -> None:
     """Persist an orphan as a revision-only entry before the output returns."""
     hass_storage[data.STORAGE_KEY] = {
@@ -107,10 +124,7 @@ async def test_prune_orphan_on_load(
         "data": {
             REMOVED_OUTPUT: {
                 "revision": "stale",
-                "heating": {
-                    "input": THERMAL_INPUT,
-                    "effective_from": "2026-01-01T00:00:00+00:00",
-                },
+                **attachment,
             },
             OUTPUT: {"revision": "retained"},
         },
@@ -123,10 +137,12 @@ async def test_prune_orphan_on_load(
     systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
     revision = systems[REMOVED_OUTPUT]["revision"]
     assert revision != "stale"
-    assert systems[REMOVED_OUTPUT] == {"revision": revision}
+    assert systems[REMOVED_OUTPUT] == {"revision": revision, "retired": True}
 
     reloaded = data.EnergyManager(hass)
-    await reloaded.async_initialize()
+    with patch.object(reloaded._thermal_store, "async_save") as save:
+        await reloaded.async_initialize()
+    save.assert_not_awaited()
     await reloaded.async_update(
         {
             "energy_sources": data.ENERGY_SOURCE_SCHEMA(
@@ -141,6 +157,9 @@ async def test_prune_orphan_on_load(
     with pytest.raises(data.ThermalSystemError) as err:
         await reloaded.async_mutate_thermal_system(REMOVED_OUTPUT, "stale", None)
     assert err.value.code == "conflict"
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"][REMOVED_OUTPUT] == {
+        "revision": revision
+    }
     linked = await reloaded.async_mutate_thermal_system(
         OUTPUT, "retained", THERMAL_INPUT
     )
@@ -176,12 +195,14 @@ async def test_commit_prune_before_native_output_update(
 
     assert hass_storage[data.STORAGE_KEY]["data"]["energy_sources"] == native_sources
     revision_only = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
-    assert revision_only == {"revision": revision_only["revision"]}
+    assert revision_only == {"revision": revision_only["revision"], "retired": True}
     assert revision_only["revision"] != linked["revision"]
 
     reloaded = data.EnergyManager(hass)
     await reloaded.async_initialize()
-    assert await reloaded.async_get_thermal_systems() == {OUTPUT: revision_only}
+    assert await reloaded.async_get_thermal_systems() == {
+        OUTPUT: {"revision": revision_only["revision"]}
+    }
     with pytest.raises(data.ThermalSystemError) as err:
         await reloaded.async_mutate_thermal_system(OUTPUT, linked["revision"], None)
     assert err.value.code == "conflict"
@@ -466,24 +487,15 @@ async def linked_manager(
     return manager
 
 
-@pytest.mark.parametrize(
-    ("remove_output", "write_error", "conflict"),
-    [
-        pytest.param(False, False, "conflict", id="mutation"),
-        pytest.param(True, False, "not_found", id="native-removal"),
-        pytest.param(True, True, None, id="failed-native-removal"),
-    ],
-)
-async def test_cancel_during_thermal_write(
+async def _cancel_blocked_thermal_write(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    linked_manager: data.EnergyManager,
-    remove_output: bool,
-    write_error: bool,
-    conflict: str | None,
-) -> None:
-    """Finish the executor write and publish its result before the next update."""
-    manager = linked_manager
+    manager: data.EnergyManager,
+    operation: Coroutine[Any, Any, data.ThermalSystemStatus | None],
+    *,
+    write_error: WriteError | None = None,
+) -> tuple[asyncio.Task[data.ThermalSystemStatus], asyncio.CancelledError]:
+    """Cancel twice while the tracked executor write holds the update lock."""
     original = await manager.async_get_thermal_systems()
     revision = original[OUTPUT]["revision"]
     writing = asyncio.Event()
@@ -496,8 +508,8 @@ async def test_cancel_during_thermal_write(
         hass.loop.call_soon_threadsafe(writing.set)
         release.wait()
         try:
-            if write_error:
-                raise WriteError("Write failed")
+            if write_error is not None:
+                raise write_error
             hass_storage[data.THERMAL_STORAGE_KEY] = json_loads(json_data)
         finally:
             hass.loop.call_soon_threadsafe(finished.set)
@@ -513,11 +525,7 @@ async def test_cancel_during_thermal_write(
     with patch.object(
         manager._thermal_store._io, "async_write", side_effect=write_in_executor
     ):
-        update = hass.async_create_task(
-            manager.async_update({"energy_sources": []})
-            if remove_output
-            else manager.async_mutate_thermal_system(OUTPUT, revision, None)
-        )
+        update = hass.async_create_task(operation)
         try:
             await writing.wait()
             write_tracked = write_future in hass._tasks
@@ -541,31 +549,91 @@ async def test_cancel_during_thermal_write(
             ) as cancelled:
                 await update
 
-        if conflict is None:
-            current = await waiting
-        else:
-            with pytest.raises(data.ThermalSystemError) as err:
-                await waiting
-            assert err.value.code == conflict
-            current = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
-
     assert write_tracked, "Thermal storage executor job must be foreground tracked"
     assert cancelled_again
     assert blocked
-    if write_error:
-        assert isinstance(cancelled.value.__context__, WriteError)
+    return waiting, cancelled.value
+
+
+async def test_cancel_during_thermal_mutation(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+) -> None:
+    """Publish the completed unlink before checking the waiting mutation."""
+    manager = linked_manager
+    revision = (await manager.async_get_thermal_systems())[OUTPUT]["revision"]
+    preferences = manager.data
+    waiting, _ = await _cancel_blocked_thermal_write(
+        hass,
+        hass_storage,
+        manager,
+        manager.async_mutate_thermal_system(OUTPUT, revision, None),
+    )
+    with pytest.raises(data.ThermalSystemError) as err:
+        await waiting
+    assert err.value.code == "conflict"
+
+    current = (await manager.async_get_thermal_systems())[OUTPUT]
     assert current.keys() == {"revision"}
     assert current["revision"] != revision
-    assert manager._thermal_systems == {OUTPUT: current}
     assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == {OUTPUT: current}
     await flush_store(manager._store)
+    assert manager.data == hass_storage[data.STORAGE_KEY]["data"] == preferences
+
+
+async def test_cancel_during_native_removal(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+) -> None:
+    """Commit the native removal after the executor retires the output."""
+    manager = linked_manager
+    revision = (await manager.async_get_thermal_systems())[OUTPUT]["revision"]
+    waiting, _ = await _cancel_blocked_thermal_write(
+        hass, hass_storage, manager, manager.async_update({"energy_sources": []})
+    )
+    with pytest.raises(data.ThermalSystemError) as err:
+        await waiting
+    assert err.value.code == "not_found"
+
+    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
+    retired_revision = systems[OUTPUT]["revision"]
+    assert retired_revision != revision
+    assert systems == {OUTPUT: {"revision": retired_revision, "retired": True}}
+    assert manager._thermal_systems == systems
+    assert await manager.async_get_thermal_systems() == {}
+    await flush_store(manager._store)
+    assert manager.data is not None
+    assert manager.data["energy_sources"] == []
     assert hass_storage[data.STORAGE_KEY]["data"] == manager.data
-    if remove_output and not write_error:
-        assert manager.data["energy_sources"] == []
-        assert await manager.async_get_thermal_systems() == {}
-    else:
-        assert manager.data["energy_sources"]
-        assert await manager.async_get_thermal_systems() == {OUTPUT: current}
+
+
+async def test_cancel_during_failed_native_removal(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    linked_manager: data.EnergyManager,
+) -> None:
+    """Keep the original output and let the waiting mutation use its revision."""
+    manager = linked_manager
+    revision = (await manager.async_get_thermal_systems())[OUTPUT]["revision"]
+    preferences = manager.data
+    failure = WriteError("Write failed")
+    waiting, cancelled = await _cancel_blocked_thermal_write(
+        hass,
+        hass_storage,
+        manager,
+        manager.async_update({"energy_sources": []}),
+        write_error=failure,
+    )
+    assert cancelled.__context__ is failure
+    current = await waiting
+    assert current.keys() == {"revision"}
+    assert current["revision"] != revision
+    assert await manager.async_get_thermal_systems() == {OUTPUT: current}
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == {OUTPUT: current}
+    await flush_store(manager._store)
+    assert manager.data == hass_storage[data.STORAGE_KEY]["data"] == preferences
 
 
 async def test_registry_rename_during_prune(
@@ -640,7 +708,7 @@ async def test_startup_without_native_preferences(
             OUTPUT, systems[OUTPUT]["revision"], THERMAL_INPUT
         )
     assert err.value.code == "conflict"
-    assert persisted == {"revision": persisted["revision"]}
+    assert persisted == {"revision": persisted["revision"], "retired": True}
 
 
 @pytest.mark.parametrize(
@@ -676,10 +744,11 @@ async def test_unattached_output_removal_invalidates_revision(
         )
     assert err.value.code == "conflict"
     assert persisted is not None
-    assert persisted == {"revision": persisted["revision"]}
+    assert persisted == {"revision": persisted["revision"], "retired": True}
     assert persisted["revision"] != stale_revision
-    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"][output] == persisted
-    assert (await restarted.async_get_thermal_systems())[output] == persisted
+    current = {"revision": persisted["revision"]}
+    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"][output] == current
+    assert (await restarted.async_get_thermal_systems())[output] == current
 
 
 @pytest.mark.parametrize("error", [OSError, WriteError])

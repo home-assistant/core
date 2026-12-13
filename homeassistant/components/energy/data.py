@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from itertools import chain
 import logging
 import math
+import os
 from typing import Any, Literal, NotRequired, TypedDict, override
 from uuid import uuid4
 
@@ -378,10 +379,11 @@ class ThermalHeating(TypedDict):
 
 
 class ThermalSystem(TypedDict):
-    """Thermal attachments for an output, or a revision after unlinking."""
+    """Thermal attachments and revision for a present or retired output."""
 
     revision: str
     heating: NotRequired[ThermalHeating]
+    retired: NotRequired[Literal[True]]
 
 
 type ThermalInputStatus = Literal[
@@ -1170,21 +1172,24 @@ class EnergyManager:
         """Initialize the energy integration."""
         self.data = await self._store.async_load()
         try:
-            self._thermal_systems = await self._thermal_store.async_load() or {}
-        except HomeAssistantError:
+            systems = await self._thermal_store.async_load()
+            self._thermal_storage_available = (
+                systems is not None
+                or not await self._hass.async_add_executor_job(
+                    self._thermal_store_has_corrupt_backup
+                )
+            )
+            self._thermal_systems = systems or {}
+        except HomeAssistantError, OSError:
             self._thermal_storage_available = False
             _LOGGER.warning("Unable to load thermal system storage", exc_info=True)
-        else:
-            self._thermal_storage_available = True
         # A missing native store does not establish that its outputs were removed.
         # We can only detect removals on older Core if the output is still absent.
         if (
             self._thermal_storage_available
             and self.data is not None
             and (
-                pruned := self._invalidated_thermal_systems(
-                    self._heat_outputs(self.data)
-                )
+                pruned := self._thermal_presence_changes(self._heat_outputs(self.data))
             )
         ):
             try:
@@ -1203,6 +1208,16 @@ class EnergyManager:
             self._async_entity_registry_updated,
             event_filter=self._async_filter_power_sensor_registry_updated,
         )
+
+    def _thermal_store_has_corrupt_backup(self) -> bool:
+        """Check for the backup Store leaves when it returns None after corruption."""
+        directory, filename = os.path.split(self._thermal_store.path)
+        prefix = f"{filename}.corrupt."
+        try:
+            with os.scandir(directory) as entries:
+                return any(entry.name.startswith(prefix) for entry in entries)
+        except FileNotFoundError:
+            return False
 
     @callback
     def _async_filter_power_sensor_registry_updated(
@@ -1289,9 +1304,9 @@ class EnergyManager:
                     else set()
                 )
                 if self._thermal_storage_available:
-                    invalidated = self._invalidated_thermal_systems(outputs, removed)
-                    if invalidated or self._thermal_prune_pending:
-                        pruned = invalidated
+                    changes = self._thermal_presence_changes(outputs, removed)
+                    if changes or self._thermal_prune_pending:
+                        pruned = changes
                 elif removed:
                     self._require_thermal_storage()
 
@@ -1330,16 +1345,23 @@ class EnergyManager:
             if source["type"] == "heat"
         }
 
-    def _invalidated_thermal_systems(
+    def _thermal_presence_changes(
         self, outputs: set[str], removed: Iterable[str] = ()
     ) -> dict[str, ThermalSystem]:
-        """Invalidate removed outputs and orphaned links."""
-        orphaned = {
+        """Track removals and reappearances so absent outputs retire only once."""
+        retired = {
             output
             for output, system in self._thermal_systems.items()
-            if output not in outputs and "heating" in system
+            if "retired" in system
         }
-        return {output: {"revision": uuid4().hex} for output in orphaned.union(removed)}
+        absent = (self._thermal_systems.keys() - outputs - retired).union(removed)
+        return {
+            **{
+                output: {"revision": self._thermal_systems[output]["revision"]}
+                for output in retired & outputs
+            },
+            **{output: {"revision": uuid4().hex, "retired": True} for output in absent},
+        }
 
     async def _async_save_thermal_systems(
         self,

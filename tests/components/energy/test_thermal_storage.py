@@ -3,11 +3,12 @@
 import asyncio
 from copy import deepcopy
 import logging
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockUser, flush_store
+from pytest_homeassistant.common import MockUser, async_test_home_assistant, flush_store
 
 from homeassistant.components import websocket_api
 from homeassistant.components.energy import DOMAIN, data, websocket_api as energy_ws
@@ -22,6 +23,46 @@ from homeassistant.util.json import json_loads
 
 OUTPUT = "sensor.delivered_heat"
 INPUT = "sensor.heating_electricity"
+
+
+async def test_corrupt_thermal_storage(tmp_path: Path) -> None:
+    """Preserve the corrupt backup and reject writes after a fresh start."""
+    directory = tmp_path / ".storage"
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    corrupt_json = '{"data":'
+    directory.mkdir()
+    thermal_file.write_text(corrupt_json, encoding="utf-8")
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        manager = data.EnergyManager(hass)
+        await manager.async_initialize()
+        await manager.async_update(
+            {
+                "energy_sources": data.ENERGY_SOURCE_SCHEMA(
+                    [{"type": "heat", "stat_energy_from": OUTPUT}]
+                )
+            }
+        )
+        await flush_store(manager._store)
+        assert not thermal_file.exists()
+        (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
+        assert backup.read_text(encoding="utf-8") == corrupt_json
+        with pytest.raises(data.ThermalSystemError) as err:
+            await manager.async_mutate_thermal_system(OUTPUT, None, None)
+        assert err.value.code == "storage_unavailable"
+        await hass.async_stop(force=True)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        manager = data.EnergyManager(hass)
+        await manager.async_initialize()
+        with pytest.raises(data.ThermalSystemError) as err:
+            await manager.async_mutate_thermal_system(OUTPUT, None, None)
+        assert err.value.code == "storage_unavailable"
+        await hass.async_stop(force=True)
+
+    assert not thermal_file.exists()
+    assert list(directory.glob(f"{thermal_file.name}.corrupt.*")) == [backup]
+    assert backup.read_text(encoding="utf-8") == corrupt_json
 
 
 async def test_save_prefs_thermal_write_error(
