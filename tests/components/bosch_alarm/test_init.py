@@ -22,6 +22,7 @@ def disable_platform_only():
 
 
 @pytest.mark.usefixtures("mock_panel")
+@pytest.mark.parametrize("model", ["solution_3000", "amax_3000"])
 @pytest.mark.parametrize(
     ("host", "expected_url"),
     [
@@ -51,6 +52,24 @@ async def test_panel_configuration_url(
     )
     assert panel_device
     assert panel_device.configuration_url == expected_url
+
+
+@pytest.mark.usefixtures("mock_panel")
+@pytest.mark.parametrize("model", ["b5512"])
+async def test_panel_without_configuration_url(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that B and G series panels, which have no web interface, get no link."""
+    await setup_integration(hass, mock_config_entry)
+
+    panel_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.unique_id or mock_config_entry.entry_id),
+        mock_config_entry.entry_id,
+    )
+    assert panel_device
+    assert panel_device.configuration_url is None
 
 
 @pytest.mark.parametrize("model", ["solution_3000"])
