@@ -68,6 +68,7 @@ async def test_service_device_without_lists(
     )
     assert device.entry_type is dr.DeviceEntryType.SERVICE
     assert device.identifiers == {(DOMAIN, mock_config_entry.unique_id)}
+    assert device.configuration_url == "https://www.anylist.com/account"
 
     await hass.config_entries.async_remove(mock_config_entry.entry_id)
     await hass.async_block_till_done()

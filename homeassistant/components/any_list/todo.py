@@ -51,6 +51,7 @@ async def async_setup_entry(
         entry_type=dr.DeviceEntryType.SERVICE,
         name="AnyList",
         manufacturer="AnyList",
+        configuration_url="https://www.anylist.com/account",
     )
     entity_registry = er.async_get(hass)
 
