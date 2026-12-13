@@ -31,7 +31,8 @@ class VoIPDevice:
     update_listeners: list[Callable[[VoIPDevice], None]] = field(default_factory=list)
     protocol: VoipDatagramProtocol | None = None
     contact: SipEndpoint | None = None
-    needs_call_contact: bool = False
+    incoming_only: bool = False
+    call_peer_host: str | None = None
 
     @property
     def caller_id(self) -> str:
@@ -118,8 +119,8 @@ class VoIPDevices:
                 contact=SipEndpoint(device_data.contact)
                 if device_data and device_data.contact
                 else None,
-                needs_call_contact=device_data is not None
-                and device_data.contact is None,
+                incoming_only=device_data == DeviceContact(None),
+                call_peer_host=device_data.call_peer_host if device_data else None,
             )
 
         @callback
@@ -170,16 +171,27 @@ class VoIPDevices:
             raise RuntimeError("Could not identify VOIP caller")
         voip_id = call_info.caller_endpoint.uri
         host = call_info.caller_endpoint.host
-        if call_info.caller_endpoint.username is None and call_info.peer_address:
+        peer_host = None
+        if (
+            call_info.caller_endpoint.username is None
+            and call_info.peer_address
+            and (
+                isinstance(call_info, RegistrationInfo)
+                or call_info.local_rtp_port is None
+            )
+        ):
             peer_host = call_info.peer_address[0]
-            if peer_host != host:
-                # A proxied registration needs its own approval, even after
-                # the direct phone migrates from its host to the same SIP URI.
-                proxy_id = f"via/{peer_host}/{voip_id}"
-                if isinstance(call_info, RegistrationInfo) or proxy_id in self.devices:
+            proxy_id = f"via/{peer_host}/{voip_id}"
+            if proxy_id in self.devices:
+                voip_id = proxy_id
+            elif isinstance(call_info, RegistrationInfo):
+                known = self.devices.get(voip_id)
+                if peer_host == host and host in self.devices:
+                    voip_id = host
+                elif peer_host != (
+                    known.call_peer_host if known and known.call_peer_host else host
+                ):
                     voip_id = proxy_id
-            elif isinstance(call_info, RegistrationInfo) and host in self.devices:
-                voip_id = host
         voip_device = self.devices.get(voip_id)
         first_request_for_uri = voip_device is None
 
@@ -232,43 +244,50 @@ class VoIPDevices:
         )
 
         if voip_device is not None:
-            if (
-                contact is not None
-                and voip_device.contact != contact
-                and (
-                    not voip_device.needs_call_contact
-                    or voip_device.async_allow_call(self.hass)
-                )
+            if voip_device.incoming_only:
+                return voip_device
+            if not first_request_for_uri and (
+                contact is None or voip_device.contact == contact
             ):
-                # Update VOIP device with contact information from call info
+                return voip_device
+            if first_request_for_uri:
+                voip_device.call_peer_host = peer_host
+            if contact is not None:
                 voip_device.contact = contact
-                voip_device.needs_call_contact = False
-                self.config_entry.async_create_task(
-                    self.hass,
-                    self.device_store.async_update_device(voip_id, contact.sip_header),
-                    "save VoIP call contact",
-                )
+            self._async_save_device(voip_device)
             return voip_device
 
         voip_device = self.devices[voip_id] = VoIPDevice(
             voip_id=voip_id,
             device_id=device.id,
             contact=contact,
-            needs_call_contact=isinstance(call_info, RegistrationInfo),
+            incoming_only=isinstance(call_info, RegistrationInfo),
+            call_peer_host=peer_host if isinstance(call_info, CallInfo) else None,
         )
-        if contact is not None or voip_device.needs_call_contact:
-            self.config_entry.async_create_task(
-                self.hass,
-                self.device_store.async_update_device(
-                    voip_id, contact.sip_header if contact else None
-                ),
-                "save VoIP device contact",
-            )
+        self._async_save_device(voip_device)
 
         for listener in self._new_device_listeners:
             listener(voip_device)
 
         return voip_device
+
+    @callback
+    def _async_save_device(self, device: VoIPDevice) -> None:
+        if (
+            device.contact is None
+            and device.call_peer_host is None
+            and not device.incoming_only
+        ):
+            return
+        self.config_entry.async_create_task(
+            self.hass,
+            self.device_store.async_update_device(
+                device.voip_id,
+                device.contact.sip_header if device.contact else None,
+                device.call_peer_host,
+            ),
+            "save VoIP device contact",
+        )
 
     def __iter__(self) -> Iterator[VoIPDevice]:
         """Iterate over devices."""

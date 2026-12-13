@@ -114,6 +114,8 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         VoIPEntity.__init__(self, voip_device)
         AssistSatelliteEntity.__init__(self)
         RtpDatagramProtocol.__init__(self)
+        if voip_device.incoming_only:
+            self._attr_supported_features = AssistSatelliteEntityFeature(0)
 
         _LOGGER.debug("Assist satellite with device: %s", voip_device)
 
@@ -166,6 +168,8 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         """Run when entity about to be added to hass."""
         await super().async_added_to_hass()
         self.voip_device.protocol = self
+        if self.voip_device.incoming_only:
+            return
 
         assert self.device_entry is not None
         self.async_on_remove(
@@ -240,10 +244,10 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
                 translation_key="non_tts_announcement",
             )
 
-        if self.voip_device.needs_call_contact:
+        if self.voip_device.incoming_only:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="missing_call_contact",
+                translation_key="incoming_only",
             )
 
         self._call_end_future = asyncio.Future()

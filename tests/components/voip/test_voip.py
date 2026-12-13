@@ -18,6 +18,7 @@ from homeassistant.components import (
     assist_pipeline,
     assist_satellite,
     conversation,
+    intent,
     voip,
 )
 
@@ -93,15 +94,17 @@ async def test_reload_waits_for_registration_save(
     unloading = asyncio.Event()
     config_entry.async_on_unload(unloading.set)
 
-    async def save_during_unload(voip_id: str, contact: str | None) -> None:
+    async def save_during_unload(
+        voip_id: str, contact: str | None, peer_host: str | None
+    ) -> None:
         await unloading.wait()
-        await save(voip_id, contact)
+        await save(voip_id, contact, peer_host)
 
     with patch.object(store, "async_update_device", side_effect=save_during_unload):
         voip_devices.async_get_or_create(registration)
         await hass.config_entries.async_reload(config_entry.entry_id)
     restored = config_entry.runtime_data.domain_data.devices.devices[account.uri]
-    assert restored.needs_call_contact
+    assert restored.incoming_only
 
 
 async def test_registered_phone_outbound_contact(
@@ -146,17 +149,20 @@ async def test_registered_phone_outbound_contact(
         tts_token=None,
         media_id_source="tts",
     )
+    assert protocol.is_valid_call(call_info)
+    assert device.contact is None
+    assert not satellite.supported_features
+    assert not intent.async_device_supports_timers(hass, device.device_id)
     for action in (satellite.async_announce, satellite.async_start_conversation):
         with pytest.raises(HomeAssistantError) as err:
             await action(announcement)
-        assert err.value.translation_key == "missing_call_contact"
+        assert err.value.translation_key == "incoming_only"
     config_entry.runtime_data.domain_data.protocol.outgoing_call.assert_not_called()
-    assert protocol.is_valid_call(call_info)
     await hass.async_block_till_done()
     await hass.config_entries.async_reload(config_entry.entry_id)
     restored = config_entry.runtime_data.domain_data.devices.devices[account.uri]
-    assert restored.contact == call_info.contact_endpoint
-    assert not restored.needs_call_contact
+    assert restored.contact is None
+    assert restored.incoming_only
 
 
 async def test_register_then_call(
@@ -262,14 +268,14 @@ async def test_register_then_call(
         device_registry.async_get(device.device_id).configuration_url
         == f"http://{peer[0]}"
     )
-    assert device.contact == SipEndpoint(f"<{call_contact}>")
+    assert device.contact is None
     assert send("REGISTER", 4, account, contact) == b"SIP/2.0 200 OK"
-    assert device.contact == SipEndpoint(f"<{call_contact}>")
+    assert device.contact is None
     await hass.services.async_call(
         "switch", "turn_off", {"entity_id": switch_id}, blocking=True
     )
     assert send("REGISTER", 5, account, contact) == b"SIP/2.0 403 Forbidden"
-    assert device.contact == SipEndpoint(f"<{call_contact}>")
+    assert device.contact is None
     await hass.async_block_till_done()
 
 
@@ -1166,8 +1172,20 @@ async def test_announce(
     voip_devices: VoIPDevices,
     voip_device: VoIPDevice,
     satellite: VoipAssistSatellite,
+    call_info: CallInfo,
 ) -> None:
-    """Test announcement."""
+    """A phone that already has a call route keeps using it after registration."""
+    saved_contact = SipEndpoint("<sip:phone@192.168.1.210:5064>")
+    call_info.contact_endpoint = saved_contact
+    assert voip_devices.async_get_or_create(call_info) is voip_device
+    registration = RegistrationInfo(
+        call_info.caller_endpoint,
+        SipEndpoint("<sip:phone@registrar>"),
+        {},
+        (call_info.caller_endpoint.host, 5060),
+        3600,
+    )
+    assert voip_devices.async_get_or_create(registration) is voip_device
     assert (
         satellite.supported_features
         & assist_satellite.AssistSatelliteEntityFeature.ANNOUNCE
@@ -1210,6 +1228,7 @@ async def test_announce(
         await asyncio.sleep(0)
         satellite.connection_made(Mock())
         mock_protocol.outgoing_call.assert_called_once()
+        assert mock_protocol.outgoing_call.call_args.kwargs["contact"] == saved_contact
 
         # Trigger announcement
         satellite.on_chunk(bytes(_ONE_SECOND))

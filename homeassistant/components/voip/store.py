@@ -16,8 +16,9 @@ _LOGGER = logging.getLogger(__name__)
 class DeviceContact:
     """Device contact data."""
 
-    # A null contact marks a registered phone waiting for its first call.
+    # An empty record marks a phone discovered by registration as incoming-only.
     contact: str | None
+    call_peer_host: str | None = None
 
 
 class DeviceContacts(dict[str, DeviceContact]):
@@ -38,13 +39,16 @@ class VoipStore(Store):
         return self._dict_to_devices(raw_data)
 
     async def async_update_device(
-        self, voip_id: str, contact_header: str | None
+        self,
+        voip_id: str,
+        contact_header: str | None,
+        call_peer_host: str | None = None,
     ) -> None:
         """Update the device store with the contact information."""
         _LOGGER.debug("Saving new VOIP device %s contact %s", voip_id, contact_header)
         async with self._update_lock:
             devices_data = await self.async_load_devices()
-            devices_data[voip_id] = DeviceContact(contact_header)
+            devices_data[voip_id] = DeviceContact(contact_header, call_peer_host)
             await self.async_save(devices_data)
         _LOGGER.debug("Saved new VOIP device contact")
 

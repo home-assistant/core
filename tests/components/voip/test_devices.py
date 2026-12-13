@@ -250,15 +250,12 @@ async def test_device_registry_migration(
     )
 
 
-@pytest.mark.parametrize("direct_call_first", [True, False])
 async def test_host_only_registration_through_proxy(
     hass: HomeAssistant,
     legacy_dev_reg_entry: dr.DeviceEntry,
     voip_devices: VoIPDevices,
     call_info: CallInfo,
     entity_registry: er.EntityRegistry,
-    config_entry: MockConfigEntry,
-    direct_call_first: bool,
 ) -> None:
     """A proxied registration and the direct legacy phone have separate switches."""
     host = call_info.caller_endpoint.host
@@ -272,12 +269,6 @@ async def test_host_only_registration_through_proxy(
         "switch", "turn_on", {"entity_id": switch}, blocking=True
     )
 
-    if direct_call_first:
-        assert protocol.is_valid_call(replace(call_info, peer_address=direct))
-        await hass.async_block_till_done()
-        await hass.config_entries.async_reload(config_entry.entry_id)
-        voip_devices = config_entry.runtime_data.domain_data.devices
-        protocol = HassVoipDatagramProtocol(hass, voip_devices)
     assert not protocol.is_valid_registration(registration)
     await hass.async_block_till_done()
     proxied = voip_devices.async_get_or_create(registration)
@@ -297,12 +288,46 @@ async def test_host_only_registration_through_proxy(
     assert protocol.is_valid_call(replace(call_info, peer_address=proxy))
 
 
+async def test_proxy_registration_after_direct_call(
+    hass: HomeAssistant,
+    legacy_dev_reg_entry: dr.DeviceEntry,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Migrating the direct phone before reload does not approve the proxy."""
+    host = call_info.caller_endpoint.host
+    switch = entity_registry.async_get_entity_id("switch", DOMAIN, f"{host}-allow_call")
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    direct = (host, 5060)
+    assert protocol.is_valid_call(replace(call_info, peer_address=direct))
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    devices = config_entry.runtime_data.domain_data.devices
+    protocol = HassVoipDatagramProtocol(hass, devices)
+    proxy = ("192.168.1.99", 5060)
+    registration = RegistrationInfo(call_info.caller_endpoint, None, {}, proxy, 3600)
+    assert not protocol.is_valid_registration(registration)
+    assert (
+        devices.async_get_or_create(registration).device_id != legacy_dev_reg_entry.id
+    )
+    assert protocol.is_valid_registration(replace(registration, peer_address=direct))
+    # An answer to a call placed by the direct phone's satellite can come from the proxy.
+    answer = replace(call_info, peer_address=proxy, local_rtp_port=4000)
+    assert devices.async_get_or_create(answer).device_id == legacy_dev_reg_entry.id
+    assert protocol.is_valid_call(answer)
+
+
 async def test_legacy_call_through_proxy(
     hass: HomeAssistant,
     legacy_dev_reg_entry: dr.DeviceEntry,
     voip_devices: VoIPDevices,
     call_info: CallInfo,
     entity_registry: er.EntityRegistry,
+    config_entry: MockConfigEntry,
 ) -> None:
     """A first call through a proxy retains the phone's switch."""
     host = call_info.caller_endpoint.host
@@ -319,6 +344,21 @@ async def test_legacy_call_through_proxy(
         entity_registry.async_get_entity_id("switch", DOMAIN, f"{uri}-allow_call")
         == switch
     )
+
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    devices = config_entry.runtime_data.domain_data.devices
+    protocol = HassVoipDatagramProtocol(hass, devices)
+    registration = RegistrationInfo(
+        call_info.caller_endpoint, None, {}, call_info.peer_address, 3600
+    )
+    assert protocol.is_valid_registration(registration)
+    assert (
+        devices.async_get_or_create(registration).device_id == legacy_dev_reg_entry.id
+    )
+    assert not protocol.is_valid_registration(
+        replace(registration, peer_address=(host, 5060))
+    )
+    assert protocol.is_valid_call(call_info)
 
 
 @pytest.mark.parametrize("uri_host", ["home-assistant", "192.168.1.210"])
