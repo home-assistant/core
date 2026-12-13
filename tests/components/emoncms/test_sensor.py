@@ -148,6 +148,13 @@ async def test_coordinator_update(
             None,
             SensorStateClass.MEASUREMENT,
         ),
+        (
+            "generic_feed_whitespace",
+            " \t ",
+            None,
+            None,
+            SensorStateClass.MEASUREMENT,
+        ),
     ],
 )
 async def test_unit_resolution_and_state_class(
