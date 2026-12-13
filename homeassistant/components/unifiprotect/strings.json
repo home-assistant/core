@@ -838,7 +838,7 @@
       "title": "Package binary sensor removed"
     },
     "private_api_entity_removed": {
-      "description": "The entity `{entity_id}` has been removed. It depended on a private API that the integration is phasing out.\n\nUpdate the following automations and scripts:\n{items}",
+      "description": "The entity `{entity_id}` has been removed, and no replacement is available with the current access to the console.\n\nUpdate the following automations and scripts:\n{items}",
       "title": "Entity removed"
     },
     "rtsp_disabled": {
