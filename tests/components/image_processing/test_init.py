@@ -1,13 +1,23 @@
 """The tests for the image_processing component."""
 
 from collections.abc import Callable
+from enum import StrEnum
+from types import ModuleType
 from unittest.mock import PropertyMock, patch
 
 import pytest
-from pytest_homeassistant.common import assert_setup_component, async_capture_events
+from pytest_homeassistant.common import (
+    assert_setup_component,
+    async_capture_events,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components import http, image_processing as ip
+from homeassistant.components.image_processing import (
+    ImageProcessingEntityStateAttribute,
+    ImageProcessingService,
+)
 from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -203,3 +213,36 @@ async def test_update_missing_camera(
         await hass.async_block_till_done()
 
     assert "No camera entity id was set by the image processing entity" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(ip, id="image_processing"),
+        pytest.param(ip.const, id="image_processing.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(
+            ImageProcessingEntityStateAttribute.FACES, "ATTR_", id="ATTR_FACES"
+        ),
+        pytest.param(
+            ImageProcessingEntityStateAttribute.TOTAL_FACES,
+            "ATTR_",
+            id="ATTR_TOTAL_FACES",
+        ),
+        pytest.param(ImageProcessingService.SCAN, "SERVICE_", id="SERVICE_SCAN"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )

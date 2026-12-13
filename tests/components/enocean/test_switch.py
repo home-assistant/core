@@ -10,14 +10,8 @@ from pytest_homeassistant.common import MockConfigEntry, assert_setup_component
 
 from homeassistant.components.enocean import DOMAIN
 from homeassistant.components.enocean.entity import combine_hex
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -119,8 +113,8 @@ async def test_status_telegram(
 @pytest.mark.parametrize(
     ("service", "expected_data"),
     [
-        pytest.param(SERVICE_TURN_ON, "d20101640000000000", id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, "d20101000000000000", id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, "d20101640000000000", id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, "d20101000000000000", id="turn_off"),
     ],
 )
 async def test_switch_command(
@@ -131,7 +125,7 @@ async def test_switch_command(
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: "switch.room0"}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: "switch.room0"}, blocking=True
     )
     await hass.async_block_till_done()
 

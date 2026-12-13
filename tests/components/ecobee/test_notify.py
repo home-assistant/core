@@ -2,11 +2,7 @@
 
 from unittest.mock import MagicMock
 
-from homeassistant.components.notify import (
-    DOMAIN as NOTIFY_DOMAIN,
-    SERVICE_SEND_MESSAGE,
-    NotifyService,
-)
+from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN, NotifyService
 from homeassistant.core import HomeAssistant
 
 from .common import setup_platform
@@ -24,7 +20,7 @@ async def test_notify_entity_service(
     entity_id = "notify.ecobee"
     state = hass.states.get(entity_id)
     assert state is not None
-    assert hass.services.has_service(NOTIFY_DOMAIN, SERVICE_SEND_MESSAGE)
+    assert hass.services.has_service(NOTIFY_DOMAIN, NotifyService.SEND_MESSAGE)
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         NotifyService.SEND_MESSAGE,

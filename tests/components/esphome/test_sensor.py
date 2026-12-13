@@ -16,18 +16,16 @@ from aioesphomeapi import (
 import pytest
 
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
     async_rounded_state,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -128,7 +126,7 @@ async def test_generic_numeric_sensor_with_entity_category_and_icon(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "50"
-    assert state.attributes[ATTR_ICON] == "mdi:leaf"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:leaf"
     entry = entity_registry.async_get("sensor.test_my_sensor")
     assert entry is not None
     # Note that ESPHome includes the EntityInfo type in the unique id
@@ -165,9 +163,16 @@ async def test_generic_numeric_sensor_state_class_measurement(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "50"
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
     entry = entity_registry.async_get("sensor.test_my_sensor")
     assert entry is not None
     # Note that ESPHome includes the EntityInfo type in the unique id
@@ -203,8 +208,11 @@ async def test_generic_numeric_sensor_state_class_measurement_angle(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "50"
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT_ANGLE
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°"
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT_ANGLE
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°"
     entry = entity_registry.async_get("sensor.test_my_sensor")
     assert entry is not None
     # Note that ESPHome includes the EntityInfo type in the unique id
@@ -293,7 +301,10 @@ async def test_generic_numeric_sensor_legacy_last_reset_convert(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "50"
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL_INCREASING
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
 
 
 async def test_generic_numeric_sensor_no_state(
@@ -451,7 +462,10 @@ async def test_generic_text_sensor_device_class_timestamp(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "2023-06-22T18:43:52+00:00"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TIMESTAMP
+    )
 
 
 async def test_generic_text_sensor_device_class_date(
@@ -479,7 +493,7 @@ async def test_generic_text_sensor_device_class_date(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "2023-06-22"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.DATE
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.DATE
 
 
 async def test_generic_numeric_sensor_empty_string_uom(
@@ -507,7 +521,7 @@ async def test_generic_numeric_sensor_empty_string_uom(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "123"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -596,8 +610,11 @@ async def test_sensor_state_class_and_unit_removed_by_firmware_update(
     )
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "W"
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "W"
 
     await reconnect_with_updated_entity_info(
         hass,
@@ -617,5 +634,5 @@ async def test_sensor_state_class_and_unit_removed_by_firmware_update(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "51"
-    assert ATTR_STATE_CLASS not in state.attributes
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert SensorEntityCapabilityAttribute.STATE_CLASS not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes

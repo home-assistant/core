@@ -26,7 +26,7 @@ from homeassistant.helpers.device_registry import (
 from homeassistant.helpers.entity_component import DEFAULT_SCAN_INTERVAL
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import CONF_SOURCE_BOUQUET, DOMAIN
+from .const import CONF_DEEP_STANDBY, CONF_SOURCE_BOUQUET, DEFAULT_DEEP_STANDBY, DOMAIN
 
 LOGGER = logging.getLogger(__package__)
 
@@ -66,7 +66,11 @@ class Enigma2UpdateCoordinator(DataUpdateCoordinator[OpenWebIfStatus]):
         )
 
         self.device = OpenWebIfDevice(
-            session, source_bouquet=config_entry.options.get(CONF_SOURCE_BOUQUET)
+            session,
+            turn_off_to_deep=config_entry.options.get(
+                CONF_DEEP_STANDBY, DEFAULT_DEEP_STANDBY
+            ),
+            source_bouquet=config_entry.options.get(CONF_SOURCE_BOUQUET),
         )
 
         self.device_info = DeviceInfo(

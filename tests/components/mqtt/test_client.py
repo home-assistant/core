@@ -1270,6 +1270,58 @@ async def test_wildcard_resubscribe_while_unsubscribe_in_flight(
 
 @pytest.mark.parametrize(
     ("mqtt_config_entry_data", "mqtt_config_entry_options"),
+    [
+        (
+            {mqtt.CONF_BROKER: "mock-broker"},
+            ENTRY_DEFAULT_BIRTH_MESSAGE,
+        )
+    ],
+    ids=["v5"],
+)
+async def test_wildcard_unsubscribe_while_subscribe_in_flight(
+    hass: HomeAssistant,
+    mock_debouncer: asyncio.Event,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    record_calls: MessageCallbackType,
+) -> None:
+    """Test unsubscribing a wildcard topic while waiting for a SUBACK."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    subscribe = mqtt_client_mock.subscribe.side_effect
+
+    def _subscribe(topic: Any, qos: int = 0, **kwargs: Any) -> tuple[int, int]:
+        if topic == "test/a/#":
+            # Hold back the SUBACK
+            return (0, 1000)
+        return subscribe(topic, qos, **kwargs)
+
+    mqtt_client_mock.subscribe.side_effect = _subscribe
+    mqtt_client_mock.reset_mock()
+
+    await mqtt.async_subscribe(hass, "test/a/#", record_calls)
+    unsub = await mqtt.async_subscribe(hass, "test/b/#", record_calls)
+    await mqtt.async_subscribe(hass, "test/c", record_calls)
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=1))  # cooldown
+    await hass.async_block_till_done()
+    mqtt_client_mock.subscribe.assert_called_once_with("test/a/#", 0, properties=ANY)
+
+    # Unsubscribe test/b/# and receive the UNSUBACK before the SUBACK
+    mock_debouncer.clear()
+    unsub()
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=1))  # cooldown
+    await mock_debouncer.wait()
+    mqtt_client_mock.unsubscribe.assert_called_once_with(["test/b/#"])
+
+    mqtt_client_mock.on_subscribe(Mock(), 0, 1000, [MockMqttReasonCode()], None)
+    await hass.async_block_till_done()
+
+    assert mqtt_client_mock.subscribe.mock_calls == [
+        call("test/a/#", 0, properties=ANY),
+        call([("test/c", 0)], properties=ANY),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mqtt_config_entry_data", "mqtt_config_entry_options"),
     [({mqtt.CONF_BROKER: "mock-broker"}, {mqtt.CONF_DISCOVERY: False})],
 )
 async def test_restore_subscriptions_on_reconnect(

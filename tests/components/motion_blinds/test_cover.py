@@ -10,14 +10,23 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
+    CoverDeviceClass,
     CoverEntityCapabilityAttribute,
     CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
+    CoverState,
 )
-from homeassistant.components.motion_blinds.const import DEFAULT_INTERFACE, DOMAIN
-from homeassistant.const import CONF_API_KEY, CONF_HOST, TargetKey
+from homeassistant.components.motion_blinds.const import (
+    DEFAULT_INTERFACE,
+    DOMAIN,
+    MotionBlindsService,
+    MotionBlindsServiceArgument,
+)
+from homeassistant.const import ATTR_DEVICE_CLASS, CONF_API_KEY, CONF_HOST, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_component import async_update_entity
 
 TEST_HOST = "1.2.3.4"
 TEST_API_KEY = "12ab345c-d67e-8f"
@@ -28,7 +37,7 @@ TEST_BLIND_MAC = "abcdefghijkl0001"
 @pytest.fixture(name="blind_type")
 def blind_type_fixture() -> BlindType:
     """Return the type of the mocked blind."""
-    return BlindType.VenetianBlind
+    return BlindType.RollerBlind
 
 
 @pytest.fixture(name="max_angle")
@@ -39,7 +48,7 @@ def max_angle_fixture() -> int:
 
 @pytest.fixture(name="mock_blind")
 def mock_blind_fixture(blind_type: BlindType, max_angle: int) -> Mock:
-    """Return a mocked blind."""
+    """Return a mocked blind which is fully up."""
     blind = Mock()
     blind.mac = TEST_BLIND_MAC
     blind.device_type = DEVICE_TYPE_BLIND
@@ -48,16 +57,16 @@ def mock_blind_fixture(blind_type: BlindType, max_angle: int) -> Mock:
     blind.wireless_name = "RF"
     blind.battery_voltage = 0
     blind.limit_status = "Limit2Detected"
-    blind.position = 100
-    blind.angle = 90
+    blind.position = 0
+    blind.angle = 0
     blind.max_angle = max_angle
     blind.RSSI = -50
     return blind
 
 
-@pytest.fixture(name="mock_gateway", autouse=True)
-def mock_gateway_fixture(mock_blind: Mock) -> Generator[Mock]:
-    """Mock the connection to a Motion gateway with a single blind."""
+@pytest.fixture(name="mock_connect", autouse=True)
+def mock_connect_fixture(mock_blind: Mock) -> Generator[None]:
+    """Mock the connection to the Motion gateway."""
     gateway = Mock()
     gateway.mac = TEST_GATEWAY_MAC
     gateway.device_type = DEVICE_TYPES_GATEWAY[0]
@@ -83,7 +92,7 @@ def mock_gateway_fixture(mock_blind: Mock) -> Generator[Mock]:
         connect.async_check_interface = AsyncMock(return_value=DEFAULT_INTERFACE)
         connect.async_connect_gateway = AsyncMock(return_value=True)
         connect.gateway_device = gateway
-        yield gateway
+        yield
 
 
 async def _setup(hass: HomeAssistant) -> None:
@@ -99,6 +108,130 @@ async def _setup(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    ("blind_type", "user_device_class", "inverted"),
+    [
+        pytest.param(BlindType.RollerBlind, None, False, id="shade"),
+        pytest.param(BlindType.Awning, None, True, id="awning"),
+        pytest.param(
+            BlindType.RollerBlind,
+            CoverDeviceClass.AWNING,
+            True,
+            id="shade-overridden-to-awning",
+        ),
+        pytest.param(
+            BlindType.Awning,
+            CoverDeviceClass.SHADE,
+            False,
+            id="awning-overridden-to-shade",
+        ),
+    ],
+)
+async def test_cover_direction(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_blind: Mock,
+    blind_type: BlindType,
+    user_device_class: CoverDeviceClass | None,
+    inverted: bool,
+) -> None:
+    """Test position and open/close are inverted for an awning.
+
+    The device class set by the user must take precedence over the device
+    class derived from the blind type.
+    """
+    mock_blind.type = blind_type
+    mock_blind.blind_type = blind_type.name
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=TEST_GATEWAY_MAC,
+        data={CONF_HOST: TEST_HOST, CONF_API_KEY: TEST_API_KEY},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        COVER_DOMAIN, DOMAIN, TEST_BLIND_MAC
+    )
+    assert entity_id is not None
+
+    if user_device_class is not None:
+        # Before the override the direction follows the blind type
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == (CoverState.OPEN if inverted else CoverState.CLOSED)
+
+        entity_registry.async_update_entity(entity_id, device_class=user_device_class)
+        await hass.async_block_till_done()
+
+    # The blind is fully up: a shade is open, an awning is retracted (closed)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == (CoverState.CLOSED if inverted else CoverState.OPEN)
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == (
+        0 if inverted else 100
+    )
+    if user_device_class is not None:
+        assert state.attributes[ATTR_DEVICE_CLASS] == user_device_class
+
+    # The blind is fully down: a shade is closed, an awning is extended (open)
+    mock_blind.position = 100
+    await async_update_entity(hass, entity_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == (CoverState.OPEN if inverted else CoverState.CLOSED)
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == (
+        100 if inverted else 0
+    )
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    open_command = mock_blind.Close if inverted else mock_blind.Open
+    close_command = mock_blind.Open if inverted else mock_blind.Close
+    open_command.assert_called_once_with()
+    close_command.assert_not_called()
+    open_command.reset_mock()
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.CLOSE,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    close_command.assert_called_once_with()
+    open_command.assert_not_called()
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.SET_POSITION,
+        {TargetKey.ENTITY_ID: entity_id, CoverServiceArgument.POSITION: 30},
+        blocking=True,
+    )
+    mock_blind.Set_position.assert_called_once_with(30 if inverted else 70, None, False)
+    mock_blind.Set_position.reset_mock()
+
+    await hass.services.async_call(
+        DOMAIN,
+        MotionBlindsService.SET_ABSOLUTE_POSITION,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            MotionBlindsServiceArgument.ABSOLUTE_POSITION: 30,
+        },
+        blocking=True,
+    )
+    mock_blind.Set_position.assert_called_once_with(30 if inverted else 70, None, False)
+
+
+@pytest.mark.parametrize("blind_type", [BlindType.VenetianBlind])
 @pytest.mark.parametrize(
     (
         "max_angle",
@@ -122,6 +255,7 @@ async def test_tilt(
 ) -> None:
     """Test the tilt of a blind follows the rotation range of its slats."""
     entity_id = "cover.venetianblind_0001"
+    mock_blind.angle = 90
     await _setup(hass)
 
     state = hass.states.get(entity_id)
@@ -166,6 +300,7 @@ async def test_tilt(
     mock_blind.Set_angle.assert_called_once_with(135)
 
 
+@pytest.mark.parametrize("blind_type", [BlindType.VenetianBlind])
 @pytest.mark.parametrize("angle", [0, 180])
 async def test_close_tilt_already_closed(
     hass: HomeAssistant, mock_blind: Mock, angle: int
@@ -183,6 +318,7 @@ async def test_close_tilt_already_closed(
     mock_blind.Set_angle.assert_not_called()
 
 
+@pytest.mark.parametrize("blind_type", [BlindType.VenetianBlind])
 async def test_close_tilt_while_moving(hass: HomeAssistant, mock_blind: Mock) -> None:
     """Test closing the slats while they are opening from a closed position.
 
@@ -215,6 +351,7 @@ async def test_close_tilt_while_moving(hass: HomeAssistant, mock_blind: Mock) ->
 async def test_tilt_only(hass: HomeAssistant, mock_blind: Mock) -> None:
     """Test a tilt only blind is closed at tilt 0 and open at tilt 100."""
     entity_id = "cover.woodshutter_0001"
+    mock_blind.position = 100
     await _setup(hass)
 
     state = hass.states.get(entity_id)

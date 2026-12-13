@@ -12,12 +12,7 @@ from pytest_unordered import unordered
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.config import area_registry
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    PERCENTAGE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PERCENTAGE, EntityStateAttribute, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, label_registry as lr
 from homeassistant.util.dt import utcnow
@@ -39,16 +34,16 @@ async def mock_temperature_humidity_entity(hass: HomeAssistant) -> None:
         "sensor.mock_temperature",
         "20",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     hass.states.async_set(
         "sensor.mock_humidity",
         "50",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
-            ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE,
         },
     )
 
@@ -59,7 +54,7 @@ async def mock_occupancy_entity(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "binary_sensor.mock_occupancy",
         "on",
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.OCCUPANCY},
     )
 
 

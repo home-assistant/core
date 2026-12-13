@@ -34,10 +34,9 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_HOST,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
     UnitOfPower,
@@ -619,8 +618,12 @@ async def test_power_limit_references(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry

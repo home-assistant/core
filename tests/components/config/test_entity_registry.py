@@ -19,7 +19,7 @@ from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerato
 from pytest_unordered import unordered
 
 from homeassistant.components.config import entity_registry
-from homeassistant.const import ATTR_ICON, EntityCategory
+from homeassistant.const import EntityCategory, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -760,7 +760,7 @@ async def test_update_entity(
     state = hass.states.get("test_domain.world")
     assert state is not None
     assert state.name == "before update"
-    assert state.attributes[ATTR_ICON] == "icon:before update"
+    assert state.attributes[EntityStateAttribute.ICON] == "icon:before update"
 
     modified = datetime.fromisoformat("2024-07-17T13:30:00.900075+00:00")
     freezer.move_to(modified)
@@ -816,7 +816,7 @@ async def test_update_entity(
 
     state = hass.states.get("test_domain.world")
     assert state.name == "after update"
-    assert state.attributes[ATTR_ICON] == "icon:after update"
+    assert state.attributes[EntityStateAttribute.ICON] == "icon:after update"
 
     modified = datetime.fromisoformat("2024-07-20T00:00:00.900075+00:00")
     freezer.move_to(modified)
