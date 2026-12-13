@@ -22,7 +22,6 @@ from homeassistant.util.json import JsonObjectType, json_loads_object
 from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
     DEVICE_CONSUMPTION_SCHEMA,
-    ENERGY_SOURCE_SCHEMA,
     FIXED_COSTS_SCHEMA,
     EnergyManager,
     EnergyPreferences,
@@ -330,6 +329,11 @@ class UpdatePreferencesTool(Tool):
         """Update the energy preferences."""
         args = self.parameters(tool_input.tool_args)
         manager = await async_get_manager(hass)
+        source_type_replacements = {
+            source_type: args[key]
+            for source_type, key in _SOURCE_KEYS.items()
+            if key in args
+        }
 
         @callback
         def build_update(current: EnergyPreferences) -> EnergyPreferencesUpdate:
@@ -337,14 +341,6 @@ class UpdatePreferencesTool(Tool):
             update: dict[str, Any] = {
                 key: args[key] for key in _DEVICE_KEYS if key in args
             }
-            if any(key in args for key in _SOURCE_KEYS.values()):
-                lists = {**_format_preferences(current), **args}
-                sources = [
-                    {"type": source_type, **item}
-                    for source_type, key in _SOURCE_KEYS.items()
-                    for item in lists[key]
-                ]
-                update["energy_sources"] = ENERGY_SOURCE_SCHEMA(sources)
             if "fixed_costs" in args:
                 fixed_costs = _with_ids(
                     current.get("fixed_costs", []), args["fixed_costs"]
@@ -353,7 +349,9 @@ class UpdatePreferencesTool(Tool):
             return cast(EnergyPreferencesUpdate, update)
 
         try:
-            await manager.async_update(build_update)
+            await manager.async_update(
+                build_update, source_type_replacements=source_type_replacements
+            )
         except probatio.Invalid as err:
             return ToolResult(data={"error": str(err)}, error=True)
         except ThermalSystemError as err:

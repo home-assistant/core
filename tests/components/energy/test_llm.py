@@ -258,8 +258,8 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
     }
     assert [source["type"] for source in manager.data["energy_sources"]] == [
         "grid",
-        "solar",
         "battery",
+        "solar",
     ]
     # The sensors do not exist, so validation reports issues for each item
     validation = result.data["validation"]
@@ -298,6 +298,47 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
     ]
     # The MCP server encodes the result with the standard JSON encoder
     json.dumps(result.data)
+
+
+@pytest.mark.parametrize(
+    "solar_sources",
+    [
+        pytest.param([{"stat_energy_from": "sensor.new_solar"}], id="replace"),
+        pytest.param([], id="remove"),
+    ],
+)
+async def test_update_sources_preserves_omitted_types(
+    hass: HomeAssistant,
+    api: llm.APIInstance,
+    solar_sources: list[dict[str, str]],
+) -> None:
+    """Keep the values and native order of sources whose types were omitted."""
+    manager = await async_get_manager(hass)
+    await manager.async_update(
+        {
+            "energy_sources": data.ENERGY_SOURCE_SCHEMA(
+                [
+                    {"type": "heat", **HEAT_SOURCE},
+                    {"type": "solar", **SOLAR_SOURCE},
+                    {"type": "battery", **BATTERY_SOURCE},
+                    {"type": "grid", **GRID_SOURCE},
+                ]
+            )
+        }
+    )
+    untouched = [
+        source for source in manager.data["energy_sources"] if source["type"] != "solar"
+    ]
+
+    result = await api.async_call_tool(
+        llm.ToolInput(UPDATE_TOOL, {"solar_sources": solar_sources})
+    )
+
+    assert not result.error
+    assert result.data["preferences"]["solar_sources"] == solar_sources
+    assert [
+        source for source in manager.data["energy_sources"] if source["type"] != "solar"
+    ] == untouched
 
 
 async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> None:

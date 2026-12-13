@@ -1267,8 +1267,10 @@ class EnergyManager:
         self,
         update: EnergyPreferencesUpdate
         | Callable[[EnergyPreferences], EnergyPreferencesUpdate],
+        *,
+        source_type_replacements: dict[str, list[dict[str, Any]]] | None = None,
     ) -> None:
-        """Apply an update or build it from the current preferences under lock."""
+        """Apply preferences under lock, optionally replacing individual source types."""
         async with self._update_lock:
             if self.data is None:
                 data = EnergyManager.default_preferences()
@@ -1279,7 +1281,6 @@ class EnergyManager:
                 update = update(data)
 
             for key in (
-                "energy_sources",
                 "device_consumption",
                 "device_consumption_water",
                 "device_consumption_gas",
@@ -1289,14 +1290,33 @@ class EnergyManager:
                 if key in update:
                     data[key] = update[key]
 
-            # Process energy sources and set stat_rate for power configs
-            if "energy_sources" in update:
+            if source_type_replacements:
+                untouched = [
+                    source
+                    for source in data["energy_sources"]
+                    if source["type"] not in source_type_replacements
+                ]
+                replacements = [
+                    {**source, "type": source_type}
+                    for source_type, sources in source_type_replacements.items()
+                    for source in sources
+                ]
+                validated = ENERGY_SOURCE_SCHEMA([*untouched, *replacements])
+                data["energy_sources"] = [
+                    *untouched,
+                    *self._process_energy_sources(validated[len(untouched) :]),
+                ]
+            elif "energy_sources" in update:
                 data["energy_sources"] = self._process_energy_sources(
-                    data["energy_sources"]
+                    update["energy_sources"]
                 )
 
             pruned = None
-            if self.data is None or "energy_sources" in update:
+            if (
+                self.data is None
+                or source_type_replacements
+                or "energy_sources" in update
+            ):
                 outputs = self._heat_outputs(data)
                 removed = (
                     self._heat_outputs(self.data) - outputs
