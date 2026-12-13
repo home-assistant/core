@@ -39,12 +39,9 @@ if TYPE_CHECKING:
 DATA_CONNECTOR: HassKey[dict[tuple[bool, int, str], aiohttp.BaseConnector]] = HassKey(
     "aiohttp_connector"
 )
-DATA_CLIENTSESSION: HassKey[dict[tuple[bool, int, str], aiohttp.ClientSession]] = (
-    HassKey("aiohttp_clientsession")
-)
-DATA_COOKIELESS_CLIENTSESSION: HassKey[
-    dict[tuple[bool, int, str], aiohttp.ClientSession]
-] = HassKey("aiohttp_cookieless_clientsession")
+DATA_CLIENTSESSION: HassKey[
+    dict[tuple[bool, int, str, bool], aiohttp.ClientSession]
+] = HassKey("aiohttp_clientsession")
 DATA_RESOLVER: HassKey[HassAsyncDNSResolver] = HassKey("aiohttp_resolver")
 
 SERVER_SOFTWARE = (
@@ -234,14 +231,12 @@ def async_get_clientsession(
     *,
     cookies: bool = True,
 ) -> aiohttp.ClientSession:
-    """Return default aiohttp ClientSession.
+    """Return a shared aiohttp ClientSession, optionally disabling cookie storage.
 
     This method must be run in the event loop.
     """
-    session_key = _make_key(verify_ssl, family, ssl_cipher)
-    sessions = hass.data.setdefault(
-        DATA_CLIENTSESSION if cookies else DATA_COOKIELESS_CLIENTSESSION, {}
-    )
+    session_key = _make_key(verify_ssl, family, ssl_cipher, cookies=cookies)
+    sessions = hass.data.setdefault(DATA_CLIENTSESSION, {})
 
     if session_key not in sessions:
         session = _async_create_clientsession(
@@ -444,9 +439,11 @@ def _make_key(
     verify_ssl: bool = True,
     family: socket.AddressFamily = socket.AF_UNSPEC,
     ssl_cipher: ssl_util.SSLCipherList = ssl_util.SSLCipherList.PYTHON_DEFAULT,
-) -> tuple[bool, socket.AddressFamily, ssl_util.SSLCipherList]:
-    """Make a key for connector or session pool."""
-    return (verify_ssl, family, ssl_cipher)
+    *,
+    cookies: bool = True,
+) -> tuple[bool, socket.AddressFamily, ssl_util.SSLCipherList, bool]:
+    """Make a key for the session pool."""
+    return (verify_ssl, family, ssl_cipher, cookies)
 
 
 class HomeAssistantTCPConnector(aiohttp.TCPConnector):
@@ -479,7 +476,7 @@ def _async_get_connector(
 
     This method must be run in the event loop.
     """
-    connector_key = _make_key(verify_ssl, family, ssl_cipher)
+    connector_key = (verify_ssl, family, ssl_cipher)
     connectors = hass.data.setdefault(DATA_CONNECTOR, {})
 
     if connector_key in connectors:

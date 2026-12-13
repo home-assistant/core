@@ -70,7 +70,7 @@ async def test_get_clientsession_with_ssl(hass: HomeAssistant) -> None:
     family = 0
 
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, family, ssl_cipher)
+        (verify_ssl, family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][(verify_ssl, family, ssl_cipher)]
@@ -85,7 +85,7 @@ async def test_get_clientsession_without_ssl(hass: HomeAssistant) -> None:
     family = 0
 
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, family, ssl_cipher)
+        (verify_ssl, family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][(verify_ssl, family, ssl_cipher)]
@@ -132,7 +132,7 @@ async def test_get_clientsession(
         hass, verify_ssl=verify_ssl, family=expected_family, ssl_cipher=ssl_cipher
     )
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, expected_family, ssl_cipher)
+        (verify_ssl, expected_family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][
@@ -212,7 +212,7 @@ async def test_get_clientsession_cleanup(
     )
 
     client_session = hass.data[client.DATA_CLIENTSESSION][
-        (verify_ssl, expected_family, ssl_cipher)
+        (verify_ssl, expected_family, ssl_cipher, True)
     ]
     assert isinstance(client_session, aiohttp.ClientSession)
     connector = hass.data[client.DATA_CONNECTOR][
@@ -262,7 +262,9 @@ async def test_get_clientsession_patched_close(hass: HomeAssistant) -> None:
         session = client.async_get_clientsession(hass)
 
         assert isinstance(
-            hass.data[client.DATA_CLIENTSESSION][(verify_ssl, family, ssl_cipher)],
+            hass.data[client.DATA_CLIENTSESSION][
+                (verify_ssl, family, ssl_cipher, True)
+            ],
             aiohttp.ClientSession,
         )
         assert isinstance(

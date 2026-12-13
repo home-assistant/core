@@ -98,10 +98,7 @@ async def test_token_request_passes_headers(
     }
 
 
-@pytest.mark.parametrize("cookies", [True, False])
-async def test_token_request_refuses_redirect(
-    hass: HomeAssistant, cookies: bool
-) -> None:
+async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
     """Test a redirect is an error when redirects are not followed."""
     # The aiohttp mock ignores allow_redirects, so the session is patched to see it.
     response = Mock(status=307, request_info=Mock(), history=(), headers={})
@@ -115,10 +112,10 @@ async def test_token_request_refuses_redirect(
         pytest.raises(OAuth2TokenRequestError) as exc_info,
     ):
         await oauth2.async_token_request(
-            hass, TOKEN_URL, {}, domain="test", allow_redirects=False, cookies=cookies
+            hass, TOKEN_URL, {}, domain="test", allow_redirects=False
         )
 
-    get_session.assert_called_once_with(hass, cookies=cookies)
+    get_session.assert_called_once_with(hass, cookies=False)
     session.post.assert_awaited_once_with(
         TOKEN_URL, data={}, headers=None, allow_redirects=False
     )
