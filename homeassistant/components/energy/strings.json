@@ -110,19 +110,19 @@
     "thermal_storage_corrupt": {
       "fix_flow": {
         "abort": {
-          "no_longer_quarantined": "The thermal storage is no longer quarantined. If you restored it from a backup, restart Home Assistant to load it."
+          "no_longer_quarantined": "The file containing your Heat source links has changed. Restart Home Assistant to load it."
         },
         "error": {
           "write_failed": "Energy could not save the reset. Try again."
         },
         "step": {
           "confirm": {
-            "description": "Energy found invalid data in the electrical input links for your Heat sources and saved the original file as a backup. Until you reset the links or restore the file from a backup, you cannot add or remove Heat sources or change their output meters. Confirm to reset the links, then open Energy settings to link the inputs again. Your Energy preferences will be kept.",
-            "title": "Reset thermal system links"
+            "description": "Energy could not read the electrical input links for your Heat sources. Energy set aside the unreadable file. You can find saved copies at {backup_path}. These copies may contain invalid data.\n\nTo recover your links, cancel this repair, copy a known-good backup to {original_path}, then restart Home Assistant.\n\nTo start over with empty links, confirm the reset, then open Energy settings to link your inputs again. Resetting keeps your other Energy preferences and the saved files.",
+            "title": "Reset Heat source links"
           }
         }
       },
-      "title": "Thermal system storage is corrupt"
+      "title": "Heat source links could not be loaded"
     },
     "thermal_storage_restart_required": {
       "description": "The thermal storage files changed while the reset was pending. Restart Home Assistant to load the current storage before editing your Heat sources or their electrical input links.",

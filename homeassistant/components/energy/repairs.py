@@ -2,8 +2,6 @@
 
 from typing import override
 
-import probatio
-
 from homeassistant.components.repairs import (
     ConfirmRepairFlow,
     RepairsFlow,
@@ -31,11 +29,9 @@ class ThermalStorageRepairFlow(ConfirmRepairFlow):
         try:
             recovered = await manager.async_recover_thermal_storage()
         except OSError, WriteError, ThermalSystemError:
-            return self.async_show_form(
-                step_id="confirm",
-                data_schema=probatio.Schema({}),
-                errors={"base": "write_failed"},
-            )
+            form = await super().async_step_confirm()
+            form["errors"] = {"base": "write_failed"}
+            return form
         if not recovered:
             return self.async_abort(reason="no_longer_quarantined")
         return self.async_create_entry(data={})

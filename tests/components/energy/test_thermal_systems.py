@@ -155,6 +155,16 @@ async def _command(
     return await client.receive_json()
 
 
+async def _link_current(
+    client: MockHAClientWebSocket, stat: str, output: str = OUTPUT
+) -> dict[str, Any]:
+    """Link using the revision returned by the read API."""
+    systems = (await _command(client, "get_thermal_systems"))["result"]
+    return await _set_link(
+        client, stat, systems.get(output, {}).get("revision"), output
+    )
+
+
 async def _set_link(
     client: MockHAClientWebSocket,
     stat: str,
@@ -182,7 +192,11 @@ async def test_two_clients_and_store_reload(
     """Isolate legacy saves and preserve pairing revisions across a Store reload."""
     legacy = await hass_ws_client(hass)
     prefs = (await _command(legacy, "get_prefs"))["result"]
-    first = (await _set_link(configured_client, INPUT))["result"]
+    systems = (await _command(legacy, "get_thermal_systems"))["result"]
+    assert systems[DISTRICT].keys() == {"revision"}
+    first = (await _set_link(configured_client, INPUT, systems[OUTPUT]["revision"]))[
+        "result"
+    ]
     assert (await _command(legacy, "save_prefs", **prefs))["result"] == prefs
     assert (await _command(legacy, "get_prefs"))["result"] == prefs
     assert not (await _command(legacy, "save_prefs", thermal_systems={}))["success"]
@@ -208,7 +222,10 @@ async def test_two_clients_and_store_reload(
     )
     reloaded = data.EnergyManager(hass)
     await reloaded.async_initialize()
-    assert await reloaded.async_get_thermal_systems() == {OUTPUT: replaced}
+    assert await reloaded.async_get_thermal_systems() == {
+        OUTPUT: replaced,
+        DISTRICT: systems[DISTRICT],
+    }
     assert reloaded.data == prefs
     assert (await _command(legacy, "get_prefs"))["result"] == prefs
 
@@ -224,7 +241,8 @@ async def test_two_clients_and_store_reload(
     assert unlinked.keys() == {"revision"}
     assert (await _command(legacy, "save_prefs", **prefs))["result"] == prefs
     assert (await _command(legacy, "get_thermal_systems"))["result"] == {
-        OUTPUT: unlinked
+        OUTPUT: unlinked,
+        DISTRICT: systems[DISTRICT],
     }
     assert (await _set_link(legacy, INPUT))["error"]["code"] == "conflict"
     assert (await _set_link(legacy, INPUT, unlinked["revision"]))["success"]
@@ -258,11 +276,15 @@ async def test_legacy_output_lifecycle(
     """Clear the attachment on heat deletion or retargeting."""
     client = configured_client
     prefs = (await _command(client, "get_prefs"))["result"]
-    old = (await _set_link(client, INPUT))["result"]
+    old = (await _link_current(client, INPUT))["result"]
     sources = [*replacement_sources, *prefs["energy_sources"][1:]]
     saved = (await _command(client, "save_prefs", energy_sources=sources))["result"]
     assert saved == {**prefs, "energy_sources": sources}
-    assert (await _command(client, "get_thermal_systems"))["result"] == {}
+    systems = (await _command(client, "get_thermal_systems"))["result"]
+    assert systems.keys() == {
+        source["stat_energy_from"] for source in sources if source["type"] == "heat"
+    }
+    assert all(system.keys() == {"revision"} for system in systems.values())
     assert (await _command(client, "save_prefs", **prefs))["result"] == prefs
     current = (await _command(client, "get_thermal_systems"))["result"][OUTPUT]
     assert current.keys() == {"revision"}
@@ -288,7 +310,7 @@ async def test_invalid_input(
     configured_client: MockHAClientWebSocket, stat: str, code: str
 ) -> None:
     """Reject inputs without valid statistics or with ambiguous ownership."""
-    assert (await _set_link(configured_client, stat))["error"]["code"] == code
+    assert (await _link_current(configured_client, stat))["error"]["code"] == code
 
 
 @pytest.mark.parametrize(
@@ -321,7 +343,7 @@ async def test_non_admin_can_read_only(
     configured_client: MockHAClientWebSocket,
 ) -> None:
     """Require admin privileges for thermal mutation."""
-    assert (await _set_link(configured_client, INPUT))["success"]
+    assert (await _link_current(configured_client, INPUT))["success"]
     reader = await hass_ws_client(hass, hass_read_only_access_token)
     assert OUTPUT in (await _command(reader, "get_thermal_systems"))["result"]
     assert (await _set_link(reader, REPLACEMENT))["error"]["code"] == "unauthorized"
@@ -334,8 +356,8 @@ async def test_link_diagnostics(
 ) -> None:
     """Retain the link when its input stops being usable."""
     client = configured_client
-    linked = (await _set_link(client, INPUT))["result"]
-    assert (await _set_link(client, INPUT, output=DISTRICT))["error"]["code"] == (
+    linked = (await _link_current(client, INPUT))["result"]
+    assert (await _link_current(client, INPUT, output=DISTRICT))["error"]["code"] == (
         "ambiguous"
     )
     hass.states.async_set(
@@ -372,7 +394,7 @@ async def test_concurrent_mutations(
 ) -> None:
     """Only one client can update from the same revision."""
     second = await hass_ws_client(hass)
-    first = (await _set_link(configured_client, INPUT))["result"]
+    first = (await _link_current(configured_client, INPUT))["result"]
     succeeded, rejected = sorted(
         await asyncio.gather(
             _set_link(configured_client, INPUT, first["revision"]),
@@ -382,9 +404,9 @@ async def test_concurrent_mutations(
     )
     assert succeeded["success"]
     assert rejected["error"]["code"] == "conflict"
-    assert (await _command(second, "get_thermal_systems"))["result"] == {
-        OUTPUT: succeeded["result"]
-    }
+    assert (await _command(second, "get_thermal_systems"))["result"][OUTPUT] == (
+        succeeded["result"]
+    )
 
 
 async def test_legacy_update_during_validation(hass: HomeAssistant) -> None:
@@ -405,6 +427,7 @@ async def test_legacy_update_during_validation(hass: HomeAssistant) -> None:
             "device_consumption": [{"stat_consumption": INPUT}],
         }
     )
+    initial = (await manager.async_get_thermal_systems())[OUTPUT]
     started = asyncio.Event()
     updated = asyncio.Event()
 
@@ -428,7 +451,9 @@ async def test_legacy_update_during_validation(hass: HomeAssistant) -> None:
     ):
         mutation = asyncio.create_task(
             manager.async_mutate_thermal_system(
-                OUTPUT, None, {"type": "electricity", "stat_consumption": INPUT}
+                OUTPUT,
+                initial["revision"],
+                {"type": "electricity", "stat_consumption": INPUT},
             )
         )
         await started.wait()
@@ -440,7 +465,7 @@ async def test_legacy_update_during_validation(hass: HomeAssistant) -> None:
             await mutation
 
         assert err.value.code == "not_configured"
-        assert await manager.async_get_thermal_systems() == {}
+        assert await manager.async_get_thermal_systems() == {OUTPUT: initial}
 
         await manager.async_update(
             {
@@ -450,7 +475,9 @@ async def test_legacy_update_during_validation(hass: HomeAssistant) -> None:
         )
         hass.states.async_set(INPUT, "12", ENERGY_ATTRIBUTES)
         linked = await manager.async_mutate_thermal_system(
-            OUTPUT, None, {"type": "electricity", "stat_consumption": INPUT}
+            OUTPUT,
+            initial["revision"],
+            {"type": "electricity", "stat_consumption": INPUT},
         )
         assert linked["heating"]["status"] == "available"
         await flush_store(manager._store)
