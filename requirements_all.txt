@@ -733,7 +733,7 @@ bleak-retry-connector==4.7.1
 bleak-smlight==1.1.0
 
 # homeassistant.components.bluetooth
-bleak==3.0.2
+bleak==3.1.0
 
 # homeassistant.components.blebox
 blebox-uniapi==2.5.10
