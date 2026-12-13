@@ -44,6 +44,12 @@
       "caqi": {
         "name": "Common air quality index",
         "state_attributes": {
+          "advice": {
+            "name": "Advice"
+          },
+          "description": {
+            "name": "Description"
+          },
           "level": {
             "name": "Level",
             "state": {
@@ -55,15 +61,7 @@
               "unknown": "Unknown",
               "very_high": "[%key:common::state::very_high%]",
               "very_low": "[%key:common::state::very_low%]"
-            },
-          "advice": {
-            "name": "Advice"
-          },
-          "description": {
-            "name": "Description"
-          },
-          "level": {
-            "name": "Level"
+            }
           }
         }
       },
