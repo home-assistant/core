@@ -30,8 +30,10 @@ from .entity import (
     UnifiEntity,
     UnifiEntityDescription,
     async_client_device_info_fn,
+    async_client_ssid_allowed_fn,
     async_device_available_fn,
     async_device_device_info_fn,
+    async_device_supported_fn,
     is_locally_administered_mac,
 )
 from .hub import UnifiHub
@@ -85,6 +87,9 @@ WIRELESS_DISCONNECTION = (
 @callback
 def async_client_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
     """Check if client is allowed."""
+    if not async_client_ssid_allowed_fn(hub, obj_id):
+        return False
+
     if obj_id in hub.config.option_supported_clients:
         return True
 
@@ -104,13 +109,6 @@ def async_client_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
         if not hub.config.option_track_wired_clients:
             return False
 
-    elif (
-        client.essid
-        and hub.config.option_ssid_filter
-        and client.essid not in hub.config.option_ssid_filter
-    ):
-        return False
-
     return True
 
 
@@ -122,6 +120,11 @@ def async_client_is_connected_fn(hub: UnifiHub, obj_id: str) -> bool:
     if hub.entity_loader.wireless_clients.is_wireless(client) and client.is_wired:
         if not hub.config.option_ignore_wired_bug:
             return False  # Wired bug in action
+
+    if not client.is_wired and not client.access_point_mac:
+        # Wireless client is not associated with an access point. UniFi Network
+        # can keep refreshing last_seen of such clients after they have left.
+        return False
 
     if (
         not client.is_wired
@@ -189,6 +192,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
         heartbeat_timedelta_fn=async_device_heartbeat_timedelta_fn,
         is_connected_fn=lambda hub, obj_id: hub.api.devices[obj_id].state == 1,
         object_fn=lambda api, obj_id: api.devices[obj_id],
+        supported_fn=async_device_supported_fn,
         unique_id_fn=lambda hub, obj_id: obj_id,
         ip_address_fn=lambda api, obj_id: api.devices[obj_id].ip,
         hostname_fn=lambda api, obj_id: None,

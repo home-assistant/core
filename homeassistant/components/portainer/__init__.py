@@ -101,21 +101,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) ->
     system_version_coordinator = PortainerSystemVersionCoordinator(hass, entry, client)
     coordinator.system_version = system_version_coordinator
 
-    async def _defer_initial_refreshes(_: HomeAssistant) -> None:
-        """Defer the first refresh until Home Assistant has started."""
-        hass.async_create_task(
-            docker_disk_space_coordinator.async_refresh(),
-            "portainer_docker_disk_space_initial_refresh",
-        )
-        hass.async_create_task(
-            system_version_coordinator.async_refresh(),
-            "portainer_system_version_initial_refresh",
-        )
-
-    # On lower-end hardware, the DF endpoint can take long, and the version check
-    # waits for GitHub. Do not block the setup, but defer both until HA has started
-    entry.async_on_unload(async_at_started(hass, _defer_initial_refreshes))
-
     entry.runtime_data = coordinator
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -134,6 +119,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) ->
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
+
+    async def _defer_initial_refreshes(_: HomeAssistant) -> None:
+        """Defer the first refresh until Home Assistant has started."""
+        hass.async_create_task(
+            docker_disk_space_coordinator.async_refresh(),
+            "portainer_docker_disk_space_initial_refresh",
+        )
+        hass.async_create_task(
+            system_version_coordinator.async_refresh(),
+            "portainer_system_version_initial_refresh",
+        )
+
+    # On lower-end hardware, the DF endpoint can take long, and the version check
+    # waits for GitHub. Do not block the setup, but defer both until HA has started.
+    # Registered after the platforms, so the DF refresh sees the enabled entities.
+    entry.async_on_unload(async_at_started(hass, _defer_initial_refreshes))
 
     @callback
     def _start_watcher(_hass: HomeAssistant) -> None:
@@ -352,6 +353,38 @@ async def async_migrate_entry(hass: HomeAssistant, entry: PortainerConfigEntry) 
         hass.config_entries.async_update_entry(entry=entry, minor_version=2)
         hass.config_entries.async_schedule_reload(entry.entry_id)
 
+    if entry.minor_version < 3:
+        _async_disable_disk_space_sensors(hass, entry)
+        hass.config_entries.async_update_entry(entry=entry, minor_version=3)
+
+
+# Fixed at the sensors that existed when they became opt-in.
+_DISK_SPACE_TRANSLATION_KEYS = {
+    "container_disk_usage_reclaimable",
+    "container_disk_usage_total_size",
+    "image_disk_usage_reclaimable",
+    "image_disk_usage_total_size",
+    "volume_disk_usage_total_size",
+    "volume_size",
+}
+
+
+@callback
+def _async_disable_disk_space_sensors(
+    hass: HomeAssistant, entry: PortainerConfigEntry
+) -> None:
+    """Disable the disk space sensors, which became opt-in as Docker computes them slowly."""
+    entity_registry = er.async_get(hass)
+    for reg_entry in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if (
+            reg_entry.domain == Platform.SENSOR
+            and reg_entry.translation_key in _DISK_SPACE_TRANSLATION_KEYS
+            and reg_entry.disabled_by in (None, er.RegistryEntryDisabler.DEVICE)
+        ):
+            entity_registry.async_update_entity(
+                reg_entry.entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION
+            )
+
 
 async def async_remove_config_entry_device(
     hass: HomeAssistant,
@@ -360,18 +393,28 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Remove a config entry from a device."""
     coordinator = entry.runtime_data
-    valid_identifiers: set[tuple[str, str]] = set()
+    valid_identifiers: set[tuple[str, str]] = {(DOMAIN, entry.entry_id)}
 
-    # The Portainer integration creates devices for both
-    # endpoints and containers. That's why we're doing it double
-    valid_identifiers.update(
-        (DOMAIN, f"{entry.entry_id}_{endpoint_id}") for endpoint_id in coordinator.data
-    )
-
-    valid_identifiers.update(
-        (DOMAIN, f"{entry.entry_id}_{container_name}")
-        for endpoint in coordinator.data.values()
-        for container_name in endpoint.containers
-    )
+    for endpoint_id, endpoint in coordinator.data.items():
+        prefix = f"{entry.entry_id}_{endpoint_id}"
+        valid_identifiers.add((DOMAIN, prefix))
+        valid_identifiers.update(
+            (DOMAIN, f"{prefix}_{container_name}")
+            for container_name in endpoint.containers
+        )
+        # Keep legacy container identifiers protected for devices created
+        # before container identifiers included the endpoint ID.
+        valid_identifiers.update(
+            (DOMAIN, f"{entry.entry_id}_{container_name}")
+            for container_name in endpoint.containers
+        )
+        valid_identifiers.update(
+            (DOMAIN, f"{prefix}_stack_{stack_data.stack.id}")
+            for stack_data in endpoint.stacks.values()
+        )
+        valid_identifiers.update(
+            (DOMAIN, f"{prefix}_volume_{volume_name}")
+            for volume_name in endpoint.volumes
+        )
 
     return not device.identifiers.intersection(valid_identifiers)

@@ -14,6 +14,7 @@ from aioshelly.rpc_device import RpcDevice
 from awesomeversion import AwesomeVersion
 import probatio
 
+from homeassistant.components.network import async_get_source_ip
 from homeassistant.components.repairs import (
     ConfirmRepairFlow,
     RepairsFlow,
@@ -40,7 +41,6 @@ from .const import (
     BLEScannerMode,
 )
 from .utils import (
-    get_coiot_address,
     get_coiot_port,
     get_device_entry_gen,
     get_rpc_key_id,
@@ -339,6 +339,7 @@ def async_manage_ir_raw_receive_disabled_issue(
                 "ip_address": device.ip_address,
             },
             data={"entry_id": entry.entry_id},
+            config_entry_id=entry.entry_id,
         )
         return
 
@@ -375,10 +376,8 @@ class CoiotConfigureFlow(ShellyBlockRepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Handle the confirm step of a fix flow."""
-        coiot_addr = await get_coiot_address(self.hass)
+        coiot_addr = await async_get_source_ip(self.hass, self._device.ip_address)
         coiot_port = get_coiot_port(self.hass)
-        if coiot_addr is None or coiot_port is None:
-            return self.async_abort(reason="cannot_configure")
         try:
             await self._device.configure_coiot_protocol(coiot_addr, coiot_port)
             await self._device.trigger_reboot()
@@ -501,10 +500,9 @@ class DisableOutboundWebSocketFlow(ShellyRpcRepairsFlow):
 class ShellyRpcMenuRepairsFlow(RepairsFlow):
     """Handler for an issue fixing flow with confirm and ignore menu."""
 
-    def __init__(self, device: RpcDevice, issue_id: str) -> None:
+    def __init__(self, device: RpcDevice) -> None:
         """Initialize."""
         self._device = device
-        self.issue_id = issue_id
 
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
@@ -609,12 +607,12 @@ async def async_create_fix_flow(
         return DisableOutboundWebSocketFlow(device)
 
     if "open_wifi_ap" in issue_id:
-        return DisableOpenWiFiApFlow(device, issue_id)
+        return DisableOpenWiFiApFlow(device)
 
     if "rtsp_disabled" in issue_id:
-        return EnableRtspFlow(device, issue_id)
+        return EnableRtspFlow(device)
 
     if "ir_raw_receive_disabled" in issue_id:
-        return EnableIrRawReceiveFlow(device, issue_id)
+        return EnableIrRawReceiveFlow(device)
 
     return ConfirmRepairFlow()

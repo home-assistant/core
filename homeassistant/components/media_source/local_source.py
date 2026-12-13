@@ -323,9 +323,10 @@ class LocalSource(MediaSource):
     def _build_item_response(
         self, source_dir_id: str, path: Path, is_child: bool = False
     ) -> BrowseMediaSource | None:
-        mime_type, _ = mimetypes.guess_type(str(path))
         is_file = path.is_file()
         is_dir = path.is_dir()
+        # A directory name can look like a file name, such as album.png.
+        mime_type = mimetypes.guess_type(str(path))[0] if is_file else None
 
         # Make sure it's a file or directory
         if not is_file and not is_dir:
@@ -412,7 +413,7 @@ class LocalMediaView(http.HomeAssistantView):
         media_path = self.source.async_full_path(source_dir_id, location)
 
         # Check that the file exists
-        if not self.hass.async_add_executor_job(media_path.is_file):
+        if not await self.hass.async_add_executor_job(media_path.is_file):
             raise web.HTTPNotFound
 
         # Check that it's a media file

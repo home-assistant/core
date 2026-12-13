@@ -4,24 +4,22 @@ from unittest.mock import MagicMock
 
 from demetriek import LaMetricConnectionError, LaMetricError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lametric.const import DOMAIN
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    PERCENTAGE,
     STATE_UNAVAILABLE,
     EntityCategory,
+    EntityStateAttribute,
+    Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,28 +28,21 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 pytestmark = pytest.mark.usefixtures("init_integration")
 
 
+@pytest.mark.parametrize("init_integration", [Platform.NUMBER], indirect=True)
 async def test_brightness(
     hass: HomeAssistant,
     mock_lametric: MagicMock,
+    mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the LaMetric display brightness controls."""
-    state = hass.states.get("number.frenck_s_lametric_brightness")
-    assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Frenck's LaMetric Brightness"
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_MIN) == 2
-    assert state.attributes.get(ATTR_STEP) == 1
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
-    assert state.state == "100"
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
-    entry = entity_registry.async_get(state.entity_id)
+    entry = entity_registry.async_get("number.frenck_s_lametric_brightness")
     assert entry
     assert entry.device_id
-    assert entry.entity_category is EntityCategory.CONFIG
-    assert entry.unique_id == "SA110405124500W00BS9-brightness"
 
     device = device_registry.async_get(entry.device_id)
     assert device
@@ -70,10 +61,10 @@ async def test_brightness(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: "number.frenck_s_lametric_brightness",
-            ATTR_VALUE: 21,
+            TargetKey.ENTITY_ID: "number.frenck_s_lametric_brightness",
+            NumberServiceArgument.VALUE: 21,
         },
         blocking=True,
     )
@@ -92,11 +83,14 @@ async def test_volume(
     """Test the LaMetric volume controls."""
     state = hass.states.get("number.frenck_s_lametric_volume")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Frenck's LaMetric Volume"
-    assert state.attributes.get(ATTR_MAX) == 100
-    assert state.attributes.get(ATTR_MIN) == 0
-    assert state.attributes.get(ATTR_STEP) == 1
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "Frenck's LaMetric Volume"
+    )
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1
     assert state.state == "100"
 
     entry = entity_registry.async_get(state.entity_id)
@@ -121,10 +115,10 @@ async def test_volume(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: "number.frenck_s_lametric_volume",
-            ATTR_VALUE: 42,
+            TargetKey.ENTITY_ID: "number.frenck_s_lametric_volume",
+            NumberServiceArgument.VALUE: 42,
         },
         blocking=True,
     )
@@ -150,10 +144,10 @@ async def test_number_error(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.frenck_s_lametric_volume",
-                ATTR_VALUE: 42,
+                TargetKey.ENTITY_ID: "number.frenck_s_lametric_volume",
+                NumberServiceArgument.VALUE: 42,
             },
             blocking=True,
         )
@@ -179,10 +173,10 @@ async def test_number_connection_error(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: "number.frenck_s_lametric_volume",
-                ATTR_VALUE: 42,
+                TargetKey.ENTITY_ID: "number.frenck_s_lametric_volume",
+                NumberServiceArgument.VALUE: 42,
             },
             blocking=True,
         )
@@ -201,5 +195,5 @@ async def test_computer_powered_devices(
     state = hass.states.get("number.time_brightness")
     assert state
     assert state.state == "75"
-    assert state.attributes[ATTR_MIN] == 2
-    assert state.attributes[ATTR_MAX] == 76
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 2
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 76

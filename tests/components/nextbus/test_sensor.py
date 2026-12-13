@@ -17,7 +17,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_NAME, CONF_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import assert_setup_sensor
@@ -201,7 +200,8 @@ async def test_concurrent_setup_shares_coordinator(
         entry.add_to_hass(hass)
         entries.append(entry)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    # Setting up one entry sets up the integration, which sets up all entries.
+    assert await hass.config_entries.async_setup(entries[0].entry_id)
     await hass.async_block_till_done()
 
     assert entries[0].state is ConfigEntryState.LOADED

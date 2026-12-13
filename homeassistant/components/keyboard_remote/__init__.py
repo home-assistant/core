@@ -10,9 +10,6 @@ from typing import TYPE_CHECKING, Any
 from asyncinotify import Event as InotifyEvent, Inotify, Mask, Watch
 import probatio
 
-if TYPE_CHECKING:
-    from evdev import InputDevice
-
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_TYPE, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import (
@@ -36,10 +33,12 @@ from .const import (
     CONF_EMULATE_KEY_HOLD,
     CONF_EMULATE_KEY_HOLD_DELAY,
     CONF_EMULATE_KEY_HOLD_REPEAT,
+    CONF_EXCLUSIVE,
     CONF_KEY_TYPES,
     DEFAULT_EMULATE_KEY_HOLD,
     DEFAULT_EMULATE_KEY_HOLD_DELAY,
     DEFAULT_EMULATE_KEY_HOLD_REPEAT,
+    DEFAULT_EXCLUSIVE,
     DEFAULT_KEY_TYPES,
     DEVINPUT,
     DEVINPUT_BY_ID,
@@ -55,6 +54,9 @@ from .const import (
     MATCH_DEVICE_UNIQ,
 )
 
+if TYPE_CHECKING:
+    from evdev import InputDevice
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -66,7 +68,7 @@ def _list_by_id_links() -> list[str]:
 
 
 def list_input_devices() -> list[str]:
-    """List the event nodes in /dev/input (runs in executor).
+    """List the readable event nodes in /dev/input (runs in executor).
 
     evdev checks each node after listing the directory, which raises if a node
     is removed in between. List again then, as the node is simply gone.
@@ -75,7 +77,7 @@ def list_input_devices() -> list[str]:
 
     for _ in range(3):
         with suppress(FileNotFoundError):
-            return list_devices(DEVINPUT)
+            return list_devices(DEVINPUT, writable=False)
     return []
 
 
@@ -197,6 +199,21 @@ async def async_setup_entry(
         await manager.async_start()
 
     entry.async_on_unload(async_at_start(hass, _async_start))
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: KeyboardRemoteConfigEntry
+) -> None:
+    """Migrate an old config entry."""
+    if entry.minor_version < 2:
+        # Entries created before the exclusive option existed always grabbed
+        # the device, which the default keeps. An entry that already carries
+        # the option was set up with it and must not be flipped to grabbing.
+        hass.config_entries.async_update_entry(
+            entry,
+            options={CONF_EXCLUSIVE: DEFAULT_EXCLUSIVE, **entry.options},
+            minor_version=2,
+        )
 
 
 async def async_unload_entry(
@@ -799,6 +816,7 @@ class DeviceHandler:
         # this handler exists.
         options = entry.options
         self._key_values = {KEY_VALUE[key_type] for key_type in options[CONF_KEY_TYPES]}
+        self._exclusive: bool = options[CONF_EXCLUSIVE]
         self._emulate_key_hold: bool = options[CONF_EMULATE_KEY_HOLD]
         self._emulate_key_hold_delay: float = options[CONF_EMULATE_KEY_HOLD_DELAY]
         self._emulate_key_hold_repeat: float = options[CONF_EMULATE_KEY_HOLD_REPEAT]
@@ -880,6 +898,8 @@ class DeviceHandler:
     def async_device_start_monitoring(self, dev: InputDevice) -> None:
         """Start event monitoring task and fire connected event."""
         _LOGGER.debug("Starting monitoring of %s", dev.name)
+        if TYPE_CHECKING:
+            assert isinstance(dev.path, str)
         self.dev = dev
         # Events carry the path the entry was set up from, so automations
         # written against a YAML setup keep matching: the YAML descriptor, or
@@ -921,7 +941,8 @@ class DeviceHandler:
 
         Pass from_monitor_task=True when the monitor task itself is tearing
         down after a read failure. It cannot wait for its own completion, and
-        ungrabbing a device that just errored would only raise again.
+        ungrabbing a device that just errored would only raise again. A device
+        monitored non-exclusively was never grabbed, so it is not ungrabbed.
         """
         if (task := self._monitor_task) is None:
             return
@@ -937,7 +958,7 @@ class DeviceHandler:
         self._monitor_task = None
 
         try:
-            if not from_monitor_task:
+            if not from_monitor_task and self._exclusive:
                 with suppress(OSError):
                     await self.hass.async_add_executor_job(dev.ungrab)
         finally:
@@ -1002,16 +1023,19 @@ class DeviceHandler:
         from evdev import ecodes  # noqa: PLC0415
 
         try:
-            _LOGGER.debug("Start device monitoring")
-            try:
-                await self.hass.async_add_executor_job(dev.grab)
-            except OSError as err:
-                _LOGGER.warning(
-                    "Unable to grab %s, it may be in use by another program: %s",
-                    dev.name,
-                    err,
+            if self._exclusive:
+                _LOGGER.debug(
+                    "Start exclusive monitoring of %s (%s)", dev.name, dev.path
                 )
-                raise
+                try:
+                    await self.hass.async_add_executor_job(dev.grab)
+                except OSError as err:
+                    _LOGGER.warning("Unable to grab %s: %s", dev.name, err)
+                    raise
+            else:
+                _LOGGER.debug(
+                    "Start non-exclusive monitoring of %s (%s)", dev.name, dev.path
+                )
             async for event in dev.async_read_loop():
                 if event.type == ecodes.EV_KEY:
                     if event.value in self._key_values:

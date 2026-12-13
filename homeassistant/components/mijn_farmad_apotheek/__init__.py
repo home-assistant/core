@@ -57,7 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> No
     client = FarmadClient(
         session=async_get_clientsession(hass),
         access_token=entry.data[CONF_ACCESS_TOKEN],
-        refresh_token=entry.data.get(CONF_REFRESH_TOKEN),
+        refresh_token=entry.data[CONF_REFRESH_TOKEN],
         on_token_refresh=persist_tokens,
     )
     products: dict[str, dict[str, str]] = {}
@@ -85,7 +85,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> No
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="setup_failed",
-            translation_placeholders={"error": str(err)},
         ) from err
 
     entry.runtime_data = FarmadData(client=client, products=products)
