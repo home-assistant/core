@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import stat
 import threading
 from typing import Any
 from unittest.mock import patch
@@ -119,33 +120,42 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
         flows = repairs.repairs_flow_manager(hass)
         form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
         stale = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
-        assert form["type"] is FlowResultType.FORM
+        assert form["type"] is stale["type"] is FlowResultType.FORM
+        assert form["flow_id"] != stale["flow_id"]
         assert not thermal_file.exists()
 
         with patch.object(
-            manager._thermal_store,
-            "async_save_recovery",
-            side_effect=WriteError("Write failed"),
-        ):
+            data.AtomicWriter, "open", side_effect=OSError("Write failed")
+        ) as writer_open:
             failed = await flows.async_configure(form["flow_id"], {})
+        writer_open.assert_called_once_with()
+        assert failed["type"] is FlowResultType.FORM
+        assert failed["flow_id"] == form["flow_id"]
         assert failed["errors"] == {"base": "write_failed"}
         assert failed["description_placeholders"] == form["description_placeholders"]
         assert registry.async_get_issue(DOMAIN, issue_id) is not None
         assert not thermal_file.exists()
+        (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
+        assert backup.read_text(encoding="utf-8") == raw
+        assert (directory / data.STORAGE_KEY).read_bytes() == native
+        assert core_issues <= registry.issues.keys()
+        assert (
+            registry.async_get_issue(DOMAIN, "thermal_storage_restart_required") is None
+        )
         with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
             await manager.async_get_thermal_systems()
 
         saving = asyncio.Event()
-        release = asyncio.Event()
-        real_save = manager._thermal_store.async_save_recovery
+        release = threading.Event()
+        real_open = data.AtomicWriter.open
 
-        async def pause_save(systems: dict[str, data.ThermalSystem]) -> None:
-            saving.set()
-            await release.wait()
-            await real_save(systems)
+        def pause_open(writer: data.AtomicWriter) -> Any:
+            hass.loop.call_soon_threadsafe(saving.set)
+            assert release.wait(timeout=5)
+            return real_open(writer)
 
         with patch.object(
-            manager._thermal_store, "async_save_recovery", side_effect=pause_save
+            data.AtomicWriter, "open", autospec=True, side_effect=pause_open
         ):
             recovery = hass.async_create_task(
                 flows.async_configure(form["flow_id"], {})
@@ -175,10 +185,18 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
                     await manager.async_mutate_thermal_system(output, revision, None)
                 assert err.value.code == "conflict"
         assert json_loads(thermal_file.read_bytes())["data"] == systems
-        result = await flows.async_configure(stale["flow_id"], {})
-        assert result["type"] is FlowResultType.ABORT
-        assert await manager.async_get_thermal_systems() == systems
-        await hass.async_stop(force=True)
+        try:
+            result = await flows.async_configure(stale["flow_id"], {})
+            assert result["type"] is FlowResultType.ABORT
+            assert result["reason"] == "already_reset"
+            assert (
+                registry.async_get_issue(DOMAIN, "thermal_storage_restart_required")
+                is None
+            )
+            assert await manager.async_get_thermal_systems() == systems
+            assert json_loads(thermal_file.read_bytes())["data"] == systems
+        finally:
+            await hass.async_stop(force=True)
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         ir.async_create_issue(
@@ -224,6 +242,7 @@ async def test_repair_after_thermal_store_restored(
 
         def restore_before_commit(writer: data.AtomicWriter) -> Any:
             thermal_file.write_text(restored, encoding="utf-8")
+            thermal_file.chmod(0o600)
             return real_open(writer)
 
         try:
@@ -237,6 +256,7 @@ async def test_repair_after_thermal_store_restored(
                     result = await flows.async_configure(form["flow_id"], {})
             else:
                 thermal_file.write_text(restored, encoding="utf-8")
+                thermal_file.chmod(0o600)
                 result = await flows.async_configure(form["flow_id"], {})
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "no_longer_quarantined"
@@ -258,6 +278,7 @@ async def test_repair_after_thermal_store_restored(
             await hass.async_stop(force=True)
 
     assert thermal_file.read_text(encoding="utf-8") == restored
+    assert stat.S_IMODE(thermal_file.stat().st_mode) == 0o600
     (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
     assert backup.read_text(encoding="utf-8") == '{"data":'
 
@@ -790,7 +811,9 @@ async def test_thermal_quarantine_rechecks_disk(tmp_path: Path, restore: bool) -
             issue = registry.async_get_issue(DOMAIN, "thermal_storage_unavailable")
             assert issue is not None
             assert not issue.is_fixable
-            assert not await manager.async_recover_thermal_storage()
+            assert (
+                await manager.async_recover_thermal_storage() == "no_longer_quarantined"
+            )
             assert thermal_file.read_bytes() == (valid if restore else invalid)
             assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
         finally:
@@ -838,7 +861,66 @@ async def test_replacement_at_thermal_quarantine_rename(
             issue_registry = ir.async_get(hass)
             issue = issue_registry.async_get_issue(DOMAIN, "thermal_storage_corrupt")
             assert issue is None
-            assert not await manager.async_recover_thermal_storage()
+            assert (
+                await manager.async_recover_thermal_storage() == "no_longer_quarantined"
+            )
+        finally:
+            await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize("field", ["version", "minor_version"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(True, id="bool-equal"),
+        pytest.param(False, id="bool-unequal"),
+        pytest.param(1.0, id="float-equal"),
+        pytest.param(2.0, id="float-unequal"),
+        pytest.param("1", id="string"),
+        pytest.param(None, id="null"),
+        pytest.param([], id="list"),
+        pytest.param({}, id="object"),
+    ],
+)
+async def test_malformed_thermal_storage_version(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, field: str, value: object
+) -> None:
+    """Quarantine malformed version fields even when their values compare equal."""
+    directory = tmp_path / ".storage"
+    directory.mkdir()
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    envelope = {"version": 1, "minor_version": 1, "data": {}, field: value}
+    raw = json.dumps(envelope).encode()
+    thermal_file.write_bytes(raw)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            with caplog.at_level(logging.INFO, logger="homeassistant.helpers.storage"):
+                manager = await data.async_get_manager(hass)
+            with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
+                await manager.async_get_thermal_systems()
+            assert not thermal_file.exists()
+            (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")
+            assert backup.read_bytes() == raw
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            issue = registry.async_get_issue(DOMAIN, "thermal_storage_corrupt")
+            assert issue is not None
+            assert issue.is_fixable
+            assert (
+                registry.async_get_issue(DOMAIN, "thermal_storage_unavailable") is None
+            )
+            assert [
+                record.getMessage()
+                for record in caplog.records
+                if record.name == data.__name__
+            ] == [f"Invalid thermal system storage saved as {backup}"]
+            assert not [
+                record
+                for record in caplog.records
+                if record.name == "homeassistant.helpers.storage"
+                and data.THERMAL_STORAGE_KEY in record.getMessage()
+            ]
         finally:
             await hass.async_stop(force=True)
 
@@ -848,7 +930,9 @@ async def test_replacement_at_thermal_quarantine_rename(
     [b'{"version":1,"minor_version":2,"data":{}}', b'{"version":2,"data":{}}'],
     ids=["minor", "major"],
 )
-async def test_newer_thermal_storage_version(tmp_path: Path, original: bytes) -> None:
+async def test_newer_thermal_storage_version(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, original: bytes
+) -> None:
     """Keep unknown versions intact, including their storage metadata."""
     directory = tmp_path / ".storage"
     directory.mkdir()
@@ -858,6 +942,11 @@ async def test_newer_thermal_storage_version(tmp_path: Path, original: bytes) ->
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         try:
             manager = await data.async_get_manager(hass)
+            assert [
+                record.getMessage()
+                for record in caplog.records
+                if record.name == data.__name__
+            ] == ["Unable to load thermal system storage"]
             with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
                 await manager.async_get_thermal_systems()
             # pylint: disable-next=home-assistant-tests-registry-fixtures
@@ -866,7 +955,9 @@ async def test_newer_thermal_storage_version(tmp_path: Path, original: bytes) ->
             assert issue is not None
             assert not issue.is_fixable
             assert issue.severity is ir.IssueSeverity.WARNING
-            assert not await manager.async_recover_thermal_storage()
+            assert (
+                await manager.async_recover_thermal_storage() == "no_longer_quarantined"
+            )
         finally:
             await hass.async_stop(force=True)
 
@@ -1043,7 +1134,7 @@ async def test_reset_then_readd_heat_output(tmp_path: Path) -> None:
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         try:
             manager = await data.async_get_manager(hass)
-            assert await manager.async_recover_thermal_storage()
+            assert await manager.async_recover_thermal_storage() is None
             assert json_loads(thermal_file.read_bytes())["data"] == {}
         finally:
             await hass.async_stop(force=True)
@@ -1186,8 +1277,8 @@ async def test_reset_clears_only_matching_core_corruption_issue(tmp_path: Path) 
             assert matching in registry.issues
             assert not thermal_file.exists()
 
-            assert await manager.async_recover_thermal_storage()
-            assert thermal_file.exists()
+            assert await manager.async_recover_thermal_storage() is None
+            assert stat.S_IMODE(thermal_file.stat().st_mode) == 0o644
             assert matching not in registry.issues
             assert registry.async_get_issue("homeassistant", unrelated) is not None
             (backup,) = directory.glob(f"{thermal_file.name}.corrupt.*")

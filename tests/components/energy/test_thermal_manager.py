@@ -444,7 +444,7 @@ async def entity_input_manager(
 
 @pytest.mark.parametrize(
     "state",
-    ["error", "nan", "+inf", "-inf"],
+    ["error", "nan", "+inf", "-inf", "-1"],
 )
 async def test_invalid_live_state_value(
     hass: HomeAssistant,
@@ -457,8 +457,16 @@ async def test_invalid_live_state_value(
         **ENERGY_ATTRIBUTES,
         SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
     }
-    hass.states.async_set(ENTITY_INPUT, "0", attributes)
     initial = (await manager.async_get_thermal_systems())[OUTPUT]
+    hass.states.async_set(ENTITY_INPUT, state, attributes)
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(
+            OUTPUT, initial["revision"], ENTITY_THERMAL_INPUT
+        )
+    assert err.value.code == "invalid"
+    assert await manager.async_get_thermal_systems() == {OUTPUT: initial}
+
+    hass.states.async_set(ENTITY_INPUT, "0", attributes)
     linked = await manager.async_mutate_thermal_system(
         OUTPUT, initial["revision"], ENTITY_THERMAL_INPUT
     )

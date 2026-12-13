@@ -407,6 +407,10 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         """Quarantine a file after a JSON decode error."""
         return await self._io.async_move_corrupt(postfix)
 
+    def _valid_envelope(self, data: json_util.JsonValueType) -> bool:
+        """Check the envelope before comparing its versions."""
+        return True
+
     async def _async_load_data(self):
         """Load the data."""
         # When load_empty is set, skip loading storage files and use empty
@@ -480,6 +484,9 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
 
             if data == {}:
                 return None
+
+        if not self._valid_envelope(data):
+            return None
 
         # Add minor_version if not set
         if "minor_version" not in data:

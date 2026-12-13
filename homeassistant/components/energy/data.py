@@ -8,7 +8,7 @@ import logging
 import math
 import os
 import stat as stat_util
-from typing import Any, Literal, NotRequired, TypedDict, TypeIs, override
+from typing import Any, Literal, NotRequired, TypedDict, TypeGuard, TypeIs, override
 from uuid import uuid4
 
 from atomicwrites import AtomicWriter
@@ -42,6 +42,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError
 from homeassistant.util.json import (
     JSON_DECODE_EXCEPTIONS,
+    JsonValueType,
     SerializationError,
     load_json,
 )
@@ -1231,6 +1232,17 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
     """Store versioned thermal attachments separately from native preferences."""
 
     @override
+    def _valid_envelope(
+        self, data: JsonValueType
+    ) -> TypeGuard[dict[str, JsonValueType]]:
+        """Require integer versions before Store compares or migrates them."""
+        return (
+            isinstance(data, dict)
+            and type(data.get("version")) is int
+            and type(data.get("minor_version", 1)) is int
+        )
+
+    @override
     async def async_save(self, data: dict[str, ThermalSystem]) -> None:
         """Finish a commit admitted before STOP without deferring its write."""
         await self.async_save_immediately(data)
@@ -1294,14 +1306,10 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
             if postfix is not None:
                 # The file no longer has the decode error Store encountered.
                 return True, backups
-        if (
-            isinstance(envelope, dict)
-            and "version" in envelope
-            and (
-                envelope["version"] != THERMAL_STORAGE_VERSION
-                or envelope.get("minor_version", 1) != 1
-                or _valid_thermal_systems(envelope.get("data"))
-            )
+        if self._valid_envelope(envelope) and (
+            envelope["version"] != self.version
+            or envelope.get("minor_version", 1) != self.minor_version
+            or _valid_thermal_systems(envelope.get("data"))
         ):
             return True, backups
         after = os.stat(path, follow_symlinks=False)
@@ -1355,6 +1363,7 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
         with AtomicWriter(  # type: ignore[call-arg]  # Stubs omit encoding.
             self.path, mode=mode, overwrite=False, encoding=encoding
         ).open() as file:
+            os.fchmod(file.fileno(), 0o644)
             file.write(encoded)
 
 
@@ -1470,11 +1479,17 @@ class EnergyManager:
             event_filter=self._async_filter_power_sensor_registry_updated,
         )
 
-    async def async_recover_thermal_storage(self) -> bool:
+    async def async_recover_thermal_storage(
+        self,
+    ) -> Literal["already_reset", "no_longer_quarantined"] | None:
         """Reset quarantined attachments after explicit confirmation."""
         async with self._update_lock:
             if not self._thermal_quarantined:
-                return False
+                return (
+                    "already_reset"
+                    if self._thermal_storage_available
+                    else "no_longer_quarantined"
+                )
             has_store, backups = await self._hass.async_add_executor_job(
                 self._thermal_store.storage_files
             )
@@ -1490,7 +1505,7 @@ class EnergyManager:
                 except FileExistsError:
                     pass
                 else:
-                    return True
+                    return None
 
             self._thermal_quarantined = False
             ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
@@ -1502,7 +1517,7 @@ class EnergyManager:
                 severity=ir.IssueSeverity.ERROR,
                 translation_key=THERMAL_STORAGE_RESTART_REQUIRED,
             )
-            return False
+            return "no_longer_quarantined"
 
     @callback
     def _async_filter_power_sensor_registry_updated(
@@ -1941,7 +1956,7 @@ class EnergyManager:
             value = float(state.state)
         except ValueError:
             return "invalid"
-        if not math.isfinite(value):
+        if not math.isfinite(value) or value < 0:
             return "invalid"
         attributes = state.attributes
         if (

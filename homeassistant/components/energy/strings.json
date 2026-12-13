@@ -110,6 +110,7 @@
     "thermal_storage_corrupt": {
       "fix_flow": {
         "abort": {
+          "already_reset": "Your Heat source links have already been reset. Open Energy settings to link your inputs again.",
           "no_longer_quarantined": "The file containing your Heat source links has changed. Restart Home Assistant to load it."
         },
         "error": {

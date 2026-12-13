@@ -27,13 +27,13 @@ class ThermalStorageRepairFlow(ConfirmRepairFlow):
 
         manager = await async_get_manager(self.hass)
         try:
-            recovered = await manager.async_recover_thermal_storage()
+            abort_reason = await manager.async_recover_thermal_storage()
         except OSError, WriteError, ThermalSystemError:
             form = await super().async_step_confirm()
             form["errors"] = {"base": "write_failed"}
             return form
-        if not recovered:
-            return self.async_abort(reason="no_longer_quarantined")
+        if abort_reason is not None:
+            return self.async_abort(reason=abort_reason)
         return self.async_create_entry(data={})
 
 
