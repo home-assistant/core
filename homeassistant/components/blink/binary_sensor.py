@@ -177,11 +177,11 @@ class BlinkBinarySensor(CoordinatorEntity[BlinkUpdateCoordinator], BinarySensorE
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Handle removal of the entity."""
-        # Core does not reload the config entry when an entity is disabled.
-        if (
-            self.entity_description.key == TYPE_CAMERA_ARMED
-            and self.registry_entry
-            and self.registry_entry.disabled_by is er.RegistryEntryDisabler.USER
+        # Core does not reload the config entry when an entity is disabled or
+        # deleted. It clears the registry entry before a deletion calls this.
+        if self.entity_description.key == TYPE_CAMERA_ARMED and (
+            self.registry_entry is None
+            or self.registry_entry.disabled_by is er.RegistryEntryDisabler.USER
         ):
             _async_check_deprecated_camera_armed(
                 self.hass, er.async_get(self.hass), self._camera.serial

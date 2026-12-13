@@ -179,6 +179,23 @@ async def test_camera_armed_issue_lifecycle(
 
 
 @pytest.mark.usefixtures("mock_blink_api", "mock_blink_auth_api")
+async def test_camera_armed_issue_removed_with_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the issue is removed when the sensor is deleted from the registry."""
+    await _setup_with_registry_entry(hass, entity_registry, mock_config_entry)
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is not None
+
+    entity_registry.async_remove(ENTITY_ID)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("mock_blink_api", "mock_blink_auth_api")
 async def test_camera_armed_issue_after_startup(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
