@@ -658,7 +658,7 @@ async def test_unavailable_thermal_storage(
             )
         )["error"] == {
             "code": "unavailable",
-            "message": "Invalid heating input statistic",
+            "message": "No recorded statistics are available for this heating input yet",
         }
 
     await recovered.async_update({"energy_sources": sources[1:]})

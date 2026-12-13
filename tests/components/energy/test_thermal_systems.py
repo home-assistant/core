@@ -310,7 +310,16 @@ async def test_invalid_input(
     configured_client: MockHAClientWebSocket, stat: str, code: str
 ) -> None:
     """Reject inputs without valid statistics or with ambiguous ownership."""
-    assert (await _link_current(configured_client, stat))["error"]["code"] == code
+    messages = {
+        "not_configured": "Add this meter as an individual electricity device in Energy settings first",
+        "unavailable": "No recorded statistics are available for this heating input yet",
+        "invalid": "Choose a heating input with valid cumulative electricity readings",
+        "ambiguous": "Choose a dedicated electricity meter that is not already used by another source, device total, or Heat source link",
+    }
+    assert (await _link_current(configured_client, stat))["error"] == {
+        "code": code,
+        "message": messages[code],
+    }
 
 
 @pytest.mark.parametrize(

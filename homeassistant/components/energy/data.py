@@ -415,6 +415,18 @@ type ThermalInputStatus = Literal[
     "available", "not_configured", "ambiguous", "invalid", "unavailable"
 ]
 
+_THERMAL_INPUT_ERROR_MESSAGES = {
+    "not_configured": (
+        "Add this meter as an individual electricity device in Energy settings first"
+    ),
+    "ambiguous": (
+        "Choose a dedicated electricity meter that is not already used by another "
+        "source, device total, or Heat source link"
+    ),
+    "invalid": "Choose a heating input with valid cumulative electricity readings",
+    "unavailable": "No recorded statistics are available for this heating input yet",
+}
+
 
 class ThermalHeatingStatus(ThermalHeating):
     """Heating attachment with live input diagnostics."""
@@ -2036,12 +2048,16 @@ class EnergyManager:
                 if status == "available":
                     status = statistics.get(stat, "unavailable")
                 if status != "available":
-                    raise ThermalSystemError(status, "Invalid heating input statistic")
+                    raise ThermalSystemError(
+                        status, _THERMAL_INPUT_ERROR_MESSAGES[status]
+                    )
 
                 # Valid recorded statistics can be linked while the entity is offline.
                 status = self._async_thermal_status(stat, statistics)
                 if status == "invalid":
-                    raise ThermalSystemError(status, "Invalid heating input statistic")
+                    raise ThermalSystemError(
+                        status, _THERMAL_INPUT_ERROR_MESSAGES[status]
+                    )
 
                 effective_from = dt_util.utcnow().isoformat()
                 if (
