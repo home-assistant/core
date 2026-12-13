@@ -9,7 +9,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import homeassistant as ha_component
-from homeassistant.components.any_list.const import CONF_REFRESH_TOKEN, CONF_USER_LOCALE
+from homeassistant.components.any_list.const import (
+    CONF_REFRESH_TOKEN,
+    CONF_USER_LOCALE,
+    DOMAIN,
+)
 from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
@@ -18,10 +22,11 @@ from homeassistant.const import (
     CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import USER_ID
+from .conftest import ENTITY_ID, USER_ID
 
 
 async def test_setup_and_unload(
@@ -44,6 +49,30 @@ async def test_setup_and_unload(
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     mock_anylist_client.close.assert_awaited_once()
+
+
+async def test_service_device_without_lists(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_anylist_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Keep an account device even when it has no lists."""
+    mock_anylist_client.state.shopping_lists.clear()
+    mock_anylist_client.state.ordered_shopping_list_ids.clear()
+
+    await setup_integration(hass, mock_config_entry)
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.entry_type is dr.DeviceEntryType.SERVICE
+    assert device.identifiers == {(DOMAIN, mock_config_entry.unique_id)}
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(device.id) is None
 
 
 async def test_unload_ignores_close_timeout(
@@ -129,8 +158,7 @@ async def test_runtime_sync_failure_marks_entities_unavailable_and_recovers(
     status_listener = mock_anylist_client.sync_status_listener
     assert status_listener is not None
 
-    entity_id = "todo.groceries"
-    assert hass.states.get(entity_id).state != "unavailable"
+    assert hass.states.get(ENTITY_ID).state != "unavailable"
 
     caplog.set_level(
         logging.INFO, logger="homeassistant.components.any_list.coordinator"
@@ -140,7 +168,7 @@ async def test_runtime_sync_failure_marks_entities_unavailable_and_recovers(
     status_listener(error)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).state == "unavailable"
+    assert hass.states.get(ENTITY_ID).state == "unavailable"
     assert (
         caplog.record_tuples.count(
             (
@@ -156,7 +184,7 @@ async def test_runtime_sync_failure_marks_entities_unavailable_and_recovers(
     status_listener(None)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).state != "unavailable"
+    assert hass.states.get(ENTITY_ID).state != "unavailable"
     assert caplog.text.count("Fetching any_list data recovered") == 1
 
 
@@ -170,13 +198,12 @@ async def test_runtime_auth_failure_starts_reauth(
     status_listener = mock_anylist_client.sync_status_listener
     assert status_listener is not None
 
-    entity_id = "todo.groceries"
-    assert hass.states.get(entity_id).state != "unavailable"
+    assert hass.states.get(ENTITY_ID).state != "unavailable"
 
     status_listener(AuthenticationError())
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).state == "unavailable"
+    assert hass.states.get(ENTITY_ID).state == "unavailable"
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
@@ -196,20 +223,20 @@ async def test_socket_outage_requires_successful_catchup(
     mock_anylist_client.realtime.connected.clear()
     on_error(TransportError())
     await hass.async_block_till_done()
-    assert hass.states.get("todo.groceries").state == "unavailable"
+    assert hass.states.get(ENTITY_ID).state == "unavailable"
 
     on_sync_status(None)
     await hass.async_block_till_done()
-    assert hass.states.get("todo.groceries").state == "unavailable"
+    assert hass.states.get(ENTITY_ID).state == "unavailable"
 
     mock_anylist_client.realtime.connected.set()
     on_sync_status(TransportError())
     await hass.async_block_till_done()
-    assert hass.states.get("todo.groceries").state == "unavailable"
+    assert hass.states.get(ENTITY_ID).state == "unavailable"
 
     on_sync_status(None)
     await hass.async_block_till_done()
-    assert hass.states.get("todo.groceries").state != "unavailable"
+    assert hass.states.get(ENTITY_ID).state != "unavailable"
 
 
 async def test_socket_auth_failure_starts_reauth(
@@ -224,7 +251,7 @@ async def test_socket_auth_failure_starts_reauth(
     handler(AuthenticationError())
     await hass.async_block_till_done()
 
-    assert hass.states.get("todo.groceries").state == "unavailable"
+    assert hass.states.get(ENTITY_ID).state == "unavailable"
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
@@ -283,26 +310,25 @@ async def test_update_entity_does_not_restore_availability_before_catchup(
     """A manual refresh cannot recover an outage by publishing cached data."""
     assert await async_setup_component(hass, ha_component.DOMAIN, {})
     await setup_integration(hass, mock_config_entry)
-    entity_id = "todo.groceries"
 
     mock_anylist_client.realtime.connected.clear()
     mock_anylist_client.realtime_error_listener(TransportError())
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_anylist_client.realtime.connected.set()
     await hass.services.async_call(
         ha_component.DOMAIN,
         HomeAssistantService.UPDATE_ENTITY,
-        {CommonServiceArgument.ENTITY_ID: entity_id},
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_anylist_client.sync_status_listener(None)
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
 
 
 async def test_setup_returns_disconnected(
@@ -332,17 +358,16 @@ async def test_sync_callback_preserves_outage(
 ) -> None:
     """A shopping list callback cannot recover an outage before catchup."""
     await setup_integration(hass, mock_config_entry)
-    entity_id = "todo.groceries"
     mock_anylist_client.realtime.connected.clear()
     mock_anylist_client.realtime_error_listener(TransportError())
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_anylist_client.realtime.connected.set()
     await mock_anylist_client.sync_listener({Domain.SHOPPING_LISTS})
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_anylist_client.sync_status_listener(None)
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE

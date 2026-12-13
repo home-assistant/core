@@ -14,7 +14,7 @@ from homeassistant.components.todo import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -45,6 +45,13 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     added_lists: set[str] = set()
     account_id = cast(str, entry.unique_id)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, account_id)},
+        entry_type=dr.DeviceEntryType.SERVICE,
+        name="AnyList",
+        manufacturer="AnyList",
+    )
     entity_registry = er.async_get(hass)
 
     current_lists = set(coordinator.data.shopping_lists)
@@ -70,7 +77,7 @@ async def async_setup_entry(
 
         if new_lists:
             async_add_entities(
-                AnyListTodoListEntity(coordinator, account_id, list_id)
+                AnyListTodoListEntity(coordinator, device, account_id, list_id)
                 for list_id in new_lists
             )
             added_lists.update(new_lists)
@@ -105,11 +112,13 @@ class AnyListTodoListEntity(
     def __init__(
         self,
         coordinator: AnyListDataUpdateCoordinator,
+        device: dr.DeviceEntry,
         account_id: str,
         list_id: str,
     ) -> None:
         """Initialize an AnyList todo entity."""
         super().__init__(coordinator)
+        self.device_entry = device
         self._list_id = list_id
         self._attr_unique_id = f"{account_id}_{list_id}"
 

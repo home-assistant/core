@@ -48,9 +48,7 @@ rules:
   test-coverage: done
 
   # Gold
-  devices:
-    status: exempt
-    comment: AnyList is a service integration and does not expose devices.
+  devices: done
   diagnostics: done
   discovery-update-info:
     status: exempt
@@ -63,13 +61,13 @@ rules:
   docs-known-limitations: done
   docs-supported-devices:
     status: exempt
-    comment: AnyList is a service integration and does not expose devices.
+    comment: AnyList does not integrate physical devices.
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
   dynamic-devices:
     status: exempt
-    comment: AnyList exposes lists, not devices.
+    comment: Shopping list changes only add or remove entities.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default:
@@ -90,7 +88,7 @@ rules:
     comment: Authentication can be fixed through reauthentication; cloud outages are not user-actionable.
   stale-devices:
     status: exempt
-    comment: AnyList exposes lists, not devices.
+    comment: The service device is removed with its config entry.
 
   # Platinum
   async-dependency: done
