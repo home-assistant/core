@@ -40,10 +40,11 @@ CHANNEL_ACTION_STATE_CASES: list[tuple[str, str, dict[str, bool]]] = [
 ]
 
 
-def _status_update_callback(channel: AsyncMock) -> StatusUpdateCallback:
-    """Return the entity status callback registered on a Velbus channel."""
+async def _fire_channel_status_updates(channel: AsyncMock) -> None:
+    """Run every entity callback registered on a Velbus channel."""
     channel.on_status_update.assert_called()
-    return cast(StatusUpdateCallback, channel.on_status_update.call_args.args[0])
+    for call in channel.on_status_update.call_args_list:
+        await cast(StatusUpdateCallback, call.args[0])()
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -174,11 +175,10 @@ async def test_channel_action_switch_state_updates(
     entity_id = get_entity_id(entity_registry, SWITCH_DOMAIN, unique_id)
     assert hass.states.get(entity_id).state == "off"
 
-    update = _status_update_callback(channel)
     channel.is_inhibit.return_value = active_flags.get("is_inhibit", False)
     channel.is_forced_on.return_value = active_flags.get("is_forced_on", False)
     channel.is_forced_off.return_value = active_flags.get("is_forced_off", False)
-    await update()
+    await _fire_channel_status_updates(channel)
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == "on"
