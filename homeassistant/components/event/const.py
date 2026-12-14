@@ -31,6 +31,7 @@ class EventEntityStateAttribute(StrEnum):
     """State attributes for event entities."""
 
     EVENT_TYPE = "event_type"
+    PRESS_COUNT = "press_count"
 
 
 class DoorbellEventType(StrEnum):

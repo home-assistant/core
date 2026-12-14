@@ -749,7 +749,7 @@ async def test_standard_features_always_present(
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """VOLUME_SET, VOLUME_STEP, VOLUME_MUTE, STOP, and PLAY_MEDIA are always supported."""
+    """VOLUME_SET, VOLUME_STEP, VOLUME_MUTE, and STOP are always supported."""
     await _setup_media_player_platform(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
@@ -760,9 +760,32 @@ async def test_standard_features_always_present(
         MediaPlayerEntityFeature.VOLUME_STEP,
         MediaPlayerEntityFeature.VOLUME_MUTE,
         MediaPlayerEntityFeature.STOP,
-        MediaPlayerEntityFeature.PLAY_MEDIA,
     ):
         assert raw & feature, f"Expected standard feature {feature!r} to always be set"
+
+
+@pytest.mark.parametrize("voice_control_supported", [True, False])
+async def test_play_media_feature_requires_voice_control(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    voice_control_supported: bool,
+) -> None:
+    """PLAY_MEDIA is offered only for devices that support voice control.
+
+    Speaker groups do not support voice control, so they must not advertise it.
+    """
+    device = deepcopy(TEST_DEVICE_1)
+    device.voice_control_supported = voice_control_supported
+    mock_amazon_devices_client.get_devices_data.return_value = {
+        TEST_DEVICE_1_SN: device
+    }
+
+    await _setup_media_player_platform(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    raw = state.attributes.get("supported_features", 0)
+    assert bool(raw & MediaPlayerEntityFeature.PLAY_MEDIA) is voice_control_supported
 
 
 async def test_mute_volume_no_volume_state_returns_early(
