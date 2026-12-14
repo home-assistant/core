@@ -18,6 +18,7 @@ from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
@@ -182,6 +183,20 @@ async def test_setup_error_when_link_settings_are_in_use(
         await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_setup_error_for_an_unrelated_error_is_not_link_settings_in_use(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Only the dedicated error is reported as link settings in use."""
+    with patch(
+        "homeassistant.components.bluetti_modbus.async_get_unit",
+        side_effect=HomeAssistantError("other"),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key is None
 
 
 async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
