@@ -4,7 +4,6 @@ from collections.abc import Mapping, Sequence
 import dataclasses
 import functools
 import math
-from typing import cast
 
 from homeassistant.components import recorder, sensor
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityStateAttribute
@@ -113,46 +112,22 @@ class ValidationIssues:
 class EnergyPreferencesValidation:
     """Dictionary holding validation information."""
 
-    energy_sources: list[ValidationIssues] = dataclasses.field(default_factory=list)
-    device_consumption: list[ValidationIssues] = dataclasses.field(default_factory=list)
-    device_consumption_water: list[ValidationIssues] = dataclasses.field(
-        default_factory=list
-    )
-    device_consumption_gas: list[ValidationIssues] = dataclasses.field(
-        default_factory=list
-    )
-    device_consumption_heat: list[ValidationIssues] = dataclasses.field(
-        default_factory=list
-    )
+    sources: list[ValidationIssues] = dataclasses.field(default_factory=list)
+    devices: list[ValidationIssues] = dataclasses.field(default_factory=list)
     fixed_costs: list[ValidationIssues] = dataclasses.field(default_factory=list)
 
     def as_dict(self) -> dict:
         """Return dictionary version."""
         return {
-            "energy_sources": [
+            key: [
                 [dataclasses.asdict(issue) for issue in issues.issues.values()]
-                for issues in self.energy_sources
-            ],
-            "device_consumption": [
-                [dataclasses.asdict(issue) for issue in issues.issues.values()]
-                for issues in self.device_consumption
-            ],
-            "device_consumption_water": [
-                [dataclasses.asdict(issue) for issue in issues.issues.values()]
-                for issues in self.device_consumption_water
-            ],
-            "device_consumption_gas": [
-                [dataclasses.asdict(issue) for issue in issues.issues.values()]
-                for issues in self.device_consumption_gas
-            ],
-            "device_consumption_heat": [
-                [dataclasses.asdict(issue) for issue in issues.issues.values()]
-                for issues in self.device_consumption_heat
-            ],
-            "fixed_costs": [
-                [dataclasses.asdict(issue) for issue in issues.issues.values()]
-                for issues in self.fixed_costs
-            ],
+                for issues in issues_list
+            ]
+            for key, issues_list in (
+                ("sources", self.sources),
+                ("devices", self.devices),
+                ("fixed_costs", self.fixed_costs),
+            )
         }
 
 
@@ -598,28 +573,20 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
     if manager.data is None:
         return result
 
-    sources = manager.data["energy_sources"]
+    sources = manager.data["sources"]
     for source in sources:
         source_result = ValidationIssues()
-        result.energy_sources.append(source_result)
+        result.sources.append(source_result)
         SOURCE_TYPE_TO_RESOURCE[source["type"]].validate_source(
             ctx, source, sources, source_result
         )
 
-    for resource in ENERGY_RESOURCES.values():
-        device_results: list[ValidationIssues] = getattr(
-            result, resource.device_consumption_key
-        )
-        devices = cast(
-            list[data.DeviceConsumption],
-            manager.data.get(resource.device_consumption_key, []),
-        )
-        for device in devices:
-            device_result = ValidationIssues()
-            device_results.append(device_result)
-            resource.validate_device(ctx, device, device_result)
+    for device in manager.data["devices"]:
+        device_result = ValidationIssues()
+        result.devices.append(device_result)
+        ENERGY_RESOURCES[device["resource"]].validate_device(ctx, device, device_result)
 
-    for fixed_cost in manager.data.get("fixed_costs", []):
+    for fixed_cost in manager.data["fixed_costs"]:
         fixed_cost_result = ValidationIssues()
         result.fixed_costs.append(fixed_cost_result)
         ctx.validate_calls.append(

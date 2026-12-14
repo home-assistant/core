@@ -21,6 +21,7 @@ from .data import (
     BATTERY_SOURCE_SCHEMA,
     GRID_SOURCE_SCHEMA,
     HOME_SOURCE_SCHEMA,
+    LEGACY_DEVICE_CONSUMPTION_SCHEMA,
     SOLAR_SOURCE_SCHEMA,
     BatterySourceType,
     DeviceConsumption,
@@ -158,16 +159,6 @@ class EnergyResource:
     supports_fixed_cost: bool = True
 
     @property
-    def device_consumption_key(self) -> str:
-        """Return the preferences key of the devices that use the resource."""
-        return f"device_consumption_{self.key}"
-
-    @property
-    def fixed_cost_type(self) -> str:
-        """Return the type of the fixed costs of the resource."""
-        return self.key
-
-    @property
     def unit_error(self) -> str:
         """Return the issue of a usage sensor with an unexpected unit."""
         return self.usage_unit_classes[0].unit_error
@@ -277,18 +268,6 @@ class EnergyResource:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ElectricityResource(EnergyResource):
     """Electricity, with grid, solar, battery and home sources."""
-
-    @property
-    @override
-    def device_consumption_key(self) -> str:
-        """Return the preferences key of the devices that use electricity."""
-        return "device_consumption"
-
-    @property
-    @override
-    def fixed_cost_type(self) -> str:
-        """Return the type of the fixed costs of the grid."""
-        return "grid"
 
     @override
     def source_schemas(self) -> dict[str, Any]:
@@ -464,13 +443,19 @@ ENERGY_SOURCE_SCHEMA: Final = probatio.All(
     _validate_source_lists,
 )
 
-FIXED_COST_SCHEMA: Final = build_fixed_cost_schema(
-    tuple(
-        resource.fixed_cost_type
-        for resource in ENERGY_RESOURCES.values()
-        if resource.supports_fixed_cost
-    )
+DEVICE_CONSUMPTION_SCHEMA: Final = LEGACY_DEVICE_CONSUMPTION_SCHEMA.extend(
+    {probatio.Required("resource"): probatio.In(tuple(ENERGY_RESOURCES))}
 )
+
+DEVICES_SCHEMA: Final = [DEVICE_CONSUMPTION_SCHEMA]
+
+FIXED_COST_RESOURCES: Final = tuple(
+    resource.key
+    for resource in ENERGY_RESOURCES.values()
+    if resource.supports_fixed_cost
+)
+
+FIXED_COST_SCHEMA: Final = build_fixed_cost_schema("resource", FIXED_COST_RESOURCES)
 
 FIXED_COSTS_SCHEMA: Final = probatio.All(
     [FIXED_COST_SCHEMA], generate_unique_value_validator("id")

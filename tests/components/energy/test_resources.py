@@ -63,15 +63,6 @@ def test_registry() -> None:
         "water": "water",
         "heat": "heat",
     }
-    assert [
-        (resource.device_consumption_key, resource.fixed_cost_type)
-        for resource in ENERGY_RESOURCES.values()
-    ] == [
-        ("device_consumption", "grid"),
-        ("device_consumption_gas", "gas"),
-        ("device_consumption_water", "water"),
-        ("device_consumption_heat", "heat"),
-    ]
 
 
 def test_custom_resource_units() -> None:

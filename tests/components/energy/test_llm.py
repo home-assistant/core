@@ -46,7 +46,7 @@ HEAT_SOURCE = {
 }
 FIXED_COST = {
     "id": "standing_charge",
-    "type": "grid",
+    "resource": "electricity",
     "name": "Standing charge",
     "number_amount": 0.5,
     "entity_amount": None,
@@ -60,10 +60,7 @@ EMPTY_PREFERENCES = {
     "water_sources": [],
     "heat_sources": [],
     "home_sources": [],
-    "device_consumption": [],
-    "device_consumption_water": [],
-    "device_consumption_gas": [],
-    "device_consumption_heat": [],
+    "devices": [],
     "fixed_costs": [],
 }
 
@@ -199,11 +196,13 @@ async def test_get_preferences(hass: HomeAssistant, api: llm.APIInstance) -> Non
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {"type": "solar", **SOLAR_SOURCE},
                 {"type": "grid", **GRID_SOURCE},
             ],
-            "device_consumption": [{"stat_consumption": "sensor.fridge"}],
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.fridge"}
+            ],
             "fixed_costs": [FIXED_COST],
         }
     )
@@ -215,7 +214,9 @@ async def test_get_preferences(hass: HomeAssistant, api: llm.APIInstance) -> Non
             **EMPTY_PREFERENCES,
             "grid_sources": [GRID_SOURCE],
             "solar_sources": [SOLAR_SOURCE],
-            "device_consumption": [{"stat_consumption": "sensor.fridge"}],
+            "devices": [
+                {"resource": "electricity", "stat_consumption": "sensor.fridge"}
+            ],
             "fixed_costs": [FIXED_COST],
         }
     )
@@ -226,7 +227,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {"type": "grid", **GRID_SOURCE},
                 {"type": "battery", **BATTERY_SOURCE},
             ]
@@ -238,7 +239,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
             UPDATE_TOOL,
             {
                 "solar_sources": [{"stat_energy_from": "sensor.solar"}],
-                "device_consumption_water": [{"stat_consumption": "sensor.shower"}],
+                "devices": [{"resource": "water", "stat_consumption": "sensor.shower"}],
             },
         )
     )
@@ -252,9 +253,9 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
         "battery_sources": [
             {**BATTERY_SOURCE, "stat_rate": "sensor.battery_power_inverted"}
         ],
-        "device_consumption_water": [{"stat_consumption": "sensor.shower"}],
+        "devices": [{"resource": "water", "stat_consumption": "sensor.shower"}],
     }
-    assert [source["type"] for source in manager.data["energy_sources"]] == [
+    assert [source["type"] for source in manager.data["sources"]] == [
         "grid",
         "solar",
         "battery",
@@ -266,7 +267,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
         "grid_sources": 1,
         "solar_sources": 1,
         "battery_sources": 1,
-        "device_consumption_water": 1,
+        "devices": 1,
     }
     assert validation["solar_sources"][0] == [
         {
@@ -280,7 +281,7 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
             "translation_placeholders": None,
         },
     ]
-    assert validation["device_consumption_water"] == [
+    assert validation["devices"] == [
         [
             {
                 "type": "statistics_not_defined",
@@ -302,7 +303,7 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
     """Test that an update keeps the IDs of the fixed costs and adds missing ones."""
     tax_rebate = {
         "id": "tax_rebate",
-        "type": "grid",
+        "resource": "electricity",
         "name": "Tax rebate",
         "number_amount": -10.0,
         "entity_amount": None,
@@ -311,31 +312,31 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [{"type": "grid", **GRID_SOURCE}],
+            "sources": [{"type": "grid", **GRID_SOURCE}],
             "fixed_costs": [FIXED_COST, tax_rebate],
         }
     )
-    energy_sources = manager.data["energy_sources"]
+    energy_sources = manager.data["sources"]
     tool_input = llm.ToolInput(
         UPDATE_TOOL,
         {
             "fixed_costs": [
                 {**FIXED_COST, "number_amount": 0.6},
                 {
-                    "type": "grid",
+                    "resource": "electricity",
                     "name": "Standing charge",
                     "number_amount": 10,
                     "period": "month",
                 },
                 {
                     "id": None,
-                    "type": "grid",
+                    "resource": "electricity",
                     "name": "Tax rebate",
                     "number_amount": -120,
                     "period": "year",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
                     "name": "Network fee",
                     "entity_amount": "sensor.network_fee",
                     "period": "month",
@@ -354,7 +355,7 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
         {**FIXED_COST, "number_amount": 0.6},
         {
             "id": new_ids[0],
-            "type": "grid",
+            "resource": "electricity",
             "name": "Standing charge",
             "number_amount": 10.0,
             "entity_amount": None,
@@ -363,14 +364,14 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
         {**tax_rebate, "number_amount": -120.0, "period": "year"},
         {
             "id": new_ids[1],
-            "type": "gas",
+            "resource": "gas",
             "name": "Network fee",
             "number_amount": None,
             "entity_amount": "sensor.network_fee",
             "period": "month",
         },
     ]
-    assert manager.data["energy_sources"] == energy_sources
+    assert manager.data["sources"] == energy_sources
     assert result.data["preferences"]["fixed_costs"] == fixed_costs
     assert result.data["validation"]["fixed_costs"] == [
         [],
@@ -431,7 +432,7 @@ async def test_update_preferences_round_trip(
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {"type": "grid", **GRID_SOURCE},
                 {"type": "solar", **SOLAR_SOURCE},
                 {"type": "battery", **BATTERY_SOURCE},
@@ -470,7 +471,7 @@ async def test_update_preferences_round_trip(
             "value must be one of ['day', 'month', 'year'] at '[0].period'",
         ),
         (
-            {"fixed_costs": [FIXED_COST, {**FIXED_COST, "type": "gas"}]},
+            {"fixed_costs": [FIXED_COST, {**FIXED_COST, "resource": "gas"}]},
             "Cannot specify standing_charge more than once",
         ),
     ],
@@ -482,7 +483,7 @@ async def test_update_preferences_invalid(
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "energy_sources": [{"type": "grid", **GRID_SOURCE}],
+            "sources": [{"type": "grid", **GRID_SOURCE}],
             "fixed_costs": [FIXED_COST],
         }
     )
@@ -498,8 +499,8 @@ async def test_update_preferences_invalid(
     "tool_args",
     [
         {"wind_sources": [{"stat_energy_from": "sensor.wind"}]},
-        {"device_consumption": [{"name": "Fridge"}]},
-        {"device_consumption_gas": "sensor.gas"},
+        {"devices": [{"resource": "electricity", "name": "Fridge"}]},
+        {"devices": "sensor.gas"},
         {"solar_sources": [{"stat_energy_from": "sensor.solar", "type": "grid"}]},
         {"fixed_costs": [{**FIXED_COST, "amount": 0.5}]},
     ],

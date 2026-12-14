@@ -26,6 +26,18 @@ async def setup_integration(recorder_mock: Recorder, hass: HomeAssistant) -> Non
     assert await async_setup_component(hass, DOMAIN, {})
 
 
+def _without_legacy_keys(result: dict[str, Any]) -> dict[str, Any]:
+    """Return the preferences in a result, without the deprecated keys."""
+    return {
+        "sources": result["sources"],
+        "devices": result["devices"],
+        "fixed_costs": [
+            {key: value for key, value in fixed_cost.items() if key != "type"}
+            for fixed_cost in result["fixed_costs"]
+        ],
+    }
+
+
 @pytest.fixture
 def mock_energy_platform(hass: HomeAssistant) -> None:
     """Mock an energy platform."""
@@ -80,7 +92,16 @@ async def test_get_preferences_default(
 
     assert msg["id"] == 5
     assert msg["success"]
-    assert msg["result"] == data.EnergyManager.default_preferences()
+    assert msg["result"] == {
+        "sources": [],
+        "devices": [],
+        "fixed_costs": [],
+        "energy_sources": [],
+        "device_consumption": [],
+        "device_consumption_gas": [],
+        "device_consumption_water": [],
+        "device_consumption_heat": [],
+    }
 
 
 async def test_save_preferences(
@@ -88,6 +109,7 @@ async def test_save_preferences(
     hass_ws_client: WebSocketGenerator,
     hass_storage: dict[str, Any],
     mock_energy_platform,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test we can save preferences."""
     await hass.async_block_till_done()
@@ -102,10 +124,10 @@ async def test_save_preferences(
 
     assert msg["id"] == 5
     assert msg["success"]
-    assert msg["result"] == default_prefs
+    assert _without_legacy_keys(msg["result"]) == default_prefs
 
     new_prefs = {
-        "energy_sources": [
+        "sources": [
             # Grid 1: heat_pump_meter paired with return_to_grid_peak + power
             {
                 "type": "grid",
@@ -173,37 +195,35 @@ async def test_save_preferences(
                 "name": "My heat",
             },
         ],
-        "device_consumption": [
+        "devices": [
             {
+                "resource": "electricity",
                 "stat_consumption": "some_device_usage",
                 "name": "My Device",
                 "included_in_stat": "sensor.some_other_device",
                 "stat_rate": "sensor.some_device_power",
-            }
-        ],
-        "device_consumption_water": [
+            },
             {
-                "stat_consumption": "sensor.water_meter",
-                "name": "Water Meter",
-            }
-        ],
-        "device_consumption_gas": [
-            {
+                "resource": "gas",
                 "stat_consumption": "sensor.gas_meter",
                 "name": "Gas Meter",
-            }
-        ],
-        "device_consumption_heat": [
+            },
             {
+                "resource": "water",
+                "stat_consumption": "sensor.water_meter",
+                "name": "Water Meter",
+            },
+            {
+                "resource": "heat",
                 "stat_consumption": "sensor.heat_meter",
                 "stat_rate": "sensor.heat_meter_power",
                 "name": "Heat Meter",
-            }
+            },
         ],
         "fixed_costs": [
             {
                 "id": "standing_charge",
-                "type": "grid",
+                "resource": "electricity",
                 "name": "Standing charge",
                 "number_amount": 0.62,
                 "entity_amount": None,
@@ -211,7 +231,7 @@ async def test_save_preferences(
             },
             {
                 "id": "gas_standing_charge",
-                "type": "gas",
+                "resource": "gas",
                 "name": "Gas standing charge",
                 "number_amount": None,
                 "entity_amount": "sensor.gas_standing_charge",
@@ -226,7 +246,7 @@ async def test_save_preferences(
 
     assert msg["id"] == 6
     assert msg["success"]
-    assert msg["result"] == new_prefs
+    assert _without_legacy_keys(msg["result"]) == new_prefs
 
     assert data.STORAGE_KEY not in hass_storage, "expected not to be written yet"
 
@@ -259,7 +279,7 @@ async def test_save_preferences(
 
     # Prefs with limited options (defaults will be applied by schema)
     new_prefs_2 = {
-        "energy_sources": [
+        "sources": [
             {
                 "type": "grid",
                 "stat_energy_from": "sensor.heat_pump_meter",
@@ -285,7 +305,8 @@ async def test_save_preferences(
 
     assert msg["id"] == 8
     assert msg["success"]
-    assert msg["result"] == {**new_prefs, **new_prefs_2}
+    assert _without_legacy_keys(msg["result"]) == {**new_prefs, **new_prefs_2}
+    assert "deprecated" not in caplog.text
 
 
 async def test_save_preferences_drops_cost_adjustment_day(
@@ -298,7 +319,7 @@ async def test_save_preferences_drops_cost_adjustment_day(
         {
             "id": 5,
             "type": "energy/save_prefs",
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "grid",
                     "stat_energy_from": "sensor.heat_pump_meter",
@@ -312,7 +333,7 @@ async def test_save_preferences_drops_cost_adjustment_day(
 
     assert msg["id"] == 5
     assert msg["success"]
-    assert msg["result"]["energy_sources"] == [
+    assert msg["result"]["sources"] == [
         {
             "type": "grid",
             "stat_energy_from": "sensor.heat_pump_meter",
@@ -337,7 +358,7 @@ async def test_save_preferences_meter_cost_defaults(
         {
             "id": 5,
             "type": "energy/save_prefs",
-            "energy_sources": [
+            "sources": [
                 {
                     "type": source_type,
                     "stat_energy_from": f"sensor.{source_type}",
@@ -351,7 +372,7 @@ async def test_save_preferences_meter_cost_defaults(
     msg = await client.receive_json()
 
     assert msg["success"]
-    assert msg["result"]["energy_sources"] == [
+    assert msg["result"]["sources"] == [
         {
             "type": source_type,
             "stat_energy_from": f"sensor.{source_type}",
@@ -374,7 +395,7 @@ async def test_handle_duplicate_from_stat(
         {
             "id": 5,
             "type": "energy/save_prefs",
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "grid",
                     "stat_energy_from": "sensor.heat_pump_meter",
@@ -407,12 +428,14 @@ async def test_validate(
     assert msg["id"] == 5
     assert msg["success"]
     assert msg["result"] == {
+        "sources": [],
+        "devices": [],
+        "fixed_costs": [],
         "energy_sources": [],
         "device_consumption": [],
-        "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_water": [],
         "device_consumption_heat": [],
-        "fixed_costs": [],
     }
 
 
@@ -426,7 +449,7 @@ async def test_get_solar_forecast(
     manager = await data.async_get_manager(hass)
 
     manager.data = data.EnergyManager.default_preferences()
-    manager.data["energy_sources"].append(
+    manager.data["sources"].append(
         {
             "type": "solar",
             "stat_energy_from": "my_solar_production",
@@ -1532,19 +1555,17 @@ async def test_save_home_source(
         },
     ]
 
-    await client.send_json(
-        {"id": 5, "type": "energy/save_prefs", "energy_sources": sources}
-    )
+    await client.send_json({"id": 5, "type": "energy/save_prefs", "sources": sources})
     msg = await client.receive_json()
 
     assert msg["id"] == 5
     assert msg["success"]
-    assert msg["result"]["energy_sources"] == sources
+    assert msg["result"]["sources"] == sources
 
     await client.send_json({"id": 6, "type": "energy/get_prefs"})
     msg = await client.receive_json()
 
-    assert msg["result"]["energy_sources"] == sources
+    assert msg["result"]["sources"] == sources
 
 
 @pytest.mark.parametrize(
@@ -1569,7 +1590,7 @@ async def test_save_home_source_invalid(
     client = await hass_ws_client(hass)
 
     await client.send_json(
-        {"id": 5, "type": "energy/save_prefs", "energy_sources": energy_sources}
+        {"id": 5, "type": "energy/save_prefs", "sources": energy_sources}
     )
     msg = await client.receive_json()
 
@@ -1603,7 +1624,7 @@ async def test_save_battery_directions(
         {
             "id": 5,
             "type": "energy/save_prefs",
-            "energy_sources": [total_battery, directions_battery],
+            "sources": [total_battery, directions_battery],
         }
     )
     msg = await client.receive_json()
@@ -1617,16 +1638,14 @@ async def test_save_battery_directions(
             "_battery_to_home_power_net_power",
         },
     ]
-    assert msg["result"]["energy_sources"] == saved
+    assert msg["result"]["sources"] == saved
 
     # Saving the stored preferences again keeps them
-    await client.send_json(
-        {"id": 6, "type": "energy/save_prefs", "energy_sources": saved}
-    )
+    await client.send_json({"id": 6, "type": "energy/save_prefs", "sources": saved})
     msg = await client.receive_json()
 
     assert msg["success"]
-    assert msg["result"]["energy_sources"] == saved
+    assert msg["result"]["sources"] == saved
 
 
 async def test_save_battery_directions_invalid(
@@ -1639,7 +1658,7 @@ async def test_save_battery_directions_invalid(
         {
             "id": 5,
             "type": "energy/save_prefs",
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "battery",
                     "stat_energy_from": "sensor.battery_energy_from",
@@ -1653,3 +1672,248 @@ async def test_save_battery_directions_invalid(
 
     assert not msg["success"]
     assert msg["error"]["code"] == "invalid_format"
+
+
+GRID_SOURCE = {
+    "type": "grid",
+    "stat_energy_from": "sensor.grid_import",
+    "stat_energy_to": None,
+    "stat_cost": None,
+    "entity_energy_price": None,
+    "number_energy_price": None,
+    "stat_compensation": None,
+    "entity_energy_price_export": None,
+    "number_energy_price_export": None,
+}
+FRIDGE = {"stat_consumption": "sensor.fridge"}
+STOVE = {"stat_consumption": "sensor.stove"}
+SHOWER = {"stat_consumption": "sensor.shower"}
+STANDING_CHARGE = {
+    "id": "standing_charge",
+    "name": "Standing charge",
+    "number_amount": 0.5,
+    "entity_amount": None,
+    "period": "day",
+}
+GAS_STANDING_CHARGE = {**STANDING_CHARGE, "id": "gas_standing_charge"}
+
+
+async def test_get_preferences_legacy_keys(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the preferences include the deprecated keys of the 2026 format."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "sources": [GRID_SOURCE],
+            "devices": [
+                {"resource": "gas", **STOVE},
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", **SHOWER},
+            ],
+            "fixed_costs": [
+                {"resource": "electricity", **STANDING_CHARGE},
+                {"resource": "gas", **GAS_STANDING_CHARGE},
+            ],
+        }
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert msg["result"] == {
+        "sources": [GRID_SOURCE],
+        "devices": [
+            {"resource": "gas", **STOVE},
+            {"resource": "electricity", **FRIDGE},
+            {"resource": "water", **SHOWER},
+        ],
+        "fixed_costs": [
+            {"resource": "electricity", "type": "grid", **STANDING_CHARGE},
+            {"resource": "gas", "type": "gas", **GAS_STANDING_CHARGE},
+        ],
+        "energy_sources": [GRID_SOURCE],
+        "device_consumption": [FRIDGE],
+        "device_consumption_gas": [STOVE],
+        "device_consumption_water": [SHOWER],
+        "device_consumption_heat": [],
+    }
+
+
+async def test_save_preferences_legacy_keys(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test saving the deprecated keys replaces only the given resources."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "devices": [
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", **SHOWER},
+                {"resource": "gas", **STOVE},
+            ]
+        }
+    )
+    client = await hass_ws_client(hass)
+    bath = {"stat_consumption": "sensor.bath"}
+
+    await client.send_json(
+        {
+            "id": 5,
+            "type": "energy/save_prefs",
+            "energy_sources": [GRID_SOURCE],
+            "device_consumption_water": [bath],
+            "fixed_costs": [
+                {"type": "grid", **STANDING_CHARGE},
+                {"resource": "gas", **GAS_STANDING_CHARGE},
+            ],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data == {
+        "sources": [GRID_SOURCE],
+        "devices": [
+            {"resource": "electricity", **FRIDGE},
+            {"resource": "gas", **STOVE},
+            {"resource": "water", **bath},
+        ],
+        "fixed_costs": [
+            {"resource": "electricity", **STANDING_CHARGE},
+            {"resource": "gas", **GAS_STANDING_CHARGE},
+        ],
+    }
+    assert msg["result"]["device_consumption_water"] == [bath]
+    assert msg["result"]["fixed_costs"][0]["type"] == "grid"
+    assert (
+        "Saving the energy preferences with energy_sources, device_consumption_water,"
+        " fixed_costs[].type is deprecated and will be removed in Home Assistant"
+        " 2028.1"
+    ) in caplog.text
+
+
+async def test_save_preferences_legacy_round_trip(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a legacy client spreading get_prefs output back into save_prefs."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "sources": [GRID_SOURCE],
+            "devices": [
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", **SHOWER},
+            ],
+            "fixed_costs": [{"resource": "electricity", **STANDING_CHARGE}],
+        }
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    prefs = (await client.receive_json())["result"]
+
+    bath = {"stat_consumption": "sensor.bath"}
+    await client.send_json(
+        {
+            "id": 6,
+            "type": "energy/save_prefs",
+            **prefs,
+            "device_consumption_water": [SHOWER, bath],
+        }
+    )
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data == {
+        "sources": [GRID_SOURCE],
+        "devices": [
+            {"resource": "electricity", **FRIDGE},
+            {"resource": "water", **SHOWER},
+            {"resource": "water", **bath},
+        ],
+        "fixed_costs": [{"resource": "electricity", **STANDING_CHARGE}],
+    }
+    assert "deprecated" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "prefs",
+    [
+        {
+            "sources": [GRID_SOURCE],
+            "energy_sources": [{"type": "solar", "stat_energy_from": "sensor.solar"}],
+        },
+        {
+            "devices": [{"resource": "electricity", **FRIDGE}],
+            "device_consumption_gas": [STOVE],
+        },
+        {"fixed_costs": [{"resource": "gas", "type": "water", **STANDING_CHARGE}]},
+        {"fixed_costs": [{"type": "electricity", **STANDING_CHARGE}]},
+    ],
+)
+async def test_save_preferences_conflicting_legacy_keys(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, prefs: dict[str, Any]
+) -> None:
+    """Test conflicting values between a key and its deprecated key are rejected."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/save_prefs", **prefs})
+    msg = await client.receive_json()
+
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+    assert (await data.async_get_manager(hass)).data is None
+
+
+async def test_validate_legacy_keys(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Test the device issues are also split per deprecated key."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update(
+        {
+            "devices": [
+                {"resource": "water", **SHOWER},
+                {"resource": "electricity", **FRIDGE},
+                {"resource": "water", "stat_consumption": "sensor.bath"},
+            ]
+        }
+    )
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/validate"})
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    result = msg["result"]
+
+    def issues(entity_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "type": issue_type,
+                "affected_entities": [[entity_id, None]],
+                "translation_placeholders": None,
+            }
+            for issue_type in ("statistics_not_defined", "entity_not_defined")
+        ]
+
+    assert result["devices"] == [
+        issues("sensor.shower"),
+        issues("sensor.fridge"),
+        issues("sensor.bath"),
+    ]
+    assert result["device_consumption"] == [issues("sensor.fridge")]
+    assert result["device_consumption_water"] == [
+        issues("sensor.shower"),
+        issues("sensor.bath"),
+    ]
+    assert result["device_consumption_gas"] == []
+    assert result["device_consumption_heat"] == []
+    assert result["energy_sources"] == result["sources"] == []

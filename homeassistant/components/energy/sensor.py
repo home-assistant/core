@@ -140,7 +140,7 @@ class SensorManager:
             await finish()
             return
 
-        for energy_source in self.manager.data["energy_sources"]:
+        for energy_source in self.manager.data["sources"]:
             for adapter in SOURCE_ADAPTERS:
                 if adapter.source_type != energy_source["type"]:
                     continue
@@ -149,7 +149,7 @@ class SensorManager:
 
             self._process_rate_sensor_data(energy_source, to_add, rate_to_remove)
 
-        for fixed_cost in self.manager.data.get("fixed_costs", []):
+        for fixed_cost in self.manager.data["fixed_costs"]:
             if (sensor := fixed_cost_to_remove.pop(fixed_cost["id"], None)) is not None:
                 sensor.update_config(fixed_cost)
                 continue

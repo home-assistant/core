@@ -24,7 +24,7 @@ async def test_validation_gas_flow_rate_valid(
     """Test validating gas with valid flow rate sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "gas",
                     "stat_energy_from": "sensor.gas_consumption",
@@ -54,11 +54,8 @@ async def test_validation_gas_flow_rate_valid(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [[]],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -69,7 +66,7 @@ async def test_validation_gas_flow_rate_wrong_unit(
     """Test validating gas with flow rate sensor having wrong unit."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "gas",
                     "stat_energy_from": "sensor.gas_consumption",
@@ -99,7 +96,7 @@ async def test_validation_gas_flow_rate_wrong_unit(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_volume_flow_rate",
@@ -110,10 +107,7 @@ async def test_validation_gas_flow_rate_wrong_unit(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -124,7 +118,7 @@ async def test_validation_gas_flow_rate_wrong_state_class(
     """Test validating gas with flow rate sensor having wrong state class."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "gas",
                     "stat_energy_from": "sensor.gas_consumption",
@@ -154,7 +148,7 @@ async def test_validation_gas_flow_rate_wrong_state_class(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_state_class",
@@ -163,10 +157,7 @@ async def test_validation_gas_flow_rate_wrong_state_class(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -178,7 +169,7 @@ async def test_validation_gas_flow_rate_entity_missing(
     mock_get_metadata["sensor.missing_flow_rate"] = None
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "gas",
                     "stat_energy_from": "sensor.gas_consumption",
@@ -199,7 +190,7 @@ async def test_validation_gas_flow_rate_entity_missing(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -213,10 +204,7 @@ async def test_validation_gas_flow_rate_entity_missing(
                 },
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -227,7 +215,7 @@ async def test_validation_gas_without_flow_rate(
     """Test validating gas without flow rate sensor still works."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "gas",
                     "stat_energy_from": "sensor.gas_consumption",
@@ -247,11 +235,8 @@ async def test_validation_gas_without_flow_rate(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [[]],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -262,7 +247,7 @@ async def test_validation_water_flow_rate_valid(
     """Test validating water with valid flow rate sensor."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "water",
                     "stat_energy_from": "sensor.water_consumption",
@@ -292,11 +277,8 @@ async def test_validation_water_flow_rate_valid(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [[]],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -307,7 +289,7 @@ async def test_validation_water_flow_rate_wrong_unit(
     """Test validating water with flow rate sensor having wrong unit."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "water",
                     "stat_energy_from": "sensor.water_consumption",
@@ -337,7 +319,7 @@ async def test_validation_water_flow_rate_wrong_unit(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_unit_volume_flow_rate",
@@ -348,10 +330,7 @@ async def test_validation_water_flow_rate_wrong_unit(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -362,7 +341,7 @@ async def test_validation_water_flow_rate_wrong_state_class(
     """Test validating water with flow rate sensor having wrong state class."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "water",
                     "stat_energy_from": "sensor.water_consumption",
@@ -392,7 +371,7 @@ async def test_validation_water_flow_rate_wrong_state_class(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "entity_unexpected_state_class",
@@ -403,10 +382,7 @@ async def test_validation_water_flow_rate_wrong_state_class(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -418,7 +394,7 @@ async def test_validation_water_flow_rate_entity_missing(
     mock_get_metadata["sensor.missing_flow_rate"] = None
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "water",
                     "stat_energy_from": "sensor.water_consumption",
@@ -439,7 +415,7 @@ async def test_validation_water_flow_rate_entity_missing(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "statistics_not_defined",
@@ -453,10 +429,7 @@ async def test_validation_water_flow_rate_entity_missing(
                 },
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -467,7 +440,7 @@ async def test_validation_water_without_flow_rate(
     """Test validating water without flow rate sensor still works."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "water",
                     "stat_energy_from": "sensor.water_consumption",
@@ -487,11 +460,8 @@ async def test_validation_water_without_flow_rate(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [[]],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [[]],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -502,7 +472,7 @@ async def test_validation_gas_flow_rate_different_units(
     """Test validating gas with flow rate sensors using different valid units."""
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "gas",
                     "stat_energy_from": "sensor.gas_consumption_1",
@@ -555,11 +525,8 @@ async def test_validation_gas_flow_rate_different_units(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [[], []],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "sources": [[], []],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -572,7 +539,7 @@ async def test_validation_gas_flow_rate_recorder_untracked(
 
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "gas",
                     "stat_energy_from": "sensor.gas_consumption",
@@ -593,7 +560,7 @@ async def test_validation_gas_flow_rate_recorder_untracked(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "recorder_untracked",
@@ -602,10 +569,7 @@ async def test_validation_gas_flow_rate_recorder_untracked(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }
 
@@ -618,7 +582,7 @@ async def test_validation_water_flow_rate_recorder_untracked(
 
     await mock_energy_manager.async_update(
         {
-            "energy_sources": [
+            "sources": [
                 {
                     "type": "water",
                     "stat_energy_from": "sensor.water_consumption",
@@ -639,7 +603,7 @@ async def test_validation_water_flow_rate_recorder_untracked(
 
     result = await validate.async_validate(hass)
     assert result.as_dict() == {
-        "energy_sources": [
+        "sources": [
             [
                 {
                     "type": "recorder_untracked",
@@ -648,9 +612,6 @@ async def test_validation_water_flow_rate_recorder_untracked(
                 }
             ]
         ],
-        "device_consumption": [],
-        "device_consumption_water": [],
-        "device_consumption_gas": [],
-        "device_consumption_heat": [],
+        "devices": [],
         "fixed_costs": [],
     }

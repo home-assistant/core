@@ -4,7 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
 import math
-from typing import Any, Literal, NotRequired, TypedDict, cast, override
+from typing import Any, Final, Literal, NotRequired, TypedDict, cast, override
 
 import probatio
 
@@ -25,8 +25,8 @@ from .const import (
 )
 from .helpers import power_transform_sensors
 
-STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 8
+STORAGE_VERSION = 2
+STORAGE_MINOR_VERSION = 1
 STORAGE_KEY = DOMAIN
 
 
@@ -258,6 +258,9 @@ type SourceType = (
 class DeviceConsumption(TypedDict):
     """Dictionary holding the source of individual device consumption."""
 
+    # The key of the resource the device uses, like electricity or gas
+    resource: str
+
     # This is an ever increasing value
     stat_consumption: str
 
@@ -276,7 +279,8 @@ class FixedCostType(TypedDict):
     """Dictionary holding a fixed cost, like a standing charge."""
 
     id: str
-    type: Literal["grid", "gas", "water", "heat"]
+    # The key of the resource the cost is for, like electricity or gas
+    resource: str
     name: str
 
     # Charged at the start of each period, exactly one of these is set
@@ -289,12 +293,9 @@ class FixedCostType(TypedDict):
 class EnergyPreferences(TypedDict):
     """Dictionary holding the energy data."""
 
-    energy_sources: list[SourceType]
-    device_consumption: list[DeviceConsumption]
-    device_consumption_water: NotRequired[list[DeviceConsumption]]
-    device_consumption_gas: NotRequired[list[DeviceConsumption]]
-    device_consumption_heat: NotRequired[list[DeviceConsumption]]
-    fixed_costs: NotRequired[list[FixedCostType]]
+    sources: list[SourceType]
+    devices: list[DeviceConsumption]
+    fixed_costs: list[FixedCostType]
 
 
 class EnergyPreferencesUpdate(EnergyPreferences, total=False):
@@ -792,7 +793,7 @@ def validate_battery_stat_uniqueness(value: list[SourceType]) -> list[SourceType
     return value
 
 
-DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
+LEGACY_DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
     {
         probatio.Required("stat_consumption"): str,
         probatio.Optional("stat_rate"): str,
@@ -825,13 +826,13 @@ def _fixed_cost_ensure_single_amount(val: dict[str, Any]) -> dict[str, Any]:
     return val
 
 
-def build_fixed_cost_schema(types: tuple[str, ...]) -> probatio.All:
-    """Return the schema of a fixed cost of one of the given types."""
+def build_fixed_cost_schema(key: str, values: tuple[str, ...]) -> probatio.All:
+    """Return the schema of a fixed cost with one of the values in key."""
     return probatio.All(
         probatio.Schema(
             {
                 probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
-                probatio.Required("type"): probatio.In(types),
+                probatio.Required(key): probatio.In(values),
                 probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
                 probatio.Optional("number_amount", default=None): probatio.Any(
                     None,
@@ -920,6 +921,17 @@ def _is_legacy_grid_format(source: dict[str, Any]) -> bool:
     return source.get("type") == "grid" and "flow_from" in source
 
 
+# The preference keys of the devices of each resource, before storage version 2
+LEGACY_DEVICE_CONSUMPTION_KEYS: Final = {
+    "device_consumption": "electricity",
+    "device_consumption_gas": "gas",
+    "device_consumption_water": "water",
+    "device_consumption_heat": "heat",
+}
+# The fixed cost types that are not a resource key, before storage version 2
+LEGACY_FIXED_COST_TYPES: Final = {"grid": "electricity"}
+
+
 class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
     """Energy preferences store with migration support."""
 
@@ -978,6 +990,19 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         if old_major_version == 1 and old_minor_version < 8:
             data.setdefault("device_consumption_heat", [])
 
+        if old_major_version < 2:
+            data["sources"] = data.pop("energy_sources", [])
+            data["devices"] = [
+                {"resource": resource, **device}
+                for key, resource in LEGACY_DEVICE_CONSUMPTION_KEYS.items()
+                for device in data.pop(key, [])
+            ]
+            for fixed_cost in data.setdefault("fixed_costs", []):
+                fixed_cost_type = fixed_cost.pop("type")
+                fixed_cost["resource"] = LEGACY_FIXED_COST_TYPES.get(
+                    fixed_cost_type, fixed_cost_type
+                )
+
         return data
 
 
@@ -1029,25 +1054,18 @@ class EnergyManager:
         """Point stat_rate of power transform configs at the actual entity_id."""
         if self.data is None:
             return
-        energy_sources = self._process_energy_sources(self.data["energy_sources"])
-        if energy_sources == self.data["energy_sources"]:
+        sources = self._process_sources(self.data["sources"])
+        if sources == self.data["sources"]:
             return
         data = self.data.copy()
-        data["energy_sources"] = energy_sources
+        data["sources"] = sources
         self.data = data
         self._store.async_delay_save(lambda: data, 60)
 
     @staticmethod
     def default_preferences() -> EnergyPreferences:
         """Return default preferences."""
-        return {
-            "energy_sources": [],
-            "device_consumption": [],
-            "device_consumption_water": [],
-            "device_consumption_gas": [],
-            "device_consumption_heat": [],
-            "fixed_costs": [],
-        }
+        return {"sources": [], "devices": [], "fixed_costs": []}
 
     async def async_update(self, update: EnergyPreferencesUpdate) -> None:
         """Update the preferences."""
@@ -1056,22 +1074,12 @@ class EnergyManager:
         else:
             data = self.data.copy()
 
-        for key in (
-            "energy_sources",
-            "device_consumption",
-            "device_consumption_water",
-            "device_consumption_gas",
-            "device_consumption_heat",
-            "fixed_costs",
-        ):
-            if key in update:
-                data[key] = update[key]
-
-        # Process energy sources and set stat_rate for power configs
-        if "energy_sources" in update:
-            data["energy_sources"] = self._process_energy_sources(
-                data["energy_sources"]
-            )
+        if "sources" in update:
+            data["sources"] = self._process_sources(update["sources"])
+        if "devices" in update:
+            data["devices"] = update["devices"]
+        if "fixed_costs" in update:
+            data["fixed_costs"] = update["fixed_costs"]
 
         self.data = data
         self._store.async_delay_save(lambda: data, 60)
@@ -1099,7 +1107,7 @@ class EnergyManager:
             return entity_id
         return generate_power_sensor_entity_id(source_type, config)
 
-    def _process_energy_sources(self, sources: list[SourceType]) -> list[SourceType]:
+    def _process_sources(self, sources: list[SourceType]) -> list[SourceType]:
         """Process energy sources and set stat_rate for power configs."""
         return [self._process_source_rate(source) for source in sources]
 

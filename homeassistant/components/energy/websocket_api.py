@@ -5,7 +5,8 @@ from collections import defaultdict
 from collections.abc import Callable, Coroutine
 import functools
 from itertools import chain
-from typing import Any, cast
+import logging
+from typing import TYPE_CHECKING, Any, cast
 
 import probatio
 
@@ -21,14 +22,59 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .data import (
-    DEVICE_CONSUMPTION_SCHEMA,
+    LEGACY_DEVICE_CONSUMPTION_KEYS,
+    LEGACY_DEVICE_CONSUMPTION_SCHEMA,
+    LEGACY_FIXED_COST_TYPES,
+    DeviceConsumption,
     EnergyManager,
+    EnergyPreferences,
     EnergyPreferencesUpdate,
+    FixedCostType,
     async_get_manager,
+    build_fixed_cost_schema,
+    generate_unique_value_validator,
 )
-from .resources import ENERGY_SOURCE_SCHEMA, FIXED_COSTS_SCHEMA
+from .resources import (
+    DEVICES_SCHEMA,
+    ENERGY_SOURCE_SCHEMA,
+    FIXED_COST_RESOURCES,
+    FIXED_COST_SCHEMA,
+)
 from .types import EnergyPlatform, GetSolarForecastType, SolarForecastType
 from .validate import async_validate
+
+_LOGGER = logging.getLogger(__name__)
+
+# The deprecated fixed cost types and keys are removed in Home Assistant 2028.1
+_RESOURCE_TO_LEGACY_FIXED_COST_TYPE = {
+    resource: fixed_cost_type
+    for fixed_cost_type, resource in LEGACY_FIXED_COST_TYPES.items()
+}
+
+
+def _validate_combined_fixed_cost(val: dict[str, Any]) -> dict[str, Any]:
+    """Validate fixed_cost type agrees with resource when both are sent."""
+    if (
+        "resource" in val
+        and "type" in val
+        and LEGACY_FIXED_COST_TYPES.get(val["type"], val["type"]) != val["resource"]
+    ):
+        raise probatio.Invalid("Fixed cost resource and deprecated type do not match")
+    return val
+
+
+_LEGACY_FIXED_COST_TYPES = tuple(
+    _RESOURCE_TO_LEGACY_FIXED_COST_TYPE.get(resource, resource)
+    for resource in FIXED_COST_RESOURCES
+)
+_LEGACY_FIXED_COST_SCHEMA = build_fixed_cost_schema("type", _LEGACY_FIXED_COST_TYPES)
+_COMBINED_FIXED_COST_SCHEMA = probatio.All(
+    FIXED_COST_SCHEMA.validators[0].extend(
+        {probatio.Required("type"): probatio.In(_LEGACY_FIXED_COST_TYPES)}
+    ),
+    *FIXED_COST_SCHEMA.validators[1:],
+    _validate_combined_fixed_cost,
+)
 
 type EnergyWebSocketCommandHandler = Callable[
     [HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], EnergyManager],
@@ -117,19 +163,154 @@ def ws_get_prefs(
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No prefs")
         return
 
-    connection.send_result(msg["id"], manager.data)
+    connection.send_result(msg["id"], _with_legacy_keys(manager.data))
+
+
+def _split_devices(
+    devices: list[DeviceConsumption], values: list[Any]
+) -> dict[str, list[Any]]:
+    """Return the values of the devices, in the same order, per legacy key."""
+    split: dict[str, list[Any]] = {key: [] for key in LEGACY_DEVICE_CONSUMPTION_KEYS}
+    legacy_keys = {
+        resource: key for key, resource in LEGACY_DEVICE_CONSUMPTION_KEYS.items()
+    }
+    for device, value in zip(devices, values, strict=True):
+        if (key := legacy_keys.get(device["resource"])) is not None:
+            split[key].append(value)
+    return split
+
+
+def _with_legacy_keys(preferences: EnergyPreferences) -> dict[str, Any]:
+    """Return the preferences with their deprecated keys."""
+    devices = preferences["devices"]
+    return {
+        **preferences,
+        "fixed_costs": [
+            {
+                **fixed_cost,
+                "type": _RESOURCE_TO_LEGACY_FIXED_COST_TYPE.get(
+                    fixed_cost["resource"], fixed_cost["resource"]
+                ),
+            }
+            for fixed_cost in preferences["fixed_costs"]
+        ],
+        "energy_sources": preferences["sources"],
+        **_split_devices(
+            devices,
+            [
+                {key: value for key, value in device.items() if key != "resource"}
+                for device in devices
+            ],
+        ),
+    }
+
+
+def _legacy_update(
+    msg: dict[str, Any], current: EnergyPreferences
+) -> tuple[EnergyPreferencesUpdate, list[str], str | None]:
+    """Return the update of a message, deprecated keys used, and any conflict error."""
+    update = cast(
+        EnergyPreferencesUpdate,
+        {key: msg[key] for key in ("sources", "devices", "fixed_costs") if key in msg},
+    )
+    deprecated: list[str] = []
+    if "energy_sources" in msg:
+        deprecated.append("energy_sources")
+        if "sources" in msg:
+            if (
+                msg["sources"] != msg["energy_sources"]
+                and msg["sources"] != current["sources"]
+                and msg["energy_sources"] != current["sources"]
+            ):
+                return (
+                    update,
+                    deprecated,
+                    "sources and deprecated energy_sources cannot both be changed",
+                )
+            update["sources"] = (
+                msg["energy_sources"]
+                if msg["sources"] == current["sources"]
+                else msg["sources"]
+            )
+        else:
+            update["sources"] = msg["energy_sources"]
+
+    if legacy_keys := [key for key in LEGACY_DEVICE_CONSUMPTION_KEYS if key in msg]:
+        deprecated.extend(legacy_keys)
+        replaced = {LEGACY_DEVICE_CONSUMPTION_KEYS[key]: key for key in legacy_keys}
+        legacy_devices = [
+            *(
+                device
+                for device in current["devices"]
+                if device["resource"] not in replaced
+            ),
+            *(
+                cast(DeviceConsumption, {"resource": resource, **device})
+                for resource, key in replaced.items()
+                for device in msg[key]
+            ),
+        ]
+        if "devices" in msg:
+            current_split = _split_devices(
+                current["devices"],
+                [
+                    {k: v for k, v in device.items() if k != "resource"}
+                    for device in current["devices"]
+                ],
+            )
+            legacy_changed = any(msg[key] != current_split[key] for key in legacy_keys)
+            v2_changed = msg["devices"] != current["devices"]
+            if legacy_changed and v2_changed:
+                return (
+                    update,
+                    deprecated,
+                    "devices and deprecated device_consumption keys cannot both be changed",
+                )
+            update["devices"] = legacy_devices if legacy_changed else msg["devices"]
+        else:
+            update["devices"] = legacy_devices
+
+    if any("type" in fixed_cost for fixed_cost in msg.get("fixed_costs", [])):
+        deprecated.append("fixed_costs[].type")
+        update["fixed_costs"] = [
+            _fixed_cost_from_legacy(fixed_cost) for fixed_cost in msg["fixed_costs"]
+        ]
+    return update, deprecated, None
+
+
+def _fixed_cost_from_legacy(fixed_cost: dict[str, Any]) -> FixedCostType:
+    """Return a fixed cost with its resource instead of its deprecated type."""
+    if "type" not in fixed_cost:
+        return cast(FixedCostType, fixed_cost)
+    fixed_cost = fixed_cost.copy()
+    fixed_cost_type = fixed_cost.pop("type")
+    fixed_cost.setdefault(
+        "resource", LEGACY_FIXED_COST_TYPES.get(fixed_cost_type, fixed_cost_type)
+    )
+    return cast(FixedCostType, fixed_cost)
 
 
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): "energy/save_prefs",
+        probatio.Optional("sources"): ENERGY_SOURCE_SCHEMA,
         probatio.Optional("energy_sources"): ENERGY_SOURCE_SCHEMA,
-        probatio.Optional("device_consumption"): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional("device_consumption_water"): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional("device_consumption_gas"): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional("device_consumption_heat"): [DEVICE_CONSUMPTION_SCHEMA],
-        probatio.Optional("fixed_costs"): FIXED_COSTS_SCHEMA,
+        probatio.Optional("devices"): DEVICES_SCHEMA,
+        **{
+            probatio.Optional(key): [LEGACY_DEVICE_CONSUMPTION_SCHEMA]
+            for key in LEGACY_DEVICE_CONSUMPTION_KEYS
+        },
+        probatio.Optional("fixed_costs"): probatio.All(
+            [
+                probatio.Any(
+                    FIXED_COST_SCHEMA,
+                    _LEGACY_FIXED_COST_SCHEMA,
+                    _COMBINED_FIXED_COST_SCHEMA,
+                )
+            ],
+            generate_unique_value_validator("id"),
+        ),
     }
 )
 @websocket_api.async_response
@@ -140,11 +321,29 @@ async def ws_save_prefs(
     msg: dict[str, Any],
     manager: EnergyManager,
 ) -> None:
-    """Handle get prefs command."""
-    msg_id = msg.pop("id")
-    msg.pop("type")
-    await manager.async_update(cast(EnergyPreferencesUpdate, msg))
-    connection.send_result(msg_id, manager.data)
+    """Handle save prefs command."""
+    update, deprecated, conflict_error = _legacy_update(
+        msg, manager.data or EnergyManager.default_preferences()
+    )
+    if conflict_error is not None:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            conflict_error,
+        )
+        return
+
+    if deprecated:
+        _LOGGER.warning(
+            "Saving the energy preferences with %s is deprecated and will be"
+            " removed in Home Assistant 2028.1. Use sources, devices and"
+            " fixed_costs[].resource instead",
+            ", ".join(deprecated),
+        )
+    await manager.async_update(update)
+    if TYPE_CHECKING:
+        assert manager.data is not None
+    connection.send_result(msg["id"], _with_legacy_keys(manager.data))
 
 
 @websocket_api.websocket_command(
@@ -182,7 +381,19 @@ async def ws_validate(
     msg: dict[str, Any],
 ) -> None:
     """Handle validate command."""
-    connection.send_result(msg["id"], (await async_validate(hass)).as_dict())
+    manager = await async_get_manager(hass)
+    # Validation reads the preferences before its first await, so these are the
+    # devices it checks
+    devices = manager.data["devices"] if manager.data else []
+    result = (await async_validate(hass)).as_dict()
+    connection.send_result(
+        msg["id"],
+        {
+            **result,
+            "energy_sources": result["sources"],
+            **_split_devices(devices, result["devices"]),
+        },
+    )
 
 
 @websocket_api.websocket_command(
@@ -205,7 +416,7 @@ async def ws_solar_forecast(
 
     config_entries: dict[str, str | None] = {}
 
-    for source in manager.data["energy_sources"]:
+    for source in manager.data["sources"]:
         if (
             source["type"] != "solar"
             or (solar_forecast := source.get("config_entry_solar_forecast")) is None
