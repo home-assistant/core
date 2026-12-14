@@ -20,8 +20,14 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
-from .const import CONF_INVERT_REGISTERS
+from .const import (
+    CONF_INVERT_BASELINES,
+    CONF_INVERT_REGISTERS,
+    INVERT_BASELINE_COUNTER,
+    INVERT_BASELINE_SINCE,
+)
 from .coordinator import EgaugeConfigEntry, EgaugeData, EgaugeDataCoordinator
 from .entity import EgaugeEntity
 
@@ -113,6 +119,22 @@ class EgaugeSensor(EgaugeEntity, SensorEntity):
         self._attr_unique_id = (
             f"{coordinator.serial_number}_{register_name}_{description.key}"
         )
+        options = coordinator.config_entry.options
+        inverted = description.invertible and register_name in options.get(
+            CONF_INVERT_REGISTERS, []
+        )
+        is_total = description.state_class is SensorStateClass.TOTAL_INCREASING
+        self._negate = inverted and not is_total
+        self._baseline: float | None = None
+        if inverted and is_total:
+            # A negated total is negative wherever the counter is positive, so
+            # an inverted total counts up from when inversion was enabled.
+            baseline = options[CONF_INVERT_BASELINES][register_name]
+            self._baseline = baseline[INVERT_BASELINE_COUNTER]
+            self._attr_state_class = SensorStateClass.TOTAL
+            self._attr_last_reset = dt_util.parse_datetime(
+                baseline[INVERT_BASELINE_SINCE]
+            )
 
     @property
     @override
@@ -121,18 +143,11 @@ class EgaugeSensor(EgaugeEntity, SensorEntity):
         value = self.entity_description.native_value_fn(
             self.coordinator.data, self._register_name
         )
-        if (
-            self.entity_description.invertible
-            and self._register_name in self._inverted_registers()
-        ):
+        if self._baseline is not None:
+            return self._baseline - value
+        if self._negate:
             return -value
         return value
-
-    def _inverted_registers(self) -> list[str]:
-        """Return the registers the user asked to invert."""
-        return list(
-            self.coordinator.config_entry.options.get(CONF_INVERT_REGISTERS, [])
-        )
 
     @property
     @override

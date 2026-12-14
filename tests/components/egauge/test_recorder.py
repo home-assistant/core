@@ -1,9 +1,10 @@
 """Tests for the eGauge energy statistics."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.recorder.common import (
     async_wait_recording_done,
@@ -21,40 +22,155 @@ ENTITY_ID = "sensor.egauge_home_grid_energy"
 WS_PER_KWH = 3600000.0
 
 
-async def test_inverted_energy_compiles_an_increasing_sum(
+class _Meter:
+    """Drive the Grid register of a set-up eGauge entry through time."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        freezer: FrozenDateTimeFactory,
+        entry: MockConfigEntry,
+        client: MagicMock,
+    ) -> None:
+        self.hass = hass
+        self.freezer = freezer
+        self.entry = entry
+        self.client = client
+        self.periods: list[datetime] = []
+
+    def set_counter(self, kwh: float) -> None:
+        self.client.get_current_counters.return_value = {"Grid": kwh * WS_PER_KWH}
+
+    async def setup(self, kwh: float) -> None:
+        self.client.get_current_measurements.return_value = {"Grid": -1500.0}
+        self.set_counter(kwh)
+        self.entry.add_to_hass(self.hass)
+        await self.hass.config_entries.async_setup(self.entry.entry_id)
+        await self.hass.async_block_till_done()
+
+    async def poll(self, kwh: float) -> None:
+        self.set_counter(kwh)
+        self.freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(self.hass)
+        await self.hass.async_block_till_done(wait_background_tasks=True)
+
+    async def invert(self, registers: list[str]) -> None:
+        result = await self.hass.config_entries.options.async_init(self.entry.entry_id)
+        await self.hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_INVERT_REGISTERS: registers}
+        )
+        await self.hass.async_block_till_done()
+
+    async def end_period(self) -> None:
+        """Move into the next period and compile the one that ended.
+
+        The recorder compiles each period just after it ends, with the state
+        class the sensor has at that moment.
+        """
+        await async_wait_recording_done(self.hass)
+        ended = get_start_time(dt_util.utcnow())
+        self.freezer.move_to(ended + timedelta(minutes=5, seconds=1))
+        do_adhoc_statistics(self.hass, start=ended)
+        await async_wait_recording_done(self.hass)
+        self.periods.append(ended)
+
+    def statistics(self) -> list[tuple[float, float]]:
+        """Return the state and sum of each compiled period."""
+        stats = statistics_during_period(self.hass, self.periods[0], period="5minute")
+        return [
+            (round(stat["state"], 3), round(stat["sum"], 3))
+            for stat in stats[ENTITY_ID]
+        ]
+
+
+@pytest.fixture
+def meter(
     recorder_mock: Recorder,
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     mock_egauge_client: MagicMock,
-) -> None:
-    """Test an inverted register whose counter runs negative sums its energy.
+) -> _Meter:
+    """Return a driver for the Grid register, at the start of a period."""
+    freezer.move_to(get_start_time(dt_util.utcnow()) + timedelta(minutes=5, seconds=1))
+    return _Meter(hass, freezer, mock_config_entry, mock_egauge_client)
 
-    The counter falls from -125 to -126 kWh while the register consumes, so
-    the inverted sensor rises from 125 to 126 kWh and the recorder adds 1 kWh.
+
+async def test_inverting_after_negative_history(meter: _Meter) -> None:
+    """Test inverting a register that was recorded while it read backwards.
+
+    The recorder skipped every negative sample, so its last state stayed at
+    the first one, -125 kWh. In the period the register is inverted, the
+    total statistic first catches up from -125 to the last raw reading,
+    -126.5, a one-time step of the energy used while it was recorded
+    backwards. The new cycle then counts from 0, and each later period adds
+    the energy actually used.
     """
-    period = get_start_time(dt_util.utcnow()) + timedelta(minutes=5)
-    freezer.move_to(period + timedelta(seconds=1))
-    mock_egauge_client.get_current_measurements.return_value = {"Grid": -1500.0}
-    mock_egauge_client.get_current_counters.return_value = {"Grid": -125.0 * WS_PER_KWH}
-    mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(
-        mock_config_entry, options={CONF_INVERT_REGISTERS: ["Grid"]}
-    )
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await meter.setup(-125.0)
+    await meter.poll(-125.5)
+    await meter.poll(-126.0)
+    await meter.end_period()
 
-    for kwh in (-125.5, -126.0):
-        mock_egauge_client.get_current_counters.return_value = {
-            "Grid": kwh * WS_PER_KWH
-        }
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-    await async_wait_recording_done(hass)
+    await meter.poll(-126.5)
+    await meter.invert(["Grid"])
+    await meter.poll(-127.0)
+    await meter.poll(-127.5)
+    await meter.end_period()
 
-    do_adhoc_statistics(hass, start=period)
-    await async_wait_recording_done(hass)
+    await meter.poll(-128.0)
+    await meter.poll(-128.5)
+    await meter.end_period()
 
-    stats = statistics_during_period(hass, period, period="5minute")[ENTITY_ID]
-    assert [(stat["state"], stat["sum"]) for stat in stats] == [(126.0, 1.0)]
+    assert meter.statistics() == [(-125.0, 0.0), (1.0, -0.5), (2.0, 0.5)]
+
+
+async def test_inverting_a_positive_counter_counts_usage(meter: _Meter) -> None:
+    """Test a register reading negative power over a positive counter.
+
+    Negating its counter would give a negative total the recorder skips;
+    counting from the baseline rises by what the register uses.
+    """
+    await meter.setup(500.0)
+    await meter.poll(499.5)
+    await meter.end_period()
+
+    await meter.invert(["Grid"])
+    await meter.poll(499.0)
+    await meter.poll(498.5)
+    await meter.end_period()
+
+    await meter.poll(498.0)
+    await meter.end_period()
+
+    assert meter.statistics() == [(499.5, -0.5), (1.0, 0.5), (1.5, 1.0)]
+
+
+async def test_inverting_again_starts_a_new_cycle(meter: _Meter) -> None:
+    """Test inverting a register again counts from the new baseline.
+
+    While the register is not inverted the recorder skips its negative
+    samples. Inverted again, the statistic catches up to the last raw reading
+    once, as when it was first inverted, and the new cycle counts from 0.
+    """
+    await meter.setup(-125.0)
+    await meter.invert(["Grid"])
+    await meter.poll(-126.0)
+    await meter.end_period()
+
+    await meter.invert([])
+    await meter.poll(-127.0)
+    await meter.end_period()
+
+    await meter.invert(["Grid"])
+    await meter.poll(-128.0)
+    await meter.end_period()
+
+    await meter.poll(-129.0)
+    await meter.end_period()
+
+    assert meter.statistics() == [
+        (1.0, 1.0),
+        (1.0, 1.0),
+        (1.0, -126.0),
+        (2.0, -125.0),
+    ]

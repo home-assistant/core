@@ -8,11 +8,16 @@ from egauge_async.exceptions import (
     EgaugePermissionError,
 )
 from egauge_async.json.models import RegisterInfo, RegisterType
+from freezegun.api import FrozenDateTimeFactory
 from httpx2 import ConnectError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.egauge.const import CONF_INVERT_REGISTERS, DOMAIN
+from homeassistant.components.egauge.const import (
+    CONF_INVERT_BASELINES,
+    CONF_INVERT_REGISTERS,
+    DOMAIN,
+)
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
     CONF_HOST,
@@ -23,6 +28,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util import dt as dt_util
 
 
 async def test_user_flow(hass: HomeAssistant) -> None:
@@ -265,6 +271,93 @@ async def test_options_flow_selects_inverted_registers(
     assert mock_config_entry.options[CONF_INVERT_REGISTERS] == ["Grid"]
 
 
+async def test_options_flow_records_where_each_inversion_starts(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_egauge_client: MagicMock,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test each newly inverted register stores its counter and the time.
+
+    A register that stays inverted keeps its baseline, one no longer inverted
+    loses it, and one inverted again starts from a new baseline.
+    """
+
+    async def save(selected: list[str]) -> dict:
+        result = await hass.config_entries.options.async_init(
+            mock_config_entry.entry_id
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input={CONF_INVERT_REGISTERS: selected}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+        return dict(mock_config_entry.options[CONF_INVERT_BASELINES])
+
+    first = dt_util.utcnow().isoformat()
+    grid_first = {"counter": 450000000.0, "since": first}
+    assert await save(["Grid"]) == {"Grid": grid_first}
+
+    freezer.tick(3600)
+    second = dt_util.utcnow().isoformat()
+    mock_egauge_client.get_current_counters.return_value = {
+        "Grid": 453600000.0,
+        "Solar": 318600000.0,
+    }
+    assert await save(["Grid", "Solar"]) == {
+        "Grid": grid_first,
+        "Solar": {"counter": 318600000.0, "since": second},
+    }
+    assert await save(["Solar"]) == {
+        "Solar": {"counter": 318600000.0, "since": second},
+    }
+
+    freezer.tick(3600)
+    assert await save(["Grid", "Solar"]) == {
+        "Grid": {"counter": 453600000.0, "since": dt_util.utcnow().isoformat()},
+        "Solar": {"counter": 318600000.0, "since": second},
+    }
+
+
+async def test_options_flow_aborts_when_the_counter_read_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_egauge_client: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test saving aborts, storing nothing, when the counters cannot be read."""
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    mock_egauge_client.get_current_counters.side_effect = ConnectError("down")
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_INVERT_REGISTERS: ["Grid"]}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_fetch_registers"
+    assert CONF_INVERT_REGISTERS not in mock_config_entry.options
+
+
+async def test_options_flow_aborts_when_the_counter_is_missing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_egauge_client: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test saving aborts when a selected register reports no counter."""
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+    mock_egauge_client.get_current_counters.return_value = {"Solar": 1.0}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_INVERT_REGISTERS: ["Grid"]}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_fetch_registers"
+    assert CONF_INVERT_REGISTERS not in mock_config_entry.options
+
+
 async def test_options_flow_aborts_when_not_loaded(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -299,7 +392,12 @@ async def test_options_flow_ignores_a_register_no_longer_present(
     """Test a stored register absent from the device is dropped, not re-saved."""
     hass.config_entries.async_update_entry(
         mock_config_entry,
-        options={CONF_INVERT_REGISTERS: ["Gone"]},
+        options={
+            CONF_INVERT_REGISTERS: ["Gone"],
+            CONF_INVERT_BASELINES: {
+                "Gone": {"counter": 1.0, "since": "2026-01-01T00:00:00+00:00"}
+            },
+        },
     )
 
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
@@ -318,6 +416,7 @@ async def test_options_flow_ignores_a_register_no_longer_present(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_config_entry.options[CONF_INVERT_REGISTERS] == []
+    assert mock_config_entry.options[CONF_INVERT_BASELINES] == {}
 
 
 async def test_options_flow_does_not_reuse_the_coordinator_client(
@@ -397,7 +496,8 @@ async def test_options_flow_offers_a_register_added_since_setup(
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.egauge_home_main_power").state == "800.0"
-    assert hass.states.get("sensor.egauge_home_main_energy").state == "10.0"
+    # The inverted energy counts from the moment inversion was enabled.
+    assert hass.states.get("sensor.egauge_home_main_energy").state == "0.0"
 
 
 @pytest.mark.parametrize(

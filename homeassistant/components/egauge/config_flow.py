@@ -1,6 +1,6 @@
 """Config flow to configure the eGauge integration."""
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, override
 
 from egauge_async.exceptions import (
@@ -9,7 +9,7 @@ from egauge_async.exceptions import (
     EgaugePermissionError,
 )
 from egauge_async.json.client import EgaugeJsonClient
-from egauge_async.json.models import RegisterInfo, RegisterType
+from egauge_async.json.models import RegisterType
 from httpx2 import ConnectError
 import probatio
 
@@ -27,10 +27,19 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
 )
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import selector
 from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.util import dt as dt_util
 
-from .const import CONF_INVERT_REGISTERS, DOMAIN, LOGGER
+from .const import (
+    CONF_INVERT_BASELINES,
+    CONF_INVERT_REGISTERS,
+    DOMAIN,
+    INVERT_BASELINE_COUNTER,
+    INVERT_BASELINE_SINCE,
+    LOGGER,
+)
 from .coordinator import EgaugeConfigEntry
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
@@ -154,14 +163,16 @@ class EgaugeOptionsFlowHandler(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Let the user pick which registers report an inverted sign."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(
+                data=await self._async_options(user_input[CONF_INVERT_REGISTERS])
+            )
 
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="not_loaded")
 
-        register_info, abort_reason = await self._async_fetch_register_info()
-        if abort_reason is not None:
-            return self.async_abort(reason=abort_reason)
+        register_info = await self._async_read(
+            lambda client: client.get_register_info()
+        )
 
         # Read fresh, so a register removed since setup is not offered and one
         # added since setup is; saving reloads the entry, which builds its sensors.
@@ -193,10 +204,33 @@ class EgaugeOptionsFlowHandler(OptionsFlowWithReload):
             ),
         )
 
-    async def _async_fetch_register_info(
-        self,
-    ) -> tuple[dict[str, RegisterInfo], str | None]:
-        """Read the register list from the device.
+    async def _async_options(self, selected: list[str]) -> dict[str, Any]:
+        """Return the options to store for the selected registers.
+
+        An inverted energy sensor counts from the moment its register was
+        inverted, so a newly selected register records the counter it starts
+        from and when. A register that stays selected keeps its baseline.
+        """
+        stored = self.config_entry.options.get(CONF_INVERT_BASELINES, {})
+        baselines = {name: stored[name] for name in selected if name in stored}
+        if new := [name for name in selected if name not in baselines]:
+            counters = await self._async_read(
+                lambda client: client.get_current_counters()
+            )
+            since = dt_util.utcnow().isoformat()
+            for name in new:
+                if name not in counters:
+                    raise AbortFlow("cannot_fetch_registers")
+                baselines[name] = {
+                    INVERT_BASELINE_COUNTER: counters[name],
+                    INVERT_BASELINE_SINCE: since,
+                }
+        return {CONF_INVERT_REGISTERS: selected, CONF_INVERT_BASELINES: baselines}
+
+    async def _async_read[T](
+        self, read: Callable[[EgaugeJsonClient], Awaitable[T]]
+    ) -> T:
+        """Read from the device, aborting the flow if the read fails.
 
         A fresh client, because EgaugeJsonClient memoises its first register
         list: the coordinator's client was populated during setup, so asking it
@@ -211,15 +245,13 @@ class EgaugeOptionsFlowHandler(OptionsFlowWithReload):
             use_ssl=entry.data[CONF_SSL],
         )
         try:
-            return await client.get_register_info(), None
+            return await read(client)
         except EgaugeAuthenticationError:
-            return {}, "invalid_auth"
+            raise AbortFlow("invalid_auth") from None
         except EgaugePermissionError:
-            return {}, "missing_permission"
-        except EgaugeException:
-            return {}, "cannot_fetch_registers"
-        except ConnectError:
-            return {}, "cannot_fetch_registers"
-        except Exception:  # noqa: BLE001
+            raise AbortFlow("missing_permission") from None
+        except EgaugeException, ConnectError:
+            raise AbortFlow("cannot_fetch_registers") from None
+        except Exception as err:
             LOGGER.exception("Unexpected exception reading eGauge registers")
-            return {}, "unknown"
+            raise AbortFlow("unknown") from err
