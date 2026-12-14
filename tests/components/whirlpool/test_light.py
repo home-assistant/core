@@ -4,12 +4,8 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 import whirlpool
 
-from homeassistant.components.light import (
-    DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN, LightService
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -54,7 +50,7 @@ async def test_all_entities(
 
 @pytest.mark.parametrize(
     ("service", "expected_state"),
-    [(SERVICE_TURN_ON, True), (SERVICE_TURN_OFF, False)],
+    [(LightService.TURN_ON, True), (LightService.TURN_OFF, False)],
 )
 async def test_turn_on_off(
     hass: HomeAssistant,
@@ -71,13 +67,13 @@ async def test_turn_on_off(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     mock.set_light.assert_called_once_with(expected_state, cavity)
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [LightService.TURN_ON, LightService.TURN_OFF])
 async def test_turn_on_off_failure(
     hass: HomeAssistant,
     oven_light_entity: tuple[str, str, whirlpool.oven.Cavity],
@@ -94,6 +90,6 @@ async def test_turn_on_off_failure(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )

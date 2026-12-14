@@ -1,10 +1,10 @@
 """Common fixtures for the Media Extractor tests."""
 
 from collections.abc import Generator
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_extractor import DOMAIN
 from homeassistant.core import HomeAssistant
@@ -38,10 +38,12 @@ async def setup_mock_yt_dlp(hass: HomeAssistant) -> MockYoutubeDL:
         yield mock
 
 
-@pytest.fixture(name="empty_media_extractor_config")
-def empty_media_extractor_config() -> dict[str, Any]:
-    """Return base media extractor config."""
-    return {DOMAIN: {}}
+@pytest.fixture
+def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """Add a Media Extractor config entry."""
+    entry = MockConfigEntry(domain=DOMAIN, title="Media extractor")
+    entry.add_to_hass(hass)
+    return entry
 
 
 @pytest.fixture

@@ -20,8 +20,10 @@ from homeassistant.components.device_tracker import (
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.fritz.const import (
+    CONF_ALLOW_MESH_INFO_NON_ADMIN,
     CONF_FEATURE_DEVICE_TRACKING,
     CONF_OLD_DISCOVERY,
+    DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
     DOMAIN,
     ERROR_AUTH_INVALID,
     ERROR_CANNOT_CONNECT,
@@ -90,6 +92,7 @@ def _patch_fritz_connection(fc_class_mock: MagicMock) -> Generator[None]:
                 CONF_OLD_DISCOVERY: False,
                 CONF_CONSIDER_HOME: DEFAULT_CONSIDER_HOME.total_seconds(),
                 CONF_FEATURE_DEVICE_TRACKING: True,
+                CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
             },
         ),
         (
@@ -105,6 +108,7 @@ def _patch_fritz_connection(fc_class_mock: MagicMock) -> Generator[None]:
                 CONF_OLD_DISCOVERY: False,
                 CONF_CONSIDER_HOME: DEFAULT_CONSIDER_HOME.total_seconds(),
                 CONF_FEATURE_DEVICE_TRACKING: True,
+                CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
             },
         ),
         (
@@ -124,6 +128,7 @@ def _patch_fritz_connection(fc_class_mock: MagicMock) -> Generator[None]:
                 CONF_OLD_DISCOVERY: False,
                 CONF_CONSIDER_HOME: DEFAULT_CONSIDER_HOME.total_seconds(),
                 CONF_FEATURE_DEVICE_TRACKING: False,
+                CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
             },
         ),
     ],
@@ -145,7 +150,9 @@ async def test_user(
             "homeassistant.components.fritz.coordinator.FritzBoxTools._update_device_info",
             return_value=MOCK_FIRMWARE_INFO,
         ),
-        patch("homeassistant.components.fritz.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
         patch(
             "requests.get",
         ) as mock_request_get,
@@ -419,7 +426,7 @@ async def test_reauth_successful(
             return_value=MOCK_FIRMWARE_INFO,
         ),
         patch(
-            "homeassistant.components.fritz.async_setup_entry",
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "requests.get",
@@ -571,7 +578,7 @@ async def test_reconfigure_successful(
             return_value=MOCK_FIRMWARE_INFO,
         ),
         patch(
-            "homeassistant.components.fritz.async_setup_entry",
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
         ) as mock_setup_entry,
         patch(
             "requests.get",
@@ -624,9 +631,7 @@ async def test_reconfigure_not_successful(
             "homeassistant.components.fritz.coordinator.FritzBoxTools._update_device_info",
             return_value=MOCK_FIRMWARE_INFO,
         ),
-        patch(
-            "homeassistant.components.fritz.async_setup_entry",
-        ),
+        patch("homeassistant.components.fritz.async_setup_entry", return_value=None),
         patch(
             "requests.get",
         ) as mock_request_get,
@@ -803,7 +808,9 @@ async def test_ssdp(hass: HomeAssistant, fc_class_mock) -> None:
             "homeassistant.components.fritz.config_flow.socket.gethostbyname",
             return_value=MOCK_IPS["fritz.box"],
         ),
-        patch("homeassistant.components.fritz.async_setup_entry") as mock_setup_entry,
+        patch(
+            "homeassistant.components.fritz.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
         patch("requests.get") as mock_request_get,
         patch("requests.post") as mock_request_post,
     ):
@@ -936,6 +943,7 @@ async def test_options_flow(hass: HomeAssistant, fc_class_mock) -> None:
         CONF_OLD_DISCOVERY: False,
         CONF_CONSIDER_HOME: 37,
         CONF_FEATURE_DEVICE_TRACKING: True,
+        CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
     }
 
 

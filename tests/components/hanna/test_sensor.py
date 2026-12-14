@@ -9,7 +9,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from requests.exceptions import RequestException
 
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -79,7 +82,10 @@ async def test_dosing_volume_sensors_are_total_increasing(
     assert entity_id is not None
     state = hass.states.get(entity_id)
     assert state.state == "19.05"
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL_INCREASING
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
 
 
 @pytest.mark.parametrize(

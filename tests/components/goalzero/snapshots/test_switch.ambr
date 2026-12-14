@@ -1,0 +1,154 @@
+# serializer version: 1
+# name: test_switches_states[switch.yeti_12v_port_status-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('goalzero', '01J0BC4QM2YBRP6H5G933CETI8')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.yeti_12v_port_status',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': '12V port status',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': '12V port status',
+    'platform': 'goalzero',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'v12_port_status',
+    'unique_id': '01J0BC4QM2YBRP6H5G933CETI8/v12PortStatus',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches_states[switch.yeti_12v_port_status-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by Goal Zero',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Yeti 12V port status',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.yeti_12v_port_status',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_switches_states[switch.yeti_ac_port_status-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('goalzero', '01J0BC4QM2YBRP6H5G933CETI8')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.yeti_ac_port_status',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'AC port status',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'AC port status',
+    'platform': 'goalzero',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'ac_port_status',
+    'unique_id': '01J0BC4QM2YBRP6H5G933CETI8/acPortStatus',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches_states[switch.yeti_ac_port_status-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by Goal Zero',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Yeti AC port status',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.yeti_ac_port_status',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_switches_states[switch.yeti_usb_port_status-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('goalzero', '01J0BC4QM2YBRP6H5G933CETI8')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.yeti_usb_port_status',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'USB port status',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'USB port status',
+    'platform': 'goalzero',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'usb_port_status',
+    'unique_id': '01J0BC4QM2YBRP6H5G933CETI8/usbPortStatus',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_switches_states[switch.yeti_usb_port_status-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by Goal Zero',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Yeti USB port status',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.yeti_usb_port_status',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---

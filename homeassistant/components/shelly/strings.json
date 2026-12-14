@@ -247,6 +247,9 @@
       "mute_alarm": {
         "name": "Mute alarm"
       },
+      "next_effect": {
+        "name": "Next effect"
+      },
       "open": {
         "name": "Open"
       },
@@ -327,23 +330,67 @@
         "state_attributes": {
           "effect": {
             "state": {
+              "audiomono": "Audio mono",
+              "audiosolid": "Audio solid",
+              "audiosplit": "Audio split",
+              "audiosplitgrow": "Audio split grow",
               "aurora": "Aurora",
+              "beatburst": "Beat burst",
+              "beatcolor": "Beat color",
+              "beatflash": "Beat flash",
+              "beatshift": "Beat shift",
+              "beatsparkle": "Beat sparkle",
+              "beatsplash": "Beat splash",
               "blink": "Blink",
               "blurz": "BlurZ",
+              "bounce": "Bounce",
+              "bursts": "Bursts",
+              "candlelight": "Candlelight",
+              "centerlevel": "Center level",
+              "centerspectrum": "Center spectrum",
+              "cold": "Cold white",
               "colorwipe": "Color wipe",
+              "dancingdots": "Dancing dots",
               "ddp": "DDP receiver",
+              "drift": "Color drift",
               "fade": "Fade",
+              "flames": "Flames",
+              "flow": "Color flow",
               "freqwave": "FreqWave",
               "glitterwaves": "Glitter waves",
+              "glow": "Glow",
+              "gradient": "Gradient",
+              "lava": "Lava",
+              "levelbar": "Level bar",
+              "lightning": "Lightning",
+              "marquee": "Marquee",
               "meteors": "Meteors",
+              "neutral": "Neutral white",
+              "orbit": "Orbit",
+              "palettestatic": "Static palette",
+              "pendulum": "Pendulum",
               "pixeldance": "Pixel dance",
+              "prism": "Prism",
+              "pulse": "Pulse",
               "rainbow": "Rainbow",
+              "ripple": "Ripple",
+              "scatter": "Scatter",
               "snow": "Snow",
               "solid": "Solid color",
-              "twinkle": "Twinkle"
+              "soundcolor": "Sound color",
+              "splashes": "Splashes",
+              "split": "Split",
+              "starlight": "Starlight",
+              "sweep": "Sweep",
+              "tonesparks": "Tone sparks",
+              "twinkle": "Twinkle",
+              "warm": "Warm white"
             }
           }
         }
+      },
+      "ledstrip_background": {
+        "name": "Effect background"
       }
     },
     "number": {
@@ -806,6 +853,9 @@
       },
       "water_temperature": {
         "name": "Water temperature"
+      },
+      "wifi_bssid": {
+        "name": "Wi-Fi BSSID"
       }
     },
     "switch": {
@@ -927,6 +977,9 @@
     "kvs_not_supported": {
       "message": "{device} does not support KVS"
     },
+    "ledstrip_effect_no_color": {
+      "message": "Cannot set a color for {entity} because the {effect} effect does not use one"
+    },
     "ota_update_connection_error": {
       "message": "Device communication error occurred while triggering OTA update for {device}"
     },
@@ -938,6 +991,12 @@
     },
     "rpc_call_error": {
       "message": "RPC call error occurred for {device}"
+    },
+    "storage_unavailable": {
+      "message": "Storage unavailable for {device}"
+    },
+    "unexpected_identifier": {
+      "message": "Unexpected identifier: {identifier}"
     },
     "unsupported_media_content_type": {
       "message": "Unsupported media content type for Shelly device: {media_content_type}"
@@ -986,7 +1045,6 @@
     "coiot_unconfigured": {
       "fix_flow": {
         "abort": {
-          "cannot_configure": "Failed to configure CoIoT on the device. Ensure the device is powered on and reachable.",
           "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
           "issue_ignored": "Issue ignored"
         },
@@ -1126,12 +1184,12 @@
     "step": {
       "init": {
         "data": {
-          "ble_scanner_mode": "Bluetooth scanner mode"
+          "ble_scanner_mode": "Bluetooth scanning mode"
         },
         "data_description": {
-          "ble_scanner_mode": "The scanner mode to use for Bluetooth scanning."
+          "ble_scanner_mode": "Auto is recommended for most setups. The device listens passively and only briefly switches to active when needed, saving battery on your Bluetooth devices."
         },
-        "description": "Auto is recommended for most setups; the Shelly listens passively and only briefly switches to active when needed, saving battery on your Bluetooth devices."
+        "description": "Enable Bluetooth scanning to use this device as a Bluetooth proxy for Home Assistant. This adds an entry for the device under the Bluetooth integration; disabling scanning removes it."
       }
     }
   },

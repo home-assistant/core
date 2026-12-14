@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.bluetooth import BluetoothScanningMode
 from homeassistant.components.smlight.bluetooth import get_ble_scanner_mode
 from homeassistant.components.smlight.const import CONF_BLE_SCANNER_MODE, BLEScannerMode
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 
@@ -71,6 +71,26 @@ async def test_bluetooth_not_started_for_disabled_settings(
         ble=BleFeatures(proxy_enabled=False),
     )
 
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_connect_scanner.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_ultima_client")
+async def test_bluetooth_not_started_for_disabled_bluetooth_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_connect_scanner: MagicMock,
+) -> None:
+    """Test a disabled Bluetooth entry skips the scanner."""
+    MockConfigEntry(
+        domain="bluetooth",
+        unique_id=mock_config_entry.unique_id,
+        disabled_by=ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()

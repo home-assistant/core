@@ -12,10 +12,11 @@ from homeassistant.components.climate import (
     SCAN_INTERVAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, CONF_SCAN_INTERVAL, UnitOfTemperature
+from homeassistant.const import CONF_SCAN_INTERVAL, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -145,7 +146,7 @@ class SchluterThermostat(
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         target_temp = None
-        target_temp = kwargs.get(ATTR_TEMPERATURE)
+        target_temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         serial_number = self.coordinator.data[self._serial_number].serial_number
         _LOGGER.debug("Setting thermostat temperature: %s", target_temp)
 

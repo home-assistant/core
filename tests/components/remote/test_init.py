@@ -1,9 +1,21 @@
 """The tests for the Remote component, adapted from Light Test."""
 
-from pytest_homeassistant.common import async_mock_service
+from enum import StrEnum
+from types import ModuleType
+
+import pytest
+from pytest_homeassistant.common import (
+    async_mock_service,
+    import_and_test_deprecated_constant_enum,
+)
 
 from homeassistant.components import remote
-from homeassistant.components.remote import DOMAIN, RemoteService, RemoteServiceArgument
+from homeassistant.components.remote import (
+    DOMAIN,
+    RemoteEntityStateAttribute,
+    RemoteService,
+    RemoteServiceArgument,
+)
 from homeassistant.const import CONF_PLATFORM, STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant
 
@@ -123,3 +135,72 @@ async def test_delete_command(hass: HomeAssistant) -> None:
     assert call.domain == remote.DOMAIN
     assert call.service == RemoteService.DELETE_COMMAND
     assert call.data[TargetKey.ENTITY_ID] == ENTITY_ID
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(remote, id="remote"),
+        pytest.param(remote.const, id="remote.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(RemoteServiceArgument.ACTIVITY, "ATTR_", id="ATTR_ACTIVITY"),
+        pytest.param(
+            RemoteEntityStateAttribute.ACTIVITY_LIST, "ATTR_", id="ATTR_ACTIVITY_LIST"
+        ),
+        pytest.param(RemoteServiceArgument.ALTERNATIVE, "ATTR_", id="ATTR_ALTERNATIVE"),
+        pytest.param(
+            RemoteServiceArgument.COMMAND_TYPE, "ATTR_", id="ATTR_COMMAND_TYPE"
+        ),
+        pytest.param(
+            RemoteEntityStateAttribute.CURRENT_ACTIVITY,
+            "ATTR_",
+            id="ATTR_CURRENT_ACTIVITY",
+        ),
+        pytest.param(RemoteServiceArgument.DELAY_SECS, "ATTR_", id="ATTR_DELAY_SECS"),
+        pytest.param(RemoteServiceArgument.DEVICE, "ATTR_", id="ATTR_DEVICE"),
+        pytest.param(RemoteServiceArgument.HOLD_SECS, "ATTR_", id="ATTR_HOLD_SECS"),
+        pytest.param(RemoteServiceArgument.NUM_REPEATS, "ATTR_", id="ATTR_NUM_REPEATS"),
+        pytest.param(RemoteServiceArgument.TIMEOUT, "ATTR_", id="ATTR_TIMEOUT"),
+        pytest.param(
+            RemoteService.DELETE_COMMAND, "SERVICE_", id="SERVICE_DELETE_COMMAND"
+        ),
+        pytest.param(
+            RemoteService.LEARN_COMMAND, "SERVICE_", id="SERVICE_LEARN_COMMAND"
+        ),
+        pytest.param(RemoteService.SEND_COMMAND, "SERVICE_", id="SERVICE_SEND_COMMAND"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(RemoteServiceArgument.COMMAND, "ATTR_", id="ATTR_COMMAND"),
+        pytest.param(RemoteService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(RemoteService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(RemoteService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, remote, replacement, constant_prefix, "2028.2.0"
+    )

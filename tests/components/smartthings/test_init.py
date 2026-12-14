@@ -904,6 +904,30 @@ async def test_hub_via_device(
     assert child_device.via_device_id == hub_device.id
 
 
+@pytest.mark.parametrize("device_fixture", ["hub"])
+@pytest.mark.parametrize("hardware_type", ["V3_HUB", "UNKNOWN_HUB"])
+async def test_hub_without_known_manufacturer(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    devices: AsyncMock,
+    hardware_type: str,
+) -> None:
+    """Test a hub whose hardware type does not identify the manufacturer."""
+    hub = devices.get_devices.return_value[0]
+    devices.get_devices.return_value = [
+        replace(hub, hub=replace(hub.hub, hardware_type=hardware_type))
+    ]
+    await setup_integration(hass, mock_config_entry)
+
+    hub_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "074fa784-8be8-4c70-8e22-6f5ed6f81b7e"), mock_config_entry.entry_id
+    )
+    assert hub_device is not None
+    assert hub_device.model == hardware_type
+    assert hub_device.manufacturer is None
+
+
 async def test_via_device_nested_hierarchy(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

@@ -12,9 +12,10 @@ from homeassistant.components.climate import (
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -67,11 +68,6 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
     """Representation of a coolmaster climate device."""
 
     _attr_name = None
-
-    # TODO(2026.7.0): When support for unknown fan speeds is
-    # removed, delete this variable.
-    # Holds unknown fan speeds we have already warned about.
-    warned_unknown_fan_speeds: set[str] = set()
 
     def __init__(
         self,
@@ -131,23 +127,9 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
 
     @property
     @override
-    def fan_mode(self) -> str:
+    def fan_mode(self) -> str | None:
         """Return the fan setting."""
-
-        # Normalize to lowercase for lookup, and pass unknown lowercase values through.
-        fan_speed_lower = self._unit.fan_speed.lower()
-        if fan_speed_lower not in CM_TO_HA_FAN:
-            # TODO(2026.7.0): Stop supporting unknown fan speeds.
-            if fan_speed_lower not in CoolmasterClimate.warned_unknown_fan_speeds:
-                CoolmasterClimate.warned_unknown_fan_speeds.add(fan_speed_lower)
-                _LOGGER.warning(
-                    "Detected unknown fan speed value from HVAC unit: %s. "
-                    "Support for unknown fan speeds will be removed in 2026.7.0",
-                    fan_speed_lower,
-                )
-            return fan_speed_lower
-
-        return CM_TO_HA_FAN[fan_speed_lower]
+        return CM_TO_HA_FAN.get(self._unit.fan_speed.lower())
 
     @property
     @override
@@ -170,7 +152,7 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             _LOGGER.debug("Setting temp of %s to %s", self.unique_id, str(temp))
             self._unit = await self._unit.set_thermostat(temp)
             self.async_write_ha_state()

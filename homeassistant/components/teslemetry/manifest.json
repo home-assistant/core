@@ -19,5 +19,5 @@
     "roadster_vacuum": {}
   },
   "quality_scale": "platinum",
-  "requirements": ["tesla-fleet-api==1.23.1", "teslemetry-stream==1.5.0"]
+  "requirements": ["tesla-fleet-api==1.25.0", "teslemetry-stream==1.5.0"]
 }

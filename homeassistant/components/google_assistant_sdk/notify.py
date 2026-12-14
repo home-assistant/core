@@ -2,7 +2,10 @@
 
 from typing import Any, override
 
-from homeassistant.components.notify import ATTR_TARGET, BaseNotificationService
+from homeassistant.components.notify import (
+    BaseNotificationService,
+    NotifyServiceArgument,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
@@ -71,7 +74,7 @@ class BroadcastNotificationService(BaseNotificationService):
         )
 
         commands: list[str] = []
-        targets = kwargs.get(ATTR_TARGET)
+        targets = kwargs.get(NotifyServiceArgument.TARGET)
         if not targets:
             commands.append(broadcast_commands(language_code)[0].format(message))
         else:

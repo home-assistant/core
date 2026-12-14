@@ -16,7 +16,7 @@ from homeassistant.components.lastfm.const import (
     DOMAIN,
     STATE_NOT_SCROBBLING,
 )
-from homeassistant.const import ATTR_ENTITY_PICTURE, CONF_API_KEY
+from homeassistant.const import CONF_API_KEY, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -65,7 +65,7 @@ async def test_sensor_without_avatar(
 
     state = hass.states.get("sensor.lastfm_testaccount1")
     assert state.state == "artist - title"
-    assert ATTR_ENTITY_PICTURE not in state.attributes
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 async def test_sensor_hidden_listening_information(
