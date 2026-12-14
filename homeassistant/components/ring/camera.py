@@ -1,9 +1,11 @@
 """Component providing support to the Ring Door Bell camera."""
 
+from base64 import b64encode
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
+import shlex
 from typing import TYPE_CHECKING, Any, Generic, override
 
 from aiohttp import web
@@ -24,7 +26,7 @@ from homeassistant.components.camera import (
     WebRTCSendMessage,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_aiohttp_proxy_stream
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -163,10 +165,41 @@ class RingCam(RingEntity[RingDoorBell | RingOther], Camera):
         """Return the state attributes."""
         if isinstance(self._device, RingOther):
             return {}
-        return {
+        attributes = {
             "video_url": self._video_url,
             "last_video_id": self._last_video_id,
         }
+        if not self.entity_description.live_stream and self._last_video_id is not None:
+            # Ring IDs can exceed the safe integer range of JavaScript clients.
+            attributes["recording_id"] = str(self._last_video_id)
+        return attributes
+
+    async def async_get_recording_frame(
+        self, recording_id: str, offset_ms: int
+    ) -> dict[str, str]:
+        """Get a JPEG at the requested offset in the current recording."""
+        if self.entity_description.live_stream:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="not_recording_camera"
+            )
+        if not self._video_url or recording_id != str(self._last_video_id):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="recording_unavailable"
+            )
+
+        image = await ffmpeg.async_get_image(
+            self.hass,
+            shlex.join(["-ss", f"{offset_ms}ms", "-i", self._video_url]),
+        )
+        if not self._last_event or str(self._last_event["id"]) != recording_id:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="recording_unavailable"
+            )
+        if not image:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="frame_unavailable"
+            )
+        return {"image": b64encode(image).decode("ascii")}
 
     @override
     @exception_wrap
@@ -303,21 +336,19 @@ class RingCam(RingEntity[RingDoorBell | RingOther], Camera):
         if self._last_video_id == self._last_event["id"] and utcnow <= self._expires_at:
             return
 
-        if self._last_video_id != self._last_event["id"]:
+        event_id = self._last_event["id"]
+        video_url = await self._async_get_video(self._device, event_id)
+        if not self._last_event or self._last_event["id"] != event_id:
+            return
+
+        if self._last_video_id != event_id:
             self._images = {}
-
-        self._video_url = await self._async_get_video(self._device)
-
-        self._last_video_id = self._last_event["id"]
+        self._video_url = video_url
+        self._last_video_id = event_id
         self._expires_at = FORCE_REFRESH_INTERVAL + utcnow
 
     @exception_wrap
-    async def _async_get_video(self, device: RingDoorBell) -> str | None:
-        if TYPE_CHECKING:
-            # _last_event is set before calling update so will never be None
-            assert self._last_event
-        event_id = self._last_event.get("id")
-        assert event_id and isinstance(event_id, int)
+    async def _async_get_video(self, device: RingDoorBell, event_id: int) -> str | None:
         return await device.async_recording_url(event_id)
 
     @exception_wrap

@@ -1,10 +1,13 @@
 """The tests for the Ring switch platform."""
 
+import asyncio
+from base64 import b64decode
 import logging
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp.test_utils import make_mocked_request
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -22,11 +25,12 @@ from homeassistant.components.camera import (
 )
 from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.ring.camera import FORCE_REFRESH_INTERVAL
-from homeassistant.components.ring.const import SCAN_INTERVAL
+from homeassistant.components.ring.const import DOMAIN, SCAN_INTERVAL
+from homeassistant.components.ring.services import RingService
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.aiohttp import MockStreamReader
@@ -341,6 +345,224 @@ async def test_last_recording_image(
     assert image.content == SMALLEST_VALID_JPEG_BYTES
     get_frame.assert_awaited_once()
     device.async_take_snapshot.assert_not_awaited()
+
+
+@pytest.fixture
+async def recording_camera(
+    hass: HomeAssistant,
+    mock_ring_client: Mock,
+    mock_ring_devices: Mock,
+    entity_registry_enabled_by_default: None,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> str:
+    """Set up a recording whose ID cannot be represented by a JavaScript number."""
+    mock_config_entry.add_to_hass(hass)
+    await setup_platform(hass, Platform.CAMERA)
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    device.async_history.side_effect = None
+    device.last_history = [
+        {"id": 7330963245622279025, "kind": "motion", "recording": {"status": "ready"}}
+    ]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return "camera.front_last_recording"
+
+
+@pytest.mark.parametrize("offset_ms", [0, 2500])
+async def test_get_recording_frame(
+    hass: HomeAssistant, recording_camera: str, offset_ms: int
+) -> None:
+    """Return a full-size JPEG from the requested position without caching it as a still."""
+    state = hass.states.get(recording_camera)
+    assert state.attributes["last_video_id"] == 7330963245622279025
+    assert state.attributes["recording_id"] == "7330963245622279025"
+    with patch(
+        "homeassistant.components.ring.camera.ffmpeg.async_get_image",
+        return_value=SMALLEST_VALID_JPEG_BYTES,
+    ) as get_frame:
+        result = await hass.services.async_call(
+            DOMAIN,
+            RingService.GET_RECORDING_FRAME,
+            {
+                "entity_id": recording_camera,
+                "recording_id": state.attributes["recording_id"],
+                "offset_ms": offset_ms,
+            },
+            blocking=True,
+            return_response=True,
+        )
+        assert b64decode(result[recording_camera]["image"]) == SMALLEST_VALID_JPEG_BYTES
+        get_frame.assert_awaited_once_with(
+            hass, f"-ss {offset_ms}ms -i http://dummy.url"
+        )
+        await async_get_image(hass, recording_camera)
+        get_frame.assert_awaited_with(hass, "http://dummy.url", width=None, height=None)
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "error"),
+    [
+        ("camera.front_live_view", "not_recording_camera"),
+        ("camera.front_last_recording", "recording_unavailable"),
+    ],
+)
+@pytest.mark.usefixtures("recording_camera")
+async def test_invalid_recording_target(
+    hass: HomeAssistant, entity_id: str, error: str
+) -> None:
+    """Reject live cameras and stale recording IDs before starting FFmpeg."""
+    with (
+        patch(
+            "homeassistant.components.ring.camera.ffmpeg.async_get_image"
+        ) as get_frame,
+        pytest.raises(ServiceValidationError) as exc,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            RingService.GET_RECORDING_FRAME,
+            {
+                "entity_id": entity_id,
+                "recording_id": "7330963245622279024",
+                "offset_ms": 0,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == error
+    get_frame.assert_not_awaited()
+
+
+@pytest.mark.parametrize("offset_ms", [-1, 1.5, True, "1 -i other.mp4"])
+async def test_invalid_recording_position(
+    hass: HomeAssistant, recording_camera: str, offset_ms: float | str
+) -> None:
+    """Require a non-negative integer playback position."""
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            RingService.GET_RECORDING_FRAME,
+            {
+                "entity_id": recording_camera,
+                "recording_id": "7330963245622279025",
+                "offset_ms": offset_ms,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+
+async def _advance_recording(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    device: Mock,
+) -> None:
+    """Wait for the history update without waiting for the busy camera."""
+    device.last_history = [{"id": 42, "kind": "ding", "recording": {"status": "ready"}}]
+    updated = asyncio.Event()
+    remove_listener = (
+        mock_config_entry.runtime_data.devices_coordinator.async_add_listener(
+            updated.set
+        )
+    )
+    try:
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await updated.wait()
+    finally:
+        remove_listener()
+
+
+async def test_recording_changes_during_url_lookup(
+    hass: HomeAssistant,
+    recording_camera: str,
+    mock_ring_devices: Mock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Never associate the previous recording URL with a new recording ID."""
+    device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    device.last_history = [
+        {"id": 41, "kind": "motion", "recording": {"status": "ready"}}
+    ]
+
+    async def get_url(event_id: int) -> str:
+        if event_id == 41:
+            await _advance_recording(hass, freezer, mock_config_entry, device)
+        return f"https://example.com/{event_id}"
+
+    device.async_recording_url.side_effect = get_url
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(recording_camera)
+    assert state.attributes["recording_id"] == "42"
+    assert state.attributes["video_url"] == "https://example.com/42"
+
+
+async def test_recording_changes_during_capture(
+    hass: HomeAssistant,
+    recording_camera: str,
+    mock_ring_devices: Mock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Discard a frame if a new event arrives during extraction."""
+
+    async def change_recording(*args: object) -> bytes:
+        device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+        await _advance_recording(hass, freezer, mock_config_entry, device)
+        return SMALLEST_VALID_JPEG_BYTES
+
+    with (
+        patch(
+            "homeassistant.components.ring.camera.ffmpeg.async_get_image",
+            side_effect=change_recording,
+        ),
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            RingService.GET_RECORDING_FRAME,
+            {
+                "entity_id": recording_camera,
+                "recording_id": "7330963245622279025",
+                "offset_ms": 1000,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == "recording_unavailable"
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(recording_camera).attributes["recording_id"] == "42"
+
+
+@pytest.mark.parametrize("image", [b"", None])
+async def test_no_recording_frame(
+    hass: HomeAssistant, recording_camera: str, image: bytes | None
+) -> None:
+    """Never substitute a camera still when the seek fails."""
+    with (
+        patch(
+            "homeassistant.components.ring.camera.ffmpeg.async_get_image",
+            return_value=image,
+        ),
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            RingService.GET_RECORDING_FRAME,
+            {
+                "entity_id": recording_camera,
+                "recording_id": "7330963245622279025",
+                "offset_ms": 100000,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    assert exc.value.translation_key == "frame_unavailable"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")

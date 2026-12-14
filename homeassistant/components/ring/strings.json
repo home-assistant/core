@@ -136,11 +136,36 @@
     "chime_type_unknown": {
       "message": "The in-home chime type changed and is no longer supported. Reload the Ring integration."
     },
+    "frame_unavailable": {
+      "message": "Could not read a frame. Check that the playback position is within the recording."
+    },
     "no_subscription": {
       "message": "Ring Protect subscription required for snapshots"
     },
+    "not_recording_camera": {
+      "message": "Select a Last recording camera."
+    },
+    "recording_unavailable": {
+      "message": "The requested recording is no longer available. Check the current recording ID."
+    },
     "sdp_m_line_index_required": {
       "message": "Error negotiating stream for {device}"
+    }
+  },
+  "services": {
+    "get_recording_frame": {
+      "description": "Returns a JPEG image from the last recording as Base64 text.",
+      "fields": {
+        "offset_ms": {
+          "description": "Time in milliseconds from the start of the recording.",
+          "name": "Playback position"
+        },
+        "recording_id": {
+          "description": "The recording_id attribute of the Last recording camera.",
+          "name": "Recording ID"
+        }
+      },
+      "name": "Get recording frame"
     }
   }
 }

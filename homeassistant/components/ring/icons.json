@@ -45,5 +45,10 @@
         "default": "mdi:alarm-bell"
       }
     }
+  },
+  "services": {
+    "get_recording_frame": {
+      "service": "mdi:camera-image"
+    }
   }
 }
