@@ -2,6 +2,9 @@
 
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator
 from switchbot_api import (
     Device,
@@ -12,7 +15,11 @@ from switchbot_api import (
 )
 
 from homeassistant.components.switchbot_cloud import SwitchBotAPI
-from homeassistant.components.switchbot_cloud.const import VACUUM_FAN_SPEED_QUIET
+from homeassistant.components.switchbot_cloud.const import (
+    DEFAULT_SCAN_INTERVAL,
+    VACUUM_FAN_SPEED_QUIET,
+    VACUUM_FAN_SPEED_STRONG,
+)
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
     VacuumActivity,
@@ -23,13 +30,198 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_WEBHOOK_ID,
     EVENT_HOMEASSISTANT_START,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
+from homeassistant.exceptions import ServiceValidationError
 
 from . import configure_integration
+
+K11_PLUS_PRO_DEVICE_TYPE = "Robot Vacuum Cleaner K11 Plus Pro"
+K11_PLUS_PRO_DEVICE_ID = "AABBCCDDEEFF"
+K11_PLUS_PRO_VACUUM = "vacuum.k11_plus_pro"
+K11_PLUS_PRO_BATTERY = "sensor.k11_plus_pro_battery"
+
+
+@pytest.fixture
+def mock_k11_plus_pro(mock_list_devices: AsyncMock, mock_get_status: AsyncMock) -> None:
+    """Mock a docked K11+ Pro in the SwitchBot Cloud API."""
+    mock_list_devices.return_value = [
+        Device(
+            deviceId=K11_PLUS_PRO_DEVICE_ID,
+            deviceName="K11 Plus Pro",
+            deviceType=K11_PLUS_PRO_DEVICE_TYPE,
+            hubDeviceId=None,
+        )
+    ]
+    mock_get_status.return_value = {
+        "deviceId": K11_PLUS_PRO_DEVICE_ID,
+        "deviceType": K11_PLUS_PRO_DEVICE_TYPE,
+        "battery": 88,
+        "workingStatus": "ChargeDone",
+        "onlineStatus": "online",
+    }
+
+
+@pytest.mark.usefixtures("mock_k11_plus_pro", "mock_setup_webhook")
+@pytest.mark.parametrize(
+    ("update", "activity", "battery"),
+    [
+        pytest.param({"battery": 87}, VacuumActivity.DOCKED, "87", id="battery-only"),
+        pytest.param(
+            {"workingStatus": "Clearing"},
+            VacuumActivity.CLEANING,
+            "88",
+            id="working-status-only",
+        ),
+    ],
+)
+async def test_k11_plus_pro_partial_webhook(
+    hass: HomeAssistant,
+    mock_get_webook_configuration: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    update: dict[str, int | str],
+    activity: VacuumActivity,
+    battery: str,
+) -> None:
+    """Update K11+ Pro telemetry and retain fields omitted by the webhook."""
+    await async_process_ha_core_config(hass, {"external_url": "https://example.com"})
+    mock_get_webook_configuration.return_value = {"urls": []}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(K11_PLUS_PRO_VACUUM).state == VacuumActivity.DOCKED
+    assert hass.states.get(K11_PLUS_PRO_BATTERY).state == "88"
+
+    client = await hass_client_no_auth()
+    response = await client.post(
+        f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "deviceMac": K11_PLUS_PRO_DEVICE_ID,
+                "deviceType": K11_PLUS_PRO_DEVICE_TYPE,
+                **update,
+            },
+        },
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+
+    assert hass.states.get(K11_PLUS_PRO_VACUUM).state == activity
+    assert hass.states.get(K11_PLUS_PRO_BATTERY).state == battery
+
+
+@pytest.mark.usefixtures("mock_k11_plus_pro")
+async def test_k11_plus_pro_offline_poll(
+    hass: HomeAssistant,
+    mock_get_status: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Mark the vacuum unavailable when a successful poll reports it offline."""
+    await configure_integration(hass)
+    assert hass.states.get(K11_PLUS_PRO_VACUUM).state == VacuumActivity.DOCKED
+
+    mock_get_status.reset_mock()
+    mock_get_status.return_value = {
+        **mock_get_status.return_value,
+        "onlineStatus": "offline",
+    }
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_get_status.assert_awaited_once_with(K11_PLUS_PRO_DEVICE_ID)
+    assert hass.states.get(K11_PLUS_PRO_VACUUM).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("mock_k11_plus_pro")
+@pytest.mark.parametrize(
+    ("service", "service_data", "command", "parameters"),
+    [
+        pytest.param(
+            VacuumService.START,
+            {},
+            VacuumCleanerV2Commands.START_CLEAN,
+            {
+                "action": VacuumCleanMode.SWEEP.value,
+                "param": {"fanLevel": 1, "times": 1},
+            },
+            id="start",
+        ),
+        pytest.param(
+            VacuumService.PAUSE,
+            {},
+            VacuumCleanerV2Commands.PAUSE,
+            "default",
+            id="pause",
+        ),
+        pytest.param(
+            VacuumService.RETURN_TO_BASE,
+            {},
+            VacuumCleanerV2Commands.DOCK,
+            "default",
+            id="dock",
+        ),
+        pytest.param(
+            VacuumService.SET_FAN_SPEED,
+            {VacuumServiceArgument.FAN_SPEED: VACUUM_FAN_SPEED_STRONG},
+            VacuumCleanerV2Commands.CHANGE_PARAM,
+            {"fanLevel": 3, "waterLevel": 1, "times": 1},
+            id="fan-speed",
+        ),
+    ],
+)
+async def test_k11_plus_pro_commands(
+    hass: HomeAssistant,
+    service: VacuumService,
+    service_data: dict[VacuumServiceArgument, str],
+    command: VacuumCleanerV2Commands,
+    parameters: dict[str, int | str | dict[str, int]] | str,
+) -> None:
+    """Send the expected SwitchBot Cloud command for each standard action."""
+    await configure_integration(hass)
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            VACUUM_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: K11_PLUS_PRO_VACUUM, **service_data},
+            blocking=True,
+        )
+
+    mock_send_command.assert_awaited_once_with(
+        K11_PLUS_PRO_DEVICE_ID, command, "command", parameters
+    )
+
+
+@pytest.mark.usefixtures("mock_k11_plus_pro")
+async def test_k11_plus_pro_invalid_fan_speed(
+    hass: HomeAssistant, mock_get_status: AsyncMock
+) -> None:
+    """Reject an invalid fan preset without contacting SwitchBot Cloud."""
+    await configure_integration(hass)
+    mock_get_status.reset_mock()
+    with (
+        patch.object(SwitchBotAPI, "send_command") as mock_send_command,
+        pytest.raises(ServiceValidationError) as err,
+    ):
+        await hass.services.async_call(
+            VACUUM_DOMAIN,
+            VacuumService.SET_FAN_SPEED,
+            {
+                TargetKey.ENTITY_ID: K11_PLUS_PRO_VACUUM,
+                VacuumServiceArgument.FAN_SPEED: "invalid",
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "invalid_fan_speed"
+    mock_send_command.assert_not_called()
+    mock_get_status.assert_not_called()
 
 
 async def test_coordinator_data_is_none(
