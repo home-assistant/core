@@ -216,10 +216,9 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
             )
 
             if not self.system_info:
-                api_info = await self.client.get_api_info(["system"])
-                self.power_saving_mode_supported = {
-                    api["name"] for service in api_info for api in service["apis"]
-                } >= POWER_SAVING_MODE_APIS
+                self.power_saving_mode_supported = (
+                    await self._async_power_saving_mode_supported()
+                )
                 self.system_info = await self.client.get_system_info()
                 self._async_update_device()
 
@@ -310,6 +309,17 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
         if not playing_info:
             self.media_title = "Smart TV"
             self.media_content_type = MediaType.APP
+
+    async def _async_power_saving_mode_supported(self) -> bool:
+        """Return if the TV lists the power saving mode APIs."""
+        try:
+            api_info = await self.client.get_api_info(["system"])
+        except BraviaNotFound:
+            # A TV without the guide service answers 404
+            return False
+        return {
+            api["name"] for service in api_info for api in service["apis"]
+        } >= POWER_SAVING_MODE_APIS
 
     async def async_update_power_saving_mode(self) -> None:
         """Update the power saving mode."""

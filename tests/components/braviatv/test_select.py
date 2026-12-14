@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pybravia import BraviaConnectionError, BraviaError
+from pybravia import BraviaConnectionError, BraviaError, BraviaNotFound
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -18,6 +18,7 @@ from homeassistant.components.braviatv.coordinator import (
     POWER_SAVING_MODE_SETTLE_TIME,
     SCAN_INTERVAL,
 )
+from homeassistant.components.media_player import ATTR_INPUT_SOURCE
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectService,
@@ -76,6 +77,7 @@ async def test_select_disabled_by_default(
 @pytest.mark.parametrize(
     "api_info",
     [
+        pytest.param(BraviaNotFound(), id="no_guide_service"),
         pytest.param([], id="no_api_info"),
         pytest.param(
             [
@@ -96,14 +98,17 @@ async def test_select_not_supported(
     entity_registry: er.EntityRegistry,
     mock_config_entry: MockConfigEntry,
     mock_braviatv_client: AsyncMock,
-    api_info: list[dict[str, Any]],
+    api_info: list[dict[str, Any]] | Exception,
 ) -> None:
     """Test the select is not created when the TV does not support it."""
-    mock_braviatv_client.get_api_info.return_value = api_info
+    mock_braviatv_client.get_api_info.side_effect = [api_info]
 
     await init_integration(hass, mock_config_entry)
 
     assert entity_registry.async_get(ENTITY_ID) is None
+    state = hass.states.get("media_player.bravia_tv_model")
+    assert state
+    assert state.attributes[ATTR_INPUT_SOURCE] == "HDMI 1"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
