@@ -2768,6 +2768,14 @@ async def test_coordinator_realtime_excludes_reads_inside_daily_interval(
         (day_start.timestamp(), pytest.approx(2.0), pytest.approx(2.0)),
     ]
 
+    # A follow-up hourly-only refresh with empty hourly reads must not double-count inside_hour
+    await coordinator._async_update_data()
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_COST_ID})
+    assert [(s["start"], s["state"], s["sum"]) for s in stats[CNED_CONSUMPTION_ID]] == [
+        (day_start.timestamp(), pytest.approx(10.0), pytest.approx(10.0)),
+        (after_hour.timestamp(), pytest.approx(1.0), pytest.approx(11.0)),
+    ]
+
 
 @pytest.mark.usefixtures("recorder_mock")
 async def test_coordinator_realtime_preserves_mixed_import_export(

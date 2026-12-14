@@ -983,9 +983,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         _LOGGER.debug("Got %s hourly cost reads", len(hourly_cost_reads))
         _update_with_finer_cost_reads(cost_reads, hourly_cost_reads)
         fine_reads += hourly_cost_reads
-        if self.api.utility.supports_realtime_usage() and (
-            start_time is not None or cost_reads
-        ):
+        if self.api.utility.supports_realtime_usage() and cost_reads:
             try:
                 realtime_usage_reads = await self.api.async_get_realtime_usage_reads(
                     account
