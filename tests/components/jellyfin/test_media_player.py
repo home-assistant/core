@@ -67,12 +67,12 @@ async def test_media_player(
 
     assert len(mock_api.sessions.mock_calls) == 1
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert len(mock_api.sessions.mock_calls) == 2
 
     mock_api.sessions.return_value = []
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=20))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert len(mock_api.sessions.mock_calls) == 3
 
     device = device_registry.async_get(entry.device_id)
@@ -824,7 +824,7 @@ async def test_new_client_connected(
 
     assert len(mock_api.sessions.mock_calls) == 1
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert len(mock_api.sessions.mock_calls) == 2
 
     state = hass.states.get("media_player.jellyfin_device_five")
@@ -861,7 +861,7 @@ async def test_capabilities_updated(
 
     mock_api.sessions.return_value = sessions
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get("media_player.jellyfin_device")
     assert state
@@ -1083,6 +1083,6 @@ async def test_controllable_session_added_without_reload(
         controllable_session_ids=["SESSION-UUID-TWO"],
     )
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("media_player.jellyfin_device_two")
