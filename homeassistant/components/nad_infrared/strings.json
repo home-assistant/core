@@ -45,6 +45,16 @@
         "description": "Select the infrared emitter to use for controlling your NAD receiver. The receiver must be set to IR channel 0.",
         "title": "Set up NAD receiver"
       },
+      "reconfigure": {
+        "data": {
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id%]"
+        },
+        "data_description": {
+          "infrared_entity_id": "[%key:component::infrared::common::infrared_entity_id_description%]"
+        },
+        "description": "Change the infrared emitter used to control your NAD device.",
+        "title": "Reconfigure NAD device"
+      },
       "user": {
         "description": "Select the type of NAD device to set up.",
         "menu_options": {

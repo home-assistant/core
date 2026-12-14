@@ -64,9 +64,35 @@ async def test_async_browse_media_root(
     response = await client.receive_json()
     assert response["success"]
     result = response["result"]
+    assert result["can_search"] is True
     for idx, item in enumerate(result["children"]):
         assert item["title"].lower() == LIBRARY[idx]
         assert item["thumbnail"] == "/api/brands/integration/squeezebox/logo.png"
+
+
+async def test_async_search_media_root(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test searching from the root the way the media browser does."""
+    with patch(
+        "homeassistant.components.squeezebox.browse_media.is_internal_request",
+        return_value=False,
+    ):
+        client = await hass_ws_client()
+        # the media browser leaves out the content id and type at the root
+        await client.send_json(
+            {
+                "id": 1,
+                "type": "media_player/search_media",
+                "entity_id": "media_player.test_player",
+                "search_query": "Fake Item 1",
+            }
+        )
+        response = await client.receive_json()
+        assert response["success"]
+        assert response["result"]["result"][0]["title"] == "Fake Item 1"
 
 
 @pytest.mark.parametrize(
