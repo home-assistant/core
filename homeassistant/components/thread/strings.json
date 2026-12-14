@@ -19,6 +19,18 @@
     "channel_conflict": {
       "message": "The preferred network uses channel {channel}, but a radio on this network shares its channel with another protocol and must stay on {pinned}."
     },
+    "dataset_change_unconfirmed": {
+      "message": "A change to the Thread network of this dataset is not confirmed yet: Home Assistant is still reading back its border routers, so the stored dataset may be out of date. Try again once it is confirmed."
+    },
+    "dataset_changed": {
+      "message": "The Thread dataset to move onto changed while the change was being prepared. Try again."
+    },
+    "dataset_gone": {
+      "message": "The Thread dataset to move onto is no longer stored."
+    },
+    "dataset_incomplete": {
+      "message": "The Thread dataset to move onto is incomplete, so no network can be moved onto it."
+    },
     "dataset_propagating": {
       "message": "A change to one of these Thread networks is still spreading to its devices. Try again in {remaining} seconds."
     },

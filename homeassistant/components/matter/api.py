@@ -28,6 +28,8 @@ from .helpers import (
     node_from_ha_device_id,
 )
 from .thread_border_router import (
+    async_push_dataset,
+    async_run_on_entry,
     get_active_dataset_timestamp,
     get_border_router_endpoints,
 )
@@ -61,6 +63,7 @@ def async_register_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_network_capabilities)
     websocket_api.async_register_command(hass, websocket_import_thread_dataset)
     websocket_api.async_register_command(hass, websocket_import_wifi_credentials)
+    websocket_api.async_register_command(hass, websocket_adopt_thread_network)
 
 
 def async_get_node(
@@ -517,7 +520,8 @@ async def websocket_network_capabilities(
 ) -> None:
     """Return which of the network commands apply to a device, for the frontend.
 
-    A border router is imported from while it reports a network.
+    A border router is imported from while it reports a network, and
+    adopted while it reports none.
     """
     node, endpoints = get_device_endpoints(hass, msg[DEVICE_ID])
     routers = _border_routers(node, endpoints)
@@ -528,6 +532,7 @@ async def websocket_network_capabilities(
         msg[ID],
         {
             "import_thread_dataset": has_network,
+            "adopt_thread_network": len(routers) == 1 and not has_network,
             "import_wifi_credentials": len(_wifi_network_managers(endpoints)) == 1,
         },
     )
@@ -596,4 +601,35 @@ async def websocket_import_wifi_credentials(
     """
     endpoint = _wifi_network_manager(hass, msg[DEVICE_ID])
     await async_import_credentials(matter.matter_client, endpoint)
+    connection.send_result(msg[ID])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "matter/adopt_thread_network",
+        probatio.Required(DEVICE_ID): str,
+    }
+)
+@websocket_api.async_response
+@async_handle_failed_command
+@async_get_matter_adapter
+async def websocket_adopt_thread_network(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    matter: MatterAdapter,
+) -> None:
+    """Adopt a border router without a Thread network into the preferred one.
+
+    A router with a network is left alone: it would take its whole network
+    along. matter.push_thread_dataset moves one.
+    """
+    endpoint = _border_router(hass, msg[DEVICE_ID])
+    await async_run_on_entry(
+        hass,
+        matter.config_entry,
+        async_push_dataset(hass, matter.matter_client, endpoint, None, adopt_only=True),
+        f"matter_adopt_thread_network_{endpoint.node.node_id}",
+    )
     connection.send_result(msg[ID])
