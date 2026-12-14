@@ -1,8 +1,8 @@
 """Sensor platform for eGauge energy monitors."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from egauge_async.json.models import RegisterInfo, RegisterType
 
@@ -93,12 +93,26 @@ async def async_setup_entry(
 ) -> None:
     """Set up eGauge sensor platform."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        EgaugeSensor(coordinator, register_name, sensor)
-        for sensor in SENSORS
-        for register_name, register_info in coordinator.data.register_info.items()
-        if sensor.supported_fn(register_info)
-    )
+    inverted = entry.options.get(CONF_INVERT_REGISTERS, [])
+    baselines = entry.options.get(CONF_INVERT_BASELINES, {})
+    entities: list[EgaugeSensor] = []
+    for sensor in SENSORS:
+        for register_name, register_info in coordinator.data.register_info.items():
+            if not sensor.supported_fn(register_info):
+                continue
+            if not (sensor.invertible and register_name in inverted):
+                entities.append(EgaugeSensor(coordinator, register_name, sensor))
+            elif sensor.state_class is SensorStateClass.TOTAL_INCREASING:
+                entities.append(
+                    EgaugeInvertedTotalSensor(
+                        coordinator, register_name, sensor, baselines[register_name]
+                    )
+                )
+            else:
+                entities.append(
+                    EgaugeSensor(coordinator, register_name, sensor, negate=True)
+                )
+    async_add_entities(entities)
 
 
 class EgaugeSensor(EgaugeEntity, SensorEntity):
@@ -111,30 +125,17 @@ class EgaugeSensor(EgaugeEntity, SensorEntity):
         coordinator: EgaugeDataCoordinator,
         register_name: str,
         description: EgaugeSensorEntityDescription,
+        *,
+        negate: bool = False,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, register_name)
         self._register_name = register_name
         self.entity_description = description
+        self._negate = negate
         self._attr_unique_id = (
             f"{coordinator.serial_number}_{register_name}_{description.key}"
         )
-        options = coordinator.config_entry.options
-        inverted = description.invertible and register_name in options.get(
-            CONF_INVERT_REGISTERS, []
-        )
-        is_total = description.state_class is SensorStateClass.TOTAL_INCREASING
-        self._negate = inverted and not is_total
-        self._baseline: float | None = None
-        if inverted and is_total:
-            # A negated total is negative wherever the counter is positive, so
-            # an inverted total counts up from when inversion was enabled.
-            baseline = options[CONF_INVERT_BASELINES][register_name]
-            self._baseline = baseline[INVERT_BASELINE_COUNTER]
-            self._attr_state_class = SensorStateClass.TOTAL
-            self._attr_last_reset = dt_util.parse_datetime(
-                baseline[INVERT_BASELINE_SINCE]
-            )
 
     @property
     @override
@@ -143,16 +144,47 @@ class EgaugeSensor(EgaugeEntity, SensorEntity):
         value = self.entity_description.native_value_fn(
             self.coordinator.data, self._register_name
         )
-        if self._baseline is not None:
-            return self._baseline - value
-        if self._negate:
-            return -value
-        return value
+        return -value if self._negate else value
 
     @property
     @override
     def available(self) -> bool:
         """Return true if the corresponding register is available."""
         return super().available and self.entity_description.available_fn(
+            self.coordinator.data, self._register_name
+        )
+
+
+class EgaugeInvertedTotalSensor(EgaugeSensor):
+    """A register's total counted from when the register was inverted.
+
+    Negating a counter gives a negative total wherever the counter is
+    positive, and the original sensor's statistics hold the readings from
+    before inversion. This is a separate sensor, with its own statistics.
+    It is a signed total, so a net register's export subtracts, and its
+    last_reset starts a new cycle at 0 each time the register is inverted.
+    """
+
+    _attr_state_class = SensorStateClass.TOTAL
+
+    def __init__(
+        self,
+        coordinator: EgaugeDataCoordinator,
+        register_name: str,
+        description: EgaugeSensorEntityDescription,
+        baseline: Mapping[str, Any],
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, register_name, description)
+        self._attr_unique_id = f"{self._attr_unique_id}_inverted"
+        self._attr_translation_key = f"{description.key}_inverted"
+        self._baseline: float = baseline[INVERT_BASELINE_COUNTER]
+        self._attr_last_reset = dt_util.parse_datetime(baseline[INVERT_BASELINE_SINCE])
+
+    @property
+    @override
+    def native_value(self) -> float:
+        """Return the energy used since the register was inverted."""
+        return self._baseline - self.entity_description.native_value_fn(
             self.coordinator.data, self._register_name
         )

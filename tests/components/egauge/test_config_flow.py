@@ -497,7 +497,7 @@ async def test_options_flow_offers_a_register_added_since_setup(
 
     assert hass.states.get("sensor.egauge_home_main_power").state == "800.0"
     # The inverted energy counts from the moment inversion was enabled.
-    assert hass.states.get("sensor.egauge_home_main_energy").state == "0.0"
+    assert hass.states.get("sensor.egauge_home_main_inverted_energy").state == "0.0"
 
 
 @pytest.mark.parametrize(

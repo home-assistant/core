@@ -20,7 +20,7 @@ from homeassistant.components.sensor import (
     SensorEntityStateAttribute,
     SensorStateClass,
 )
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -56,7 +56,11 @@ async def test_inverted_register_reports_the_opposite_sign(
     mock_egauge_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test an inverted register's power flips and its energy counts from then."""
+    """Test an inverted register's power flips and a separate sensor counts energy.
+
+    The original energy sensor stays in the registry but is not provided, so
+    its statistics are left as they were.
+    """
     # A consuming circuit: the meter reports its power as negative, and the
     # counter integrating that measurement runs negative with it.
     counters = {
@@ -78,12 +82,15 @@ async def test_inverted_register_reports_the_opposite_sign(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    def state_for(register: str, key: str) -> State:
+    def entity_id_for(register: str, key: str) -> str:
         entity_id = entity_registry.async_get_entity_id(
             "sensor", DOMAIN, f"ABC123456_{register}_{key}"
         )
         assert entity_id
-        state = hass.states.get(entity_id)
+        return entity_id
+
+    def state_for(register: str, key: str) -> State:
+        state = hass.states.get(entity_id_for(register, key))
         assert state
         return state
 
@@ -100,9 +107,16 @@ async def test_inverted_register_reports_the_opposite_sign(
     await hass.async_block_till_done()
 
     assert state_for("Grid", "power").state == "1500.0"
+    # The original energy sensor keeps its registry entry but is not provided.
+    original = state_for("Grid", "energy")
+    assert original.state == STATE_UNAVAILABLE
+    assert original.attributes[ATTR_RESTORED]
     # The inverted energy counts from when inversion was enabled, as a total
     # whose cycle starts then.
-    energy = state_for("Grid", "energy")
+    assert entity_id_for("Grid", "energy_inverted") == (
+        "sensor.egauge_home_grid_inverted_energy"
+    )
+    energy = state_for("Grid", "energy_inverted")
     assert energy.state == "0.0"
     assert (
         energy.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
@@ -119,12 +133,12 @@ async def test_inverted_register_reports_the_opposite_sign(
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert state_for("Grid", "energy").state == "1.0"
+    assert state_for("Grid", "energy_inverted").state == "1.0"
 
     # A reload keeps counting from the stored baseline, in the same cycle.
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    energy = state_for("Grid", "energy")
+    energy = state_for("Grid", "energy_inverted")
     assert energy.state == "1.0"
     assert (
         energy.attributes[SensorEntityStateAttribute.LAST_RESET] == enabled.isoformat()

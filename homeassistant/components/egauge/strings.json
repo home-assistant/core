@@ -39,6 +39,13 @@
       }
     }
   },
+  "entity": {
+    "sensor": {
+      "energy_inverted": {
+        "name": "Inverted energy"
+      }
+    }
+  },
   "options": {
     "abort": {
       "cannot_fetch_registers": "Could not read the register list from the eGauge device. Check the device is reachable and try again.",
