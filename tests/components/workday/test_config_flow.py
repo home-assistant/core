@@ -4,6 +4,7 @@ from datetime import datetime
 
 from freezegun.api import FrozenDateTimeFactory
 from holidays import HALF_DAY, OPTIONAL
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -27,9 +28,10 @@ from homeassistant.components.workday.const import (
 from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
 from homeassistant.util.dt import UTC
 
-from . import init_integration
+from . import TEST_CONFIG_EXAMPLE_2, init_integration
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -108,6 +110,7 @@ async def test_form_province_no_alias(hass: HomeAssistant) -> None:
                 CONF_ADD_HOLIDAYS: [],
                 CONF_REMOVE_HOLIDAYS: [],
             },
+            SECTION_COUNTRY_SETTINGS: {},
         },
     )
     await hass.async_block_till_done()
@@ -191,6 +194,10 @@ async def test_form_country_without_settings(hass: HomeAssistant) -> None:
             CONF_EXCLUDES: DEFAULT_EXCLUDES,
             CONF_OFFSET: DEFAULT_OFFSET,
             CONF_WORKDAYS: DEFAULT_WORKDAYS,
+            SECTION_CUSTOM_HOLIDAYS: {
+                CONF_ADD_HOLIDAYS: [],
+                CONF_REMOVE_HOLIDAYS: [],
+            },
         },
     )
 
@@ -233,6 +240,7 @@ async def test_form_no_subdivision(hass: HomeAssistant) -> None:
                 CONF_ADD_HOLIDAYS: [],
                 CONF_REMOVE_HOLIDAYS: [],
             },
+            SECTION_COUNTRY_SETTINGS: {},
         },
     )
     await hass.async_block_till_done()
@@ -310,6 +318,25 @@ async def test_options_form(hass: HomeAssistant) -> None:
             "language": "de",
         },
     }
+
+
+async def test_options_form_shows_section_values(hass: HomeAssistant) -> None:
+    """Test the options form sections do not hide the stored values."""
+
+    entry = await init_integration(hass, TEST_CONFIG_EXAMPLE_2)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    fields = {
+        field["name"]: field
+        for field in probatio.to_field_list(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    }
+    # The frontend fills a section with its default instead of the
+    # suggested values of its fields
+    assert "default" not in fields[SECTION_CUSTOM_HOLIDAYS]
+    assert "default" not in fields[SECTION_COUNTRY_SETTINGS]
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

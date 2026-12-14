@@ -41,7 +41,7 @@ NUMBER_SETTINGS_DATA = [
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         icon="mdi:battery-negative",
-        name="Battery min SoC",
+        translation_key="battery_min_soc",
         native_unit_of_measurement=PERCENTAGE,
         native_max_value=100,
         native_min_value=5,
@@ -56,7 +56,7 @@ NUMBER_SETTINGS_DATA = [
         device_class=NumberDeviceClass.POWER,
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
-        name="Battery min Home Consumption",
+        translation_key="battery_min_home_consumption",
         native_unit_of_measurement=UnitOfPower.WATT,
         native_max_value=38000,
         native_min_value=50,
@@ -72,7 +72,7 @@ NUMBER_SETTINGS_DATA = [
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         icon="mdi:solar-power",
-        name="Active Power Limitation",
+        translation_key="active_power_limitation",
         native_unit_of_measurement=UnitOfPower.WATT,
         native_max_value=10000,
         native_min_value=0,
@@ -125,7 +125,6 @@ async def async_setup_entry(
             PlenticoreDataNumber(
                 settings_data_update_coordinator,
                 entry.entry_id,
-                entry.title,
                 plenticore.device_info,
                 description,
                 setting_data,
@@ -140,13 +139,13 @@ class PlenticoreDataNumber(
 ):
     """Representation of a Kostal Plenticore Number entity."""
 
+    _attr_has_entity_name = True
     entity_description: PlenticoreNumberEntityDescription
 
     def __init__(
         self,
         coordinator: SettingDataUpdateCoordinator,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
         description: PlenticoreNumberEntityDescription,
         setting_data: SettingsData,
@@ -159,7 +158,6 @@ class PlenticoreDataNumber(
 
         self._attr_device_info = device_info
         self._attr_unique_id = f"{self.entry_id}_{self.module_id}_{self.data_id}"
-        self._attr_name = f"{platform_name} {description.name}"
         self._attr_mode = NumberMode.BOX
 
         self._formatter = PlenticoreDataFormatter.get_method(description.fmt_from)

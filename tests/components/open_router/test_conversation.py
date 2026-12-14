@@ -76,7 +76,10 @@ async def test_default_prompt(
     assert mock_chat_log.content[1:] == snapshot
     call = mock_openai_client.chat.completions.create.call_args_list[0][1]
     assert call["model"] == "openai/gpt-3.5-turbo"
-    assert call["extra_body"] == {"provider": {"require_parameters": True}}
+    assert call["extra_body"] == {
+        "provider": {"require_parameters": True},
+        "session_id": mock_chat_log.conversation_id,
+    }
     assert call["extra_headers"] == {
         "HTTP-Referer": "https://www.home-assistant.io/integrations/open_router",
         "X-Title": "Home Assistant",
@@ -446,6 +449,10 @@ async def test_function_call(
     # Don't test the prompt, as it's not deterministic
     assert mock_chat_log.content[1:] == snapshot
     assert mock_openai_client.chat.completions.create.call_count == 2
+    assert [
+        call.kwargs["extra_body"]["session_id"]
+        for call in mock_openai_client.chat.completions.create.call_args_list
+    ] == [mock_chat_log.conversation_id] * 2
     assert (
         mock_openai_client.chat.completions.create.call_args.kwargs["messages"]
         == snapshot

@@ -44,14 +44,14 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="Inverter:State",
-        name="Inverter State",
+        translation_key="inverter_state",
         icon="mdi:state-machine",
         formatter="format_inverter_state",
     ),
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="Dc_P",
-        name="Solar Power",
+        translation_key="solar_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -60,7 +60,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="Grid_P",
-        name="Grid Power",
+        translation_key="grid_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -69,7 +69,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="HomeBat_P",
-        name="Home Power from Battery",
+        translation_key="home_power_from_battery",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -78,7 +78,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="HomeGrid_P",
-        name="Home Power from Grid",
+        translation_key="home_power_from_grid",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -87,7 +87,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="HomeOwn_P",
-        name="Home Power from Own",
+        translation_key="home_power_from_own",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -96,7 +96,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="HomePv_P",
-        name="Home Power from PV",
+        translation_key="home_power_from_pv",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -105,7 +105,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="Home_P",
-        name="Home Power",
+        translation_key="home_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -114,7 +114,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:ac",
         key="P",
-        name="AC Power",
+        translation_key="ac_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -123,7 +123,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv1",
         key="P",
-        name="DC1 Power",
+        translation_key="dc1_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -132,7 +132,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv1",
         key="U",
-        name="DC1 Voltage",
+        translation_key="dc1_voltage",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -141,7 +141,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv1",
         key="I",
-        name="DC1 Current",
+        translation_key="dc1_current",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
@@ -150,7 +150,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv2",
         key="P",
-        name="DC2 Power",
+        translation_key="dc2_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -159,7 +159,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv2",
         key="U",
-        name="DC2 Voltage",
+        translation_key="dc2_voltage",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -168,7 +168,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv2",
         key="I",
-        name="DC2 Current",
+        translation_key="dc2_current",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
@@ -177,7 +177,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv3",
         key="P",
-        name="DC3 Power",
+        translation_key="dc3_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -186,7 +186,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv3",
         key="U",
-        name="DC3 Voltage",
+        translation_key="dc3_voltage",
         native_unit_of_measurement=UnitOfElectricPotential.VOLT,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -195,7 +195,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:pv3",
         key="I",
-        name="DC3 Current",
+        translation_key="dc3_current",
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
@@ -204,7 +204,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="PV2Bat_P",
-        name="PV to Battery Power",
+        translation_key="pv_to_battery_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -213,14 +213,14 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local",
         key="EM_State",
-        name="Energy Manager State",
+        translation_key="energy_manager_state",
         icon="mdi:state-machine",
         formatter="format_em_manager_state",
     ),
     PlenticoreSensorEntityDescription(
         module_id="devices:local:battery",
         key="Cycles",
-        name="Battery Cycles",
+        translation_key="battery_cycles",
         icon="mdi:recycle",
         state_class=SensorStateClass.TOTAL_INCREASING,
         formatter="format_round",
@@ -228,7 +228,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:battery",
         key="P",
-        name="Battery Power",
+        translation_key="battery_power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -237,7 +237,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="devices:local:battery",
         key="SoC",
-        name="Battery SoC",
+        translation_key="battery_soc",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
         state_class=SensorStateClass.MEASUREMENT,
@@ -246,7 +246,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Autarky:Day",
-        name="Autarky Day",
+        translation_key="autarky_day",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         formatter="format_round",
@@ -254,7 +254,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Autarky:Month",
-        name="Autarky Month",
+        translation_key="autarky_month",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         formatter="format_round",
@@ -262,7 +262,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Autarky:Total",
-        name="Autarky Total",
+        translation_key="autarky_total",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         state_class=SensorStateClass.MEASUREMENT,
@@ -271,7 +271,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Autarky:Year",
-        name="Autarky Year",
+        translation_key="autarky_year",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         formatter="format_round",
@@ -279,7 +279,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:OwnConsumptionRate:Day",
-        name="Own Consumption Rate Day",
+        translation_key="own_consumption_rate_day",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         formatter="format_round",
@@ -287,7 +287,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:OwnConsumptionRate:Month",
-        name="Own Consumption Rate Month",
+        translation_key="own_consumption_rate_month",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         formatter="format_round",
@@ -295,7 +295,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:OwnConsumptionRate:Total",
-        name="Own Consumption Rate Total",
+        translation_key="own_consumption_rate_total",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         state_class=SensorStateClass.MEASUREMENT,
@@ -304,7 +304,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:OwnConsumptionRate:Year",
-        name="Own Consumption Rate Year",
+        translation_key="own_consumption_rate_year",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:chart-donut",
         formatter="format_round",
@@ -312,7 +312,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHome:Day",
-        name="Home Consumption Day",
+        translation_key="home_consumption_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -321,7 +321,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHome:Month",
-        name="Home Consumption Month",
+        translation_key="home_consumption_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -330,7 +330,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHome:Year",
-        name="Home Consumption Year",
+        translation_key="home_consumption_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -339,7 +339,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHome:Total",
-        name="Home Consumption Total",
+        translation_key="home_consumption_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -348,7 +348,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeBat:Day",
-        name="Home Consumption from Battery Day",
+        translation_key="home_consumption_from_battery_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -357,7 +357,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeBat:Month",
-        name="Home Consumption from Battery Month",
+        translation_key="home_consumption_from_battery_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -366,7 +366,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeBat:Year",
-        name="Home Consumption from Battery Year",
+        translation_key="home_consumption_from_battery_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -375,7 +375,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeBat:Total",
-        name="Home Consumption from Battery Total",
+        translation_key="home_consumption_from_battery_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -384,7 +384,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeGrid:Day",
-        name="Home Consumption from Grid Day",
+        translation_key="home_consumption_from_grid_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -393,7 +393,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeGrid:Month",
-        name="Home Consumption from Grid Month",
+        translation_key="home_consumption_from_grid_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -402,7 +402,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeGrid:Year",
-        name="Home Consumption from Grid Year",
+        translation_key="home_consumption_from_grid_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -411,7 +411,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomeGrid:Total",
-        name="Home Consumption from Grid Total",
+        translation_key="home_consumption_from_grid_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -420,7 +420,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomePv:Day",
-        name="Home Consumption from PV Day",
+        translation_key="home_consumption_from_pv_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -429,7 +429,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomePv:Month",
-        name="Home Consumption from PV Month",
+        translation_key="home_consumption_from_pv_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -438,7 +438,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomePv:Year",
-        name="Home Consumption from PV Year",
+        translation_key="home_consumption_from_pv_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -447,7 +447,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyHomePv:Total",
-        name="Home Consumption from PV Total",
+        translation_key="home_consumption_from_pv_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -456,7 +456,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv1:Day",
-        name="Energy PV1 Day",
+        translation_key="energy_pv1_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -465,7 +465,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv1:Month",
-        name="Energy PV1 Month",
+        translation_key="energy_pv1_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -474,7 +474,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv1:Year",
-        name="Energy PV1 Year",
+        translation_key="energy_pv1_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -483,7 +483,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv1:Total",
-        name="Energy PV1 Total",
+        translation_key="energy_pv1_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -492,7 +492,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv2:Day",
-        name="Energy PV2 Day",
+        translation_key="energy_pv2_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -501,7 +501,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv2:Month",
-        name="Energy PV2 Month",
+        translation_key="energy_pv2_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -510,7 +510,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv2:Year",
-        name="Energy PV2 Year",
+        translation_key="energy_pv2_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -519,7 +519,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv2:Total",
-        name="Energy PV2 Total",
+        translation_key="energy_pv2_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -528,7 +528,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv3:Day",
-        name="Energy PV3 Day",
+        translation_key="energy_pv3_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -537,7 +537,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv3:Month",
-        name="Energy PV3 Month",
+        translation_key="energy_pv3_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -546,7 +546,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv3:Year",
-        name="Energy PV3 Year",
+        translation_key="energy_pv3_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -555,7 +555,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyPv3:Total",
-        name="Energy PV3 Total",
+        translation_key="energy_pv3_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -564,7 +564,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Yield:Day",
-        name="Energy Yield Day",
+        translation_key="energy_yield_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -573,7 +573,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Yield:Month",
-        name="Energy Yield Month",
+        translation_key="energy_yield_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -582,7 +582,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Yield:Year",
-        name="Energy Yield Year",
+        translation_key="energy_yield_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -591,7 +591,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:Yield:Total",
-        name="Energy Yield Total",
+        translation_key="energy_yield_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -600,7 +600,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargeGrid:Day",
-        name="Battery Charge from Grid Day",
+        translation_key="battery_charge_from_grid_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -609,7 +609,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargeGrid:Month",
-        name="Battery Charge from Grid Month",
+        translation_key="battery_charge_from_grid_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -618,7 +618,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargeGrid:Year",
-        name="Battery Charge from Grid Year",
+        translation_key="battery_charge_from_grid_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -627,7 +627,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargeGrid:Total",
-        name="Battery Charge from Grid Total",
+        translation_key="battery_charge_from_grid_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -636,7 +636,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargePv:Day",
-        name="Battery Charge from PV Day",
+        translation_key="battery_charge_from_pv_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -645,7 +645,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargePv:Month",
-        name="Battery Charge from PV Month",
+        translation_key="battery_charge_from_pv_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -654,7 +654,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargePv:Year",
-        name="Battery Charge from PV Year",
+        translation_key="battery_charge_from_pv_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -663,7 +663,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyChargePv:Total",
-        name="Battery Charge from PV Total",
+        translation_key="battery_charge_from_pv_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -672,7 +672,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischarge:Day",
-        name="Battery Discharge Day",
+        translation_key="battery_discharge_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -681,7 +681,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischarge:Month",
-        name="Battery Discharge Month",
+        translation_key="battery_discharge_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -690,7 +690,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischarge:Year",
-        name="Battery Discharge Year",
+        translation_key="battery_discharge_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -699,7 +699,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischarge:Total",
-        name="Battery Discharge Total",
+        translation_key="battery_discharge_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -708,7 +708,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischargeGrid:Day",
-        name="Energy Discharge to Grid Day",
+        translation_key="energy_discharge_to_grid_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -717,7 +717,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischargeGrid:Month",
-        name="Energy Discharge to Grid Month",
+        translation_key="energy_discharge_to_grid_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -726,7 +726,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischargeGrid:Year",
-        name="Energy Discharge to Grid Year",
+        translation_key="energy_discharge_to_grid_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -735,7 +735,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:statistic:EnergyFlow",
         key="Statistic:EnergyDischargeGrid:Total",
-        name="Energy Discharge to Grid Total",
+        translation_key="energy_discharge_to_grid_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -744,7 +744,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="scb:event",
         key="Event:ActiveErrorCnt",
-        name="Active Alarms",
+        translation_key="active_alarms",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         icon="mdi:alert",
@@ -753,7 +753,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="_virt_",
         key="pv_P",
-        name="Sum power of all PV DC inputs",
+        translation_key="sum_power_of_all_pv_dc_inputs",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -762,7 +762,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="_virt_",
         key="Statistic:EnergyGrid:Total",
-        name="Energy to Grid Total",
+        translation_key="energy_to_grid_total",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -771,7 +771,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="_virt_",
         key="Statistic:EnergyGrid:Year",
-        name="Energy to Grid Year",
+        translation_key="energy_to_grid_year",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -780,7 +780,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="_virt_",
         key="Statistic:EnergyGrid:Month",
-        name="Energy to Grid Month",
+        translation_key="energy_to_grid_month",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -789,7 +789,7 @@ SENSOR_PROCESS_DATA = [
     PlenticoreSensorEntityDescription(
         module_id="_virt_",
         key="Statistic:EnergyGrid:Day",
-        name="Energy to Grid Day",
+        translation_key="energy_to_grid_day",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -829,7 +829,6 @@ async def async_setup_entry(
                 process_data_update_coordinator,
                 description,
                 entry.entry_id,
-                entry.title,
                 plenticore.device_info,
             )
         )
@@ -842,6 +841,7 @@ class PlenticoreDataSensor(
 ):
     """Representation of a Plenticore data Sensor."""
 
+    _attr_has_entity_name = True
     entity_description: PlenticoreSensorEntityDescription
 
     def __init__(
@@ -849,7 +849,6 @@ class PlenticoreDataSensor(
         coordinator: ProcessDataUpdateCoordinator,
         description: PlenticoreSensorEntityDescription,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
     ) -> None:
         """Create a new Sensor Entity for Plenticore process data."""
@@ -865,7 +864,6 @@ class PlenticoreDataSensor(
 
         self._attr_device_info = device_info
         self._attr_unique_id = f"{entry_id}_{self.module_id}_{self.data_id}"
-        self._attr_name = f"{platform_name} {description.name}"
 
     @property
     @override

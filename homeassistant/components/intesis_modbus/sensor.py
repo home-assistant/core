@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, override
 
-from intesis_gw_modbus import ControlLock, ErrorState, IntesisSingleUnitGateway
+from intesis_gw_modbus import ControlLock, ErrorState, Feature, IntesisSingleUnitGateway
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -18,7 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .coordinator import IntesisConfigEntry, IntesisCoordinator, IntesisUnitCoordinator
-from .entity import IntesisEntity
+from .entity import IntesisEntity, supported
 
 PARALLEL_UPDATES = 0
 
@@ -27,6 +27,7 @@ PARALLEL_UPDATES = 0
 class IntesisSensorEntityDescription(SensorEntityDescription):
     """A sensor, and where to read its value off the gateway."""
 
+    feature: Feature | None = None
     report_name: str
     value_fn: Callable[[IntesisSingleUnitGateway], StateType]
 
@@ -58,6 +59,7 @@ GATEWAY_SENSORS: Final[tuple[IntesisSensorEntityDescription, ...]] = (
     ),
     IntesisSensorEntityDescription(
         key="undervoltage_hours",
+        feature=Feature.UNDERVOLTAGE_HOURS,
         translation_key="undervoltage_hours",
         report_name="status",
         device_class=SensorDeviceClass.DURATION,
@@ -79,6 +81,7 @@ UNIT_SENSORS: Final[tuple[IntesisSensorEntityDescription, ...]] = (
     ),
     IntesisSensorEntityDescription(
         key="outdoor_intake_temperature",
+        feature=Feature.OUTDOOR_INTAKE_TEMPERATURE,
         translation_key="outdoor_intake_temperature",
         report_name="temperatures",
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -88,6 +91,7 @@ UNIT_SENSORS: Final[tuple[IntesisSensorEntityDescription, ...]] = (
     ),
     IntesisSensorEntityDescription(
         key="return_path_temperature",
+        feature=Feature.RETURN_PATH_TEMPERATURE,
         translation_key="return_path_temperature",
         report_name="temperatures",
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -97,6 +101,7 @@ UNIT_SENSORS: Final[tuple[IntesisSensorEntityDescription, ...]] = (
     ),
     IntesisSensorEntityDescription(
         key="input_reference_temperature",
+        feature=Feature.INPUT_REFERENCE_TEMPERATURE,
         translation_key="input_reference_temperature",
         report_name="temperatures",
         device_class=SensorDeviceClass.TEMPERATURE,
@@ -116,6 +121,7 @@ UNIT_SENSORS: Final[tuple[IntesisSensorEntityDescription, ...]] = (
     ),
     IntesisSensorEntityDescription(
         key="control_lock",
+        feature=Feature.CONTROL_LOCK,
         translation_key="control_lock",
         report_name="lock",
         device_class=SensorDeviceClass.ENUM,
@@ -148,9 +154,12 @@ async def async_setup_entry(
         [
             *(
                 IntesisSensor(data.gateway, description)
-                for description in GATEWAY_SENSORS
+                for description in supported(data.gateway.device, GATEWAY_SENSORS)
             ),
-            *(IntesisSensor(data.unit, description) for description in UNIT_SENSORS),
+            *(
+                IntesisSensor(data.unit, description)
+                for description in supported(data.unit.device, UNIT_SENSORS)
+            ),
         ]
     )
 

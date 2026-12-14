@@ -534,7 +534,7 @@ def mock_lightsensor() -> AsyncMock:
     channel = AsyncMock(spec=LightValue)
     channel.get_categories.return_value = ["sensor"]
     channel.get_name.return_value = "LightSensor"
-    channel.get_property_key.return_value = "LightValue"
+    channel.get_property_key.return_value = "light_value"
     channel.get_module_address.return_value = 2
     # Properties always report channel number 0 (Property.get_channel_number)
     channel.get_channel_number.return_value = 0

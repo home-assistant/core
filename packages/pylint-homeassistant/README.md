@@ -190,6 +190,7 @@ Every check has a code following the
 | `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
 | `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
 | `W7470` | [`home-assistant-tests-direct-flow-handler`](#w7470-home-assistant-tests-direct-flow-handler) | Tests should not create an integration's flow handler themselves |
+| `W7471` | [`home-assistant-coordinator-entity-redundant-coordinator`](#w7471-home-assistant-coordinator-entity-redundant-coordinator) | `CoordinatorEntity` stores its coordinator again instead of using `self.coordinator` |
 
 ## `home_assistant_logger` checker
 
@@ -551,6 +552,30 @@ coordinator tells its entities when it has new data. `_attr_should_poll` is
 only read by `Entity.should_poll`, so setting it on a coordinator entity has
 no effect and can be removed.
 
+
+## `home_assistant_coordinator_entity_redundant_coordinator` checker
+
+Checks for coordinator entities that store their coordinator twice.
+
+### `W7471`: `home-assistant-coordinator-entity-redundant-coordinator`
+
+`CoordinatorEntity.__init__` stores the coordinator it is given as
+`self.coordinator`, so an entity doesn't need to store it again under another
+name. Use `self.coordinator` instead:
+
+```python
+class MyClimate(CoordinatorEntity[MyCoordinator], ClimateEntity):
+    def __init__(self, coordinator: MyCoordinator) -> None:
+        super().__init__(coordinator)
+        self._coordinator = coordinator  # use self.coordinator instead
+```
+
+Assigning it to `self.coordinator` again is flagged as well, as that
+assignment can be removed.
+
+Only the coordinator that reaches `CoordinatorEntity.__init__` is flagged, also
+when it is passed through a base entity. Values derived from it, such as
+`coordinator.data`, and other coordinators of the entity are not flagged.
 
 ## `home_assistant_log_and_raise` checker
 

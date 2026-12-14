@@ -339,12 +339,24 @@ class WebRTCProvider(CameraWebRTCProvider):
         send_message: WebRTCSendMessage,
     ) -> None:
         """Handle the WebRTC offer and return the answer via the provided callback."""
+        # Register the session before syncing the camera's stream source to go2rtc,
+        # as the frontend sends candidates during that sync.
+        ws_client = Go2RtcWsClient(
+            self._session, self._url, source=get_camera_identifier(camera)
+        )
+        self._sessions[session_id] = _SessionInfo(
+            ws_client=ws_client,
+            camera=camera,
+        )
+
         try:
             await self._update_stream_source(camera)
         except HomeAssistantError as err:
+            self.async_close_session(session_id)
             send_message(WebRTCError("go2rtc_webrtc_offer_failed", str(err)))
             return
         except Go2RtcClientError:
+            self.async_close_session(session_id)
             # Not logged, as the client error can contain the stream source
             # with its credentials
             send_message(
@@ -354,14 +366,14 @@ class WebRTCProvider(CameraWebRTCProvider):
                 )
             )
             return
+        except BaseException:
+            self.async_close_session(session_id)
+            raise
 
-        ws_client = Go2RtcWsClient(
-            self._session, self._url, source=get_camera_identifier(camera)
-        )
-        self._sessions[session_id] = _SessionInfo(
-            ws_client=ws_client,
-            camera=camera,
-        )
+        # Stop if the session was closed during the sync, as sending the offer
+        # would open a new go2rtc connection that nothing closes.
+        if session_id not in self._sessions:
+            return
 
         @callback
         def on_messages(message: ReceiveMessages) -> None:
