@@ -271,8 +271,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 stop=None if before is None else dt_util.as_utc(before),
             )
 
+        # The charger keeps one verdict per session, in a list of its own.
+        verdicts = history.corrupted_session
         sessions: list[JsonValueType] = []
-        for session in history.session:
+        for index, session in enumerate(history.session):
             end_energy_kwh = None
             end_time = None
             energy_kwh = None
@@ -295,6 +297,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     "end_energy_kwh": end_energy_kwh,
                     "energy_kwh": energy_kwh,
                     "checksum": session.checksum,
+                    "corrupted": verdicts[index] if index < len(verdicts) else None,
                 }
             )
 

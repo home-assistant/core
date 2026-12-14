@@ -551,6 +551,7 @@ async def test_get_meter_history(
                 "end_energy_kwh": 96.0,
                 "energy_kwh": 12.0,
                 "checksum": 3735928559,
+                "corrupted": True,
             },
             {
                 "session_number": 42,
@@ -561,10 +562,30 @@ async def test_get_meter_history(
                 "end_energy_kwh": None,
                 "energy_kwh": None,
                 "checksum": 3405691582,
+                "corrupted": False,
             },
         ],
     }
     mock_peblar.meter_history.assert_called_once_with(start=None, stop=None)
+
+
+async def test_get_meter_history_without_verdicts(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test a session the charger gave no verdict for reports none."""
+    mock_peblar.meter_history.return_value.corrupted_session = [True]
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        PeblarService.GET_METER_HISTORY,
+        {"config_entry_id": init_integration.entry_id},
+        blocking=True,
+        return_response=True,
+    )
+
+    assert [session["corrupted"] for session in result["sessions"]] == [True, None]
 
 
 @pytest.mark.parametrize("mock_peblar", [{"HwHasRfid": False}], indirect=True)
