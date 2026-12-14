@@ -115,7 +115,7 @@ def mock_config_entry(connection_type: str) -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
         title=LOCAL_IP_ADDRESS,
-        unique_id=LOCAL_MAC_ADDRESS,
+        unique_id=LOCAL_IP_ADDRESS,
         data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: LOCAL_IP_ADDRESS},
     )
 

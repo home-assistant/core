@@ -1,12 +1,11 @@
 """Tests for Mill climate."""
 
-import contextlib
-from contextlib import nullcontext
+from typing import Any
 from unittest.mock import MagicMock, call
 
-from mill import Heater
 from mill_local import OperationMode
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -18,394 +17,348 @@ from homeassistant.components.climate import (
 from homeassistant.components.mill.const import CLOUD, LOCAL
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 
-from . import CLOUD_HEATER_ID
+from . import CLOUD_HEATER_ID, setup_integration
 
 CLOUD_CLIMATE = "climate.cloud_heater"
 LOCAL_CLIMATE = "climate.mill_heatergen3panel"
 
-TEST_SET_TEMPERATURE = 25
-TEST_AMBIENT_TEMPERATURE = 20
 
-NULL_EFFECT = nullcontext()
-
-
-@pytest.fixture
-def mock_mill_local_client(mock_mill_local_client: MagicMock) -> MagicMock:
-    """Start the local heater switched off."""
-    mock_mill_local_client.fetch_heater_and_sensor_data.return_value = {
-        "ambient_temperature": TEST_AMBIENT_TEMPERATURE,
-        "set_temperature": TEST_AMBIENT_TEMPERATURE,
-        "current_power": 0,
-        "control_signal": 0,
-        "raw_ambient_temperature": TEST_AMBIENT_TEMPERATURE,
-        "operation_mode": OperationMode.OFF.value,
-    }
-    return mock_mill_local_client
-
-
-@pytest.fixture
-def functional_cloud_heater(mock_mill_client: MagicMock) -> Heater:
-    """Let the cloud client update its heater like the API would."""
-    heater: Heater = mock_mill_client.devices[CLOUD_HEATER_ID]
-
-    def calculate_heating() -> None:
-        if heater.power_status and heater.set_temp > heater.current_temp:
-            heater.is_heating = True
-
-    def set_temperature(device_id: str, set_temp: float) -> None:
-        assert device_id == CLOUD_HEATER_ID
-        heater.set_temp = set_temp
-        calculate_heating()
-
-    def heater_control(device_id: str, power_status: bool) -> None:
-        assert device_id == CLOUD_HEATER_ID
-        # power_status says whether we want to heat, while is_heating
-        # depends on the temperature and internal state.
-        heater.power_status = power_status
-        calculate_heating()
-
-    mock_mill_client.set_heater_temp.side_effect = set_temperature
-    mock_mill_client.heater_control.side_effect = heater_control
-    return heater
-
-
-@pytest.fixture
-def functional_local_heater(mock_mill_local_client: MagicMock) -> dict:
-    """Let the local client update its status like the API would."""
-    status = mock_mill_local_client.fetch_heater_and_sensor_data.return_value
-
-    def set_temperature(target_temperature: float) -> None:
-        status["set_temperature"] = target_temperature
-
-    def set_operation_mode(operation_mode: OperationMode) -> None:
-        status["operation_mode"] = operation_mode.value
-
-    mock_mill_local_client.set_target_temperature.side_effect = set_temperature
-    mock_mill_local_client.set_operation_mode_control_individually.side_effect = (
-        lambda: set_operation_mode(OperationMode.CONTROL_INDIVIDUALLY)
+async def call_climate_service(
+    hass: HomeAssistant, entity_id: str, service: str, data: dict[str, Any]
+) -> None:
+    """Call a climate action on a Mill heater."""
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        service,
+        data | {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
-    mock_mill_local_client.set_operation_mode_off.side_effect = lambda: (
-        set_operation_mode(OperationMode.OFF)
-    )
-    return status
 
 
+@pytest.mark.usefixtures("recorder_mock", "init_integration")
+@pytest.mark.parametrize("connection_type", [CLOUD])
 @pytest.mark.parametrize(
     (
-        "before_state",
-        "before_attrs",
-        "service_name",
-        "service_params",
-        "effect",
+        "service",
+        "service_data",
+        "reported_power_status",
+        "reported_set_temp",
         "heater_control_calls",
-        "heater_set_temp_calls",
-        "after_state",
-        "after_attrs",
+        "set_heater_temp_calls",
+        "expected_mode",
+        "expected_temperature",
     ),
     [
-        # set_hvac_mode
-        (
-            HVACMode.OFF,
-            {},
+        pytest.param(
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
-            NULL_EFFECT,
+            True,
+            20.0,
             [call(CLOUD_HEATER_ID, power_status=True)],
             [],
             HVACMode.HEAT,
-            {},
+            20,
+            id="hvac_mode_heat",
         ),
-        (
-            HVACMode.OFF,
-            {},
+        pytest.param(
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
-            NULL_EFFECT,
+            False,
+            20.0,
             [call(CLOUD_HEATER_ID, power_status=False)],
             [],
             HVACMode.OFF,
-            {},
+            20,
+            id="hvac_mode_off",
         ),
-        (
-            HVACMode.OFF,
-            {},
-            ClimateService.SET_HVAC_MODE,
-            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
-            pytest.raises(HomeAssistantError),
-            [],
-            [],
-            HVACMode.OFF,
-            {},
-        ),
-        # set_temperature (with hvac mode)
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+        pytest.param(
             ClimateService.SET_TEMPERATURE,
             {
-                ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
+                ClimateServiceArgument.TEMPERATURE: 25,
                 ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
             },
-            NULL_EFFECT,
+            True,
+            25.0,
             [call(CLOUD_HEATER_ID, power_status=True)],
-            [call(CLOUD_HEATER_ID, float(TEST_SET_TEMPERATURE))],
+            [call(CLOUD_HEATER_ID, 25.0)],
             HVACMode.HEAT,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
+            25,
+            id="temperature_and_heat",
         ),
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+        pytest.param(
             ClimateService.SET_TEMPERATURE,
             {
-                ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
+                ClimateServiceArgument.TEMPERATURE: 25,
                 ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
             },
-            NULL_EFFECT,
+            False,
+            25.0,
             [call(CLOUD_HEATER_ID, power_status=False)],
-            [call(CLOUD_HEATER_ID, float(TEST_SET_TEMPERATURE))],
+            [call(CLOUD_HEATER_ID, 25.0)],
             HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
+            25,
+            id="temperature_and_off",
         ),
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+        pytest.param(
             ClimateService.SET_TEMPERATURE,
-            {ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE},
-            NULL_EFFECT,
+            {ClimateServiceArgument.TEMPERATURE: 25},
+            False,
+            25.0,
             [],
-            [call(CLOUD_HEATER_ID, float(TEST_SET_TEMPERATURE))],
+            [call(CLOUD_HEATER_ID, 25.0)],
             HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
-        ),
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
-            ClimateService.SET_TEMPERATURE,
-            {
-                ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
-                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
-            },
-            pytest.raises(HomeAssistantError),
-            # MillHeater will set the temperature before calling
-            # async_handle_set_hvac_mode, meaning an invalid HVAC mode
-            # will raise only after the temperature is set.
-            [],
-            [call(CLOUD_HEATER_ID, float(TEST_SET_TEMPERATURE))],
-            HVACMode.OFF,
-            # likewise, in this test, it hasn't had the chance to update
-            # its ambient temperature, because the exception is raised
-            # before a refresh can be requested from the coordinator
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            25,
+            id="temperature",
         ),
     ],
 )
-@pytest.mark.usefixtures("recorder_mock", "functional_cloud_heater", "init_integration")
-@pytest.mark.parametrize("connection_type", [CLOUD])
 async def test_cloud_heater(
     hass: HomeAssistant,
     mock_mill_client: MagicMock,
-    before_state: HVACMode,
-    before_attrs: dict,
-    service_name: str,
-    service_params: dict,
-    effect: contextlib.AbstractContextManager,
+    service: str,
+    service_data: dict[str, Any],
+    reported_power_status: bool,
+    reported_set_temp: float,
     heater_control_calls: list,
-    heater_set_temp_calls: list,
-    after_state: HVACMode,
-    after_attrs: dict,
+    set_heater_temp_calls: list,
+    expected_mode: HVACMode,
+    expected_temperature: float,
 ) -> None:
-    """Tests setting HVAC mode for a cloud heater."""
-
+    """Test controlling a cloud heater."""
     state = hass.states.get(CLOUD_CLIMATE)
-    assert state is not None
-    assert state.state == before_state
-    for attr, value in before_attrs.items():
-        assert state.attributes.get(attr) == value
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
 
-    with effect:
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            service_name,
-            service_params | {TargetKey.ENTITY_ID: CLOUD_CLIMATE},
-            blocking=True,
-        )
+    # What the API reports on the refresh after the action
+    heater = mock_mill_client.devices[CLOUD_HEATER_ID]
+    heater.power_status = reported_power_status
+    heater.set_temp = reported_set_temp
 
-    await hass.async_block_till_done()
+    await call_climate_service(hass, CLOUD_CLIMATE, service, service_data)
 
-    mock_mill_client.heater_control.assert_has_calls(heater_control_calls)
-    mock_mill_client.set_heater_temp.assert_has_calls(heater_set_temp_calls)
-
+    assert mock_mill_client.heater_control.mock_calls == heater_control_calls
+    assert mock_mill_client.set_heater_temp.mock_calls == set_heater_temp_calls
     state = hass.states.get(CLOUD_CLIMATE)
-    assert state is not None
-    assert state.state == after_state
-    for attr, value in after_attrs.items():
-        assert state.attributes.get(attr) == value
+    assert state.state == expected_mode
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
 
+@pytest.mark.usefixtures("recorder_mock", "init_integration")
+@pytest.mark.parametrize("connection_type", [CLOUD])
 @pytest.mark.parametrize(
-    (
-        "before_state",
-        "before_attrs",
-        "service_name",
-        "service_params",
-        "effect",
-        "heater_mode_set_individually_calls",
-        "heater_mode_set_off_calls",
-        "heater_set_target_temperature_calls",
-        "after_state",
-        "after_attrs",
-    ),
+    ("service", "service_data", "set_heater_temp_calls"),
     [
-        # set_hvac_mode
-        (
-            HVACMode.OFF,
-            {},
-            ClimateService.SET_HVAC_MODE,
-            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
-            NULL_EFFECT,
-            [call()],
-            [],
-            [],
-            HVACMode.HEAT,
-            {},
-        ),
-        (
-            HVACMode.OFF,
-            {},
-            ClimateService.SET_HVAC_MODE,
-            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
-            NULL_EFFECT,
-            [],
-            [call()],
-            [],
-            HVACMode.OFF,
-            {},
-        ),
-        (
-            HVACMode.OFF,
-            {},
+        pytest.param(
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
-            pytest.raises(HomeAssistantError),
             [],
-            [],
-            [],
-            HVACMode.OFF,
-            {},
+            id="hvac_mode",
         ),
-        # set_temperature (with hvac mode)
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+        # The temperature is set before the HVAC mode is validated
+        pytest.param(
             ClimateService.SET_TEMPERATURE,
             {
-                ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
-                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
-            },
-            NULL_EFFECT,
-            [call()],
-            [],
-            [call(float(TEST_SET_TEMPERATURE))],
-            HVACMode.HEAT,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
-        ),
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
-            ClimateService.SET_TEMPERATURE,
-            {
-                ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
-                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
-            },
-            NULL_EFFECT,
-            [],
-            [call()],
-            [call(float(TEST_SET_TEMPERATURE))],
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
-        ),
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
-            ClimateService.SET_TEMPERATURE,
-            {ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE},
-            NULL_EFFECT,
-            [],
-            [],
-            [call(float(TEST_SET_TEMPERATURE))],
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_SET_TEMPERATURE},
-        ),
-        (
-            HVACMode.OFF,
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
-            ClimateService.SET_TEMPERATURE,
-            {
-                ClimateServiceArgument.TEMPERATURE: TEST_SET_TEMPERATURE,
+                ClimateServiceArgument.TEMPERATURE: 25,
                 ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
             },
-            pytest.raises(HomeAssistantError),
-            # LocalMillHeater will set the temperature before calling
-            # async_handle_set_hvac_mode, meaning an invalid HVAC mode
-            # will raise only after the temperature is set.
-            [],
-            [],
-            [call(float(TEST_SET_TEMPERATURE))],
-            HVACMode.OFF,
-            # likewise, in this test, it hasn't had the chance to update
-            # its ambient temperature, because the exception is raised
-            # before a refresh can be requested from the coordinator
-            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: TEST_AMBIENT_TEMPERATURE},
+            [call(CLOUD_HEATER_ID, 25.0)],
+            id="temperature_and_hvac_mode",
         ),
     ],
 )
-@pytest.mark.usefixtures("functional_local_heater", "init_integration")
+async def test_cloud_heater_unsupported_hvac_mode(
+    hass: HomeAssistant,
+    mock_mill_client: MagicMock,
+    service: str,
+    service_data: dict[str, Any],
+    set_heater_temp_calls: list,
+) -> None:
+    """Test an unsupported HVAC mode does not refresh the cloud heater."""
+    mock_mill_client.devices[CLOUD_HEATER_ID].set_temp = 25.0
+
+    with pytest.raises(ServiceValidationError):
+        await call_climate_service(hass, CLOUD_CLIMATE, service, service_data)
+
+    mock_mill_client.heater_control.assert_not_called()
+    assert mock_mill_client.set_heater_temp.mock_calls == set_heater_temp_calls
+    state = hass.states.get(CLOUD_CLIMATE)
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+
+
 @pytest.mark.parametrize("connection_type", [LOCAL])
+@pytest.mark.parametrize(
+    (
+        "service",
+        "service_data",
+        "reported",
+        "control_individually_calls",
+        "mode_off_calls",
+        "set_target_temperature_calls",
+        "expected_mode",
+        "expected_temperature",
+    ),
+    [
+        pytest.param(
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            {"operation_mode": OperationMode.CONTROL_INDIVIDUALLY.value},
+            [call()],
+            [],
+            [],
+            HVACMode.HEAT,
+            22,
+            id="hvac_mode_heat",
+        ),
+        pytest.param(
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            {},
+            [],
+            [call()],
+            [],
+            HVACMode.OFF,
+            22,
+            id="hvac_mode_off",
+        ),
+        pytest.param(
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TEMPERATURE: 25,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
+            {
+                "operation_mode": OperationMode.CONTROL_INDIVIDUALLY.value,
+                "set_temperature": 25,
+            },
+            [call()],
+            [],
+            [call(25.0)],
+            HVACMode.HEAT,
+            25,
+            id="temperature_and_heat",
+        ),
+        pytest.param(
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TEMPERATURE: 25,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+            },
+            {"set_temperature": 25},
+            [],
+            [call()],
+            [call(25.0)],
+            HVACMode.OFF,
+            25,
+            id="temperature_and_off",
+        ),
+        pytest.param(
+            ClimateService.SET_TEMPERATURE,
+            {ClimateServiceArgument.TEMPERATURE: 25},
+            {"set_temperature": 25},
+            [],
+            [],
+            [call(25.0)],
+            HVACMode.OFF,
+            25,
+            id="temperature",
+        ),
+    ],
+)
 async def test_local_heater(
     hass: HomeAssistant,
     mock_mill_local_client: MagicMock,
-    before_state: HVACMode,
-    before_attrs: dict,
-    service_name: str,
-    service_params: dict,
-    effect: contextlib.AbstractContextManager,
-    heater_mode_set_individually_calls: list,
-    heater_mode_set_off_calls: list,
-    heater_set_target_temperature_calls: list,
-    after_state: HVACMode,
-    after_attrs: dict,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    service_data: dict[str, Any],
+    reported: dict[str, Any],
+    control_individually_calls: list,
+    mode_off_calls: list,
+    set_target_temperature_calls: list,
+    expected_mode: HVACMode,
+    expected_temperature: float,
 ) -> None:
-    """Tests setting HVAC mode for a local heater."""
+    """Test controlling a local heater."""
+    status = mock_mill_local_client.fetch_heater_and_sensor_data.return_value
+    status["operation_mode"] = OperationMode.OFF.value
+    await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get(LOCAL_CLIMATE)
-    assert state is not None
-    assert state.state == before_state
-    for attr, value in before_attrs.items():
-        assert state.attributes.get(attr) == value
+    assert state.state == HVACMode.OFF
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
 
-    with effect:
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            service_name,
-            service_params | {TargetKey.ENTITY_ID: LOCAL_CLIMATE},
-            blocking=True,
-        )
-    await hass.async_block_till_done()
+    # What the heater reports on the refresh after the action
+    mock_mill_local_client.fetch_heater_and_sensor_data.return_value = status | reported
 
-    mock_mill_local_client.set_operation_mode_control_individually.assert_has_calls(
-        heater_mode_set_individually_calls
-    )
-    mock_mill_local_client.set_operation_mode_off.assert_has_calls(
-        heater_mode_set_off_calls
-    )
-    mock_mill_local_client.set_target_temperature.assert_has_calls(
-        heater_set_target_temperature_calls
-    )
+    await call_climate_service(hass, LOCAL_CLIMATE, service, service_data)
 
+    assert (
+        mock_mill_local_client.set_operation_mode_control_individually.mock_calls
+        == control_individually_calls
+    )
+    assert mock_mill_local_client.set_operation_mode_off.mock_calls == mode_off_calls
+    assert (
+        mock_mill_local_client.set_target_temperature.mock_calls
+        == set_target_temperature_calls
+    )
     state = hass.states.get(LOCAL_CLIMATE)
-    assert state is not None
-    assert state.state == after_state
-    for attr, value in after_attrs.items():
-        assert state.attributes.get(attr) == value
+    assert state.state == expected_mode
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
+
+
+@pytest.mark.parametrize("connection_type", [LOCAL])
+@pytest.mark.parametrize(
+    ("service", "service_data", "set_target_temperature_calls"),
+    [
+        pytest.param(
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+            [],
+            id="hvac_mode",
+        ),
+        # The temperature is set before the HVAC mode is validated
+        pytest.param(
+            ClimateService.SET_TEMPERATURE,
+            {
+                ClimateServiceArgument.TEMPERATURE: 25,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
+            [call(25.0)],
+            id="temperature_and_hvac_mode",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_local_heater_unsupported_hvac_mode(
+    hass: HomeAssistant,
+    mock_mill_local_client: MagicMock,
+    service: str,
+    service_data: dict[str, Any],
+    set_target_temperature_calls: list,
+) -> None:
+    """Test an unsupported HVAC mode does not refresh the local heater."""
+    status = mock_mill_local_client.fetch_heater_and_sensor_data.return_value
+    mock_mill_local_client.fetch_heater_and_sensor_data.return_value = status | {
+        "set_temperature": 25
+    }
+
+    with pytest.raises(ServiceValidationError):
+        await call_climate_service(hass, LOCAL_CLIMATE, service, service_data)
+
+    mock_mill_local_client.set_operation_mode_control_individually.assert_not_called()
+    mock_mill_local_client.set_operation_mode_off.assert_not_called()
+    assert (
+        mock_mill_local_client.set_target_temperature.mock_calls
+        == set_target_temperature_calls
+    )
+    state = hass.states.get(LOCAL_CLIMATE)
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
