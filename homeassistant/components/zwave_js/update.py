@@ -426,13 +426,8 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                 await self._async_install_firmware(firmware)
         except HomeAssistantError:
             self._unsub_firmware_events_and_reset_progress()
-            # Check again if the beta firmware switch was turned off during the
-            # install, because the checks were skipped meanwhile
-            if (
-                firmware.channel != "stable"
-                and self.node.node_id not in self._beta_firmware_node_ids
-            ):
-                self.hass.async_create_task(self._async_update())
+            # Run the checks that were skipped during the install
+            self.hass.async_create_task(self._async_update())
             raise
 
         # If we get here, all files were installed successfully

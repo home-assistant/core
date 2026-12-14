@@ -126,10 +126,17 @@ FIRMWARE_UPDATES = {
 def _mock_install_command(
     client: MagicMock, install_result: dict[str, Any]
 ) -> asyncio.Event:
-    """Mock the install command and return an event set once it is sent."""
+    """Mock the install command and return an event set once it is sent.
+
+    Firmware update checks still get the return value of the mock.
+    """
     install_started = asyncio.Event()
 
-    async def send_command(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    async def send_command(
+        message: dict[str, Any], *args: Any, **kwargs: Any
+    ) -> dict[str, Any]:
+        if message["command"] == "controller.get_available_firmware_updates":
+            return client.async_send_command.return_value
         install_started.set()
         return {"result": install_result}
 
@@ -875,7 +882,10 @@ async def test_update_entity_node_install_during_controller_install_raises(
             blocking=True,
         )
     assert exc_info.value.translation_key == "controller_firmware_update_in_progress"
-    assert client.async_send_command.call_count == 1
+    # The node update entity checks for updates again and sends no install command
+    assert [
+        call.args[0]["command"] for call in client.async_send_command.call_args_list
+    ] == ["driver.firmware_update_otw", "controller.get_available_firmware_updates"]
 
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
@@ -1016,6 +1026,11 @@ async def test_update_entity_install_failed(
 
     driver.receive_event(finished_event)
     await hass.async_block_till_done()
+
+    # Validate that the entity checks for updates again
+    assert client.async_send_command.call_args[0][0]["command"] == (
+        "controller.get_available_firmware_updates"
+    )
 
     # Validate that progress is reset and entity reflects old version
     state = hass.states.get(entity_id)
@@ -2010,7 +2025,6 @@ async def test_beta_firmware_switch_off_during_failed_install(
     )
     await asyncio.sleep(0)
 
-    client.async_send_command.side_effect = None
     client.driver.receive_event(
         Event(
             type="firmware update finished",
@@ -2138,5 +2152,71 @@ async def test_beta_firmware_switch_off_check_during_install_start(
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == (
+        "999.999.999"
+    )
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_on_during_failed_install(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test a failed stable install offers beta firmware turned on meanwhile."""
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
+
+    install_started = _mock_install_command(
+        client, {"status": 254, "success": True, "reInterview": False}
+    )
+    install_task = hass.async_create_task(
+        hass.services.async_call(
+            UPDATE_DOMAIN,
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: NODE_UPDATE_ENTITY},
+            blocking=True,
+        )
+    )
+    await install_started.wait()
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+        blocking=True,
+    )
+    await asyncio.sleep(0)
+
+    client.driver.receive_event(
+        Event(
+            type="firmware update finished",
+            data={
+                "source": "node",
+                "event": "firmware update finished",
+                "nodeId": 26,
+                "result": {
+                    "status": NodeFirmwareUpdateStatus.ERROR_TIMEOUT,
+                    "success": False,
+                    "reInterview": False,
+                },
+            },
+        )
+    )
+    with pytest.raises(HomeAssistantError):
+        await install_task
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
         "999.999.999"
     )
