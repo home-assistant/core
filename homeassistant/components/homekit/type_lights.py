@@ -440,32 +440,45 @@ class Light(HomeAccessory):
             # value. Each override is kept only while it leaves a valid
             # interval; an inverted one is ignored so HomeKit never sees
             # a min above the max.
+            min_kelvin = self.config.get(CONF_MIN_COLOR_TEMP_KELVIN)
+            max_kelvin = self.config.get(CONF_MAX_COLOR_TEMP_KELVIN)
+            warm_override = (
+                color_temperature_kelvin_to_mired(min_kelvin) if min_kelvin else None
+            )
+            # The configured maximum is a ceiling: ceil keeps the mired
+            # bound from converting back above it.
+            cold_override = -(-1_000_000 // max_kelvin) if max_kelvin else None
             max_mireds = entity_max_mireds
-            if min_kelvin := self.config.get(CONF_MIN_COLOR_TEMP_KELVIN):
-                candidate = color_temperature_kelvin_to_mired(min_kelvin)
-                if candidate >= entity_min_mireds:
-                    max_mireds = candidate
-                else:
-                    _LOGGER.warning(
-                        "%s: ignoring min_color_temp_kelvin=%s, it would "
-                        "invert the colour temperature range",
-                        self.entity_id,
-                        min_kelvin,
-                    )
             min_mireds = entity_min_mireds
-            if max_kelvin := self.config.get(CONF_MAX_COLOR_TEMP_KELVIN):
-                # The configured maximum is a ceiling: ceil keeps the mired
-                # bound from converting back above it.
-                candidate = -(-1_000_000 // max_kelvin)
-                if candidate <= max_mireds:
-                    min_mireds = candidate
-                else:
-                    _LOGGER.warning(
-                        "%s: ignoring max_color_temp_kelvin=%s, it would "
-                        "invert the colour temperature range",
-                        self.entity_id,
-                        max_kelvin,
-                    )
+            if (
+                warm_override is not None
+                and cold_override is not None
+                and cold_override <= warm_override
+            ):
+                # Two overrides that agree with each other are taken together,
+                # wherever the entity reports its own range.
+                min_mireds, max_mireds = cold_override, warm_override
+            else:
+                if warm_override is not None:
+                    if warm_override >= entity_min_mireds:
+                        max_mireds = warm_override
+                    else:
+                        _LOGGER.warning(
+                            "%s: ignoring min_color_temp_kelvin=%s, it would "
+                            "invert the colour temperature range",
+                            self.entity_id,
+                            min_kelvin,
+                        )
+                if cold_override is not None:
+                    if cold_override <= max_mireds:
+                        min_mireds = cold_override
+                    else:
+                        _LOGGER.warning(
+                            "%s: ignoring max_color_temp_kelvin=%s, it would "
+                            "invert the colour temperature range",
+                            self.entity_id,
+                            max_kelvin,
+                        )
             self.min_mireds, self.max_mireds = min_mireds, max_mireds
             if not self.color_temp_supported and not self.rgbww_supported:
                 self.max_mireds = self.min_mireds
@@ -784,6 +797,11 @@ class Light(HomeAccessory):
         # Handle white channels
         if CHAR_COLOR_TEMPERATURE in char_values:
             temp = char_values[CHAR_COLOR_TEMPERATURE]
+            if self.color_temp_supported or self.rgbww_supported:
+                # A value kept from before a reload may lie outside the range
+                # of the accessory that sends it. The other modes advertise a
+                # single value, which is not a range to clamp to.
+                temp = min(max(temp, self.min_mireds), self.max_mireds)
             events.append(f"color temperature at {temp}")
             bright_val = round(
                 ((brightness_pct or self.char_brightness.value) * 255) / 100

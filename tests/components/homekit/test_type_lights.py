@@ -2513,3 +2513,32 @@ async def test_warm_colour_is_sent_in_the_native_channels_of_the_light(
 
     assert call_turn_on[-1].data[color_key] == expected_colour
     assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 60
+
+
+async def test_min_override_is_checked_against_the_max_override_supplied(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Two overrides that agree are taken together, outside the entity's range."""
+    entity_id = "light.demo"
+    hass.states.async_set(
+        entity_id,
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: ["color_temp"],
+            LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2000,
+            LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 2400,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = Light(
+        hass,
+        hk_driver,
+        "Light",
+        entity_id,
+        1,
+        {CONF_MIN_COLOR_TEMP_KELVIN: 2700, CONF_MAX_COLOR_TEMP_KELVIN: 6500},
+    )
+
+    # 2700 K is 370 mireds and 6500 K is 153.8, rounded inward to 154.
+    assert acc.char_color_temp.properties[PROP_MIN_VALUE] == 154
+    assert acc.char_color_temp.properties[PROP_MAX_VALUE] == 370

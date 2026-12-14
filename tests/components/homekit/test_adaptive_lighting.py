@@ -48,6 +48,7 @@ from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_C
 from homeassistant.components.homekit.const import (
     CHAR_COLOR_TEMPERATURE,
     CONF_ADAPTIVE_LIGHTING,
+    CONF_MIN_COLOR_TEMP_KELVIN,
     CONF_RGB_BELOW_KELVIN,
     CONF_WARM_RGB_COLOR,
     DOMAIN,
@@ -81,6 +82,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
+from homeassistant.util.color import color_temperature_mired_to_kelvin
 
 from .test_homekit import _mock_homekit
 from .util import PATH_HOMEKIT, async_init_entry
@@ -2341,3 +2343,32 @@ async def test_a_colour_write_after_a_reload_keeps_the_turn_on_of_the_old_access
     await _write_chars(hass, hk_driver, new, {"color_temp": 300})
 
     assert len(call_turn_on) == 2
+
+
+async def test_a_manual_temperature_kept_across_a_reload_is_held_to_the_new_range(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A write queued before the reload does not go beyond the override that follows."""
+    old = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, old, [curve_gate, next_gate])
+    # 500 mireds (2000 K) is inside the range the old accessory advertises.
+    await _send_chars(hk_driver, old, {"color_temp": 500})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    await _reload_light(
+        hass,
+        hk_driver,
+        old,
+        {CONF_ADAPTIVE_LIGHTING: True, CONF_MIN_COLOR_TEMP_KELVIN: 2700},
+    )
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 2
+    assert landed[1].data[LightServiceArgument.COLOR_TEMP_KELVIN] == (
+        color_temperature_mired_to_kelvin(370)
+    )
