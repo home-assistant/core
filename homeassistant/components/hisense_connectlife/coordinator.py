@@ -7,13 +7,18 @@ from typing import Any, override
 from connectlife_cloud import DeviceInfo, HisenseApiClient
 from connectlife_cloud.exceptions import (
     ConnectLifeCloudAuthError,
+    ConnectLifeCloudConnectionError,
     ConnectLifeCloudError,
 )
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, UPDATE_INTERVAL
 
@@ -76,6 +81,11 @@ class HisenseDataUpdateCoordinator(DataUpdateCoordinator[dict[str, DeviceInfo]])
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="config_entry_auth_failed",
+            ) from err
+        except ConnectLifeCloudConnectionError as err:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
             ) from err
         except ConnectLifeCloudError as err:
             raise UpdateFailed(

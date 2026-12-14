@@ -4,6 +4,7 @@ import logging
 from unittest.mock import AsyncMock, MagicMock
 
 from connectlife_cloud.exceptions import (
+    ConnectLifeCloudAPIError,
     ConnectLifeCloudAuthError,
     ConnectLifeCloudConnectionError,
 )
@@ -16,24 +17,35 @@ from homeassistant.components.hisense_connectlife.coordinator import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DEVICE_ID, PUID
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (ConnectLifeCloudConnectionError("offline"), UpdateFailedUnreachable),
+        (ConnectLifeCloudAPIError("rejected"), UpdateFailed),
+    ],
+)
 async def test_update_failed(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_api_client: MagicMock,
+    error: Exception,
+    expected: type[Exception],
 ) -> None:
-    """Test that API errors become UpdateFailed."""
+    """Test connection failures and other API errors use different update errors."""
     mock_config_entry.add_to_hass(hass)
-    mock_api_client.async_get_devices = AsyncMock(
-        side_effect=ConnectLifeCloudConnectionError("offline")
-    )
+    mock_api_client.async_get_devices = AsyncMock(side_effect=error)
     coordinator = HisenseDataUpdateCoordinator(hass, mock_config_entry, mock_api_client)
-    with pytest.raises(UpdateFailed):
+    with pytest.raises(expected) as err:
         await coordinator._async_update_data()
+    assert type(err.value) is expected
 
 
 async def test_update_auth_failed(
