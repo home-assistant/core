@@ -1,7 +1,7 @@
 """NuHeat setup, token handling and migration tests."""
 
 import time
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from chemelex_nuheat import (
     NuHeatApiError,
@@ -33,25 +33,29 @@ from .helpers import advance
 pytestmark = pytest.mark.usefixtures("mock_credentials")
 
 
-@pytest.mark.parametrize("force_refresh", [False, True], ids=["expired", "forced"])
+@pytest.mark.parametrize(
+    ("force_refresh", "expires_in"),
+    [pytest.param(False, -60, id="expired"), pytest.param(True, 3600, id="forced")],
+)
 async def test_refresh_token_rotation_is_stored(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
+    mock_nuheat_client_class: MagicMock,
     mock_config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     force_refresh: bool,
+    expires_in: int,
 ) -> None:
     """The SDK token callback refreshes and stores rotated credentials."""
     data = {
         **mock_config_entry.data,
         CONF_TOKEN: {
             **mock_config_entry.data[CONF_TOKEN],
-            "expires_at": time.time() - 60,
+            "expires_at": time.time() + expires_in,
         },
     }
     mock_config_entry.add_to_hass(hass)
-    if not force_refresh:
-        hass.config_entries.async_update_entry(mock_config_entry, data=data)
+    hass.config_entries.async_update_entry(mock_config_entry, data=data)
     aioclient_mock.post(
         TOKEN_URL,
         json={
@@ -62,14 +66,14 @@ async def test_refresh_token_rotation_is_stored(
     )
 
     async def poll() -> list[Thermostat]:
-        assert await client.call_args.args[1](force_refresh) == "rotated-access"
+        assert (
+            await mock_nuheat_client_class.call_args.args[1](force_refresh)
+            == "rotated-access"
+        )
         return []
 
     mock_nuheat_client.list_thermostats.side_effect = poll
-    with patch(
-        "homeassistant.components.nuheat.NuHeatClient", return_value=mock_nuheat_client
-    ) as client:
-        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert mock_config_entry.data[CONF_TOKEN]["access_token"] == "rotated-access"
     assert mock_config_entry.data[CONF_TOKEN]["refresh_token"] == "rotated-refresh"
@@ -85,6 +89,7 @@ async def test_refresh_token_rotation_is_stored(
 async def test_rejected_and_transient_refresh_tokens(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
+    mock_nuheat_client_class: MagicMock,
     mock_config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     status: int,
@@ -95,30 +100,39 @@ async def test_rejected_and_transient_refresh_tokens(
     aioclient_mock.post(TOKEN_URL, status=status, json={"error": "invalid_grant"})
 
     async def poll() -> list[Thermostat]:
-        await client.call_args.args[1](True)
+        await mock_nuheat_client_class.call_args.args[1](True)
         return []
 
     mock_nuheat_client.list_thermostats.side_effect = poll
-    with patch(
-        "homeassistant.components.nuheat.NuHeatClient", return_value=mock_nuheat_client
-    ) as client:
-        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert mock_config_entry.state is expected
 
 
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    ("error", "expected", "translation_key"),
     [
         pytest.param(
-            NuHeatAuthError("expired"), ConfigEntryState.SETUP_ERROR, id="auth"
+            NuHeatAuthError("expired"),
+            ConfigEntryState.SETUP_ERROR,
+            "authorization_expired",
+            id="auth",
         ),
-        pytest.param(NuHeatApiError("down"), ConfigEntryState.SETUP_RETRY, id="api"),
         pytest.param(
-            NuHeatDataError("bad data"), ConfigEntryState.SETUP_RETRY, id="data"
+            NuHeatApiError("down"),
+            ConfigEntryState.SETUP_RETRY,
+            "update_failed",
+            id="api",
+        ),
+        pytest.param(
+            NuHeatDataError("bad data"),
+            ConfigEntryState.SETUP_RETRY,
+            "update_failed",
+            id="data",
         ),
         pytest.param(
             NuHeatPermissionError("denied"),
             ConfigEntryState.SETUP_RETRY,
+            "update_failed",
             id="permission",
         ),
     ],
@@ -129,6 +143,7 @@ async def test_initial_poll_failure(
     mock_nuheat_client: AsyncMock,
     error: Exception,
     expected: ConfigEntryState,
+    translation_key: str,
 ) -> None:
     """Poll failures distinguish expired credentials from unavailable data."""
     mock_config_entry.add_to_hass(hass)
@@ -136,6 +151,7 @@ async def test_initial_poll_failure(
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert mock_config_entry.state is expected
+    assert mock_config_entry.error_reason_translation_key == translation_key
 
 
 async def test_implementation_temporarily_unavailable(
@@ -165,6 +181,8 @@ async def test_initial_poll_honors_retry_after(
     mock_nuheat_client.list_thermostats.side_effect = NuHeatRateLimitError(60)
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "rate_limited"
+    assert mock_config_entry.error_reason_translation_placeholders == {"seconds": "60"}
     mock_nuheat_client.list_thermostats.side_effect = None
     await advance(hass, freezer, 299)
     mock_nuheat_client.list_thermostats.assert_awaited_once()

@@ -5,7 +5,7 @@ from copy import deepcopy
 import hashlib
 import time
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlparse
 
 from chemelex_nuheat import (
@@ -26,7 +26,7 @@ from homeassistant.components.application_credentials import (
     ClientCredential,
     async_import_client_credential,
 )
-from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN, HVACMode
 from homeassistant.components.nuheat.application_credentials import (
     AUTHORIZE_URL,
     TOKEN_URL,
@@ -47,11 +47,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import (
-    config_entry_oauth2_flow,
-    device_registry as dr,
-    entity_registry as er,
-)
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.setup import async_setup_component
 
@@ -62,9 +58,22 @@ from .helpers import (
     create_customized_registry_records,
     jwt_access_token,
     oauth_data,
-    oauth_implementation,
     thermostat,
 )
+
+
+@pytest.fixture
+async def flow_credentials(hass: HomeAssistant, request: pytest.FixtureRequest) -> str:
+    """Register a local implementation under the requested provider ID."""
+    provider = getattr(request, "param", "test")
+    assert await async_setup_component(hass, "application_credentials", {})
+    await async_import_client_credential(
+        hass,
+        DOMAIN,
+        ClientCredential("synthetic-client", "synthetic-secret"),
+        auth_domain=provider,
+    )
+    return provider
 
 
 async def test_local_credentials_without_cloud(hass: HomeAssistant) -> None:
@@ -99,15 +108,20 @@ async def test_missing_credentials_without_cloud(hass: HomeAssistant) -> None:
     assert result["reason"] == "missing_credentials"
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_successful_oauth_setup(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     mock_nuheat_client: AsyncMock,
     mock_setup_entry: AsyncMock,
 ) -> None:
     """Create an account entry without setting up the platform."""
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
     result = await complete_oauth_flow(
-        hass, hass_client_no_auth, oauth_implementation()
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Owner@Example.com"
@@ -119,16 +133,21 @@ async def test_successful_oauth_setup(
     mock_setup_entry.assert_awaited_once()
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_duplicate_account_is_prevented(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test duplicate OAuth subjects cannot create another entry."""
     entry = MockConfigEntry(domain=DOMAIN, data=oauth_data(), unique_id=ACCOUNT_SUBJECT)
     entry.add_to_hass(hass)
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
     result = await complete_oauth_flow(
-        hass, hass_client_no_auth, oauth_implementation()
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -145,6 +164,7 @@ async def test_duplicate_account_is_prevented(
     ],
     ids=["auth", "api", "rate-limit"],
 )
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_account_lookup_failures(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
@@ -152,12 +172,16 @@ async def test_account_lookup_failures(
     reason: str,
     caplog: pytest.LogCaptureFixture,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test account lookup failures are translated without token logging."""
     secret = jwt_access_token(ACCOUNT_SUBJECT, marker="must-not-be-logged")
     mock_nuheat_client.get_account.side_effect = error
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
     result = await complete_oauth_flow(
-        hass, hass_client_no_auth, oauth_implementation(secret)
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data(secret)[CONF_TOKEN]
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
@@ -166,15 +190,18 @@ async def test_account_lookup_failures(
 
 
 @pytest.mark.parametrize(
-    "implementation_domain",
+    "flow_credentials",
     ["test", "alternate"],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.usefixtures("current_request_with_host")
 async def test_successful_reauthentication(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
-    implementation_domain: str,
+    aioclient_mock: AiohttpClientMocker,
+    flow_credentials: str,
 ) -> None:
     """Reauth can use the stored implementation or an available replacement."""
     entry = MockConfigEntry(
@@ -186,16 +213,15 @@ async def test_successful_reauthentication(
     )
     entry.add_to_hass(hass)
     mock_nuheat_client.get_account.return_value = Account("Renamed@Example.com")
+    confirm = await entry.start_reauth_flow(hass)
+    assert confirm["step_id"] == "reauth_confirm"
+    step = await hass.config_entries.flow.async_configure(confirm["flow_id"], {})
     result = await complete_oauth_flow(
-        hass,
-        hass_client_no_auth,
-        oauth_implementation(subject=ACCOUNT_SUBJECT, domain=implementation_domain),
-        entry=entry,
-        confirmation_step="reauth_confirm",
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert entry.data["auth_implementation"] == implementation_domain
+    assert entry.data["auth_implementation"] == flow_credentials
     assert entry.data[CONF_TOKEN][CONF_ACCESS_TOKEN] == jwt_access_token(
         ACCOUNT_SUBJECT
     )
@@ -204,10 +230,12 @@ async def test_successful_reauthentication(
     assert entry.version == 2
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reauthentication_rejects_wrong_account(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test reauthentication rejects a different OAuth subject."""
     entry = MockConfigEntry(
@@ -216,12 +244,15 @@ async def test_reauthentication_rejects_wrong_account(
         unique_id=ACCOUNT_SUBJECT,
     )
     entry.add_to_hass(hass)
+    confirm = await entry.start_reauth_flow(hass)
+    assert confirm["step_id"] == "reauth_confirm"
+    step = await hass.config_entries.flow.async_configure(confirm["flow_id"], {})
     result = await complete_oauth_flow(
         hass,
         hass_client_no_auth,
-        oauth_implementation(subject="different-synthetic-subject"),
-        entry=entry,
-        confirmation_step="reauth_confirm",
+        aioclient_mock,
+        step,
+        oauth_data(subject="different-synthetic-subject")[CONF_TOKEN],
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_account_mismatch"
@@ -235,20 +266,29 @@ async def test_reauthentication_rejects_wrong_account(
         jwt_access_token(None),
         jwt_access_token(""),
         jwt_access_token("   "),
-        pytest.param(123456789987, id="non-string-access-token"),
+        123456789987,
     ],
     ids=["malformed", "missing", "empty", "whitespace", "non-string"],
 )
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_missing_or_malformed_subject_aborts_without_api_calls(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     access_token: str | int,
     caplog: pytest.LogCaptureFixture,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Invalid token identity cannot create or mutate an account entry."""
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
     result = await complete_oauth_flow(
-        hass, hass_client_no_auth, oauth_implementation(access_token)
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        step,
+        oauth_data(access_token)[CONF_TOKEN],
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -289,51 +329,42 @@ async def authorize_account(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
-    entry: MockConfigEntry | None,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry,
     serials: tuple[str, ...],
     *,
-    existing_account: MockConfigEntry | None = None,
+    access_token: str | None = None,
 ) -> ConfigFlowResult:
-    """Authorize an account that owns the given thermostats."""
-    implementation = oauth_implementation()
-    mock_nuheat_client.get_account.return_value = Account("owner@example.com")
-    list_thermostats = mock_nuheat_client.list_thermostats
-    with patch(
-        "homeassistant.components.nuheat.async_get_config_entry_implementation",
-        return_value=implementation,
-    ):
-        if existing_account is not None:
-            list_thermostats.return_value = [thermostat("EXISTING")]
-            assert await hass.config_entries.async_setup(existing_account.entry_id)
-            assert existing_account.state is ConfigEntryState.LOADED
-        if entry is not None and entry.disabled_by is None:
-            if entry.state is ConfigEntryState.NOT_LOADED:
-                assert not await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done()
-            assert entry.state is ConfigEntryState.SETUP_ERROR
-            flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-            assert any(flow["step_id"] == "migration_confirm" for flow in flows)
-        list_thermostats.return_value = [thermostat(serial) for serial in serials]
-        result = await complete_oauth_flow(
-            hass,
-            hass_client_no_auth,
-            implementation,
-            entry=entry,
-            confirmation_step="migration_confirm" if entry is not None else None,
-        )
-        await hass.async_block_till_done()
-    pending_entries = {
-        flow["context"].get("entry_id")
+    """Continue the migration flow started during config entry setup."""
+    await hass.async_block_till_done()
+    (flow,) = (
+        flow
         for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    }
-    assert entry is None or entry.entry_id not in pending_entries
+        if flow["context"].get("entry_id") == entry.entry_id
+    )
+    assert flow["step_id"] == "migration_confirm"
+    mock_nuheat_client.get_account.return_value = Account("owner@example.com")
+    mock_nuheat_client.list_thermostats.return_value = [
+        thermostat(serial) for serial in serials
+    ]
+    step = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    result = await complete_oauth_flow(
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        step,
+        oauth_data(access_token)[CONF_TOKEN],
+    )
+    await hass.async_block_till_done()
     return result
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_add_account_with_matching_legacy_entry_requires_reconnect(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -343,8 +374,12 @@ async def test_add_account_with_matching_legacy_entry_requires_reconnect(
     entity, device_id = create_customized_registry_records(hass, entry, serial)
     device = device_registry.async_get(device_id)
 
-    result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, None, (serial,)
+    mock_nuheat_client.list_thermostats.return_value = [thermostat(serial)]
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await complete_oauth_flow(
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -354,40 +389,81 @@ async def test_add_account_with_matching_legacy_entry_requires_reconnect(
     assert device_registry.async_get(device_id) == device
 
 
-@pytest.mark.parametrize(
-    "existing_target", [False, True], ids=["legacy-target", "account-target"]
-)
-async def test_reconnect_disabled_target(
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
+async def test_reconnect_disabled_legacy_target(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    existing_target: bool,
 ) -> None:
     """A disabled destination aborts before credentials or registries are changed."""
     entry = add_legacy_entry(hass, "ABC123")
     sibling = add_legacy_entry(hass, "XYZ789")
-    target = entry
-    if existing_target:
-        target = MockConfigEntry(
-            domain=DOMAIN,
-            version=2,
-            unique_id=ACCOUNT_SUBJECT,
-            data=oauth_data(),
-            disabled_by=ConfigEntryDisabler.USER,
-        )
-        target.add_to_hass(hass)
-    else:
-        await hass.config_entries.async_set_disabled_by(
-            entry.entry_id, ConfigEntryDisabler.USER
-        )
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    confirm = await entry.start_reauth_flow(hass)
+    assert confirm["step_id"] == "migration_confirm"
+    entity, device_id = create_customized_registry_records(hass, sibling, "XYZ789")
+    device = device_registry.async_get(device_id)
+    entries = list(hass.config_entries.async_entries(DOMAIN))
+    data = dict(entry.data)
+    mock_nuheat_client.list_thermostats.return_value = [
+        thermostat("ABC123"),
+        thermostat("XYZ789"),
+    ]
+    step = await hass.config_entries.flow.async_configure(confirm["flow_id"], {})
+    result = await complete_oauth_flow(
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
+    )
+    assert result["reason"] == "reconnect_disabled"
+    assert hass.config_entries.async_entries(DOMAIN) == entries
+    assert dict(entry.data) == data
+    assert entity_registry.async_get(entity.entity_id) == entity
+    assert device_registry.async_get(device_id) == device
+
+
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
+async def test_reconnect_disabled_account_target(
+    mock_nuheat_client: AsyncMock,
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A disabled destination aborts before credentials or registries are changed."""
+    entry = add_legacy_entry(hass, "ABC123")
+    sibling = add_legacy_entry(hass, "XYZ789")
+    target = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id=ACCOUNT_SUBJECT,
+        data=oauth_data(),
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    target.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    (confirm,) = (
+        flow
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        if flow["context"].get("entry_id") == entry.entry_id
+    )
+    assert confirm["step_id"] == "migration_confirm"
     entity, device_id = create_customized_registry_records(hass, sibling, "XYZ789")
     device = device_registry.async_get(device_id)
     entries = list(hass.config_entries.async_entries(DOMAIN))
     data = dict(target.data)
-    result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, entry, ("ABC123", "XYZ789")
+    mock_nuheat_client.list_thermostats.return_value = [
+        thermostat("ABC123"),
+        thermostat("XYZ789"),
+    ]
+    step = await hass.config_entries.flow.async_configure(confirm["flow_id"], {})
+    result = await complete_oauth_flow(
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
     )
     assert result["reason"] == "reconnect_disabled"
     assert hass.config_entries.async_entries(DOMAIN) == entries
@@ -403,10 +479,12 @@ async def test_reconnect_disabled_target(
         pytest.param(("ABC123", "XYZ789", "LMN456"), id="several"),
     ],
 )
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reconnect_legacy_thermostats(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     serials: tuple[str, ...],
@@ -420,8 +498,9 @@ async def test_reconnect_legacy_thermostats(
     unrelated = add_legacy_entry(hass, "OTHER")
     target = entries[0]
 
+    assert not await hass.config_entries.async_setup(target.entry_id)
     result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, target, serials
+        mock_nuheat_client, hass, hass_client_no_auth, aioclient_mock, target, serials
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -450,10 +529,12 @@ async def test_reconnect_legacy_thermostats(
         assert device.name_by_user == f"Custom device {entity.unique_id}"
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reconnect_preserves_disabled_v1_sibling(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
@@ -488,14 +569,28 @@ async def test_reconnect_preserves_disabled_v1_sibling(
     entity = entity_registry.async_get_or_create(
         CLIMATE_DOMAIN, DOMAIN, serial, config_entry=sibling, device_id=device.id
     )
+    standalone = entity_registry.async_get_or_create(
+        CLIMATE_DOMAIN, DOMAIN, "standalone", config_entry=sibling
+    )
+    assert standalone.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
     assert device.disabled_by is dr.DeviceEntryDisabler.CONFIG_ENTRY
     assert entity.disabled_by is er.RegistryEntryDisabler.CONFIG_ENTRY
 
+    assert entry.state is ConfigEntryState.SETUP_ERROR
     result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, entry, ("ABC123", serial)
+        mock_nuheat_client,
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        entry,
+        ("ABC123", serial),
     )
 
     assert result["reason"] == "reauth_successful"
+    moved_standalone = entity_registry.async_get(standalone.entity_id)
+    assert moved_standalone.config_entry_id == entry.entry_id
+    assert moved_standalone.device_id is None
+    assert moved_standalone.disabled_by is er.RegistryEntryDisabler.USER
     assert hass.config_entries.async_entries(DOMAIN) == [entry]
     migrated_device = device_registry.async_get(device.id)
     assert migrated_device is not None
@@ -514,10 +609,12 @@ async def test_reconnect_preserves_disabled_v1_sibling(
     assert CONF_PASSWORD not in stored_entries[0]["data"]
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reconnect_rejects_account_without_thermostat(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -527,8 +624,14 @@ async def test_reconnect_rejects_account_without_thermostat(
     entity, device_id = create_customized_registry_records(hass, entry, "ABC123")
     device = device_registry.async_get(device_id)
 
+    assert not await hass.config_entries.async_setup(entry.entry_id)
     result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, entry, ("XYZ789",)
+        mock_nuheat_client,
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        entry,
+        ("XYZ789",),
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -539,10 +642,12 @@ async def test_reconnect_rejects_account_without_thermostat(
     assert device_registry.async_get(device_id) == device
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reconnect_into_existing_account(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -560,13 +665,16 @@ async def test_reconnect_into_existing_account(
     entry = add_legacy_entry(hass, "ABC123")
     entity, device_id = create_customized_registry_records(hass, entry, "ABC123")
 
+    mock_nuheat_client.list_thermostats.return_value = [thermostat("EXISTING")]
+    assert await hass.config_entries.async_setup(target.entry_id)
+    assert target.state is ConfigEntryState.LOADED
     result = await authorize_account(
         mock_nuheat_client,
         hass,
         hass_client_no_auth,
+        aioclient_mock,
         entry,
         ("ABC123", "EXISTING"),
-        existing_account=target,
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -584,14 +692,26 @@ async def test_reconnect_into_existing_account(
     assert device.config_entry_id == target.entry_id
 
 
-@pytest.mark.parametrize("duplicate_owner", ["account", "legacy"])
+@pytest.mark.parametrize(
+    ("owner_serial", "conflict"),
+    [
+        pytest.param(ACCOUNT_SUBJECT, "identifier", id="account-identifier"),
+        pytest.param("XYZ789", "identifier", id="legacy-identifier"),
+        pytest.param(ACCOUNT_SUBJECT, "connection", id="connection"),
+        pytest.param(ACCOUNT_SUBJECT, "child", id="child-identifier"),
+    ],
+)
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reconnect_device_conflict_preserves_all_entries(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    duplicate_owner: str,
+    owner_serial: str,
+    conflict: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Abort before transferring any thermostat if a later device would collide."""
     data = oauth_data()
@@ -602,30 +722,52 @@ async def test_reconnect_device_conflict_preserves_all_entries(
     target.add_to_hass(hass)
     sibling = add_legacy_entry(hass, "XYZ789")
     legacy = add_legacy_entry(hass, "ABC123")
-    sibling_entity, sibling_device_id = create_customized_registry_records(
-        hass, sibling, "XYZ789"
-    )
+    sibling_entity, _ = create_customized_registry_records(hass, sibling, "XYZ789")
     entity, device_id = create_customized_registry_records(hass, legacy, "ABC123")
-    original_devices = {
-        device_id: device_registry.async_get(device_id),
-        sibling_device_id: device_registry.async_get(sibling_device_id),
-    }
-    owner = {"account": target, "legacy": sibling}[duplicate_owner]
-    duplicate = device_registry.async_get_or_create(
-        config_entry_id=owner.entry_id, identifiers={(DOMAIN, "ABC123")}
+    owner = next(
+        candidate
+        for candidate in (target, sibling)
+        if candidate.unique_id == owner_serial
+    )
+    if conflict == "connection":
+        connection = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:00:01")
+        device_registry.async_update_device(device_id, new_connections={connection})
+        device_registry.async_get_or_create(
+            config_entry_id=owner.entry_id, connections={connection}
+        )
+    elif conflict == "child":
+        parent = device_registry.async_get_or_create(
+            config_entry_id=owner.entry_id, identifiers={(DOMAIN, "PARENT")}
+        )
+        device_registry.async_get_or_create_child(
+            config_entry_id=owner.entry_id,
+            parent_device_id=parent.id,
+            identifiers={(DOMAIN, "ABC123")},
+        )
+    else:
+        device_registry.async_get_or_create(
+            config_entry_id=owner.entry_id, identifiers={(DOMAIN, "ABC123")}
+        )
+    original_devices = {device.id: device for device in device_registry.devices}
+    original_child = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, "ABC123"), owner.entry_id
     )
 
+    mock_nuheat_client.list_thermostats.return_value = [thermostat("EXISTING")]
+    assert await hass.config_entries.async_setup(target.entry_id)
+    assert target.state is ConfigEntryState.LOADED
     result = await authorize_account(
         mock_nuheat_client,
         hass,
         hass_client_no_auth,
+        aioclient_mock,
         legacy,
         ("ABC123", "XYZ789", "EXISTING"),
-        existing_account=target,
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "migration_device_conflict"
+    assert "NuHeat reconnection stopped because device records conflict" in caplog.text
     assert set(hass.config_entries.async_entries(DOMAIN)) == {target, sibling, legacy}
     assert target.data == data
     assert sibling.data == {CONF_SERIAL_NUMBER: "XYZ789"}
@@ -635,15 +777,22 @@ async def test_reconnect_device_conflict_preserves_all_entries(
     assert {
         key: device_registry.async_get(key) for key in original_devices
     } == original_devices
-    assert device_registry.async_get(duplicate.id) == duplicate
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, "ABC123"), owner.entry_id
+        )
+        is original_child
+    )
 
 
-@pytest.mark.usefixtures("current_request_with_host", "mock_setup_entry")
+@pytest.mark.usefixtures(
+    "current_request_with_host", "mock_setup_entry", "mock_nuheat_client"
+)
 async def test_oauth_authorization_and_token_exchange(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
     aioclient_mock: AiohttpClientMocker,
-    mock_nuheat_client: AsyncMock,
+    mock_nuheat_client_class: MagicMock,
 ) -> None:
     """Exercise the real scope, S256 PKCE and token exchange."""
     assert await async_setup_component(hass, "application_credentials", {})
@@ -653,14 +802,9 @@ async def test_oauth_authorization_and_token_exchange(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    challenge = parse_qs(urlparse(result["url"]).query)["code_challenge"][0]
-    state = config_entry_oauth2_flow._encode_jwt(
-        hass,
-        {
-            "flow_id": result["flow_id"],
-            "redirect_uri": "https://example.com/auth/external/callback",
-        },
-    )
+    query = parse_qs(urlparse(result["url"]).query)
+    challenge = query["code_challenge"][0]
+    state = query["state"][0]
     assert result["type"] is FlowResultType.EXTERNAL_STEP
     assert result["url"] == (
         f"{AUTHORIZE_URL}?response_type=code&client_id=synthetic-client"
@@ -683,12 +827,8 @@ async def test_oauth_authorization_and_token_exchange(
             "token_type": "Bearer",
         },
     )
-    with patch(
-        "homeassistant.components.nuheat.config_flow.NuHeatClient",
-        return_value=mock_nuheat_client,
-    ) as client_factory:
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    _, token_callback = client_factory.call_args.args
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    _, token_callback = mock_nuheat_client_class.call_args.args
     assert await token_callback(False) == access_token
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == ACCOUNT_SUBJECT
@@ -706,12 +846,14 @@ async def test_oauth_authorization_and_token_exchange(
     }
 
 
-@pytest.mark.parametrize("provider", ["community", "custom"])
+@pytest.mark.parametrize("flow_credentials", ["community", "custom"], indirect=True)
+@pytest.mark.usefixtures("current_request_with_host")
 async def test_permission_failure_during_reauth_keeps_entry_and_registries(
     mock_nuheat_client: AsyncMock,
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
-    provider: str,
+    aioclient_mock: AiohttpClientMocker,
+    flow_credentials: str,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
@@ -720,7 +862,7 @@ async def test_permission_failure_during_reauth_keeps_entry_and_registries(
         domain=DOMAIN,
         version=2,
         unique_id=ACCOUNT_SUBJECT,
-        data={**oauth_data(), "auth_implementation": provider},
+        data={**oauth_data(), "auth_implementation": flow_credentials},
         options={"synthetic": "kept"},
     )
     entry.add_to_hass(hass)
@@ -731,12 +873,11 @@ async def test_permission_failure_during_reauth_keeps_entry_and_registries(
     mock_nuheat_client.get_account.side_effect = NuHeatPermissionError(
         "synthetic", status=403
     )
+    confirm = await entry.start_reauth_flow(hass)
+    assert confirm["step_id"] == "reauth_confirm"
+    step = await hass.config_entries.flow.async_configure(confirm["flow_id"], {})
     result = await complete_oauth_flow(
-        hass,
-        hass_client_no_auth,
-        oauth_implementation(domain=provider),
-        entry=entry,
-        confirmation_step="reauth_confirm",
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
     )
     assert result["reason"] == "permission_denied"
     assert dict(entry.data) == original and entry.options == {"synthetic": "kept"}
@@ -756,10 +897,12 @@ async def test_permission_failure_during_reauth_keeps_entry_and_registries(
         ),
     ],
 )
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_legacy_reconnect_failures_preserve_registries(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
     method: str,
@@ -771,8 +914,14 @@ async def test_legacy_reconnect_failures_preserve_registries(
     entity, device_id = create_customized_registry_records(hass, entry, "ABC123")
     device = device_registry.async_get(device_id)
     getattr(mock_nuheat_client, method).side_effect = error
+    assert not await hass.config_entries.async_setup(entry.entry_id)
     result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, entry, ("ABC123",)
+        mock_nuheat_client,
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        entry,
+        ("ABC123",),
     )
     assert result["reason"] == reason
     assert entry.data == {CONF_SERIAL_NUMBER: "ABC123"}
@@ -782,39 +931,54 @@ async def test_legacy_reconnect_failures_preserve_registries(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_account_title_fallback(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """An account without a username uses the integration name."""
     mock_nuheat_client.get_account.return_value = Account(None)
+    step = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
     result = await complete_oauth_flow(
-        hass, hass_client_no_auth, oauth_implementation()
+        hass, hass_client_no_auth, aioclient_mock, step, oauth_data()[CONF_TOKEN]
     )
     assert result["title"] == "NuHeat"
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reconnect_uses_server_serial(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Migration matches the original server identity rather than typed input."""
     entry = add_legacy_entry(hass, "ABC123")
     hass.config_entries.async_update_entry(entry, data={CONF_SERIAL_NUMBER: " ABC123 "})
+    assert not await hass.config_entries.async_setup(entry.entry_id)
     result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, entry, ("ABC123",)
+        mock_nuheat_client,
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        entry,
+        ("ABC123",),
     )
     assert result["reason"] == "reauth_successful"
     assert entry.unique_id == ACCOUNT_SUBJECT
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_reconnect_preserves_enabled_entity(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
@@ -822,11 +986,17 @@ async def test_reconnect_preserves_enabled_entity(
     entry = add_legacy_entry(hass, "ABC123")
     entity, device_id = create_customized_registry_records(hass, entry, "ABC123")
     entity_registry.async_update_entity(entity.entity_id, disabled_by=None)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
     result = await authorize_account(
-        mock_nuheat_client, hass, hass_client_no_auth, entry, ("ABC123",)
+        mock_nuheat_client,
+        hass,
+        hass_client_no_auth,
+        aioclient_mock,
+        entry,
+        ("ABC123",),
     )
     assert result["reason"] == "reauth_successful"
-    assert hass.states.get(entity.entity_id).state == "heat"
+    assert hass.states.get(entity.entity_id).state == HVACMode.HEAT
     migrated = entity_registry.async_get(entity.entity_id)
     assert migrated.id == entity.id
     assert migrated.icon == entity.icon
@@ -836,10 +1006,12 @@ async def test_reconnect_preserves_enabled_entity(
     assert len(dr.async_entries_for_config_entry(device_registry, entry.entry_id)) == 1
 
 
+@pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
 async def test_invalid_identity_preserves_legacy_entry(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
     hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
@@ -847,12 +1019,15 @@ async def test_invalid_identity_preserves_legacy_entry(
     entry = add_legacy_entry(hass, "ABC123")
     entity, device_id = create_customized_registry_records(hass, entry, "ABC123")
     device = device_registry.async_get(device_id)
-    result = await complete_oauth_flow(
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    result = await authorize_account(
+        mock_nuheat_client,
         hass,
         hass_client_no_auth,
-        oauth_implementation("invalid"),
-        entry=entry,
-        confirmation_step="migration_confirm",
+        aioclient_mock,
+        entry,
+        ("ABC123",),
+        access_token="invalid",
     )
     assert result["reason"] == "invalid_account_identity"
     assert entry.data == {CONF_SERIAL_NUMBER: "ABC123"}

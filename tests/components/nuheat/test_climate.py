@@ -1,12 +1,10 @@
 """NuHeat climate controls through Home Assistant."""
 
-from asyncio import Event, Semaphore, create_task, gather
-from dataclasses import replace
-from datetime import timedelta
+from asyncio import Event, Semaphore, create_task, gather, timeout
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 from chemelex_nuheat import (
-    HoldUntilStatus,
     NuHeatApiError,
     NuHeatAuthError,
     NuHeatDataError,
@@ -27,11 +25,13 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
+    DATA_COMPONENT,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
 from homeassistant.components.nuheat.const import DOMAIN
@@ -47,14 +47,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
-from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_system import (
-    METRIC_SYSTEM,
-    US_CUSTOMARY_SYSTEM,
-    UnitSystem,
-)
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 
-from .helpers import advance, permanent, scheduled, thermostat
+from .helpers import advance, permanent, scheduled, thermostat, thermostat_sample
 
 pytestmark = [
     pytest.mark.freeze_time("2026-07-07T00:00:00Z"),
@@ -82,6 +77,7 @@ async def test_entities(
     )
 
 
+@pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
     ("units", "minimum", "maximum", "requested", "native"),
     [
@@ -91,6 +87,7 @@ async def test_entities(
         (US_CUSTOMARY_SYSTEM, 41, 104, 41, 5),
         (US_CUSTOMARY_SYSTEM, 41, 104, 70, 21.111111),
     ],
+    indirect=["units"],
     ids=[
         "celsius-max",
         "celsius-min",
@@ -102,17 +99,12 @@ async def test_entities(
 async def test_units(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    units: UnitSystem,
     minimum: float,
     maximum: float,
     requested: float,
     native: float,
 ) -> None:
     """Core converts native Celsius limits and service temperatures once."""
-    hass.config.units = units
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     mock_nuheat_client.set_schedule_mode.return_value = permanent(
         target=round(native * 100)
     )
@@ -141,7 +133,7 @@ async def test_units(
 
 
 @pytest.mark.usefixtures("setup_integration")
-@pytest.mark.parametrize(ATTR_TEMPERATURE, [4.5, 40.5])
+@pytest.mark.parametrize("temperature", [4.5, 40.5])
 async def test_temperature_outside_limits(
     hass: HomeAssistant, mock_nuheat_client: AsyncMock, temperature: float
 ) -> None:
@@ -157,32 +149,46 @@ async def test_temperature_outside_limits(
     mock_nuheat_client.set_schedule_mode.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
-    ("sample", "mode", "preset", "action", "target"),
+    ("mock_nuheat_client", "mode", "preset", "action", "target"),
     [
-        (scheduled(), HVACMode.AUTO, "Run Schedule", "heating", 23),
-        (thermostat(), HVACMode.HEAT, "Temporary Hold", "heating", 23),
-        (permanent(), HVACMode.HEAT, "Permanent Hold", "heating", 23),
-        (permanent(operating=2), HVACMode.HEAT, None, "heating", 23),
-        (permanent(operating=None), HVACMode.HEAT, None, "heating", 23),
-        (permanent(target=500, operating=2), HVACMode.OFF, None, "off", None),
+        (
+            thermostat_sample("scheduled"),
+            HVACMode.AUTO,
+            "Run Schedule",
+            HVACAction.HEATING,
+            23,
+        ),
+        (
+            thermostat_sample("temporary_hold"),
+            HVACMode.HEAT,
+            "Temporary Hold",
+            HVACAction.HEATING,
+            23,
+        ),
+        (
+            thermostat_sample("permanent_hold"),
+            HVACMode.HEAT,
+            "Permanent Hold",
+            HVACAction.HEATING,
+            23,
+        ),
+        (thermostat_sample("manual"), HVACMode.HEAT, None, HVACAction.HEATING, 23),
+        (permanent(operating=None), HVACMode.HEAT, None, HVACAction.HEATING, 23),
+        (thermostat_sample("standby"), HVACMode.OFF, None, HVACAction.OFF, None),
     ],
+    indirect=["mock_nuheat_client"],
     ids=["scheduled", "timed", "permanent", "manual", "ambiguous", "standby"],
 )
 async def test_state_mapping(
     hass: HomeAssistant,
-    mock_nuheat_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    sample: Thermostat,
     mode: HVACMode,
     preset: str | None,
-    action: str,
+    action: HVACAction,
     target: float | None,
 ) -> None:
     """Readback distinguishes Standby, physical Manual and both holds."""
-    mock_nuheat_client.list_thermostats.return_value = [sample]
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     state = hass.states.get(ENTITY_ID)
     assert state.state == mode
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset
@@ -194,15 +200,14 @@ async def test_state_mapping(
 @pytest.mark.parametrize(
     "mock_nuheat_client",
     [
-        scheduled(),
-        thermostat(),
-        permanent(),
-        permanent(operating=2),
-        permanent(operating=None),
-        permanent(target=500, operating=2),
+        pytest.param(thermostat_sample("scheduled"), id="scheduled"),
+        pytest.param(thermostat_sample("temporary_hold"), id="timed"),
+        pytest.param(thermostat_sample("permanent_hold"), id="permanent"),
+        pytest.param(thermostat_sample("manual"), id="manual"),
+        pytest.param(permanent(operating=None), id="ambiguous"),
+        pytest.param(thermostat_sample("standby"), id="standby"),
     ],
     indirect=True,
-    ids=["scheduled", "timed", "permanent", "manual", "ambiguous", "standby"],
 )
 async def test_auto_temperature(
     hass: HomeAssistant,
@@ -278,14 +283,16 @@ async def test_consecutive_controls(
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        (SERVICE_TURN_OFF, {}),
-        (
+        pytest.param(SERVICE_TURN_OFF, {}, id="turn-off"),
+        pytest.param(
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            id="off-mode",
         ),
-        (
+        pytest.param(
             ClimateService.SET_TEMPERATURE,
             {ATTR_TEMPERATURE: 24, ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            id="temperature-with-off",
         ),
     ],
 )
@@ -307,17 +314,20 @@ async def test_standby(
 
 @pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
-    ("error", "translation_key"),
+    ("error", "translation_key", "starts_reauth"),
     [
-        pytest.param(NuHeatApiError("failed"), "request_failed", id="api"),
-        pytest.param(NuHeatDataError("rejected"), "request_failed", id="data"),
-        pytest.param(NuHeatAuthError("expired"), "authorization_expired", id="auth"),
+        pytest.param(NuHeatApiError("failed"), "request_failed", False, id="api"),
+        pytest.param(NuHeatDataError("rejected"), "request_failed", False, id="data"),
+        pytest.param(
+            NuHeatAuthError("expired"), "authorization_expired", True, id="auth"
+        ),
         pytest.param(
             NuHeatPermissionError("denied", status=403),
             "permission_denied",
+            False,
             id="permission",
         ),
-        pytest.param(NuHeatRateLimitError(60), "rate_limited", id="rate-limit"),
+        pytest.param(NuHeatRateLimitError(60), "rate_limited", False, id="rate-limit"),
     ],
 )
 async def test_failed_write_allows_next_command(
@@ -326,6 +336,8 @@ async def test_failed_write_allows_next_command(
     mock_nuheat_client: AsyncMock,
     error: Exception,
     translation_key: str,
+    starts_reauth: bool,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """A failed write preserves real state and cannot latch dependent controls."""
     before = hass.states.get(ENTITY_ID)
@@ -341,9 +353,10 @@ async def test_failed_write_allows_next_command(
             blocking=True,
         )
     assert raised.value.translation_key == translation_key
-    await hass.async_block_till_done()
-    assert bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == (
-        translation_key == "authorization_expired"
+    await advance(hass, freezer, 3)
+    assert (
+        bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN))
+        is starts_reauth
     )
     mock_nuheat_client.list_thermostats.assert_awaited_once()
     assert hass.states.get(ENTITY_ID) == before
@@ -415,36 +428,49 @@ async def test_initial_entities_and_availability(
 
 
 @pytest.mark.usefixtures("setup_integration")
-async def test_unload_cancels_refresh(
+@pytest.mark.parametrize(
+    ("write_applied", "unload", "translation_key", "polls"),
+    [
+        pytest.param(True, True, "write_unconfirmed", 1, id="unload-cancels-refresh"),
+        pytest.param(
+            True, False, "write_unconfirmed", 2, id="accepted-write-refreshes"
+        ),
+        pytest.param(False, False, "request_failed", 1, id="rejected-write-no-refresh"),
+    ],
+)
+async def test_refresh_after_failed_command(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_nuheat_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    write_applied: bool,
+    unload: bool,
+    translation_key: str,
+    polls: int,
 ) -> None:
-    """A delayed error refresh cannot outlive the config entry."""
-    mock_nuheat_client.set_schedule_mode.side_effect = NuHeatApiError("failed")
-    with pytest.raises(HomeAssistantError):
+    """Only an accepted write schedules a refresh, and unload cancels it."""
+    error = NuHeatApiError("failed")
+    error.write_applied = write_applied
+    mock_nuheat_client.set_schedule_mode.side_effect = error
+    with pytest.raises(HomeAssistantError) as raised:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
             SERVICE_TURN_ON,
             {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
-    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
-    await advance(hass, freezer, 30)
+    assert raised.value.translation_key == translation_key
     mock_nuheat_client.list_thermostats.assert_awaited_once()
+    if unload:
+        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await advance(hass, freezer, 3)
+    assert mock_nuheat_client.list_thermostats.await_count == polls
 
 
 @pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
     "mock_nuheat_client",
-    [
-        replace(
-            permanent(operating=None),
-            schedule_mode=None,
-            schedule_details_requested=True,
-        )
-    ],
+    [pytest.param(permanent(operating=None), id="ambiguous-hold")],
     indirect=True,
 )
 async def test_ambiguous_readback(
@@ -473,7 +499,6 @@ async def test_ambiguous_readback(
             thermostat(
                 raw_target_temperature=2400,
                 hold_until=None,
-                hold_until_status=HoldUntilStatus.NULL,
             ),
             "Temporary Hold",
         ),
@@ -501,14 +526,12 @@ async def test_ambiguous_readback(
 )
 async def test_frontend_temperature_only(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_nuheat_client: AsyncMock,
     mode: ScheduleMode,
     reply: Thermostat,
     preset: str | None,
 ) -> None:
     """Frontend-style temperature changes preserve native mode and expiration."""
-    initial_deadline = mock_config_entry.runtime_data.data["ABC123"].hold_until
     mock_nuheat_client.set_schedule_mode.return_value = reply
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -517,7 +540,7 @@ async def test_frontend_temperature_only(
         blocking=True,
     )
     mock_nuheat_client.set_schedule_mode.assert_awaited_once_with(
-        "ABC123", mode, temperature=24, hold_until=initial_deadline
+        "ABC123", mode, temperature=24, hold_until=reply.hold_until
     )
     state = hass.states.get(ENTITY_ID)
     assert state.attributes[ATTR_TEMPERATURE] == 24
@@ -575,21 +598,35 @@ async def test_accepted_write_readback_failure(
     indirect=["mock_nuheat_client"],
     ids=["minimum", "maximum"],
 )
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param(
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: "Permanent Hold"},
+            id="preset",
+        ),
+        pytest.param(
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            id="heat",
+        ),
+    ],
+)
 async def test_hold_uses_native_limits(
     hass: HomeAssistant,
     mock_nuheat_client: AsyncMock,
     target: int,
+    service: str,
+    data: dict[str, str],
 ) -> None:
     """Targetless hold accepts native limits outside HA's default range."""
     sample = permanent(target=target)
     mock_nuheat_client.set_schedule_mode.return_value = sample
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        ClimateService.SET_PRESET_MODE,
-        {
-            TargetKey.ENTITY_ID: ENTITY_ID,
-            ClimateServiceArgument.PRESET_MODE: "Permanent Hold",
-        },
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **data},
         blocking=True,
     )
     mock_nuheat_client.set_schedule_mode.assert_awaited_once_with(
@@ -601,14 +638,16 @@ async def test_hold_uses_native_limits(
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        (SERVICE_TURN_ON, {}),
-        (
+        pytest.param(SERVICE_TURN_ON, {}, id="turn-on"),
+        pytest.param(
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO},
+            id="auto-mode",
         ),
-        (
+        pytest.param(
             ClimateService.SET_PRESET_MODE,
             {ClimateServiceArgument.PRESET_MODE: "Run Schedule"},
+            id="run-schedule",
         ),
     ],
 )
@@ -640,13 +679,21 @@ async def test_resume_schedule(
 
 
 @pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    "mock_nuheat_client",
+    [pytest.param([scheduled(), thermostat("XYZ789")], id="two-thermostats")],
+    indirect=True,
+)
 async def test_inflight_poll_preserves_newer_command_readback(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
     mock_nuheat_client: AsyncMock,
 ) -> None:
     """An older poll preserves a newer command and updates other thermostats."""
+    other_id = entity_registry.async_get_entity_id(CLIMATE_DOMAIN, DOMAIN, "XYZ789")
+    assert other_id is not None
+    assert hass.states.get(other_id).attributes[ATTR_TEMPERATURE] != 20
     started = Event()
     release = Event()
 
@@ -677,7 +724,7 @@ async def test_inflight_poll_preserves_newer_command_readback(
     state = hass.states.get(ENTITY_ID)
     assert state.attributes[ATTR_TEMPERATURE] == 24
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "Permanent Hold"
-    assert mock_config_entry.runtime_data.data["XYZ789"].target_temperature == 20
+    assert hass.states.get(other_id).attributes[ATTR_TEMPERATURE] == 20
 
     mock_nuheat_client.list_thermostats.side_effect = None
     mock_nuheat_client.list_thermostats.return_value = [scheduled()]
@@ -685,20 +732,19 @@ async def test_inflight_poll_preserves_newer_command_readback(
     assert hass.states.get(ENTITY_ID).state == HVACMode.AUTO
 
 
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    "mock_nuheat_client",
+    [pytest.param([scheduled(), thermostat("XYZ789")], id="two-thermostats")],
+    indirect=True,
+)
 async def test_periodic_poll_after_repeated_commands(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    mock_config_entry: MockConfigEntry,
     mock_nuheat_client: AsyncMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Repeated writes on one thermostat leave the account poll deadline intact."""
-    mock_nuheat_client.list_thermostats.return_value = [
-        scheduled(),
-        thermostat("XYZ789"),
-    ]
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     other_id = entity_registry.async_get_entity_id(CLIMATE_DOMAIN, DOMAIN, "XYZ789")
     assert other_id is not None
 
@@ -736,22 +782,22 @@ async def test_periodic_poll_after_repeated_commands(
 
 @pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
-    ("seconds", "preserve"),
-    [(-1, False), (0, False), (60, True)],
+    ("seconds_from_deadline", "expected_deadline"),
+    [(1, None), (0, None), (-60, thermostat().hold_until)],
     ids=["expired", "boundary", "active"],
 )
 async def test_cached_hold_deadline(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
     mock_nuheat_client: AsyncMock,
-    seconds: int,
-    preserve: bool,
+    seconds_from_deadline: int,
+    expected_deadline: datetime | None,
 ) -> None:
     """Reuse only a hold deadline that has not expired between polls."""
 
-    deadline = dt_util.utcnow() + timedelta(seconds=seconds)
-    sample = thermostat(hold_until=deadline)
-    mock_config_entry.runtime_data.async_set_updated_data({"ABC123": sample})
+    deadline = thermostat().hold_until
+    assert deadline is not None
+    freezer.move_to(deadline + timedelta(seconds=seconds_from_deadline))
     mock_nuheat_client.set_schedule_mode.return_value = thermostat()
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -763,7 +809,7 @@ async def test_cached_hold_deadline(
         "ABC123",
         ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE,
         temperature=24,
-        hold_until={True: deadline, False: None}[preserve],
+        hold_until=expected_deadline,
     )
 
 
@@ -795,7 +841,7 @@ async def test_auto_refreshes_settled_schedule_target(
     """Auto readback is followed by one delayed read for the scheduled target."""
     mock_nuheat_client.set_schedule_mode.return_value = scheduled()
     mock_nuheat_client.list_thermostats.return_value = [
-        replace(scheduled(), target_temperature=19)
+        thermostat(mode=1, raw_target_temperature=1900, hold_until=None)
     ]
     await hass.services.async_call(
         CLIMATE_DOMAIN, SERVICE_TURN_ON, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
@@ -827,30 +873,42 @@ async def test_poll_rate_limit_does_not_accelerate_polling(
 
 @pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
-    "sample",
+    "mock_nuheat_client",
     [
         pytest.param(permanent(target=500, operating=2), id="standby"),
         pytest.param(permanent(target=0), id="missing"),
         pytest.param(permanent(target=450), id="too-low"),
         pytest.param(permanent(target=4050), id="too-high"),
     ],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param(
+            ClimateService.SET_PRESET_MODE,
+            {ClimateServiceArgument.PRESET_MODE: "Permanent Hold"},
+            id="preset",
+        ),
+        pytest.param(
+            ClimateService.SET_HVAC_MODE,
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+            id="heat",
+        ),
+    ],
 )
 async def test_targetless_hold_requires_valid_target(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_nuheat_client: AsyncMock,
-    sample: Thermostat,
+    service: str,
+    data: dict[str, str],
 ) -> None:
     """Hold actions reject a missing, Standby or out-of-range cached target."""
-    mock_config_entry.runtime_data.async_set_updated_data({"ABC123": sample})
     with pytest.raises(ServiceValidationError) as raised:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            ClimateService.SET_PRESET_MODE,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                ClimateServiceArgument.PRESET_MODE: "Permanent Hold",
-            },
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **data},
             blocking=True,
         )
     assert raised.value.translation_key == "target_temperature_required"
@@ -858,15 +916,16 @@ async def test_targetless_hold_requires_valid_target(
 
 
 @pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    "mock_nuheat_client",
+    [pytest.param(thermostat_sample("standby"), id="standby")],
+    indirect=True,
+)
 async def test_temperature_only_exits_standby(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_nuheat_client: AsyncMock,
 ) -> None:
     """Temperature-only commands exit Standby into permanent hold."""
-    mock_config_entry.runtime_data.async_set_updated_data(
-        {"ABC123": permanent(target=500, operating=2)}
-    )
     mock_nuheat_client.set_schedule_mode.return_value = permanent(target=2400)
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -890,14 +949,24 @@ async def test_remove_thermostat_no_longer_in_account(
 ) -> None:
     """Only devices omitted by a successful account poll can be removed."""
     assert await async_setup_component(hass, "config", {})
-    client = await hass_ws_client(hass)
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, "ABC123"), config_entry_id=mock_config_entry.entry_id
     )
+    client = await hass_ws_client(hass)
     response = await client.remove_device(device.id)
     assert not response["success"]
     mock_nuheat_client.list_thermostats.return_value = []
     await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
+    mock_nuheat_client.list_thermostats.side_effect = NuHeatApiError("poll failed")
+    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+    assert not response["success"]
+    assert device_registry.async_get(device.id) is not None
+
+    mock_nuheat_client.list_thermostats.side_effect = None
+    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
+    client = await hass_ws_client(hass)
     response = await client.remove_device(device.id)
     assert response["success"]
     assert device_registry.async_get(device.id) is None
@@ -930,13 +999,13 @@ async def test_queued_command_after_unload(
     release_write = Event()
     queued_at_semaphore = Event()
     acquire = Semaphore.acquire
-    service_semaphore: Semaphore | None = None
+    entity = hass.data[DATA_COMPONENT].get_entity(ENTITY_ID)
+    assert entity is not None
+    service_semaphore = entity.parallel_updates
+    assert service_semaphore is not None
 
     async def acquire_service_slot(semaphore: Semaphore) -> bool:
-        nonlocal service_semaphore
-        if service_semaphore is None:
-            service_semaphore = semaphore
-        elif semaphore is service_semaphore and semaphore.locked():
+        if semaphore is service_semaphore and semaphore.locked():
             queued_at_semaphore.set()
         return await acquire(semaphore)
 
@@ -956,7 +1025,8 @@ async def test_queued_command_after_unload(
                 blocking=True,
             )
         )
-        await write_started.wait()
+        async with timeout(5):
+            await write_started.wait()
         queued = create_task(
             hass.services.async_call(
                 CLIMATE_DOMAIN,
@@ -965,8 +1035,9 @@ async def test_queued_command_after_unload(
                 blocking=True,
             )
         )
-        await queued_at_semaphore.wait()
         try:
+            async with timeout(5):
+                await queued_at_semaphore.wait()
             assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
         finally:
             release_write.set()
@@ -990,3 +1061,17 @@ async def test_permission_poll_does_not_start_reauth(
     await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_offline_thermostat(
+    hass: HomeAssistant,
+    mock_nuheat_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A successful account poll can report an individual thermostat offline."""
+    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+    # Offline is a synthetic API condition. The physical captures stayed online.
+    mock_nuheat_client.list_thermostats.return_value = [thermostat(online=False)]
+    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE

@@ -166,9 +166,7 @@ class NuHeatConfigFlow(
                 connections.update(device.connections)
 
         for legacy, devices in legacy_devices:
-            preserve_disabled = (
-                legacy.disabled_by is not None and target.disabled_by is None
-            )
+            preserve_disabled = legacy.disabled_by is not None
             # Moving the device first can remove entities still owned by the old entry.
             for entity in er.async_entries_for_config_entry(
                 entity_registry, legacy.entry_id

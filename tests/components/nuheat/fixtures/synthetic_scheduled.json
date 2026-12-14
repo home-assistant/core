@@ -1,0 +1,12 @@
+{
+  "v2": {
+    "serialNumber": "ABC123",
+    "name": "Bathroom",
+    "currentTemperature": 2150,
+    "setPointTemperature": 2300,
+    "isHeating": true,
+    "online": true,
+    "mode": 1,
+    "holdUntil": null
+  }
+}
