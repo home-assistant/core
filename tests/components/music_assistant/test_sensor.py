@@ -17,6 +17,7 @@ from .common import (
 )
 
 ENTITY_ID = "sensor.test_player_1_sleep_timer"
+MODE_ENTITY_ID = "sensor.test_player_1_sleep_timer_mode"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -60,7 +61,7 @@ async def test_sensor_entities(
             1767225600.0,
             SleepTimerMode.UNKNOWN,
             "2026-01-01T00:00:00+00:00",
-            None,
+            STATE_UNKNOWN,
             id="newer_mode",
         ),
     ],
@@ -72,9 +73,9 @@ async def test_sleep_timer_sensor(
     expires_at: float | None,
     mode: SleepTimerMode | None,
     expected_state: str,
-    expected_mode: str | None,
+    expected_mode: str,
 ) -> None:
-    """Test the sleep timer sensor shows the end and mode of the player's timer."""
+    """Test the sleep timer sensors show the end and mode of the player's timer."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
     player = music_assistant_client.players._players["00:00:00:00:00:01"]
     player.sleep_timer_expires_at = expires_at
@@ -85,7 +86,9 @@ async def test_sleep_timer_sensor(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == expected_state
-    assert state.attributes["mode"] == expected_mode
+    state = hass.states.get(MODE_ENTITY_ID)
+    assert state
+    assert state.state == expected_mode
 
 
 @pytest.mark.parametrize(
@@ -133,9 +136,9 @@ async def test_sleep_timer_sensor_follows_playback_owner(
     await trigger_subscription_callback(
         hass, music_assistant_client, EventType.PLAYER_UPDATED, "00:00:00:00:00:01"
     )
-    state = hass.states.get(ENTITY_ID)
+    state = hass.states.get(MODE_ENTITY_ID)
     assert state
-    assert state.attributes["mode"] == "off"
+    assert state.state == "off"
 
     # the server keeps the timer on the player that owns the playback
     owner = players[owner_id]
@@ -147,7 +150,9 @@ async def test_sleep_timer_sensor_follows_playback_owner(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == "2026-01-01T00:00:00+00:00"
-    assert state.attributes["mode"] == "duration"
+    state = hass.states.get(MODE_ENTITY_ID)
+    assert state
+    assert state.state == "duration"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -175,8 +180,9 @@ async def test_sleep_timer_sensor_disabled_by_default(
     entity_registry: er.EntityRegistry,
     music_assistant_client: MagicMock,
 ) -> None:
-    """Test the sleep timer sensor is added disabled."""
+    """Test the sleep timer sensors are added disabled."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
-    entry = entity_registry.async_get(ENTITY_ID)
-    assert entry
-    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    for entity_id in (ENTITY_ID, MODE_ENTITY_ID):
+        entry = entity_registry.async_get(entity_id)
+        assert entry
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION

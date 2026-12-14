@@ -278,17 +278,15 @@
     },
     "sensor": {
       "sleep_timer": {
-        "name": "Sleep timer",
-        "state_attributes": {
-          "mode": {
-            "name": "Mode",
-            "state": {
-              "duration": "After a duration",
-              "end_of_chapter": "End of the current chapter",
-              "end_of_item": "End of the current item",
-              "off": "[%key:common::state::off%]"
-            }
-          }
+        "name": "Sleep timer"
+      },
+      "sleep_timer_mode": {
+        "name": "Sleep timer mode",
+        "state": {
+          "duration": "After a duration",
+          "end_of_chapter": "End of the current chapter",
+          "end_of_item": "End of the current item",
+          "off": "[%key:common::state::off%]"
         }
       }
     },
