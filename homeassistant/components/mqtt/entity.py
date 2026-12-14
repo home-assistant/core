@@ -941,7 +941,15 @@ async def async_clear_discovery_topic_if_entity_removed(
 ) -> None:
     """Clear the discovery topic if the entity is removed."""
     if event.data["action"] == "remove":
-        disabled_entities = hass.data[DATA_MQTT].discovery_discovered_and_disabled
+        mqtt_data = hass.data[DATA_MQTT]
+        # Another entity can take over the entity ID of the removed entity
+        if (
+            remove_registry_hook := mqtt_data.discovery_registry_hooks.pop(
+                discovery_data[ATTR_DISCOVERY_HASH], None
+            )
+        ) is not None:
+            remove_registry_hook()
+        disabled_entities = mqtt_data.discovery_discovered_and_disabled
         if (
             discovery_hash := disabled_entities.get_discovery_hash(
                 (registry_entry.domain, DOMAIN, registry_entry.unique_id)
@@ -2050,11 +2058,9 @@ class MqttEntity(
             # Cancel the update, the entity keeps its current config and device
             _log_device_info_error(err)
             return
-        # The debug info shares the discovery data that holds the current payload,
-        # so it is only updated when the update is accepted
-        debug_info.update_entity_discovery_data(
-            self.hass, discovery_payload, self.entity_id
-        )
+        if TYPE_CHECKING:
+            assert self._discovery_data is not None
+        self._discovery_data[ATTR_DISCOVERY_PAYLOAD] = discovery_payload
         self._config = config
         self._setup_from_config(self._config)
         self._setup_common_attributes_from_config(self._config)

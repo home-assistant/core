@@ -130,6 +130,12 @@
       },
       "pppoe": {
         "name": "PPPoE link"
+      },
+      "radio_5ghz_linked": {
+        "name": "5 GHz link"
+      },
+      "radio_60ghz_linked": {
+        "name": "60 GHz link"
       }
     },
     "sensor": {
@@ -146,6 +152,52 @@
       "host_uptime": {
         "name": "Uptime"
       },
+      "ntp_sync_age": {
+        "name": "Time since NTP sync"
+      },
+      "radio_5ghz_availability": {
+        "name": "5 GHz availability"
+      },
+      "radio_5ghz_connected_time": {
+        "name": "5 GHz connected time"
+      },
+      "radio_5ghz_dl_capacity": {
+        "name": "5 GHz download capacity"
+      },
+      "radio_5ghz_frequency": {
+        "name": "5 GHz frequency"
+      },
+      "radio_5ghz_signal": {
+        "name": "5 GHz signal"
+      },
+      "radio_5ghz_ul_capacity": {
+        "name": "5 GHz upload capacity"
+      },
+      "radio_5ghz_uptime": {
+        "name": "5 GHz link uptime"
+      },
+      "radio_60ghz_availability": {
+        "name": "60 GHz availability"
+      },
+      "radio_60ghz_connected_time": {
+        "name": "60 GHz connected time"
+      },
+      "radio_60ghz_signal": {
+        "name": "60 GHz signal"
+      },
+      "radio_60ghz_snr": {
+        "name": "60 GHz signal-to-noise ratio"
+      },
+      "radio_60ghz_uptime": {
+        "name": "60 GHz link uptime"
+      },
+      "wireless_active_band": {
+        "name": "Active band",
+        "state": {
+          "5ghz": "5 GHz",
+          "60ghz": "60 GHz"
+        }
+      },
       "wireless_antenna_gain": {
         "name": "Antenna gain"
       },
@@ -157,6 +209,9 @@
       },
       "wireless_frequency": {
         "name": "Wireless frequency"
+      },
+      "wireless_link_availability": {
+        "name": "Link availability"
       },
       "wireless_mode": {
         "name": "Wireless mode",

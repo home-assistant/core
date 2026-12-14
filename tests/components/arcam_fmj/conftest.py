@@ -95,6 +95,8 @@ def state_1_fixture(client: Mock) -> State:
     state.get_mute.return_value = None
     state.get_decode_modes.return_value = []
     state.get_decode_mode.return_value = None
+    state.get_rds_information.return_value = None
+    state.get_tuner_frequency_khz.return_value = None
     state.__aenter__ = AsyncMock()
     state.__aexit__ = AsyncMock()
     return state
@@ -117,6 +119,8 @@ def state_2_fixture(client: Mock) -> State:
     state.get_mute.return_value = None
     state.get_decode_modes.return_value = []
     state.get_decode_mode.return_value = None
+    state.get_rds_information.return_value = None
+    state.get_tuner_frequency_khz.return_value = None
     state.__aenter__ = AsyncMock()
     state.__aexit__ = AsyncMock()
     return state

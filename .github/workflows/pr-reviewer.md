@@ -217,7 +217,7 @@ When `task.review` is false, post nothing, call `noop` with a one-line reason, a
   - Read `pr.json`, `pr.diff` and the comment files instead of running `gh pr view`, `gh pr diff` or `gh api`.
   - Do the steps they hand to subagents yourself, since subagents don't get these instructions.
   - Skip the quality scale verification: the quality scale reviewer workflow covers it.
-  - Use the `ha-pr-comment-audit` results only to skip points already raised and to check your earlier requested changes. Don't post the audit.
+  - Post the `ha-pr-comment-audit` results in the review body, as in Posting a review below. Also use them to skip points already raised and to check your earlier requested changes.
   - Tag every finding: the tags decide how it is posted below.
 - Read the surrounding code in the workspace.
 - Read the existing reviews and comments. Skip points already raised.
@@ -237,6 +237,7 @@ When `task.review` is false, post nothing, call `noop` with a one-line reason, a
     - On a re-review: the numbered list holds the earlier requested changes still open and the new findings not in an inline comment; the fixed ones go in a separate list, without `[CRITICAL]` or `[PROBLEM]`.
   - Without problem findings: `✅ LGTM.` and no summary, also on a re-review: no list of fixed changes. Add a short note after it only for something the maintainer should know, such as the code doing something the PR body doesn't say.
   - Suggestions and nits not in an inline comment go next, in a list, each starting with `suggestion: ` or `nit: `, with file and line.
+  - The `ha-pr-comment-audit` summary goes next, under `Review threads:`, grouped by its categories, with each comment's `url`. Leave out threads you started: the lists above cover them. Nothing flagged: no section.
   - Findings tagged `[PRE-EXISTING]`, go last, under `Pre-existing (for a separate PR):`, in a list with file and line. Word them as follow-ups for another PR, not as changes to make here.
   - Close it with this block, without the code fence, with `<model>` replaced by the ID of the model you run on. It marks the review as finished:
 

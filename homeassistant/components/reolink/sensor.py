@@ -41,21 +41,21 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkSensorEntityDescription(
     SensorEntityDescription,
-    ReolinkEntityDescription,
+    ReolinkChannelEntityDescription,
 ):
     """A class that describes sensor entities for a camera channel."""
 
-    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
     value: Callable[[Host, int, int | None], StateType]
 
 
 @dataclass(frozen=True, kw_only=True)
 class ReolinkHddSensorEntityDescription(
     SensorEntityDescription,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
 ):
     """A class that describes sensor entities for a storage device."""
 
+    supported: Callable[[Host, int], bool] = lambda api, idx: True
     value: Callable[[Host, int], StateType]
 
 

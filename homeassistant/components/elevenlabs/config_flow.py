@@ -17,6 +17,8 @@ from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    TextSelector,
+    TextSelectorConfig,
 )
 
 from . import ElevenLabsConfigEntry
@@ -25,6 +27,7 @@ from .const import (
     CONF_SIMILARITY,
     CONF_STABILITY,
     CONF_STT_AUTO_LANGUAGE,
+    CONF_STT_KEYTERMS,
     CONF_STT_MODEL,
     CONF_STYLE,
     CONF_USE_SPEAKER_BOOST,
@@ -37,7 +40,12 @@ from .const import (
     DEFAULT_TTS_MODEL,
     DEFAULT_USE_SPEAKER_BOOST,
     DOMAIN,
+    MAX_STT_KEYTERM_LENGTH,
+    MAX_STT_KEYTERM_WORDS,
+    MAX_STT_KEYTERMS,
+    STT_KEYTERM_INVALID_CHARS,
     STT_MODELS,
+    STT_MODELS_WITHOUT_KEYTERMS,
 )
 
 USER_STEP_SCHEMA = probatio.Schema(
@@ -153,6 +161,25 @@ class ElevenLabsConfigFlow(ConfigFlow, domain=DOMAIN):
         return ElevenLabsOptionsFlow(config_entry)
 
 
+def _clean_keyterms(keyterms: list[str]) -> tuple[list[str], str | None]:
+    """Strip and deduplicate keyterms, and check them against the API limits."""
+    cleaned: list[str] = []
+    for keyterm in keyterms:
+        keyterm = " ".join(keyterm.split())
+        if keyterm and keyterm not in cleaned:
+            cleaned.append(keyterm)
+    if len(cleaned) > MAX_STT_KEYTERMS:
+        return cleaned, "too_many_keyterms"
+    for keyterm in cleaned:
+        if (
+            len(keyterm) >= MAX_STT_KEYTERM_LENGTH
+            or len(keyterm.split()) > MAX_STT_KEYTERM_WORDS
+            or STT_KEYTERM_INVALID_CHARS.intersection(keyterm)
+        ):
+            return cleaned, "invalid_keyterm"
+    return cleaned, None
+
+
 class ElevenLabsOptionsFlow(OptionsFlow):
     """ElevenLabs options flow."""
 
@@ -167,6 +194,7 @@ class ElevenLabsOptionsFlow(OptionsFlow):
         self.stt_models: dict[str, str] = STT_MODELS
         self.stt_model: str | None = None
         self.auto_language: bool | None = None
+        self.keyterms: list[str] = []
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -177,24 +205,40 @@ class ElevenLabsOptionsFlow(OptionsFlow):
 
         assert self.models and self.voices
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self.model = user_input[CONF_MODEL]
-            self.voice = user_input[CONF_VOICE]
-            self.stt_model = user_input[CONF_STT_MODEL]
-            self.auto_language = user_input[CONF_STT_AUTO_LANGUAGE]
-            configure_voice = user_input.pop(CONF_CONFIGURE_VOICE)
-            if configure_voice:
-                return await self.async_step_voice_settings()
-            # Keep the stored voice settings, which this step doesn't show.
-            return self.async_create_entry(
-                title="ElevenLabs",
-                data={**self.config_entry.options, **user_input},
-            )
+            keyterms, error = _clean_keyterms(user_input.get(CONF_STT_KEYTERMS, []))
+            if (
+                not error
+                and keyterms
+                and (user_input[CONF_STT_MODEL] in STT_MODELS_WITHOUT_KEYTERMS)
+            ):
+                error = "keyterms_not_supported"
+            if error:
+                errors[CONF_STT_KEYTERMS] = error
+            else:
+                user_input[CONF_STT_KEYTERMS] = keyterms
+                self.model = user_input[CONF_MODEL]
+                self.voice = user_input[CONF_VOICE]
+                self.stt_model = user_input[CONF_STT_MODEL]
+                self.auto_language = user_input[CONF_STT_AUTO_LANGUAGE]
+                self.keyterms = keyterms
+                configure_voice = user_input.pop(CONF_CONFIGURE_VOICE)
+                if configure_voice:
+                    return await self.async_step_voice_settings()
+                # Keep the stored voice settings, which this step doesn't show.
+                return self.async_create_entry(
+                    title="ElevenLabs",
+                    data={**self.config_entry.options, **user_input},
+                )
 
         schema = self.elevenlabs_config_option_schema()
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(
             step_id="init",
             data_schema=schema,
+            errors=errors,
         )
 
     def elevenlabs_config_option_schema(self) -> probatio.Schema:
@@ -238,6 +282,9 @@ class ElevenLabsOptionsFlow(OptionsFlow):
                             CONF_STT_AUTO_LANGUAGE, DEFAULT_STT_AUTO_LANGUAGE
                         ),
                     ): bool,
+                    probatio.Optional(CONF_STT_KEYTERMS): TextSelector(
+                        TextSelectorConfig(multiple=True)
+                    ),
                     probatio.Required(CONF_CONFIGURE_VOICE, default=False): bool,
                 }
             ),
@@ -254,6 +301,7 @@ class ElevenLabsOptionsFlow(OptionsFlow):
             user_input[CONF_VOICE] = self.voice
             user_input[CONF_STT_MODEL] = self.stt_model
             user_input[CONF_STT_AUTO_LANGUAGE] = self.auto_language
+            user_input[CONF_STT_KEYTERMS] = self.keyterms
             return self.async_create_entry(
                 title="ElevenLabs",
                 data=user_input,
