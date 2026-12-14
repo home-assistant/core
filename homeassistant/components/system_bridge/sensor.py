@@ -1256,11 +1256,14 @@ async def async_setup_entry(
         if not (battery_data := coordinator.data.battery):
             return
         entity_registry = er.async_get(hass)
-        # Batteries with a serial were keyed on their name before
+        # Batteries with a serial were keyed on their name before. Live sensors
+        # look their battery up by name, so they're replaced rather than moved
         for battery in battery_data.batteries:
             if not battery.serial:
                 continue
             for suffix in ("", "_state"):
+                if f"battery_{battery.name}{suffix}" in known_battery_sensors:
+                    continue
                 old_unique_id = f"{entry.unique_id}_battery_{battery.name}{suffix}"
                 new_unique_id = f"{entry.unique_id}_battery_{battery.serial}{suffix}"
                 if (
