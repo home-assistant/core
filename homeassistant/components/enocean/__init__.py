@@ -7,7 +7,7 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
@@ -66,6 +66,18 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(f"Failed to start EnOcean gateway: {err}") from err
 
     config_entry.runtime_data = gateway
+
+    # The module is the device through which the entry's devices are reached.
+    # It is identified by its EURID, or by its base ID if it has none (ESP2).
+    version_info = gateway.version_info
+    if version_info is not None and (address := gateway.device_address) is not None:
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=config_entry.entry_id,
+            identifiers={(DOMAIN, str(address))},
+            name=config_entry.title,
+            model=version_info.app_description or None,
+            sw_version=version_info.app_version.version_string,
+        )
 
     config_entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_SEND_MESSAGE, gateway.send_esp3_packet)
