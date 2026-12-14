@@ -42,7 +42,6 @@ from .const import (
     DOMAIN,
     ENTITY_ID_FORMAT,
     LOGGER,
-    PLATFORM_TYPE_LEGACY,
     SCAN_INTERVAL,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
@@ -64,6 +63,7 @@ from .entity import (
 from .legacy import (
     PLATFORM_SCHEMA,
     PLATFORM_SCHEMA_BASE,
+    PLATFORM_TYPE_LEGACY,
     SERVICE_SEE,
     SERVICE_SEE_PAYLOAD_SCHEMA,
     SOURCE_TYPES,

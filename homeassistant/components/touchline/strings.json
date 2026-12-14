@@ -2,7 +2,8 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "wrong_controller": "The URL points to a different Touchline controller than the one that is set up. To add that controller, set it up as a new device instead."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -18,8 +19,17 @@
           "host": "[%key:common::config_flow::data::host%]"
         },
         "data_description": {
-          "host": "The URL of your Roth Touchline controller, for example `http://192.168.1.1`."
+          "host": "The IP address or URL of your Roth Touchline controller, for example `192.168.1.1` or `http://192.168.1.1`."
         }
+      },
+      "reconfigure": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "[%key:component::touchline::config::step::manual::data_description::host%]"
+        },
+        "description": "Enter the new URL of your Roth Touchline controller."
       },
       "user": {
         "data": {
