@@ -419,11 +419,19 @@ def test_led_pwm_read_rgbw_duck_typed_and_rgb_fallback(
 
 
 def test_led_pwm_read_brightness_falls_back_to_max_rgb() -> None:
-    """Brightness is max RGB when get_brightness is missing."""
+    """Brightness is max RGBW when get_brightness is missing."""
     channel = Mock(spec=["get_rgb", "get_rgbw"])
     channel.get_rgb.return_value = (10, 50, 20)
     channel.get_rgbw.return_value = (10, 50, 20, 9)
     assert _led_pwm_read_brightness(channel) == 50
+
+
+def test_led_pwm_read_brightness_includes_white_channel() -> None:
+    """White-only RGBW states report white as brightness."""
+    channel = Mock(spec=["get_rgb", "get_rgbw"])
+    channel.get_rgb.return_value = (0, 0, 0)
+    channel.get_rgbw.return_value = (0, 0, 0, 255)
+    assert _led_pwm_read_brightness(channel) == 255
 
 
 def test_scale_rgb_components_handles_zero_old_brightness() -> None:
@@ -504,6 +512,32 @@ async def test_led_pwm_turn_on_brightness_scales_rgb(
     assert args == (20, 40, 60)
     assert kwargs["brightness"] == 60
     assert kwargs["white"] == 40
+
+
+@pytest.mark.asyncio
+async def test_led_pwm_turn_on_brightness_when_all_zero(
+    mock_led_pwm_rgbw: MagicMock,
+) -> None:
+    """Brightness-only turn on from an all-zero channel applies default white first."""
+    mock_led_pwm_rgbw.get_rgbw.return_value = (0, 0, 0, 0)
+    mock_led_pwm_rgbw.get_rgb.return_value = (0, 0, 0)
+    mock_led_pwm_rgbw.get_brightness.return_value = 0
+    mock_led_pwm_rgbw.is_on.return_value = False
+    entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
+    await entity.async_turn_on(brightness=128)
+    args, kwargs = mock_led_pwm_rgbw.set_color.await_args
+    assert args == (128, 128, 128)
+    assert kwargs["brightness"] == 128
+    assert kwargs["white"] == 0
+
+
+def test_led_pwm_light_white_only_brightness(mock_led_pwm_rgbw: MagicMock) -> None:
+    """RGBW entity reports white channel in brightness."""
+    mock_led_pwm_rgbw.get_rgbw.return_value = (0, 0, 0, 200)
+    mock_led_pwm_rgbw.get_rgb.return_value = (0, 0, 0)
+    mock_led_pwm_rgbw.get_brightness.return_value = 200
+    entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
+    assert entity.brightness == 200
 
 
 @pytest.mark.asyncio

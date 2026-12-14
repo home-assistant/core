@@ -195,12 +195,12 @@ def _led_pwm_read_rgbw(channel: LedPwmColorBase) -> tuple[int, int, int, int]:
 
 
 def _led_pwm_read_brightness(channel: LedPwmColorBase) -> int:
-    """Return color brightness (HA scale); white is excluded for RGBW."""
+    """Return color brightness (HA scale), including the white channel for RGBW."""
     get_brightness = getattr(channel, "get_brightness", None)
     if callable(get_brightness):
         return int(get_brightness())
-    red, green, blue, _white = _led_pwm_read_rgbw(channel)
-    return max(red, green, blue)
+    red, green, blue, white = _led_pwm_read_rgbw(channel)
+    return max(red, green, blue, white)
 
 
 def _scale_rgb_components(
@@ -250,7 +250,7 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
     @property
     @override
     def brightness(self) -> int | None:
-        """Return color brightness (max RGB; white not included)."""
+        """Return color brightness (max RGBW components)."""
         if not self.is_on:
             return None
         return _led_pwm_read_brightness(self._channel)
@@ -318,6 +318,9 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
             elif LightServiceArgument.RGBW_COLOR not in kwargs and (
                 self._attr_color_mode == ColorMode.RGBW or old_brightness > 0
             ):
+                if max(red, green, blue, white) == 0:
+                    red, green, blue, white = 254, 254, 254, 0
+                    old_brightness = max(red, green, blue, white)
                 red, green, blue = _scale_rgb_components(
                     (red, green, blue), old_brightness, brightness
                 )

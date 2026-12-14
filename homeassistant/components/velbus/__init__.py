@@ -193,6 +193,11 @@ def _migrate_device_identifiers(hass: HomeAssistant, entry_id: str) -> None:
             dev_reg.async_update_device(device.id, new_identifiers=new_identifier)
 
 
+SELECT_PROGRAM_TRANSLATION_KEY = "select_program"
+SELECT_PROGRAM_SPEC_KEY = "selected_program"
+SELECT_PROGRAM_CLASS_SUFFIX = "SelectedProgram"
+
+
 def _get_property_migration_maps() -> tuple[dict[str, str], dict[str, str]]:
     """Return property key maps for unique_id migration (single executor job)."""
     return get_property_spec_key_map(), get_property_key_map()
@@ -210,6 +215,13 @@ async def _migrate_property_unique_ids(hass: HomeAssistant, entry_id: str) -> No
             continue
         spec_key = property_spec_key_map.get(entry.original_name)
         class_name = property_key_map.get(entry.original_name)
+        if (
+            spec_key is None
+            and entry.domain == Platform.SELECT
+            and entry.translation_key == SELECT_PROGRAM_TRANSLATION_KEY
+        ):
+            spec_key = SELECT_PROGRAM_SPEC_KEY
+            class_name = class_name or SELECT_PROGRAM_CLASS_SUFFIX
         if spec_key is None:
             continue
         # Derive the serial from the entity's own unique_id, not from the device

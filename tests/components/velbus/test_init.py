@@ -595,6 +595,14 @@ _PROPERTY_SPEC_KEY_MAP = {
         pytest.param(
             "select",
             "test_serial",
+            "test_serial-SelectedProgram",
+            "Program",
+            "test_serial-selected_program",
+            id="rename_select_translated_name",
+        ),
+        pytest.param(
+            "select",
+            "test_serial",
             "test_serial-5-program_select",
             "selected_program",
             "test_serial-selected_program",
@@ -676,13 +684,18 @@ async def test_migrate_property_unique_ids(
         identifiers={(DOMAIN, "1")},
         serial_number=device_serial,
     )
+    create_kwargs = {
+        "config_entry": config_entry,
+        "device_id": device.id,
+        "original_name": original_name,
+    }
+    if original_name == "Program":
+        create_kwargs["translation_key"] = "select_program"
     entity = entity_registry.async_get_or_create(
         domain,
         DOMAIN,
         old_unique_id,
-        config_entry=config_entry,
-        device_id=device.id,
-        original_name=original_name,
+        **create_kwargs,
     )
 
     with (
