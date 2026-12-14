@@ -70,6 +70,7 @@ def mock_api() -> MagicMock:
     jf_api = create_autospec(API)
     jf_api.get_user_settings.return_value = load_json_fixture("get-user-settings.json")
     jf_api.sessions.return_value = load_json_fixture("sessions.json")
+    jf_api.get_sessions.return_value = []
 
     jf_api.artwork.side_effect = api_artwork_side_effect
     jf_api.audio_url.side_effect = api_audio_url_side_effect
@@ -88,10 +89,7 @@ def mock_api() -> MagicMock:
 def mock_config() -> MagicMock:
     """Return a mocked JellyfinClient."""
     jf_config = create_autospec(Config)
-    jf_config.data = {
-        "auth.server": "http://localhost",
-        "auth.user_id": load_json_fixture("auth-login.json")["User"]["Id"],
-    }
+    jf_config.data = {"auth.server": "http://localhost"}
 
     return jf_config
 

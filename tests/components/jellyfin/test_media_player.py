@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from datetime import timedelta
 from typing import Any
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import (
@@ -65,15 +65,15 @@ async def test_media_player(
     entry = entity_registry.async_get("media_player.jellyfin_device")
     assert entry
 
-    assert len(mock_api.sessions.mock_calls) == 2
+    assert len(mock_api.sessions.mock_calls) == 1
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
-    assert len(mock_api.sessions.mock_calls) == 4
+    assert len(mock_api.sessions.mock_calls) == 2
 
     mock_api.sessions.return_value = []
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=20))
     await hass.async_block_till_done()
-    assert len(mock_api.sessions.mock_calls) == 6
+    assert len(mock_api.sessions.mock_calls) == 3
 
     device = device_registry.async_get(entry.device_id)
     assert device
@@ -822,10 +822,10 @@ async def test_new_client_connected(
         "sessions-new-client.json",
     )
 
-    assert len(mock_api.sessions.mock_calls) == 2
+    assert len(mock_api.sessions.mock_calls) == 1
     async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done()
-    assert len(mock_api.sessions.mock_calls) == 4
+    assert len(mock_api.sessions.mock_calls) == 2
 
     state = hass.states.get("media_player.jellyfin_device_five")
     assert state
@@ -1013,19 +1013,18 @@ async def test_session_with_server_device_id_skipped(
 
 def _sessions_by_request(
     mock_api: MagicMock,
+    sessions: list[dict[str, Any]],
     own_session_ids: list[str],
     controllable_session_ids: list[str],
 ) -> None:
     """Answer the plain and the controllable sessions requests differently."""
-    sessions_by_id = {
-        session["Id"]: session for session in mock_api.sessions.return_value
-    }
-
-    def sessions(params: dict[str, str] | None = None) -> list[dict[str, Any]]:
-        session_ids = own_session_ids if params is None else controllable_session_ids
-        return [sessions_by_id[session_id] for session_id in session_ids]
-
-    mock_api.sessions.side_effect = sessions
+    sessions_by_id = {session["Id"]: session for session in sessions}
+    mock_api.sessions.return_value = [
+        sessions_by_id[session_id] for session_id in own_session_ids
+    ]
+    mock_api.get_sessions.return_value = [
+        sessions_by_id[session_id] for session_id in controllable_session_ids
+    ]
 
 
 async def test_own_and_controllable_sessions_are_merged(
@@ -1033,15 +1032,16 @@ async def test_own_and_controllable_sessions_are_merged(
     mock_config_entry: MockConfigEntry,
     mock_jellyfin: MagicMock,
     mock_api: MagicMock,
-    mock_config: MagicMock,
 ) -> None:
     """Test players come from both the plain and the controllable sessions.
 
     The plain request returns only the user's own sessions for a non-admin user,
     and the controllable request leaves out sessions without remote control.
     """
+    sessions = mock_api.sessions.return_value
     _sessions_by_request(
         mock_api,
+        sessions,
         own_session_ids=["SESSION-UUID-THREE", "SESSION-UUID-FIVE"],
         controllable_session_ids=["SESSION-UUID-TWO", "SESSION-UUID-FIVE"],
     )
@@ -1050,10 +1050,6 @@ async def test_own_and_controllable_sessions_are_merged(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_api.sessions.mock_calls == [
-        call(),
-        call(params={"ControllableByUserId": mock_config.data["auth.user_id"]}),
-    ]
     assert sorted(hass.states.async_entity_ids(MP_DOMAIN)) == [
         "media_player.jellyfin_device_five",
         "media_player.jellyfin_device_three",
@@ -1068,8 +1064,10 @@ async def test_controllable_session_added_without_reload(
     mock_api: MagicMock,
 ) -> None:
     """Test a session the user may newly control shows up on the next poll."""
+    sessions = mock_api.sessions.return_value
     _sessions_by_request(
         mock_api,
+        sessions,
         own_session_ids=["SESSION-UUID-THREE"],
         controllable_session_ids=[],
     )
@@ -1080,6 +1078,7 @@ async def test_controllable_session_added_without_reload(
 
     _sessions_by_request(
         mock_api,
+        sessions,
         own_session_ids=["SESSION-UUID-THREE"],
         controllable_session_ids=["SESSION-UUID-TWO"],
     )

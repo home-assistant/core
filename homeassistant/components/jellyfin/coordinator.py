@@ -54,11 +54,6 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
     @override
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
         """Get the latest data from Jellyfin."""
-        # A plain request returns the user's own sessions, or every session for an
-        # admin. Other users' sessions the user may control only come with
-        # ControllableByUserId, which leaves out sessions without remote control.
-        # Jellyfin applies the user's permissions to each request, so permission
-        # changes take effect on the next poll.
         try:
             sessions = await self.hass.async_add_executor_job(self._get_sessions)
         except HTTPException as err:
@@ -89,13 +84,8 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
     def _get_sessions(self) -> list[dict[str, Any]]:
         """Get the user's own sessions and the sessions it may control."""
         jellyfin = self.api_client.jellyfin
+        # A non-admin only gets their own sessions from the plain request, and the
+        # controllable request leaves out sessions without remote control.
         own_sessions = jellyfin.sessions() or []
-        controllable_sessions = (
-            jellyfin.sessions(
-                params={
-                    "ControllableByUserId": self.api_client.config.data["auth.user_id"]
-                }
-            )
-            or []
-        )
+        controllable_sessions = jellyfin.get_sessions() or []
         return [*own_sessions, *controllable_sessions]
