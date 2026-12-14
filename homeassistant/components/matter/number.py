@@ -39,9 +39,6 @@ from .models import MatterDiscoverySchema
 # data_model/1.4/clusters/Thermostat.xml vs. data_model/1.3/clusters/Thermostat.xml)
 THERMOSTAT_EXTENDED_CALIBRATION_REVISION = 7
 
-# Setpoint step used when the displayed unit isn't °C
-CONVERTED_SETPOINT_STEP = 0.1
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -214,15 +211,6 @@ class MatterThermostatSetpointNumber(MatterRangeNumber):
     """
 
     entity_description: MatterThermostatSetpointNumberEntityDescription
-
-    @property
-    @override
-    def native_step(self) -> float | None:
-        """Return the step, which the number platform doesn't convert."""
-        if self.unit_of_measurement == self.native_unit_of_measurement:
-            return super().native_step
-        # Finer steps can round back to the same device value after conversion
-        return CONVERTED_SETPOINT_STEP
 
     @callback
     @override
@@ -492,7 +480,8 @@ DISCOVERY_SCHEMAS = [
             # Spec defaults for AbsMinHeatSetpointLimit and AbsMaxHeatSetpointLimit
             native_min_value=7.0,
             native_max_value=30.0,
-            native_step=0.01,
+            # Steps finer than the °F display resolution can read back unchanged
+            native_step=0.1,
             mode=NumberMode.BOX,
         ),
         entity_class=MatterThermostatSetpointNumber,
@@ -527,7 +516,7 @@ DISCOVERY_SCHEMAS = [
             # Spec defaults for AbsMinCoolSetpointLimit and AbsMaxCoolSetpointLimit
             native_min_value=16.0,
             native_max_value=32.0,
-            native_step=0.01,
+            native_step=0.1,
             mode=NumberMode.BOX,
         ),
         entity_class=MatterThermostatSetpointNumber,
