@@ -57,47 +57,7 @@ class DucoBoxSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[DucoCoordinator], int | float | None]
 
 
-SENSOR_DESCRIPTIONS: tuple[DucoSensorEntityDescription, ...] = (
-    DucoSensorEntityDescription(
-        key="ventilation_state",
-        translation_key="ventilation_state",
-        device_class=SensorDeviceClass.ENUM,
-        options=[
-            state.lower()
-            for state in VentilationState
-            if state != VentilationState.UNKNOWN
-        ],
-        value_fn=lambda node: (
-            node.ventilation.state.lower()
-            if node.ventilation and node.ventilation.state != VentilationState.UNKNOWN
-            else None
-        ),
-        node_types=VENTILATION_CAPABLE_NODE_TYPES,
-    ),
-    DucoSensorEntityDescription(
-        key="target_flow_level",
-        translation_key="target_flow_level",
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
-        suggested_display_precision=0,
-        value_fn=lambda node: (
-            node.ventilation.flow_lvl_tgt if node.ventilation else None
-        ),
-        node_types=VENTILATION_CAPABLE_NODE_TYPES,
-    ),
-    DucoSensorEntityDescription(
-        key="time_state_end",
-        translation_key="time_state_end",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=lambda node: (
-            dt_util.utc_from_timestamp(node.ventilation.time_state_end)
-            if node.ventilation
-            and node.ventilation.state not in _CONTINUOUS_VENTILATION_STATES
-            and node.ventilation.time_state_end != 0
-            else None
-        ),
-        node_types=VENTILATION_CAPABLE_NODE_TYPES,
-    ),
+AIR_QUALITY_SENSOR_DESCRIPTIONS: tuple[DucoSensorEntityDescription, ...] = (
     DucoSensorEntityDescription(
         key="co2",
         device_class=SensorDeviceClass.CO2,
@@ -142,6 +102,51 @@ SENSOR_DESCRIPTIONS: tuple[DucoSensorEntityDescription, ...] = (
         value_fn=lambda node: node.sensor.iaq_rh if node.sensor else None,
         node_types=(NodeType.BSRH, NodeType.UCRH, NodeType.VLVRH, NodeType.VLVCO2RH),
     ),
+)
+
+
+SENSOR_DESCRIPTIONS: tuple[DucoSensorEntityDescription, ...] = (
+    DucoSensorEntityDescription(
+        key="ventilation_state",
+        translation_key="ventilation_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            state.lower()
+            for state in VentilationState
+            if state != VentilationState.UNKNOWN
+        ],
+        value_fn=lambda node: (
+            node.ventilation.state.lower()
+            if node.ventilation and node.ventilation.state != VentilationState.UNKNOWN
+            else None
+        ),
+        node_types=VENTILATION_CAPABLE_NODE_TYPES,
+    ),
+    DucoSensorEntityDescription(
+        key="target_flow_level",
+        translation_key="target_flow_level",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        suggested_display_precision=0,
+        value_fn=lambda node: (
+            node.ventilation.flow_lvl_tgt if node.ventilation else None
+        ),
+        node_types=VENTILATION_CAPABLE_NODE_TYPES,
+    ),
+    DucoSensorEntityDescription(
+        key="time_state_end",
+        translation_key="time_state_end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda node: (
+            dt_util.utc_from_timestamp(node.ventilation.time_state_end)
+            if node.ventilation
+            and node.ventilation.state not in _CONTINUOUS_VENTILATION_STATES
+            and node.ventilation.time_state_end != 0
+            else None
+        ),
+        node_types=VENTILATION_CAPABLE_NODE_TYPES,
+    ),
+    *AIR_QUALITY_SENSOR_DESCRIPTIONS,
 )
 
 BOX_SENSOR_DESCRIPTIONS: tuple[DucoBoxSensorEntityDescription, ...] = (
@@ -244,8 +249,7 @@ async def async_setup_entry(
     # we can detect both newly added and stale (deregistered) nodes on every
     # coordinator update.
     known_nodes: set[int] = set()
-    # Track optional box-level sensors separately so they can still be added
-    # later if their capability probe transiently failed during initial setup.
+    # Optional box sensors can first report a value after setup.
     known_box_sensors: set[tuple[int, str]] = set()
 
     @callback
@@ -304,6 +308,17 @@ async def async_setup_entry(
 
             if node.general.node_type != NodeType.BOX:
                 continue
+
+            for node_description in AIR_QUALITY_SENSOR_DESCRIPTIONS:
+                description_key = (node.node_id, node_description.key)
+                if description_key in known_box_sensors:
+                    continue
+                if node_description.value_fn(node) is None:
+                    continue
+                known_box_sensors.add(description_key)
+                new_entities.append(
+                    DucoSensorEntity(coordinator, node, node_description)
+                )
 
             for description in BOX_SENSOR_DESCRIPTIONS:
                 description_key = (node.node_id, description.key)

@@ -56,7 +56,7 @@ async def test_light_state(
 ) -> None:
     """Test light entity state with floodlight."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "color_temp":
             return color_temp is not None
         return True
@@ -205,7 +205,7 @@ async def test_host_light_turn_off(
 ) -> None:
     """Test host light turn off service."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "power_led":
             return False
         return True
@@ -244,7 +244,7 @@ async def test_host_light_turn_on(
 ) -> None:
     """Test host light turn on service."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "power_led":
             return False
         return True

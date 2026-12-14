@@ -21,6 +21,7 @@ from homeassistant.components.growatt_server.const import (
     DEVICE_SCAN_INTERVAL,
     DOMAIN,
     LOGIN_INVALID_AUTH_CODE,
+    RATE_LIMIT_RETRY_AFTER,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -284,6 +285,58 @@ async def test_classic_api_coordinator_auth_failed_triggers_reauth(
     assert hass.states.get("sensor.tlx123456_output_power").state == STATE_UNAVAILABLE
 
 
+async def test_classic_api_coordinator_rate_limited(
+    hass: HomeAssistant,
+    mock_growatt_classic_api,
+    mock_config_entry_classic: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a rate-limited classic API login fails the update without a traceback."""
+    mock_growatt_classic_api.device_list.return_value = [
+        {"deviceSn": "TLX123456", "deviceType": "tlx"}
+    ]
+    mock_growatt_classic_api.plant_info.return_value = {
+        "deviceList": [],
+        "totalEnergy": 1250.0,
+        "todayEnergy": 12.5,
+        "invTodayPpv": 2500,
+        "plantMoneyText": "123.45/USD",
+    }
+    mock_growatt_classic_api.tlx_detail.return_value = {
+        "data": {"deviceSn": "TLX123456"}
+    }
+
+    await setup_integration(hass, mock_config_entry_classic)
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+
+    mock_growatt_classic_api.login.side_effect = growattServer.GrowattRateLimitError(
+        error_code="507"
+    )
+
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.tlx123456_output_power").state == STATE_UNAVAILABLE
+    assert "The Growatt rate limit was exceeded, will retry later" in caplog.text
+    assert "Unexpected error" not in caplog.text
+
+    # Polling pauses for the retry delay, then recovers
+    mock_growatt_classic_api.login.side_effect = None
+    mock_growatt_classic_api.login.reset_mock()
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_not_called()
+
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_called()
+
+
 async def test_classic_api_setup(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -439,6 +492,40 @@ async def test_classic_api_login_failures(
     await setup_integration(hass, mock_config_entry_classic)
 
     assert mock_config_entry_classic.state is ConfigEntryState.SETUP_ERROR
+
+
+@pytest.mark.parametrize("method", ["login", "device_list"])
+async def test_classic_api_setup_rate_limited(
+    hass: HomeAssistant,
+    mock_growatt_classic_api,
+    mock_config_entry_classic: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    method: str,
+) -> None:
+    """Test a Classic API rate limit during setup schedules a retry."""
+    getattr(
+        mock_growatt_classic_api, method
+    ).side_effect = growattServer.GrowattRateLimitError(error_code="507")
+
+    await setup_integration(hass, mock_config_entry_classic)
+
+    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_RETRY
+    assert (
+        mock_config_entry_classic.reason
+        == "The Growatt rate limit was exceeded, will retry later"
+    )
+
+    # The normal setup retry backoff must not log in again
+    getattr(mock_growatt_classic_api, method).side_effect = None
+    freezer.tick(RATE_LIMIT_RETRY_AFTER - timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry_classic.state is ConfigEntryState.SETUP_RETRY
+
+    freezer.tick(timedelta(seconds=4))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.parametrize(
@@ -741,9 +828,35 @@ async def test_setup_reuses_cached_api_from_migration(
     assert mock_config_entry.entry_id not in _CACHED_APIS
 
 
+@pytest.mark.parametrize(
+    ("method", "exception", "reason"),
+    [
+        pytest.param(
+            "login",
+            requests.exceptions.RequestException("Network error"),
+            "Failed to resolve the plant ID from the Growatt API",
+            id="login_network_error",
+        ),
+        pytest.param(
+            "login",
+            growattServer.GrowattRateLimitError(error_code="507"),
+            "The Growatt rate limit was exceeded, will retry later",
+            id="login_rate_limited",
+        ),
+        pytest.param(
+            "plant_list",
+            growattServer.GrowattRateLimitError(error_code="507"),
+            "The Growatt rate limit was exceeded, will retry later",
+            id="plant_list_rate_limited",
+        ),
+    ],
+)
 async def test_migrate_failure_retries(
     hass: HomeAssistant,
     mock_growatt_classic_api,
+    method: str,
+    exception: Exception,
+    reason: str,
 ) -> None:
     """Test migration is retried on API failure.
 
@@ -767,20 +880,14 @@ async def test_migrate_failure_retries(
         minor_version=0,
     )
 
-    # Mock API failure (e.g., network error during login)
-    mock_growatt_classic_api.login.side_effect = requests.exceptions.RequestException(
-        "Network error"
-    )
+    getattr(mock_growatt_classic_api, method).side_effect = exception
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert (
-        mock_config_entry.reason
-        == "Failed to resolve the plant ID from the Growatt API"
-    )
+    assert mock_config_entry.reason == reason
 
     # Verify version was NOT bumped (remains 1.0)
     assert mock_config_entry.version == 1
@@ -1122,6 +1229,64 @@ async def test_classic_api_device_scan(
 
     # The scan reuses the coordinator's API session — device_list must have been
     # called exactly once (by the scan itself, not a fresh login+list cycle).
+    mock_growatt_classic_api.device_list.assert_called_once()
+
+
+async def test_classic_api_device_scan_rate_limited(
+    hass: HomeAssistant,
+    mock_growatt_classic_api,
+    mock_config_entry_classic: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the device scan does not log in during the rate limit retry delay."""
+    await setup_integration(hass, mock_config_entry_classic)
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+
+    mock_growatt_classic_api.login.side_effect = growattServer.GrowattRateLimitError(
+        error_code="507"
+    )
+    mock_growatt_classic_api.login.reset_mock()
+    freezer.tick(DEVICE_SCAN_INTERVAL - timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_called()
+
+    mock_growatt_classic_api.login.reset_mock()
+    freezer.tick(timedelta(minutes=6))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_not_called()
+
+
+async def test_classic_api_device_scan_resumes_after_rate_limit(
+    hass: HomeAssistant,
+    mock_growatt_classic_api,
+    mock_config_entry_classic: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the device scan resumes when polling doesn't retry after a rate limit."""
+    mock_config_entry_classic.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry_classic, pref_disable_polling=True
+    )
+    await hass.config_entries.async_setup(mock_config_entry_classic.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+
+    mock_growatt_classic_api.login.side_effect = growattServer.GrowattRateLimitError(
+        error_code="507"
+    )
+    mock_growatt_classic_api.login.reset_mock()
+    freezer.tick(DEVICE_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_growatt_classic_api.login.assert_called_once()
+
+    mock_growatt_classic_api.login.side_effect = None
+    mock_growatt_classic_api.device_list.reset_mock()
+    freezer.tick(RATE_LIMIT_RETRY_AFTER + timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     mock_growatt_classic_api.device_list.assert_called_once()
 
 

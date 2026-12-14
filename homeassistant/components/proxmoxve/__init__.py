@@ -1,5 +1,6 @@
 """Support for Proxmox VE."""
 
+import asyncio
 import logging
 
 from homeassistant.const import CONF_TOKEN, CONF_USERNAME, Platform
@@ -15,6 +16,7 @@ from .const import (
     DEFAULT_REALM,
 )
 from .coordinator import (
+    ProxmoxAgentCoordinator,
     ProxmoxConfigEntry,
     ProxmoxRuntimeData,
     ProxmoxSoftwareCoordinator,
@@ -38,10 +40,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProxmoxConfigEntry) -> N
     status_coordinator = ProxmoxStatusCoordinator(hass, entry)
     await status_coordinator.async_config_entry_first_refresh()
     software_coordinator = ProxmoxSoftwareCoordinator(hass, entry, status_coordinator)
-    await software_coordinator.async_config_entry_first_refresh()
+    agent_coordinator = ProxmoxAgentCoordinator(hass, entry, status_coordinator)
+    await asyncio.gather(
+        software_coordinator.async_config_entry_first_refresh(),
+        # Guest agents are optional, so failing to ping them does not fail the setup
+        agent_coordinator.async_refresh(),
+    )
 
     entry.runtime_data = ProxmoxRuntimeData(
-        status=status_coordinator, software=software_coordinator
+        status=status_coordinator,
+        software=software_coordinator,
+        agent=agent_coordinator,
     )
 
     # Register node devices before forwarding platforms so that child devices

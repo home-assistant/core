@@ -13,6 +13,7 @@ from airos.exceptions import (
     AirOSKeyDataMissingError,
     AirOSTLSCompatibilityError,
 )
+from airos.gigabeam import AirOSGigaBeam, is_gigabeam
 from airos.helpers import DetectDeviceData, async_get_firmware_data
 
 from homeassistant.const import (
@@ -115,9 +116,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> Non
             translation_domain=DOMAIN, translation_key="unknown"
         ) from err
 
-    airos_class: type[AirOS8 | AirOS6] = (
+    airos_class: type[AirOS8 | AirOS6 | AirOSGigaBeam] = (
         AirOS8 if device_data["fw_major"] == 8 else AirOS6
     )
+    # GigaBeam runs its own firmware line (v1.x), detect it by model
+    if is_gigabeam(device_data["devmodel"]):
+        airos_class = AirOSGigaBeam
 
     airos_device = airos_class(**conn_data)
 

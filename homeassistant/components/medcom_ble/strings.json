@@ -25,5 +25,10 @@
         "name": "Counts per minute"
       }
     }
+  },
+  "exceptions": {
+    "device_not_found": {
+      "message": "Could not find Medcom BLE device with address {address}: {reason}"
+    }
   }
 }

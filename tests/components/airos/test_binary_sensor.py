@@ -20,6 +20,8 @@ from . import setup_integration
         "airos_liteapgps_ap_ptmp_40mhz.json",  # v8 ptmp
         "airos_NanoStation_loco_M5_v6.3.16_XM_sta.json",  # v6 XM
         "airos_NanoStation_M5_sta_v6.3.16.json",  # v6 XW
+        "airos_GigaBeam_ap-ptp_v1.4.5.json",  # GigaBeam AP
+        "airos_GigaBeam_sta-ptp_v1.5.1.json",  # GigaBeam station
     ],
     indirect=True,
 )

@@ -137,12 +137,18 @@ async def async_token_request(
     """
     # Ambient cookies can trigger browser CSRF checks on token requests.
     session = async_get_clientsession(hass, cookies=False)
+    request_headers = CIMultiDict(headers or {})
+    if hdrs.ACCEPT not in request_headers:
+        request_headers[hdrs.ACCEPT] = "application/json"
 
     _LOGGER.debug("Sending token request to %s", token_url)
 
     try:
         resp = await session.post(
-            token_url, data=data, headers=headers, allow_redirects=allow_redirects
+            token_url,
+            data=data,
+            headers=request_headers,
+            allow_redirects=allow_redirects,
         )
         if resp.status >= 400:
             error_body = ""
