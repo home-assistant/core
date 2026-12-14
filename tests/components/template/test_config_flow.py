@@ -2228,6 +2228,12 @@ REQUIRED_OPTION_ERROR = (
             {"additional_options": "expected a mapping"},
         ),
         (
+            "sensor",
+            "{{ 1 }}",
+            {"state_class": None},
+            {"state_class": "expected str"},
+        ),
+        (
             "climate",
             "",
             {
