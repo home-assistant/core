@@ -369,7 +369,9 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
                 runtime_data.rpc_ledstrip_palettes = (
                     await device.ledstrip_list_palettes()
                 )
-            remove_stale_blu_trv_devices(hass, device, entry)
+            runtime_data.rpc_blu_trv_skipped_keys = remove_stale_blu_trv_devices(
+                hass, device, entry
+            )
         except (DeviceConnectionError, MacAddressMismatchError, RpcCallError) as err:
             await device.shutdown()
             raise ConfigEntryNotReady(
@@ -414,7 +416,10 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
                 )
 
         runtime_data.rpc_poll = ShellyRpcPollingCoordinator(hass, entry, device)
-        if get_rpc_key_ids(device.status, BLU_TRV_IDENTIFIER):
+        if any(
+            f"{BLU_TRV_IDENTIFIER}:{id_}" not in runtime_data.rpc_blu_trv_skipped_keys
+            for id_ in get_rpc_key_ids(device.status, BLU_TRV_IDENTIFIER)
+        ):
             runtime_data.rpc_blu_trv_update = ShellyBluTrvUpdateCoordinator(
                 hass, entry, device
             )

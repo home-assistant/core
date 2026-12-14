@@ -1008,15 +1008,57 @@ def get_block_device_info(
 
 
 @callback
+def async_is_blu_trv_handled_by_other_gateway(
+    hass: HomeAssistant, config_entry_id: str, ble_addr: str
+) -> bool:
+    """Return True if the BLU TRV is a sub-device of another gateway."""
+    devices = dr.async_get(hass).async_get_devices(identifiers={(DOMAIN, ble_addr)})
+    own = next((dev for dev in devices if dev.config_entry_id == config_entry_id), None)
+    return any(
+        dev.config_entry_id != config_entry_id
+        and dev.via_device_id
+        and dev.disabled_by is None
+        # Keep the older device when the TRV is already duplicated
+        and (own is None or (dev.created_at, dev.id) < (own.created_at, own.id))
+        for dev in devices
+    )
+
+
+@callback
+def async_get_blu_trv_skipped_keys(
+    hass: HomeAssistant, config_entry_id: str, config: dict[str, Any]
+) -> set[str]:
+    """Return BLU TRV keys that are handled by another gateway."""
+    return {
+        key
+        for key in config
+        if key.startswith(f"{BLU_TRV_IDENTIFIER}:")
+        and async_is_blu_trv_handled_by_other_gateway(
+            hass, config_entry_id, config[key]["addr"]
+        )
+    }
+
+
+@callback
 def remove_stale_blu_trv_devices(
     hass: HomeAssistant, rpc_device: RpcDevice, entry: ShellyConfigEntry
-) -> None:
-    """Remove stale BLU TRV devices."""
+) -> set[str]:
+    """Remove stale BLU TRV devices and return keys handled by another gateway."""
     dev_reg = dr.async_get(hass)
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     config = rpc_device.config
-    blutrv_keys = get_rpc_key_ids(config, BLU_TRV_IDENTIFIER)
-    trv_addrs = [config[f"{BLU_TRV_IDENTIFIER}:{key}"]["addr"] for key in blutrv_keys]
+    skipped_keys = async_get_blu_trv_skipped_keys(hass, entry.entry_id, config)
+    for key in skipped_keys:
+        LOGGER.warning(
+            "BLU TRV %s is already set up via another gateway and is skipped for %s",
+            config[key]["addr"],
+            entry.title,
+        )
+    trv_addrs = [
+        config[key]["addr"]
+        for key in config
+        if key.startswith(f"{BLU_TRV_IDENTIFIER}:") and key not in skipped_keys
+    ]
 
     for device in devices:
         if not device.via_device_id:
@@ -1037,6 +1079,8 @@ def remove_stale_blu_trv_devices(
 
         LOGGER.debug("Removing stale BLU TRV device %s", device.name)
         dev_reg.async_remove_device(device.id)
+
+    return skipped_keys
 
 
 @callback
