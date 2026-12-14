@@ -562,47 +562,64 @@ class MatterLight(MatterEntity, LightEntity):
             self._attr_color_mode = ColorMode.ONOFF
 
         if self._supports_aqara_effects:
-            effects_by_id: dict[int, str] = {}
-            built_in_effects: (
-                list[
-                    custom_clusters.AqaraLightingCluster.Structs.AqaraBuiltInEffectStruct
-                ]
-                | None
-            ) = self.get_matter_attribute_value(
-                custom_clusters.AqaraLightingCluster.Attributes.BuiltInEffects
-            )
-            if built_in_effects:
-                for built_in_effect in sorted(
-                    built_in_effects, key=lambda effect: effect.effectID
-                ):
-                    if (
-                        name := AQARA_LIGHTING_EFFECTS.get(
-                            built_in_effect.builtInEffectLabelID
-                        )
-                    ) is not None:
-                        effects_by_id[built_in_effect.effectID] = name
-            user_defined_effects: (
-                list[
-                    custom_clusters.AqaraLightingCluster.Structs.AqaraUserDefinedEffectStruct
-                ]
-                | None
-            ) = self.get_matter_attribute_value(
-                custom_clusters.AqaraLightingCluster.Attributes.UserDefinedEffects
-            )
-            if user_defined_effects:
-                for user_effect in user_defined_effects:
-                    if user_effect.effectName:
-                        effects_by_id[user_effect.effectID] = user_effect.effectName
-            self._aqara_effect_name_to_id = {
-                name: effect_id for effect_id, name in effects_by_id.items()
-            }
-            self._attr_effect_list = list(self._aqara_effect_name_to_id)
-            effect_id = self.get_matter_attribute_value(
-                custom_clusters.AqaraLightingCluster.Attributes.CurrentEffectID
-            )
-            self._attr_effect = (
-                effects_by_id.get(effect_id) if effect_id is not None else None
-            )
+            self._update_aqara_effects()
+
+    def _update_aqara_effects(self) -> None:
+        """Update Aqara lighting effects."""
+        effects_by_id: dict[int, str] = {}
+        effect_name_to_id: dict[str, int] = {}
+
+        def _register_effect(effect_id: int, name: str) -> None:
+            if effect_id in effects_by_id:
+                return
+            exposed_name = name
+            if exposed_name in effect_name_to_id:
+                exposed_name = f"{name} ({effect_id})"
+                suffix = 2
+                while exposed_name in effect_name_to_id:
+                    exposed_name = f"{name} ({effect_id}, {suffix})"
+                    suffix += 1
+            effects_by_id[effect_id] = exposed_name
+            effect_name_to_id[exposed_name] = effect_id
+
+        built_in_effects: (
+            list[custom_clusters.AqaraLightingCluster.Structs.AqaraBuiltInEffectStruct]
+            | None
+        ) = self.get_matter_attribute_value(
+            custom_clusters.AqaraLightingCluster.Attributes.BuiltInEffects
+        )
+        if built_in_effects:
+            for built_in_effect in sorted(
+                built_in_effects, key=lambda effect: effect.effectID
+            ):
+                if (
+                    name := AQARA_LIGHTING_EFFECTS.get(
+                        built_in_effect.builtInEffectLabelID
+                    )
+                ) is not None:
+                    _register_effect(built_in_effect.effectID, name)
+        user_defined_effects: (
+            list[
+                custom_clusters.AqaraLightingCluster.Structs.AqaraUserDefinedEffectStruct
+            ]
+            | None
+        ) = self.get_matter_attribute_value(
+            custom_clusters.AqaraLightingCluster.Attributes.UserDefinedEffects
+        )
+        if user_defined_effects:
+            for user_effect in sorted(
+                user_defined_effects, key=lambda effect: effect.effectID
+            ):
+                if user_effect.effectName:
+                    _register_effect(user_effect.effectID, user_effect.effectName)
+        self._aqara_effect_name_to_id = effect_name_to_id
+        self._attr_effect_list = list(effect_name_to_id)
+        effect_id = self.get_matter_attribute_value(
+            custom_clusters.AqaraLightingCluster.Attributes.CurrentEffectID
+        )
+        self._attr_effect = (
+            effects_by_id.get(effect_id) if effect_id is not None else None
+        )
 
     def _check_transition_blocklist(self) -> None:
         """Check if this device is reported to have non working transitions."""

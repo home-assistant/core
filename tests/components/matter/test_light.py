@@ -772,3 +772,91 @@ async def test_aqara_led_strip_t2_effects(
             blocking=True,
         )
     assert matter_client.send_device_command.call_count == 0
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+async def test_aqara_led_strip_t2_duplicate_effect_names(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test Aqara custom effect names colliding with built-in or other custom effects."""
+    entity_id = "light.aqara_led_strip_t2"
+
+    set_node_attribute(
+        matter_node,
+        1,
+        291503119,
+        8,
+        [
+            {"0": 100, "1": "sunset"},
+            {"0": 101, "1": "Party Mode"},
+            {"0": 102, "1": "Party Mode"},
+        ],
+    )
+    set_node_attribute(matter_node, 1, 291503119, 6, 100)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert "sunset" in state.attributes["effect_list"]
+    assert "sunset (100)" in state.attributes["effect_list"]
+    assert "Party Mode" in state.attributes["effect_list"]
+    assert "Party Mode (102)" in state.attributes["effect_list"]
+    assert state.attributes["effect"] == "sunset (100)"
+
+    # Built-in effect remains reachable under its original name
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": "sunset"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args_list[0] == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(effectID=19),
+    )
+    matter_client.send_device_command.reset_mock()
+
+    # Colliding custom effect is reachable under its disambiguated name
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": "sunset (100)"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args_list[0] == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(effectID=100),
+    )
+    matter_client.send_device_command.reset_mock()
+
+    # Reporting the built-in effect ID reports the built-in name
+    set_node_attribute(matter_node, 1, 291503119, 6, 19)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect"] == "sunset"
+
+    # Second duplicate custom effect is also selectable and reported distinctly
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, "effect": "Party Mode (102)"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args_list[0] == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=custom_clusters.AqaraLightingCluster.Commands.StartEffect(effectID=102),
+    )
+
+    set_node_attribute(matter_node, 1, 291503119, 6, 102)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["effect"] == "Party Mode (102)"
