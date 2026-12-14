@@ -119,6 +119,7 @@ def test_detect_radio_hardware_failure(hass: HomeAssistant) -> None:
         assert _detect_radio_hardware(hass, SKYCONNECT_DEVICE) == HardwareType.OTHER
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 @pytest.mark.parametrize(
     ("detected_hardware"),
     [HardwareType.SKYCONNECT, HardwareType.YELLOW, HardwareType.OTHER],
@@ -127,7 +128,6 @@ async def test_multipan_firmware_repair(
     hass: HomeAssistant,
     detected_hardware: HardwareType,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test creating a repair when multi-PAN firmware is installed and probed."""
@@ -210,10 +210,10 @@ async def test_multipan_firmware_no_repair_on_probe_failure(
     assert issue is None
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_multipan_firmware_retry_on_probe_ezsp(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test that ZHA is reloaded when EZSP firmware is probed."""
