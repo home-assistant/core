@@ -3,7 +3,7 @@
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from homeassistant.const import CONF_DEVICES
+from homeassistant.const import ATTR_CODE, CONF_DEVICES
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.signal_type import SignalType, SignalTypeFormat
 
@@ -177,6 +177,8 @@ CONF_VIDEO_PROFILE_NAMES = "video_profile_names"
 CONF_VIDEO_MAP = "video_map"
 CONF_VIDEO_PACKET_SIZE = "video_packet_size"
 CONF_STREAM_COUNT = "stream_count"
+# Entity options never shown, as diagnostics leave them out too
+SECRETS = (ATTR_CODE, CONF_STREAM_SOURCE)
 
 # #### Config Defaults ####
 DEFAULT_SUPPORT_AUDIO = False
