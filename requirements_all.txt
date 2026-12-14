@@ -38,7 +38,6 @@ PSNAWP==3.1.0
 # homeassistant.components.image_upload
 # homeassistant.components.matrix
 # homeassistant.components.proxy
-# homeassistant.components.qrcode
 # homeassistant.components.seven_segments
 # homeassistant.components.sighthound
 Pillow==13.0.0
@@ -276,7 +275,7 @@ aioelectricitymaps==1.2.1
 aioemonitor==1.0.5
 
 # homeassistant.components.engie_be
-aioengiebelgium==0.14.0
+aioengiebelgium==0.18.1
 
 # homeassistant.components.esphome
 aioesphomeapi==46.34.0
@@ -639,7 +638,7 @@ asusrouter==1.21.4
 # homeassistant.components.upnp
 # homeassistant.components.wiim
 # homeassistant.components.yeelight
-async-upnp-client==0.49.1
+async-upnp-client==0.49.2
 
 # homeassistant.components.arve
 asyncarve==0.1.1
@@ -679,7 +678,7 @@ av==19.0.2
 avea==1.8.0
 
 # homeassistant.components.axis
-axis==75
+axis==76
 
 # homeassistant.components.fujitsu_fglair
 ayla-iot-unofficial==1.5.2
@@ -1012,7 +1011,7 @@ energyid-webhooks==0.0.18
 energyzero==5.1.1
 
 # homeassistant.components.enocean
-enocean-async==0.20.2
+enocean-async==0.20.7
 
 # homeassistant.components.entur_public_transport
 enturclient==0.2.4
@@ -1275,7 +1274,7 @@ greenplanet-energy-api==0.1.10
 gridnet==5.0.1
 
 # homeassistant.components.growatt_server
-growattServer==2.2.0
+growattServer==2.3.2
 
 # homeassistant.components.google_sheets
 gspread==6.2.1
@@ -1308,7 +1307,7 @@ ha-xthings-cloud==1.0.5
 habiticalib==0.4.8
 
 # homeassistant.components.bluetooth
-habluetooth==8.1.3
+habluetooth==9.0.0
 
 # homeassistant.components.hanna
 hanna-cloud==0.0.7
@@ -2340,7 +2339,7 @@ pyflic==2.0.4
 pyfnip==0.2
 
 # homeassistant.components.foreca
-pyforeca==0.4.0
+pyforeca==0.5.0
 
 # homeassistant.components.forked_daapd
 pyforked-daapd==0.1.14
@@ -3012,9 +3011,6 @@ pyxeoma==1.4.2
 # homeassistant.components.yardian
 pyyardian==1.4.2
 
-# homeassistant.components.qrcode
-pyzbar==0.1.9
-
 # homeassistant.components.zerproc
 pyzerproc==0.4.8
 
@@ -3342,7 +3338,7 @@ temperusb==1.6.1
 # homeassistant.components.tesla_fleet
 # homeassistant.components.teslemetry
 # homeassistant.components.tessie
-tesla-fleet-api==1.25.0
+tesla-fleet-api==1.26.0
 
 # homeassistant.components.powerwall
 tesla-powerwall==0.5.3
@@ -3485,7 +3481,7 @@ vegehub==0.1.26
 vehicle==3.0.0
 
 # homeassistant.components.velbus
-velbus-aio==2026.11.4
+velbus-aio==2026.12.2
 
 # homeassistant.components.venstar
 venstarcolortouch==0.22
