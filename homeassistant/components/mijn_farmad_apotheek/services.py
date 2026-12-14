@@ -288,13 +288,15 @@ async def _async_order_medication(call: ServiceCall) -> ServiceResponse:
         cnk, description = await _async_get_product(
             data, apb, call.data[FarmadServiceArgument.PRODUCT]
         )
+    except FarmadError as err:
+        _LOGGER.debug("Ordering at pharmacy %s failed: %s", apb, err)
+        raise _handle_farmad_error(call, entry, err, "order_failed") from err
+    product = DraftProduct(
+        product_cnk=cnk, quantity=call.data[FarmadServiceArgument.QUANTITY]
+    )
+    try:
         basket_id = await _async_place_order(
-            data,
-            apb,
-            DraftProduct(
-                product_cnk=cnk, quantity=call.data[FarmadServiceArgument.QUANTITY]
-            ),
-            call.data.get(FarmadServiceArgument.COMMENT),
+            data, apb, product, call.data.get(FarmadServiceArgument.COMMENT)
         )
     except FarmadError as err:
         _LOGGER.debug("Ordering at pharmacy %s failed: %s", apb, err)
