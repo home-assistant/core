@@ -39,7 +39,6 @@ SUGGESTION_CONFIRMATION_REQUIRED = {
     "mount_execute_remove",
     "mount_move_local_data",
     "system_adopt_data_disk",
-    "system_execute_reboot",
 }
 
 

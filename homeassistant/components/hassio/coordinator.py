@@ -112,7 +112,6 @@ from .const import (
     ISSUE_KEY_CORE_DEPRECATED_TCP_API_REQUEST,
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
     ISSUE_KEY_SYSTEM_FREE_SPACE,
-    ISSUE_KEY_SYSTEM_REBOOT_REQUIRED,
     ISSUE_LEARN_MORE_URLS,
     ISSUE_MOUNT_MOUNT_FAILED,
     PLACEHOLDER_KEY_ADDON,
@@ -147,12 +146,13 @@ INFO_URL_UNSUPPORTED = "https://www.home-assistant.io/more-info/unsupported"
 UNSUPPORTED_SKIP_REPAIR = {"privileged"}
 
 # Keys (type + context) of issues that when found should be made into a repair.
+# A required reboot is not one of them: it is mirrored into the system state,
+# which the frontend shows on its own.
 ISSUE_KEYS_FOR_REPAIRS = {
     ISSUE_KEY_ADDON_APP_PORT_CONFLICT,
     ISSUE_KEY_ADDON_BOOT_FAIL,
     ISSUE_MOUNT_MOUNT_FAILED,
     "issue_system_multiple_data_disks",
-    ISSUE_KEY_SYSTEM_REBOOT_REQUIRED,
     ISSUE_KEY_SYSTEM_DOCKER_CONFIG,
     ISSUE_KEY_ADDON_DETACHED_ADDON_MISSING,
     ISSUE_KEY_ADDON_DETACHED_ADDON_REMOVED,
