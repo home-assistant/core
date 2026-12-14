@@ -3004,6 +3004,77 @@ async def test_restore_state(
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
+@pytest.mark.parametrize(
+    ("config", "expected_color_temp_kelvin", "expected_max_color_temp_kelvin"),
+    [
+        pytest.param(
+            {"min_mireds": "{{ 100 }}"},
+            8333,
+            10000,
+            id="range_kept",
+        ),
+        pytest.param({}, None, 6535, id="range_removed"),
+    ],
+)
+async def test_restore_temperature_outside_range(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    config: ConfigType,
+    expected_color_temp_kelvin: int | None,
+    expected_max_color_temp_kelvin: int,
+) -> None:
+    """Test a restored temperature outside the configured range is discarded."""
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_LIGHT,
+        STATE_ON,
+        saved_extra_data={
+            "is_on": True,
+            "brightness": None,
+            "color_mode": ColorMode.COLOR_TEMP,
+            "color_temp_kelvin": 8333,
+            "effect_list": None,
+            "effect": None,
+            "hs_color": None,
+            "max_color_temp_kelvin": 10000,
+            "min_color_temp_kelvin": 2000,
+            "rgb_color": None,
+            "rgbw_color": None,
+            "rgbww_color": None,
+            "supported_color_modes": [ColorMode.COLOR_TEMP],
+            "xy_color": None,
+        },
+    )
+
+    await setup_restore_template_entity(
+        hass,
+        TEST_LIGHT,
+        style,
+        {
+            "turn_on": [],
+            "turn_off": [],
+            "set_temperature": [],
+            **config,
+        },
+    )
+
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    assert_state_and_attributes(
+        hass,
+        TEST_LIGHT,
+        STATE_ON,
+        {
+            "color_temp_kelvin": expected_color_temp_kelvin,
+            "max_color_temp_kelvin": expected_max_color_temp_kelvin,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
 async def test_saving_state(
     hass: HomeAssistant,
     style: ConfigurationStyle,

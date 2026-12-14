@@ -1120,6 +1120,12 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
         ):
             if self.option_restorable(option):
                 setattr(self, attribute, value)
+        min_kelvin, max_kelvin = self._color_temp_range
+        if (
+            self._attr_color_temp_kelvin is not None
+            and not min_kelvin <= self._attr_color_temp_kelvin <= max_kelvin
+        ):
+            self._attr_color_temp_kelvin = None
 
 
 class StateLightEntity(TemplateEntity, AbstractTemplateLight):
