@@ -22,7 +22,6 @@ from homeassistant.components.timer_list import (
     DOMAIN as TIMER_LIST_DOMAIN,
     TimerItem,
     TimerListEntity,
-    TimerListEntityFeature,
     TimerStatus,
     async_get_timer_list_entity,
 )
@@ -1037,12 +1036,9 @@ class StartTimerIntentHandler(intent.IntentHandler):
             for entity_id in _async_get_device_timer_list_entity_ids(
                 hass, intent_obj.device_id
             ):
-                entity = async_get_timer_list_entity(hass, entity_id)
-                if entity is not None and (
-                    (entity.supported_features or 0)
-                    & TimerListEntityFeature.CREATE_TIMER
-                ):
-                    timer_list = entity
+                if (
+                    timer_list := async_get_timer_list_entity(hass, entity_id)
+                ) is not None:
                     break
 
         if (
