@@ -524,9 +524,16 @@ async def async_get_integration_descriptions(
             continue
 
         for integration_type in ("integration", "helper"):
-            if integration.domain not in core_flows[integration_type]:
+            flows = core_flows[integration_type]
+            if (entry := flows.get(integration.domain)) is None:
                 continue
-            del core_flows[integration_type][integration.domain]
+            if "integrations" in entry:
+                # Brand group: only remove the overridden member, keep the rest
+                entry["integrations"].pop(integration.domain, None)
+                if not entry["integrations"]:
+                    del flows[integration.domain]
+            else:
+                del flows[integration.domain]
         if integration.domain in core_flows["translated_name"]:
             core_flows["translated_name"].remove(integration.domain)
 

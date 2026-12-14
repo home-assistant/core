@@ -940,6 +940,34 @@ async def test_integration_descriptions_custom_connectivity(
     assert custom["custom_plain"]["connectivity"] == []
 
 
+async def test_integration_descriptions_custom_overrides_brand_member(
+    hass: HomeAssistant,
+) -> None:
+    """Test a custom integration replacing a brand member keeps the brand."""
+    # "nad" is a brand group in the generated data holding the "nad" and
+    # "nad_infrared" integrations.
+    custom_components = {
+        "nad": loader.Integration(
+            hass,
+            "custom_components.nad",
+            None,
+            {"domain": "nad", "name": "NAD", "config_flow": True},
+        )
+    }
+
+    with patch(
+        "homeassistant.loader.async_get_custom_components",
+        return_value=custom_components,
+    ):
+        descriptions = await loader.async_get_integration_descriptions(hass)
+
+    core = descriptions["core"]["integration"]
+    assert "nad" in core
+    assert "nad" not in core["nad"]["integrations"]
+    assert "nad_infrared" in core["nad"]["integrations"]
+    assert descriptions["custom"]["integration"]["nad"]["name"] == "NAD"
+
+
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_get_custom_components_concurrent_load_cancelled(
     hass: HomeAssistant,
