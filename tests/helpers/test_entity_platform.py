@@ -1936,6 +1936,7 @@ async def test_entity_info_added_to_entity_registry(
         original_device_class="mock-device-class",
         original_icon="nice:icon",
         original_name="best name",
+        original_unit_of_measurement=PERCENTAGE,
         options=None,
         suggested_object_id=None,
         supported_features=5,
@@ -2747,10 +2748,6 @@ async def test_area_influences_entity_id(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="The registry strips only the user-set device name from legacy names",
-)
 async def test_legacy_entity_added_to_user_renamed_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

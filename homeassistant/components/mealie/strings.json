@@ -281,6 +281,10 @@
           "description": "[%key:component::mealie::services::get_mealplan::fields::config_entry_id::description%]",
           "name": "[%key:component::mealie::services::get_mealplan::fields::config_entry_id::name%]"
         },
+        "page": {
+          "description": "The page of recipes to return (default: first). The response includes the total number of pages available.",
+          "name": "Page"
+        },
         "result_limit": {
           "description": "Maximum number of recipes to return (default: 10).",
           "name": "Result limit"

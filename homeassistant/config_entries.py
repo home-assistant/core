@@ -24,6 +24,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, TypedDict, cast, override
 
 from async_interrupt import interrupt
+import orjson
 import probatio
 from propcache.api import cached_property
 
@@ -77,6 +78,9 @@ from .helpers.frame import ReportBehavior, report_usage
 from .helpers.json import (
     cached_json_fragment,
     cached_json_fragment_sorted,
+    find_paths_unserializable_data,
+    json_dumps_sorted,
+    json_encoder_default,
     json_fragment,
     save_json,
 )
@@ -96,6 +100,7 @@ from .util.async_ import create_eager_task
 from .util.decorator import Registry
 from .util.dt import utc_from_timestamp, utcnow
 from .util.enum import try_parse_enum
+from .util.file import write_utf8_file_atomic
 
 if TYPE_CHECKING:
     from .components.bluetooth import BluetoothServiceInfoBleak
@@ -151,6 +156,7 @@ SETUP_RETRY_AFTER_MAX_WAIT = 86400  # 1 day
 
 ISSUE_UNIQUE_ID_COLLISION = "config_entry_unique_id_collision"
 ISSUE_UNIQUE_ID_COLLISIONS_REMOVED = "config_entry_unique_id_collisions_removed"
+ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED = "config_entry_unserializable_removed"
 UNIQUE_ID_COLLISION_TITLE_LIMIT = 5
 
 
@@ -473,6 +479,7 @@ class ConfigEntry[_DataT = Any]:
     _background_tasks: set[asyncio.Future[Any]]
     _integration_for_domain: loader.Integration | None
     _tries: int
+    _migration_pending: bool
     created_at: datetime
     modified_at: datetime
     discovery_keys: MappingProxyType[str, tuple[DiscoveryKey, ...]]
@@ -605,6 +612,7 @@ class ConfigEntry[_DataT = Any]:
 
         _setter(self, "_integration_for_domain", None)
         _setter(self, "_tries", 0)
+        _setter(self, "_migration_pending", False)
         _setter(self, "created_at", created_at or utcnow())
         _setter(self, "modified_at", modified_at or utcnow())
         _setter(self, "discovery_keys", discovery_keys)
@@ -762,8 +770,6 @@ class ConfigEntry[_DataT = Any]:
         hass: HomeAssistant,
         integration: loader.Integration,
         exc: BaseException,
-        *,
-        migration: bool = False,
     ) -> tuple[_SetupErrorReason, bool]:
         """Log a config entry setup or migration error and extract its reason.
 
@@ -789,7 +795,7 @@ class ConfigEntry[_DataT = Any]:
             )
             logger.exception(
                 "Error migrating entry %s for %s: %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s: %s",
                 self.title,
                 self.domain,
@@ -815,9 +821,7 @@ class ConfigEntry[_DataT = Any]:
                 auth_message,
             )
             logger.debug("Full exception", exc_info=True)  # noqa: LOG014
-            if not migration:
-                # Reauth flows assume post-migration config entry state
-                self.async_start_reauth_if_available(hass)
+            self.async_start_reauth_if_available(hass)
 
         elif isinstance(exc, ConfigEntryNotReady):
             reason = _SetupErrorReason(
@@ -851,7 +855,7 @@ class ConfigEntry[_DataT = Any]:
             )
             logger.info(
                 "Config entry migration '%s' for %s integration not %s; Retrying in %d seconds"
-                if migration
+                if self._migration_pending
                 else "Config entry '%s' for %s integration not %s; Retrying in %d seconds",
                 self.title,
                 self.domain,
@@ -881,7 +885,7 @@ class ConfigEntry[_DataT = Any]:
             if (task := asyncio.current_task()) and task.cancelling() > 0:
                 logger.exception(
                     "Migration of config entry '%s' for %s integration cancelled"
-                    if migration
+                    if self._migration_pending
                     else "Setup of config entry '%s' for %s integration cancelled",
                     self.title,
                     self.domain,
@@ -899,7 +903,7 @@ class ConfigEntry[_DataT = Any]:
             # This was not a "real" cancellation, log it and treat as a normal error.
             logger.exception(
                 "Error migrating entry %s for %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s",
                 self.title,
                 integration.domain,
@@ -908,7 +912,7 @@ class ConfigEntry[_DataT = Any]:
         else:
             logger.exception(
                 "Error migrating entry %s for %s"
-                if migration
+                if self._migration_pending
                 else "Error setting up entry %s for %s",
                 self.title,
                 integration.domain,
@@ -1000,7 +1004,7 @@ class ConfigEntry[_DataT = Any]:
                 Exception,  # noqa: BLE001
             ) as exc:
                 reason, retry_later = self.__async_handle_config_entry_setup_error(
-                    hass, integration, exc, migration=True
+                    hass, integration, exc
                 )
                 if retry_later:
                     return
@@ -1290,6 +1294,14 @@ class ConfigEntry[_DataT = Any]:
         Raises:
             Exception: Driven by the integration being migrated.
         """
+        self._migration_pending = True
+        if not await self._async_migrate(hass):
+            return False
+        self._migration_pending = False
+        return True
+
+    async def _async_migrate(self, hass: HomeAssistant) -> bool:
+        """Migrate an entry, see async_migrate."""
         if (handler := HANDLERS.get(self.domain)) is None:
             self.logger.error(
                 "Flow handler not found for entry %s for %s", self.title, self.domain
@@ -1437,7 +1449,18 @@ class ConfigEntry[_DataT = Any]:
         context: ConfigFlowContext | None = None,
         data: dict[str, Any] | None = None,
     ) -> None:
-        """Start a reauth flow."""
+        """Start a reauth flow.
+
+        Does nothing while a migration of the entry is in progress or has failed.
+        """
+        if self._migration_pending:
+            # Reauth flows assume post-migration config entry state
+            self.logger.debug(
+                "Not starting reauth flow for %s (%s), the entry is not migrated",
+                self.title,
+                self.domain,
+            )
+            return
         # We will check this again in the task when we hold the lock,
         # but we also check it now to try to avoid creating the task.
         if any(self.async_get_active_flows(hass, {SOURCE_RECONFIGURE, SOURCE_REAUTH})):
@@ -2286,6 +2309,14 @@ class ConfigEntryStore(storage.Store[dict[str, list[dict[str, Any]]]]):
         return data
 
 
+def _json_default_repr(obj: Any) -> Any:
+    """Encode objects which can't be serialized to JSON as their repr."""
+    try:
+        return json_encoder_default(obj)
+    except Exception:  # noqa: BLE001
+        return repr(obj)
+
+
 class ConfigEntries:
     """Manage the configuration entries.
 
@@ -2304,6 +2335,7 @@ class ConfigEntries:
         # Colliding entries which were not loaded, kept in the store until they
         # are backed up and cleaned up after
         self._unloaded_colliding_entries: list[dict[str, Any]] = []
+        self._unserializable_entry_ids: set[str] = set()
         self._initialized = asyncio.Event()
         EntityRegistryDisabledHandler(hass).async_setup()
 
@@ -3186,7 +3218,7 @@ class ConfigEntries:
                     atomic_writes=True,
                 )
             )
-        except HomeAssistantError:
+        except HomeAssistantError as err:
             # The backup is retried on next start
             for entry, kept_entry in removed_entries:
                 _LOGGER.error(
@@ -3194,7 +3226,7 @@ class ConfigEntries:
                         "Config entry '%s' (%s) of integration %s was not loaded"
                         " because config entry '%s' (%s) has the same unique id"
                         " '%s'. It could not be backed up to %s and is kept in"
-                        " storage"
+                        " storage: %s"
                     ),
                     entry["title"],
                     entry["entry_id"],
@@ -3203,6 +3235,7 @@ class ConfigEntries:
                     kept_entry.entry_id,
                     kept_entry.unique_id,
                     path,
+                    err,
                 )
             return
 
@@ -3262,13 +3295,133 @@ class ConfigEntries:
     @callback
     def _data_to_save(self) -> dict[str, list[dict[str, Any]]]:
         """Return data to save."""
-        # typing does not know that the storage fragment will serialize to a dict
-        return {
-            "entries": [
-                *self._unloaded_colliding_entries,
-                *(entry.as_storage_fragment for entry in self._entries.values()),  # type: ignore[list-item]
-            ]
-        }
+        entries: list[dict[str, Any]] = [*self._unloaded_colliding_entries]
+        unserializable_entries: list[ConfigEntry] = []
+        for entry in self._entries.values():
+            try:
+                # typing does not know that the storage fragment will serialize to a dict
+                entries.append(entry.as_storage_fragment)  # type: ignore[arg-type]
+            except TypeError:
+                if entry.entry_id not in self._unserializable_entry_ids:
+                    self._unserializable_entry_ids.add(entry.entry_id)
+                    unserializable_entries.append(entry)
+
+        if unserializable_entries:
+            self._async_handle_unserializable_entries(unserializable_entries)
+
+        return {"entries": entries}
+
+    @callback
+    def _async_handle_unserializable_entries(self, entries: list[ConfigEntry]) -> None:
+        """Log and back up entries which can't be serialized, and remove them."""
+        timestamp = f"{utcnow():%Y%m%d%H%M%S%f}"
+        path = self.hass.config.path(
+            storage.STORAGE_DIR, f"{STORAGE_KEY}.unserializable.{timestamp}.json"
+        )
+        for entry in entries:
+            entry.logger.warning(
+                (
+                    "Config entry '%s' (%s) of integration %s contains data which"
+                    " can't be serialized to JSON: %s. It is not saved, it is backed"
+                    " up to %s and will be removed when Home Assistant has started,"
+                    " please %s"
+                ),
+                entry.title,
+                entry.entry_id,
+                entry.domain,
+                self._format_unserializable_data(entry),
+                path,
+                async_suggest_report_issue(self.hass, integration_domain=entry.domain),
+            )
+        # The backup doesn't need the registries, so it's written right away
+        backup_task = self.hass.async_create_background_task(
+            self._async_back_up_unserializable_entries(entries, path),
+            "config entries unserializable backup",
+        )
+
+        # Remove once started, when the registries have loaded
+        async def _async_remove_unserializable(hass: HomeAssistant) -> None:
+            await self._async_remove_unserializable_entries(
+                entries, timestamp, path, await backup_task
+            )
+
+        async_at_started(self.hass, _async_remove_unserializable)
+
+    async def _async_back_up_unserializable_entries(
+        self, entries: list[ConfigEntry], path: str
+    ) -> bool:
+        """Back up entries which can't be serialized, return if successful."""
+        try:
+            backup = orjson.dumps(
+                {"entries": [entry.as_dict() for entry in entries]},
+                option=orjson.OPT_INDENT_2 | orjson.OPT_NON_STR_KEYS,
+                default=_json_default_repr,
+            )
+            await self.hass.async_add_executor_job(
+                write_utf8_file_atomic, path, backup, True, "wb"
+            )
+        except (TypeError, HomeAssistantError) as err:
+            for entry in entries:
+                entry.logger.error(
+                    "Config entry '%s' (%s) of integration %s could not be backed up"
+                    " to %s: %s",
+                    entry.title,
+                    entry.entry_id,
+                    entry.domain,
+                    path,
+                    err,
+                )
+            return False
+        return True
+
+    async def _async_remove_unserializable_entries(
+        self,
+        entries: list[ConfigEntry],
+        timestamp: str,
+        path: str,
+        backed_up: bool,
+    ) -> None:
+        """Remove entries which can't be serialized."""
+        removed: list[ConfigEntry] = []
+        for entry in entries:
+            # The entry may have been removed in the meantime
+            if self._entries.get(entry.entry_id) is not entry:
+                self._unserializable_entry_ids.discard(entry.entry_id)
+                continue
+            # require_restart is intentionally ignored
+            await self.async_remove(entry.entry_id)
+            # Kept until removed, so saves during the unload don't queue it again
+            self._unserializable_entry_ids.discard(entry.entry_id)
+            removed.append(entry)
+        if not removed or not backed_up:
+            return
+
+        ir.async_create_issue(
+            self.hass,
+            HOMEASSISTANT_DOMAIN,
+            f"{ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED}_{timestamp}",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED,
+            translation_placeholders={
+                "backup_path": path,
+                "entries": "\n".join(
+                    f"- '{entry.title}' ({entry.domain})" for entry in removed
+                ),
+            },
+        )
+
+    @staticmethod
+    def _format_unserializable_data(entry: ConfigEntry) -> str:
+        """Return the paths and types of the data which can't be serialized."""
+        # Only paths and types, the data may contain secrets
+        return ", ".join(
+            f"{path} ({type(value).__name__})"
+            for path, value in find_paths_unserializable_data(
+                entry.as_dict(), dump=json_dumps_sorted
+            ).items()
+        )
 
     async def async_wait_component(self, entry: ConfigEntry) -> bool:
         """Wait for an entry's component to load and return if the entry is loaded.

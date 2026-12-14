@@ -1,0 +1,1070 @@
+{
+  "endpoint": "https://apigw.tuyacn.com",
+  "mqtt_connected": true,
+  "disabled_by": null,
+  "disabled_polling": false,
+  "name": "三相电能表",
+  "category": "zndb",
+  "product_id": "4z5h9tewp1vdhyff",
+  "product_name": "Three Phase Energy Meter",
+  "online": true,
+  "sub": false,
+  "time_zone": "+08:00",
+  "active_time": "2026-12-03T03:24:16+00:00",
+  "create_time": "2026-12-03T03:24:16+00:00",
+  "update_time": "2026-12-03T03:24:16+00:00",
+  "function": {
+    "energy_month": {
+      "type": "Json",
+      "value": {}
+    },
+    "energy_daily": {
+      "type": "Json",
+      "value": {}
+    },
+    "frozen_time_set": {
+      "type": "Json",
+      "value": {}
+    },
+    "switch_prepayment": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "clear_energy": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "charge_energy": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      }
+    },
+    "switch": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "alarm_set_2": {
+      "type": "Json",
+      "value": {}
+    },
+    "event_clear": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "tariff_period": {
+      "type": "String",
+      "value": {}
+    },
+    "calibration_comp": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": -99999,
+        "max": 99999,
+        "scale": 0,
+        "step": 1
+      }
+    },
+    "goods_price": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": 0,
+        "max": 999999,
+        "scale": 2,
+        "step": 1
+      }
+    },
+    "price_set": {
+      "type": "Raw",
+      "value": {}
+    },
+    "clear": {
+      "type": "Boolean",
+      "value": {}
+    }
+  },
+  "local_strategy": {
+    "1": {
+      "value_convert": "default",
+      "status_code": "forward_energy_total",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_total\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "2": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_total",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_total\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "3": {
+      "value_convert": "db_v1_month",
+      "status_code": "energy_month",
+      "config_item": {
+        "statusFormat": "{\"energy_month\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "4": {
+      "value_convert": "db_v1_daily",
+      "status_code": "energy_daily",
+      "config_item": {
+        "statusFormat": "{\"energy_daily\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "6": {
+      "value_convert": "db_v1_params",
+      "status_code": "phase_a",
+      "config_item": {
+        "statusFormat": "{\"phase_a\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "7": {
+      "value_convert": "db_v1_params",
+      "status_code": "phase_b",
+      "config_item": {
+        "statusFormat": "{\"phase_b\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "8": {
+      "value_convert": "db_v1_params",
+      "status_code": "phase_c",
+      "config_item": {
+        "statusFormat": "{\"phase_c\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "9": {
+      "value_convert": "default",
+      "status_code": "power_total",
+      "config_item": {
+        "statusFormat": "{\"power_total\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW\",\"min\":-99999999,\"max\":999999999,\"scale\":3,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "10": {
+      "value_convert": "default",
+      "status_code": "fault",
+      "config_item": {
+        "statusFormat": "{\"fault\":\"$\"}",
+        "valueDesc": "{\"label\":[\"ov_cr\",\"unbalance_alarm\",\"ov_vol\",\"undervoltage_alarm\",\"miss_phase_alarm\",\"outage_alarm\",\"magnetism_alarm\",\"terminal_alarm\",\"cover_alarm\",\"credit_alarm\",\"no_balance_alarm\",\"battery_alarm\",\"meter_hardware_alarm\",\"overdraft_unlim\",\"arrear_outage\",\"overdraft_use\",\"pf_abnormal\",\"ov_pwr\"]}",
+        "valueType": "Bitmap",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "11": {
+      "value_convert": "db_v1_frozen",
+      "status_code": "frozen_time_set",
+      "config_item": {
+        "statusFormat": "{\"frozen_time_set\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "12": {
+      "value_convert": "default",
+      "status_code": "switch_prepayment",
+      "config_item": {
+        "statusFormat": "{\"switch_prepayment\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "13": {
+      "value_convert": "default",
+      "status_code": "balance_energy",
+      "config_item": {
+        "statusFormat": "{\"balance_energy\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":-9999999,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "14": {
+      "value_convert": "default",
+      "status_code": "clear_energy",
+      "config_item": {
+        "statusFormat": "{\"clear_energy\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "15": {
+      "value_convert": "default",
+      "status_code": "charge_energy",
+      "config_item": {
+        "statusFormat": "{\"charge_energy\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "16": {
+      "value_convert": "default",
+      "status_code": "switch",
+      "config_item": {
+        "statusFormat": "{\"switch\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "17": {
+      "value_convert": "db_v1_alarm",
+      "status_code": "alarm_set_2",
+      "config_item": {
+        "statusFormat": "{\"alarm_set_2\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Json",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "18": {
+      "value_convert": "default",
+      "status_code": "meter_id",
+      "config_item": {
+        "statusFormat": "{\"meter_id\":\"$\"}",
+        "valueDesc": "{\"maxlen\":255}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "20": {
+      "value_convert": "default",
+      "status_code": "event_clear",
+      "config_item": {
+        "statusFormat": "{\"event_clear\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "21": {
+      "value_convert": "default",
+      "status_code": "forward_energy_t1",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_t1\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "22": {
+      "value_convert": "default",
+      "status_code": "forward_energy_t2",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_t2\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "23": {
+      "value_convert": "default",
+      "status_code": "forward_energy_t3",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_t3\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "24": {
+      "value_convert": "default",
+      "status_code": "forward_energy_t4",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_t4\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "25": {
+      "value_convert": "db_v1_data",
+      "status_code": "for_energy_t1_stamp",
+      "config_item": {
+        "statusFormat": "{\"for_energy_t1_stamp\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "26": {
+      "value_convert": "db_v1_data",
+      "status_code": "for_energy_t2_stamp",
+      "config_item": {
+        "statusFormat": "{\"for_energy_t2_stamp\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "27": {
+      "value_convert": "db_v1_data",
+      "status_code": "for_energy_t3_stamp",
+      "config_item": {
+        "statusFormat": "{\"for_energy_t3_stamp\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "28": {
+      "value_convert": "db_v1_data",
+      "status_code": "for_energy_t4_stamp",
+      "config_item": {
+        "statusFormat": "{\"for_energy_t4_stamp\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "29": {
+      "value_convert": "db_v1_data",
+      "status_code": "for_energy_tal_stamp",
+      "config_item": {
+        "statusFormat": "{\"for_energy_tal_stamp\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "30": {
+      "value_convert": "db_v1_tariff",
+      "status_code": "tariff_period",
+      "config_item": {
+        "statusFormat": "{\"tariff_period\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "String",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "32": {
+      "value_convert": "default",
+      "status_code": "ct_ration",
+      "config_item": {
+        "statusFormat": "{\"ct_ration\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Raw",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "33": {
+      "value_convert": "default",
+      "status_code": "pt_ration",
+      "config_item": {
+        "statusFormat": "{\"pt_ration\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Raw",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "34": {
+      "value_convert": "default",
+      "status_code": "calibration_comp",
+      "config_item": {
+        "statusFormat": "{\"calibration_comp\":\"$\"}",
+        "valueDesc": "{\"unit\":\"\",\"min\":-99999,\"max\":99999,\"scale\":0,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "36": {
+      "value_convert": "default",
+      "status_code": "electric_total",
+      "config_item": {
+        "statusFormat": "{\"electric_total\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":999999999,\"scale\":3,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "38": {
+      "value_convert": "default",
+      "status_code": "goods_price",
+      "config_item": {
+        "statusFormat": "{\"goods_price\":\"$\"}",
+        "valueDesc": "{\"unit\":\"\",\"min\":0,\"max\":999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "41": {
+      "value_convert": "default",
+      "status_code": "price_set",
+      "config_item": {
+        "statusFormat": "{\"price_set\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Raw",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "43": {
+      "value_convert": "default",
+      "status_code": "clear",
+      "config_item": {
+        "statusFormat": "{\"clear\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "44": {
+      "value_convert": "default",
+      "status_code": "online_state",
+      "config_item": {
+        "statusFormat": "{\"online_state\":\"$\"}",
+        "valueDesc": "{\"range\":[\"offline\",\"online\"]}",
+        "valueType": "Enum",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "47": {
+      "value_convert": "default",
+      "status_code": "reactive_power",
+      "config_item": {
+        "statusFormat": "{\"reactive_power\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kVar\",\"min\":0,\"max\":99999999,\"scale\":3,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "48": {
+      "value_convert": "default",
+      "status_code": "power_apparent",
+      "config_item": {
+        "statusFormat": "{\"power_apparent\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kVA\",\"min\":0,\"max\":99999999,\"scale\":3,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "49": {
+      "value_convert": "default",
+      "status_code": "supply_frequency",
+      "config_item": {
+        "statusFormat": "{\"supply_frequency\":\"$\"}",
+        "valueDesc": "{\"unit\":\"Hz\",\"min\":0,\"max\":9999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "51": {
+      "value_convert": "default",
+      "status_code": "active_energy_total",
+      "config_item": {
+        "statusFormat": "{\"active_energy_total\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":999999999,\"scale\":0,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "53": {
+      "value_convert": "default",
+      "status_code": "power_factor",
+      "config_item": {
+        "statusFormat": "{\"power_factor\":\"$\"}",
+        "valueDesc": "{\"unit\":\"\",\"min\":-999,\"max\":999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "56": {
+      "value_convert": "default",
+      "status_code": "forward_energy_1",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_1\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "57": {
+      "value_convert": "default",
+      "status_code": "forward_energy_2",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_2\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "58": {
+      "value_convert": "default",
+      "status_code": "forward_energy_3",
+      "config_item": {
+        "statusFormat": "{\"forward_energy_3\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "59": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_1",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_1\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "60": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_2",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_2\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    },
+    "61": {
+      "value_convert": "default",
+      "status_code": "reverse_energy_3",
+      "config_item": {
+        "statusFormat": "{\"reverse_energy_3\":\"$\"}",
+        "valueDesc": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "4z5h9tewp1vdhyff"
+      }
+    }
+  },
+  "status_range": {
+    "forward_energy_total": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "reverse_energy_total": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "energy_month": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "energy_daily": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "phase_a": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "phase_b": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "phase_c": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "power_total": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW",
+        "min": -99999999,
+        "max": 999999999,
+        "scale": 3,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "fault": {
+      "type": "Bitmap",
+      "value": {
+        "label": [
+          "ov_cr",
+          "unbalance_alarm",
+          "ov_vol",
+          "undervoltage_alarm",
+          "miss_phase_alarm",
+          "outage_alarm",
+          "magnetism_alarm",
+          "terminal_alarm",
+          "cover_alarm",
+          "credit_alarm",
+          "no_balance_alarm",
+          "battery_alarm",
+          "meter_hardware_alarm",
+          "overdraft_unlim",
+          "arrear_outage",
+          "overdraft_use",
+          "pf_abnormal",
+          "ov_pwr"
+        ]
+      },
+      "report_type": null
+    },
+    "frozen_time_set": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "switch_prepayment": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "balance_energy": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": -9999999,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "clear_energy": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "charge_energy": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "switch": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "alarm_set_2": {
+      "type": "Json",
+      "value": {},
+      "report_type": null
+    },
+    "meter_id": {
+      "type": "String",
+      "value": {
+        "maxlen": 255
+      },
+      "report_type": null
+    },
+    "event_clear": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "forward_energy_t1": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "forward_energy_t2": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "forward_energy_t3": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "forward_energy_t4": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "for_energy_t1_stamp": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "for_energy_t2_stamp": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "for_energy_t3_stamp": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "for_energy_t4_stamp": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "for_energy_tal_stamp": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "tariff_period": {
+      "type": "String",
+      "value": {},
+      "report_type": null
+    },
+    "ct_ration": {
+      "type": "Raw",
+      "value": {},
+      "report_type": null
+    },
+    "pt_ration": {
+      "type": "Raw",
+      "value": {},
+      "report_type": null
+    },
+    "calibration_comp": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": -99999,
+        "max": 99999,
+        "scale": 0,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "electric_total": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 999999999,
+        "scale": 3,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "goods_price": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": 0,
+        "max": 999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "price_set": {
+      "type": "Raw",
+      "value": {},
+      "report_type": null
+    },
+    "clear": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "online_state": {
+      "type": "Enum",
+      "value": {
+        "range": ["offline", "online"]
+      },
+      "report_type": null
+    },
+    "reactive_power": {
+      "type": "Integer",
+      "value": {
+        "unit": "kVar",
+        "min": 0,
+        "max": 99999999,
+        "scale": 3,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "power_apparent": {
+      "type": "Integer",
+      "value": {
+        "unit": "kVA",
+        "min": 0,
+        "max": 99999999,
+        "scale": 3,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "supply_frequency": {
+      "type": "Integer",
+      "value": {
+        "unit": "Hz",
+        "min": 0,
+        "max": 9999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "active_energy_total": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 999999999,
+        "scale": 0,
+        "step": 1
+      },
+      "report_type": "minux"
+    },
+    "power_factor": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": -999,
+        "max": 999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "forward_energy_1": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "forward_energy_2": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "forward_energy_3": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "reverse_energy_1": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "reverse_energy_2": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "reverse_energy_3": {
+      "type": "Integer",
+      "value": {
+        "unit": "kW·h",
+        "min": 0,
+        "max": 99999999,
+        "scale": 2,
+        "step": 1
+      },
+      "report_type": null
+    }
+  },
+  "status": {
+    "forward_energy_total": 1000,
+    "reverse_energy_total": 0,
+    "phase_a": {
+      "electricCurrent": 9.8,
+      "power": 2.121,
+      "voltage": 230.2
+    },
+    "phase_b": {
+      "electricCurrent": 7.6,
+      "power": 1.605,
+      "voltage": 229.6
+    },
+    "phase_c": {
+      "electricCurrent": 5.2,
+      "power": 1.165,
+      "voltage": 231.0
+    },
+    "power_total": 4891,
+    "fault": 0,
+    "frozen_time_set": {
+      "day": 158,
+      "hour": 233
+    },
+    "switch_prepayment": false,
+    "balance_energy": 0,
+    "clear_energy": false,
+    "charge_energy": 0,
+    "switch": true,
+    "alarm_set_2": [],
+    "meter_id": "202612030001",
+    "event_clear": false,
+    "forward_energy_t1": 370,
+    "forward_energy_t2": 270,
+    "forward_energy_t3": 220,
+    "forward_energy_t4": 140,
+    "tariff_period": "",
+    "ct_ration": "",
+    "pt_ration": "",
+    "calibration_comp": 0,
+    "electric_total": 10000,
+    "goods_price": 0,
+    "price_set": "",
+    "clear": false,
+    "online_state": "online",
+    "reactive_power": 1772,
+    "power_apparent": 5202,
+    "supply_frequency": 5000,
+    "active_energy_total": 10,
+    "power_factor": 94,
+    "forward_energy_1": 434,
+    "forward_energy_2": 328,
+    "forward_energy_3": 238,
+    "reverse_energy_1": 0,
+    "reverse_energy_2": 0,
+    "reverse_energy_3": 0
+  },
+  "set_up": true,
+  "support_local": true
+}

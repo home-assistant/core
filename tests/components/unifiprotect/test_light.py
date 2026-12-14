@@ -8,7 +8,10 @@ import pytest
 from uiprotect.data import DeviceState, Light, ModelType, Permission, WSAction
 from uiprotect.websocket import WebsocketState
 
-from homeassistant.components.light import ATTR_BRIGHTNESS
+from homeassistant.components.light import (
+    LightEntityStateAttribute,
+    LightServiceArgument,
+)
 from homeassistant.components.unifiprotect.const import (
     DEFAULT_ATTRIBUTION,
     DEFAULT_BRAND,
@@ -16,12 +19,12 @@ from homeassistant.components.unifiprotect.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -89,7 +92,7 @@ async def test_light_setup(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_light_update(
@@ -109,7 +112,7 @@ async def test_light_update(
     state = hass.states.get("light.test_light")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
 
 async def test_light_unavailable_without_public(
@@ -159,7 +162,7 @@ async def test_light_brightness_none(
     state = hass.states.get("light.test_light")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
 
 
 async def test_light_turn_on(
@@ -172,7 +175,7 @@ async def test_light_turn_on(
     assert_entity_counts(hass, Platform.LIGHT, 1, 1)
 
     await hass.services.async_call(
-        "light", "turn_on", {ATTR_ENTITY_ID: "light.test_light"}, blocking=True
+        "light", "turn_on", {TargetKey.ENTITY_ID: "light.test_light"}, blocking=True
     )
 
     ufp.api.public_bootstrap.lights[light.id].set_light.assert_awaited_once_with(
@@ -192,7 +195,7 @@ async def test_light_turn_on_with_brightness(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.test_light", ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: "light.test_light", LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 
@@ -212,7 +215,7 @@ async def test_light_turn_off(
     assert_entity_counts(hass, Platform.LIGHT, 1, 1)
 
     await hass.services.async_call(
-        "light", "turn_off", {ATTR_ENTITY_ID: "light.test_light"}, blocking=True
+        "light", "turn_off", {TargetKey.ENTITY_ID: "light.test_light"}, blocking=True
     )
 
     ufp.api.public_bootstrap.lights[light.id].set_light.assert_awaited_once_with(False)
@@ -336,7 +339,11 @@ async def test_light_added_during_gap_public_only(
     [
         pytest.param("turn_off", {}, id="turn_off"),
         pytest.param("turn_on", {}, id="turn_on"),
-        pytest.param("turn_on", {ATTR_BRIGHTNESS: 128}, id="turn_on_with_brightness"),
+        pytest.param(
+            "turn_on",
+            {LightServiceArgument.BRIGHTNESS: 128},
+            id="turn_on_with_brightness",
+        ),
     ],
 )
 async def test_light_command_when_public_object_vanishes(
@@ -392,7 +399,7 @@ async def test_light_command_when_public_object_vanishes(
             "light",
             service,
             {
-                ATTR_ENTITY_ID: ["light.test_light", "light.vanishing_light"],
+                TargetKey.ENTITY_ID: ["light.test_light", "light.vanishing_light"],
                 **service_data,
             },
             blocking=True,
@@ -460,7 +467,7 @@ async def test_light_command_when_public_object_vanishes_hybrid(
         await hass.services.async_call(
             "light",
             "turn_off",
-            {ATTR_ENTITY_ID: ["light.test_light", "light.vanishing_light"]},
+            {TargetKey.ENTITY_ID: ["light.test_light", "light.vanishing_light"]},
             blocking=True,
         )
 
@@ -487,7 +494,7 @@ async def test_light_turn_on_with_brightness_public_only(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {ATTR_ENTITY_ID: "light.test_light", ATTR_BRIGHTNESS: 128},
+        {TargetKey.ENTITY_ID: "light.test_light", LightServiceArgument.BRIGHTNESS: 128},
         blocking=True,
     )
 
@@ -587,7 +594,7 @@ async def test_public_only_light_end_to_end(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
     # The light hangs off the NVR device the public-only setup registered.
     device = device_registry.async_get(entity.device_id)
@@ -602,7 +609,7 @@ async def test_public_only_light_end_to_end(
     await hass.services.async_call(
         "light",
         "turn_off",
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     public.set_light.assert_awaited_once_with(False)

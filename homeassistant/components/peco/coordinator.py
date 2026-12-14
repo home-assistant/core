@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import override
 
+from aiohttp import ClientError
 from peco import (
     AlertResults,
     BadJSONError,
@@ -26,7 +27,7 @@ class PECOCoordinatorData:
     """Data class to hold PECO outage and alert results."""
 
     outages: OutageResults
-    alerts: AlertResults
+    alerts: AlertResults | None
 
 
 @dataclass
@@ -57,6 +58,7 @@ class PecoOutageCoordinator(DataUpdateCoordinator[PECOCoordinatorData]):
         self._api = PecoOutageApi()
         self._websession = async_get_clientsession(hass)
         self._county: str = entry.data[CONF_COUNTY]
+        self._alerts_unavailable_logged = False
 
     @override
     async def _async_update_data(self) -> PECOCoordinatorData:
@@ -67,11 +69,24 @@ class PecoOutageCoordinator(DataUpdateCoordinator[PECOCoordinatorData]):
                 if self._county == "TOTAL"
                 else await self._api.get_outage_count(self._county, self._websession)
             )
-            alerts = await self._api.get_map_alerts(self._websession)
         except HttpError as err:
             raise UpdateFailed(f"Error fetching data: {err}") from err
         except BadJSONError as err:
             raise UpdateFailed(f"Error parsing data: {err}") from err
+
+        # The map alert is fetched separately, so that a failure to read it
+        # does not discard the outage counts fetched above.
+        alerts: AlertResults | None = None
+        try:
+            alerts = await self._api.get_map_alerts(self._websession)
+        except (HttpError, BadJSONError, TimeoutError, ClientError) as err:
+            if not self._alerts_unavailable_logged:
+                LOGGER.info("The PECO map alert is unavailable: %s", err)
+                self._alerts_unavailable_logged = True
+        else:
+            if self._alerts_unavailable_logged:
+                LOGGER.info("The PECO map alert is available again")
+                self._alerts_unavailable_logged = False
         return PECOCoordinatorData(outages, alerts)
 
 

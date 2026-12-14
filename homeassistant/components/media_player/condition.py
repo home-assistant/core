@@ -18,12 +18,9 @@ from homeassistant.helpers.condition import (
     make_entity_state_condition,
 )
 
-from .const import (
-    ATTR_INPUT_SOURCE,
-    DOMAIN,
-    MediaPlayerEntityStateAttribute,
-    MediaPlayerState,
-)
+from .const import DOMAIN, MediaPlayerEntityStateAttribute, MediaPlayerState
+
+CONF_SOURCE = "source"
 
 VOLUME_DOMAIN_SPECS: dict[str, DomainSpec] = {
     DOMAIN: DomainSpec(value_source=MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL),
@@ -118,7 +115,7 @@ class MediaPlayerIsVolumeCondition(EntityNumericalConditionBase):
 IS_CURRENT_SOURCE_CONDITION_SCHEMA = ENTITY_STATE_CONDITION_SCHEMA_ANY_ALL.extend(
     {
         probatio.Required(CONF_OPTIONS): {
-            probatio.Required(ATTR_INPUT_SOURCE): probatio.All(
+            probatio.Required(CONF_SOURCE): probatio.All(
                 probatio.EnsureList(), probatio.NonEmpty(), [str]
             ),
         },
@@ -139,7 +136,7 @@ class MediaPlayerIsCurrentSourceCondition(EntityStateConditionBase):
         super().__init__(hass, config)
         if TYPE_CHECKING:
             assert config.options is not None
-        self._states = set(config.options[ATTR_INPUT_SOURCE])
+        self._states = set(config.options[CONF_SOURCE])
 
     @override
     def _should_include(self, state: State) -> bool:

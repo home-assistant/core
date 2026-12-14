@@ -19,11 +19,11 @@ from homeassistant.components.water_heater import (
     WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -112,7 +112,7 @@ async def _call_and_assert_action(
     await hass.services.async_call(
         water_heater.DOMAIN,
         service,
-        {**(service_data or {}), ATTR_ENTITY_ID: TEST_WATER_HEATER.entity_id},
+        {**(service_data or {}), TargetKey.ENTITY_ID: TEST_WATER_HEATER.entity_id},
         blocking=True,
     )
     assert_action(
@@ -328,7 +328,7 @@ async def test_set_operation_mode_action(
             "set_operation_mode",
             {
                 "operation_mode": "not_valid",
-                ATTR_ENTITY_ID: TEST_WATER_HEATER.entity_id,
+                TargetKey.ENTITY_ID: TEST_WATER_HEATER.entity_id,
             },
             blocking=True,
         )
@@ -485,7 +485,7 @@ async def test_set_temperature_action_with_operation_mode(
         {
             "operation_mode": "electric",
             "temperature": 18,
-            ATTR_ENTITY_ID: TEST_WATER_HEATER.entity_id,
+            TargetKey.ENTITY_ID: TEST_WATER_HEATER.entity_id,
         },
         blocking=True,
     )
@@ -541,7 +541,7 @@ async def test_set_temperature_action_with_invalid_operation_mode(
             {
                 "operation_mode": "not_valid",
                 "temperature": 18,
-                ATTR_ENTITY_ID: TEST_WATER_HEATER.entity_id,
+                TargetKey.ENTITY_ID: TEST_WATER_HEATER.entity_id,
             },
             blocking=True,
         )
@@ -594,7 +594,7 @@ async def test_optimistic_set_temperature_action(
         "set_temperature",
         {
             **action_variables,
-            ATTR_ENTITY_ID: TEST_WATER_HEATER.entity_id,
+            TargetKey.ENTITY_ID: TEST_WATER_HEATER.entity_id,
         },
         blocking=True,
     )
