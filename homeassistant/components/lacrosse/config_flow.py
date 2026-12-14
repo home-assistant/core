@@ -10,7 +10,6 @@ from serial import SerialException
 
 from homeassistant.components import usb
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryData,
@@ -23,6 +22,7 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.selector import SerialPortSelector
 from homeassistant.helpers.typing import ConfigType
 
+from . import LaCrosseConfigEntry
 from .const import (
     CONF_BAUD,
     CONF_DATARATE,
@@ -168,7 +168,7 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: LaCrosseConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return the supported sensor subentry flow."""
         return {"sensor": LaCrosseSensorSubentryFlow}
