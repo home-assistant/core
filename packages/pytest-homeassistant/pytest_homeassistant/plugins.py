@@ -469,10 +469,11 @@ def verify_cleanup(
     # before moving on to the next test.
     tasks = asyncio.all_tasks(event_loop) - tasks_before
     for task in tasks:
+        call_graph = asyncio.format_call_graph(task)
         if expected_lingering_tasks:
-            _LOGGER.warning("Lingering task after test %r", task)
+            _LOGGER.warning("Lingering task after test %r\n%s", task, call_graph)
         else:
-            pytest.fail(f"Lingering task after test {task!r}")
+            pytest.fail(f"Lingering task after test {task!r}\n{call_graph}")
         task.cancel()
     if tasks:
         event_loop.run_until_complete(asyncio.wait(tasks))

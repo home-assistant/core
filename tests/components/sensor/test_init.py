@@ -3,7 +3,9 @@
 from collections.abc import Generator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 import math
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -14,6 +16,7 @@ from pytest_homeassistant.common import (
     MockModule,
     MockPlatform,
     async_mock_restore_state_shutdown_restart,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -35,7 +38,9 @@ from homeassistant.components.sensor import (
     NON_NUMERIC_DEVICE_CLASSES,
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityCapabilityAttribute,
     SensorEntityDescription,
+    SensorEntityStateAttribute,
     SensorStateClass,
     async_rounded_state,
     async_update_suggested_units,
@@ -3289,3 +3294,31 @@ def test_device_class_converters_are_complete() -> None:
         device_class.value for device_class in SensorDeviceClass
     } - no_converter_device_classes
     assert set(UNIT_CONVERTERS.keys()) == converter_device_classes
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(sensor, id="sensor"),
+        pytest.param(sensor.const, id="sensor.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(SensorEntityStateAttribute.LAST_RESET, id="ATTR_LAST_RESET"),
+        pytest.param(SensorEntityCapabilityAttribute.OPTIONS, id="ATTR_OPTIONS"),
+        pytest.param(
+            SensorEntityCapabilityAttribute.STATE_CLASS, id="ATTR_STATE_CLASS"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )

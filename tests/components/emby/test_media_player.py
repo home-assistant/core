@@ -7,32 +7,34 @@ from pyemby import EmbyAuthError, EmbyConnectionError, EmbyDevice, EmbyError
 import pytest
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_SEEK_POSITION,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_START
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_START,
+    EntityStateAttribute,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 ENTITY_ID = "media_player.emby_living_room"
 DEVICE_ID = "device-1"
 
 COMMANDS = [
-    pytest.param(SERVICE_MEDIA_PLAY, {}, "media_play", (), id="play"),
-    pytest.param(SERVICE_MEDIA_PAUSE, {}, "media_pause", (), id="pause"),
-    pytest.param(SERVICE_MEDIA_STOP, {}, "media_stop", (), id="stop"),
-    pytest.param(SERVICE_MEDIA_NEXT_TRACK, {}, "media_next", (), id="next"),
-    pytest.param(SERVICE_MEDIA_PREVIOUS_TRACK, {}, "media_previous", (), id="previous"),
+    pytest.param(MediaPlayerService.MEDIA_PLAY, {}, "media_play", (), id="play"),
+    pytest.param(MediaPlayerService.MEDIA_PAUSE, {}, "media_pause", (), id="pause"),
+    pytest.param(MediaPlayerService.MEDIA_STOP, {}, "media_stop", (), id="stop"),
+    pytest.param(MediaPlayerService.MEDIA_NEXT_TRACK, {}, "media_next", (), id="next"),
     pytest.param(
-        SERVICE_MEDIA_SEEK,
-        {ATTR_MEDIA_SEEK_POSITION: 42},
+        MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, "media_previous", (), id="previous"
+    ),
+    pytest.param(
+        MediaPlayerService.MEDIA_SEEK,
+        {MediaPlayerServiceArgument.SEEK_POSITION: 42},
         "media_seek",
         (42,),
         id="seek",
@@ -41,10 +43,16 @@ COMMANDS = [
 
 
 @pytest.fixture
-def mock_device() -> MagicMock:
+def device_name() -> str | None:
+    """Return the device name reported by Emby."""
+    return "Living Room"
+
+
+@pytest.fixture
+def mock_device(device_name: str | None) -> MagicMock:
     """Return a mocked Emby device that supports remote control."""
     device = MagicMock(spec=EmbyDevice)
-    device.name = "Living Room"
+    device.name = device_name
     device.state = "Playing"
     device.supports_remote_control = True
     device.username = "user"
@@ -102,6 +110,33 @@ async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
 
 
 @pytest.mark.usefixtures("setup_emby")
+@pytest.mark.parametrize(
+    ("device_name", "entity_id", "friendly_name"),
+    [
+        pytest.param("Living Room", ENTITY_ID, "Emby Living Room", id="named"),
+        pytest.param(
+            None, "media_player.unnamed_device", "Unnamed Device", id="unnamed"
+        ),
+        pytest.param("", "media_player.unnamed_device", "Unnamed Device", id="empty"),
+    ],
+)
+async def test_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entity_id: str,
+    friendly_name: str,
+) -> None:
+    """Test the entity name, with a fallback when Emby reports no device name."""
+    assert (
+        entity_registry.async_get_entity_id(MEDIA_PLAYER_DOMAIN, "emby", DEVICE_ID)
+        == entity_id
+    )
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
+
+
+@pytest.mark.usefixtures("setup_emby")
 @pytest.mark.parametrize(("service", "service_data", "command", "args"), COMMANDS)
 async def test_media_commands(
     hass: HomeAssistant,
@@ -115,7 +150,7 @@ async def test_media_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -151,7 +186,7 @@ async def test_media_command_errors(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             blocking=True,
         )
 

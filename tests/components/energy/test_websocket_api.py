@@ -193,6 +193,13 @@ async def test_save_preferences(
                 "name": "Gas Meter",
             }
         ],
+        "device_consumption_heat": [
+            {
+                "stat_consumption": "sensor.heat_meter",
+                "stat_rate": "sensor.heat_meter_power",
+                "name": "Heat Meter",
+            }
+        ],
         "fixed_costs": [
             {
                 "id": "standing_charge",
@@ -404,6 +411,7 @@ async def test_validate(
         "device_consumption": [],
         "device_consumption_water": [],
         "device_consumption_gas": [],
+        "device_consumption_heat": [],
         "fixed_costs": [],
     }
 

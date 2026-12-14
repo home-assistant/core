@@ -4,14 +4,7 @@ from typing import Any, override
 
 from aiotrimlight import TrimlightICType, TrimlightLightState
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import CONF_MAC
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
@@ -117,16 +110,18 @@ class TrimlightLight(CoordinatorEntity[TrimlightCoordinator], LightEntity):
         warm_white: int | None = None
         cold_white: int | None = None
 
-        if ATTR_RGB_COLOR in kwargs:
-            red, green, blue = kwargs[ATTR_RGB_COLOR]
-        elif ATTR_RGBW_COLOR in kwargs:
-            red, green, blue, warm_white = kwargs[ATTR_RGBW_COLOR]
-        elif ATTR_RGBWW_COLOR in kwargs:
-            red, green, blue, cold_white, warm_white = kwargs[ATTR_RGBWW_COLOR]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            red, green, blue = kwargs[LightServiceArgument.RGB_COLOR]
+        elif LightServiceArgument.RGBW_COLOR in kwargs:
+            red, green, blue, warm_white = kwargs[LightServiceArgument.RGBW_COLOR]
+        elif LightServiceArgument.RGBWW_COLOR in kwargs:
+            red, green, blue, cold_white, warm_white = kwargs[
+                LightServiceArgument.RGBWW_COLOR
+            ]
 
         await self.coordinator.async_set_state(
             on=True,
-            brightness=kwargs.get(ATTR_BRIGHTNESS),
+            brightness=kwargs.get(LightServiceArgument.BRIGHTNESS),
             red=red,
             green=green,
             blue=blue,
