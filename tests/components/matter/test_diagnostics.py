@@ -51,37 +51,12 @@ def device_diagnostics_fixture() -> dict[str, Any]:
     [
         pytest.param(
             "device_diagnostics",
-            {
-                "0/40/5",
-                "0/40/6",
-                "0/40/15",
-                "0/40/18",
-                "0/49/1",
-                "0/49/6",
-                "0/51/0",
-                "0/53/2",
-                "0/53/3",
-                "0/53/4",
-                "0/53/5",
-                "0/54/0",
-            },
+            {"0/40/6", "0/40/15", "0/40/18", "0/49/6", "0/51/0", "0/54/0"},
             id="wifi",
         ),
         pytest.param(
             "mock_fan",
-            {
-                "0/40/5",
-                "0/40/6",
-                "0/40/15",
-                "0/40/18",
-                "0/49/1",
-                "0/49/6",
-                "0/51/0",
-                "0/53/2",
-                "0/53/3",
-                "0/53/4",
-                "0/53/5",
-            },
+            {"0/40/5", "0/40/6", "0/49/1", "0/49/6", "0/53/2", "0/53/3", "0/53/4"},
             id="thread",
         ),
         pytest.param(
@@ -109,7 +84,7 @@ def device_diagnostics_fixture() -> dict[str, Any]:
 async def test_matter_attribute_redact(
     hass: HomeAssistant, fixture: str, redacted_paths: set[str]
 ) -> None:
-    """Test that only the attributes identifying the user are redacted."""
+    """Test that only non-empty attributes identifying the user are redacted."""
     node_data = await async_load_json_object_fixture(
         hass, f"nodes/{fixture}.json", DOMAIN
     )

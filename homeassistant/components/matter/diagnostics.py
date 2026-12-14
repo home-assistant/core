@@ -38,7 +38,10 @@ def redact_matter_attributes(node_data: dict[str, Any]) -> dict[str, Any]:
     """Redact Matter cluster attribute."""
     redacted = deepcopy(node_data)
     for attribute_to_redact in ATTRIBUTES_TO_REDACT:
-        for attribute_path in redacted["attributes"]:
+        for attribute_path, value in redacted["attributes"].items():
+            # Empty values are kept as they reveal nothing and help debugging
+            if value is None or (isinstance(value, str | list) and not value):
+                continue
             _, cluster_id, attribute_id = parse_attribute_path(attribute_path)
             if cluster_id != attribute_to_redact.cluster_id:
                 continue
