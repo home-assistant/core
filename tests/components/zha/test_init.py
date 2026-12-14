@@ -480,7 +480,7 @@ async def test_device_path_migration_is_saved(
     config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         config_entry,
-        # Already migrated, so setup has nothing else to update
+        # Unique ID and minor version are already current, so setup makes no other update
         unique_id="epid=00:00:00:00:00:00:00:01",
         minor_version=2,
         data={
