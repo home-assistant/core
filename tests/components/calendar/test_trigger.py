@@ -17,6 +17,7 @@ from unittest.mock import patch
 import zoneinfo
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -27,6 +28,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.components.common import assert_trigger_options_supported
 
 from homeassistant.components import automation, calendar
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.calendar.trigger import (
     CONF_OFFSET_TYPE,
     EVENT_END,
@@ -35,15 +37,11 @@ from homeassistant.components.calendar.trigger import (
     OFFSET_TYPE_BEFORE,
 )
 from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
-    ATTR_LABEL_ID,
     CONF_OFFSET,
     CONF_OPTIONS,
     CONF_PLATFORM,
     CONF_TARGET,
-    SERVICE_TURN_OFF,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -52,6 +50,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     label_registry as lr,
 )
+from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -407,8 +406,8 @@ async def create_automation(
         # Disable automation to cleanup lingering timers
         await hass.services.async_call(
             automation.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: f"automation.{event_type}"},
+            AutomationService.TURN_OFF,
+            {TargetKey.ENTITY_ID: f"automation.{event_type}"},
             blocking=True,
         )
 
@@ -1392,49 +1391,49 @@ async def test_config_entry_unload(
     [
         ({}, [], [], [], []),
         (
-            {ATTR_ENTITY_ID: "calendar.calendar_2"},
+            {TargetKey.ENTITY_ID: "calendar.calendar_2"},
             [],
             [],
             TARGET_TEST_SECOND_START_CALL_DATA,
             TARGET_TEST_SECOND_END_CALL_DATA,
         ),
         (
-            {ATTR_ENTITY_ID: ["calendar.calendar_1", "calendar.calendar_2"]},
+            {TargetKey.ENTITY_ID: ["calendar.calendar_1", "calendar.calendar_2"]},
             TARGET_TEST_FIRST_START_CALL_DATA,
             TARGET_TEST_FIRST_END_CALL_DATA,
             TARGET_TEST_SECOND_START_CALL_DATA,
             TARGET_TEST_SECOND_END_CALL_DATA,
         ),
         (
-            {ATTR_AREA_ID: "area_both_calendars"},
+            {TargetKey.AREA_ID: "area_both_calendars"},
             TARGET_TEST_FIRST_START_CALL_DATA,
             TARGET_TEST_FIRST_END_CALL_DATA,
             TARGET_TEST_SECOND_START_CALL_DATA,
             TARGET_TEST_SECOND_END_CALL_DATA,
         ),
         (
-            {ATTR_LABEL_ID: "calendar_1_label"},
+            {TargetKey.LABEL_ID: "calendar_1_label"},
             TARGET_TEST_FIRST_START_CALL_DATA,
             TARGET_TEST_FIRST_END_CALL_DATA,
             [],
             [],
         ),
         (
-            {ATTR_DEVICE_ID: "device_calendar_1"},
+            {TargetKey.DEVICE_ID: "device_calendar_1"},
             TARGET_TEST_FIRST_START_CALL_DATA,
             TARGET_TEST_FIRST_END_CALL_DATA,
             [],
             [],
         ),
         (
-            {ATTR_DEVICE_ID: "device_calendar_2"},
+            {TargetKey.DEVICE_ID: "device_calendar_2"},
             [],
             [],
             TARGET_TEST_SECOND_START_CALL_DATA,
             TARGET_TEST_SECOND_END_CALL_DATA,
         ),
         (
-            {ATTR_LABEL_ID: "label_on_devices"},
+            {TargetKey.LABEL_ID: "label_on_devices"},
             TARGET_TEST_FIRST_START_CALL_DATA,
             TARGET_TEST_FIRST_END_CALL_DATA,
             TARGET_TEST_SECOND_START_CALL_DATA,
@@ -1537,13 +1536,64 @@ async def test_trigger_with_targets(
     # Disable automations to cleanup lingering timers
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "automation.start_trigger"},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "automation.start_trigger"},
         blocking=True,
     )
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "automation.end_trigger"},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "automation.end_trigger"},
         blocking=True,
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "calendar", "entity_id": "calendar.x", "event": "bad"},
+            [([0, "event"], "value must be one of ['end', 'start'] at '[0].event'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {
+                "platform": "calendar",
+                "entity_id": "calendar.x",
+                "event": "bad",
+                "offset": "bad",
+            },
+            [
+                ([0, "event"], "value must be one of ['end', 'start'] at '[0].event'"),
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {
+                "platform": "calendar",
+                "options": {"entity_id": "calendar.x", "event": "bad"},
+            },
+            [
+                (
+                    [0, "options", "event"],
+                    "value must be one of ['end', 'start'] at '[0].options.event'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

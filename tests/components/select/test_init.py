@@ -1,23 +1,24 @@
 """The tests for the Select component."""
 
+from enum import StrEnum
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import setup_test_component_platform
-
-from homeassistant.components.select import (
-    ATTR_CYCLE,
-    ATTR_OPTION,
-    ATTR_OPTIONS,
-    DOMAIN,
-    SERVICE_SELECT_FIRST,
-    SERVICE_SELECT_LAST,
-    SERVICE_SELECT_NEXT,
-    SERVICE_SELECT_OPTION,
-    SERVICE_SELECT_PREVIOUS,
-    SelectEntity,
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
 )
-from homeassistant.const import ATTR_ENTITY_ID, CONF_PLATFORM, STATE_UNKNOWN
+
+from homeassistant.components import select
+from homeassistant.components.select import (
+    DOMAIN,
+    SelectEntity,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
+)
+from homeassistant.const import CONF_PLATFORM, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -91,7 +92,7 @@ async def test_select(hass: HomeAssistant) -> None:
 
     assert select.select_option.call_count == 5
 
-    assert select.capability_attributes[ATTR_OPTIONS] == [
+    assert select.capability_attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "option_one",
         "option_two",
         "option_three",
@@ -112,8 +113,11 @@ async def test_custom_integration_and_validation(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_OPTION: "option 2", ATTR_ENTITY_ID: "select.select_1"},
+        SelectService.SELECT_OPTION,
+        {
+            SelectServiceArgument.OPTION: "option 2",
+            TargetKey.ENTITY_ID: "select.select_1",
+        },
         blocking=True,
     )
 
@@ -125,8 +129,11 @@ async def test_custom_integration_and_validation(
     with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_OPTION: "option invalid", ATTR_ENTITY_ID: "select.select_1"},
+            SelectService.SELECT_OPTION,
+            {
+                SelectServiceArgument.OPTION: "option invalid",
+                TargetKey.ENTITY_ID: "select.select_1",
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -140,8 +147,11 @@ async def test_custom_integration_and_validation(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_OPTION: "option invalid", ATTR_ENTITY_ID: "select.select_2"},
+            SelectService.SELECT_OPTION,
+            {
+                SelectServiceArgument.OPTION: "option invalid",
+                TargetKey.ENTITY_ID: "select.select_2",
+            },
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -149,8 +159,11 @@ async def test_custom_integration_and_validation(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_OPTION: "option 3", ATTR_ENTITY_ID: "select.select_2"},
+        SelectService.SELECT_OPTION,
+        {
+            SelectServiceArgument.OPTION: "option 3",
+            TargetKey.ENTITY_ID: "select.select_2",
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -159,16 +172,16 @@ async def test_custom_integration_and_validation(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_FIRST,
-        {ATTR_ENTITY_ID: "select.select_2"},
+        SelectService.SELECT_FIRST,
+        {TargetKey.ENTITY_ID: "select.select_2"},
         blocking=True,
     )
     assert hass.states.get("select.select_2").state == "option 1"
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_LAST,
-        {ATTR_ENTITY_ID: "select.select_2"},
+        SelectService.SELECT_LAST,
+        {TargetKey.ENTITY_ID: "select.select_2"},
         blocking=True,
     )
     assert hass.states.get("select.select_2").state == "option 3"
@@ -176,8 +189,8 @@ async def test_custom_integration_and_validation(
     # Do no cycle
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_NEXT,
-        {ATTR_ENTITY_ID: "select.select_2", ATTR_CYCLE: False},
+        SelectService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: "select.select_2", SelectServiceArgument.CYCLE: False},
         blocking=True,
     )
     assert hass.states.get("select.select_2").state == "option 3"
@@ -185,8 +198,8 @@ async def test_custom_integration_and_validation(
     # Do cycle (default behavior)
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_NEXT,
-        {ATTR_ENTITY_ID: "select.select_2"},
+        SelectService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: "select.select_2"},
         blocking=True,
     )
     assert hass.states.get("select.select_2").state == "option 1"
@@ -194,8 +207,8 @@ async def test_custom_integration_and_validation(
     # Do not cycle
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_PREVIOUS,
-        {ATTR_ENTITY_ID: "select.select_2", ATTR_CYCLE: False},
+        SelectService.SELECT_PREVIOUS,
+        {TargetKey.ENTITY_ID: "select.select_2", SelectServiceArgument.CYCLE: False},
         blocking=True,
     )
     assert hass.states.get("select.select_2").state == "option 1"
@@ -203,8 +216,8 @@ async def test_custom_integration_and_validation(
     # Do cycle (default behavior)
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SELECT_PREVIOUS,
-        {ATTR_ENTITY_ID: "select.select_2"},
+        SelectService.SELECT_PREVIOUS,
+        {TargetKey.ENTITY_ID: "select.select_2"},
         blocking=True,
     )
     assert hass.states.get("select.select_2").state == "option 3"
@@ -213,13 +226,19 @@ async def test_custom_integration_and_validation(
 @pytest.mark.parametrize(
     ("service", "service_data"),
     [
-        pytest.param(SERVICE_SELECT_FIRST, {}, id="first"),
-        pytest.param(SERVICE_SELECT_LAST, {}, id="last"),
-        pytest.param(SERVICE_SELECT_NEXT, {}, id="next_cycle"),
-        pytest.param(SERVICE_SELECT_NEXT, {ATTR_CYCLE: False}, id="next_no_cycle"),
-        pytest.param(SERVICE_SELECT_PREVIOUS, {}, id="previous_cycle"),
+        pytest.param(SelectService.SELECT_FIRST, {}, id="first"),
+        pytest.param(SelectService.SELECT_LAST, {}, id="last"),
+        pytest.param(SelectService.SELECT_NEXT, {}, id="next_cycle"),
         pytest.param(
-            SERVICE_SELECT_PREVIOUS, {ATTR_CYCLE: False}, id="previous_no_cycle"
+            SelectService.SELECT_NEXT,
+            {SelectServiceArgument.CYCLE: False},
+            id="next_no_cycle",
+        ),
+        pytest.param(SelectService.SELECT_PREVIOUS, {}, id="previous_cycle"),
+        pytest.param(
+            SelectService.SELECT_PREVIOUS,
+            {SelectServiceArgument.CYCLE: False},
+            id="previous_no_cycle",
         ),
     ],
 )
@@ -249,7 +268,7 @@ async def test_navigation_services_without_options(
         await hass.services.async_call(
             DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "select.select_without_options"} | service_data,
+            {TargetKey.ENTITY_ID: "select.select_without_options"} | service_data,
             blocking=True,
         )
     assert exc.value.translation_domain == DOMAIN
@@ -264,3 +283,57 @@ async def test_navigation_services_without_options(
 
     entity.select_option.assert_not_called()
     assert hass.states.get("select.select_without_options").state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(select, id="select"),
+        pytest.param(select.const, id="select.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(SelectServiceArgument.CYCLE, "ATTR_", id="ATTR_CYCLE"),
+        pytest.param(
+            SelectEntityCapabilityAttribute.OPTIONS, "ATTR_", id="ATTR_OPTIONS"
+        ),
+        pytest.param(SelectService.SELECT_FIRST, "SERVICE_", id="SERVICE_SELECT_FIRST"),
+        pytest.param(SelectService.SELECT_LAST, "SERVICE_", id="SERVICE_SELECT_LAST"),
+        pytest.param(SelectService.SELECT_NEXT, "SERVICE_", id="SERVICE_SELECT_NEXT"),
+        pytest.param(
+            SelectService.SELECT_PREVIOUS, "SERVICE_", id="SERVICE_SELECT_PREVIOUS"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(SelectServiceArgument.OPTION, "ATTR_", id="ATTR_OPTION"),
+        pytest.param(
+            SelectService.SELECT_OPTION, "SERVICE_", id="SERVICE_SELECT_OPTION"
+        ),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, select, replacement, constant_prefix, "2028.2.0"
+    )

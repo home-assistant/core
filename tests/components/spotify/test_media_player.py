@@ -27,20 +27,13 @@ from spotifyaio.models import Devices, ProductType
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
     MediaPlayerEnqueue,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -49,18 +42,10 @@ from homeassistant.components.spotify import DOMAIN
 from homeassistant.components.spotify.media_player import SUPPORT_SPOTIFY
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_REPEAT_SET,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_VOLUME_SET,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -195,7 +180,7 @@ async def test_unknown_volume(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert state.state == MediaPlayerState.PLAYING
-    assert ATTR_MEDIA_VOLUME_LEVEL not in state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -406,10 +391,10 @@ async def test_idle(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PLAY, "start_playback"),
-        (SERVICE_MEDIA_PAUSE, "pause_playback"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous_track"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next_track"),
+        (MediaPlayerService.MEDIA_PLAY, "start_playback"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause_playback"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous_track"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next_track"),
     ],
 )
 async def test_simple_actions(
@@ -424,7 +409,7 @@ async def test_simple_actions(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.spotify_spotify_1"},
+        {TargetKey.ENTITY_ID: "media_player.spotify_spotify_1"},
         blocking=True,
     )
     getattr(mock_spotify.return_value, method).assert_called_once_with()
@@ -445,8 +430,11 @@ async def test_repeat_mode(
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_REPEAT_SET,
-            {ATTR_ENTITY_ID: "media_player.spotify_spotify_1", ATTR_MEDIA_REPEAT: mode},
+            MediaPlayerService.REPEAT_SET,
+            {
+                TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+                MediaPlayerServiceArgument.REPEAT: mode,
+            },
             blocking=True,
         )
         mock_spotify.return_value.set_repeat.assert_called_once_with(spotify_mode)
@@ -464,10 +452,10 @@ async def test_shuffle(
     for shuffle in (True, False):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_SHUFFLE_SET,
+            MediaPlayerService.SHUFFLE_SET,
             {
-                ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-                ATTR_MEDIA_SHUFFLE: shuffle,
+                TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+                MediaPlayerServiceArgument.SHUFFLE: shuffle,
             },
             blocking=True,
         )
@@ -485,10 +473,10 @@ async def test_volume_level(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_SET,
+        MediaPlayerService.VOLUME_SET,
         {
-            ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-            ATTR_MEDIA_VOLUME_LEVEL: 0.5,
+            TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+            MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
         },
         blocking=True,
     )
@@ -505,10 +493,10 @@ async def test_seek(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_SEEK,
+        MediaPlayerService.MEDIA_SEEK,
         {
-            ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-            ATTR_MEDIA_SEEK_POSITION: 100,
+            TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+            MediaPlayerServiceArgument.SEEK_POSITION: 100,
         },
         blocking=True,
     )
@@ -535,12 +523,12 @@ async def test_play_media_in_queue(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-            ATTR_MEDIA_CONTENT_TYPE: media_type,
-            ATTR_MEDIA_CONTENT_ID: media_id,
-            ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.ADD,
+            TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
+            MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.ADD,
         },
         blocking=True,
     )
@@ -605,11 +593,11 @@ async def test_play_media(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-            ATTR_MEDIA_CONTENT_TYPE: media_type,
-            ATTR_MEDIA_CONTENT_ID: media_id,
+            TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: media_type,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_id,
         },
         blocking=True,
     )
@@ -629,12 +617,12 @@ async def test_add_unsupported_media_to_queue(
     ):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-                ATTR_MEDIA_CONTENT_TYPE: "spotify://playlist",
-                ATTR_MEDIA_CONTENT_ID: "spotify:playlist:74Yus6IHfa3tWZzXXAYtS2",
-                ATTR_MEDIA_ENQUEUE: MediaPlayerEnqueue.ADD,
+                TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "spotify://playlist",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify:playlist:74Yus6IHfa3tWZzXXAYtS2",
+                MediaPlayerServiceArgument.ENQUEUE: MediaPlayerEnqueue.ADD,
             },
             blocking=True,
         )
@@ -650,11 +638,11 @@ async def test_play_unsupported_media(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.COMPOSER,
-            ATTR_MEDIA_CONTENT_ID: "spotify:track:3oRoMXsP2NRzm51lldj1RO",
+            TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.COMPOSER,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "spotify:track:3oRoMXsP2NRzm51lldj1RO",
         },
         blocking=True,
     )
@@ -672,10 +660,10 @@ async def test_select_source(
     await setup_integration(hass, mock_config_entry)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_SELECT_SOURCE,
+        MediaPlayerService.SELECT_SOURCE,
         {
-            ATTR_ENTITY_ID: "media_player.spotify_spotify_1",
-            ATTR_INPUT_SOURCE: "DESKTOP-BKC5SIK",
+            TargetKey.ENTITY_ID: "media_player.spotify_spotify_1",
+            MediaPlayerServiceArgument.SOURCE: "DESKTOP-BKC5SIK",
         },
         blocking=True,
     )
@@ -695,7 +683,9 @@ async def test_source_devices(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
 
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["DESKTOP-BKC5SIK"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "DESKTOP-BKC5SIK"
+    ]
 
     mock_spotify.return_value.get_devices.side_effect = SpotifyConnectionError
     freezer.tick(timedelta(minutes=5))
@@ -705,7 +695,9 @@ async def test_source_devices(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["DESKTOP-BKC5SIK"]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "DESKTOP-BKC5SIK"
+    ]
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -739,7 +731,7 @@ async def test_fallback_show_image(
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE]
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
         == "/api/media_player_proxy/media_player.spotify_spotify_1"
         "?token=mock-token&cache=16ff384dbae94fea"
     )
@@ -761,7 +753,7 @@ async def test_no_episode_images(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
-    assert ATTR_ENTITY_PICTURE not in state.attributes
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -775,7 +767,7 @@ async def test_no_album_images(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get("media_player.spotify_spotify_1")
     assert state
-    assert ATTR_ENTITY_PICTURE not in state.attributes
+    assert EntityStateAttribute.ENTITY_PICTURE not in state.attributes
 
 
 @pytest.mark.usefixtures("setup_credentials")
@@ -969,7 +961,9 @@ async def test_source_list_is_stable(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get("media_player.spotify_spotify_1"))
-    source_list = state.attributes[ATTR_INPUT_SOURCE_LIST]
+    source_list = state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert set(source_list) == {"DESKTOP-BKC5SIK", "Kitchen"}
 
     # The Spotify API does not guarantee an order, so the same devices can come
@@ -980,4 +974,7 @@ async def test_source_list_is_stable(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get("media_player.spotify_spotify_1"))
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == source_list
+    assert (
+        state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+        == source_list
+    )

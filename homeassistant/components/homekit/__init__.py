@@ -25,6 +25,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
 )
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.components.device_automation.trigger import (  # pylint: disable=home-assistant-component-root-import
     async_validate_trigger_config,
 )
@@ -257,7 +258,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         CONF_EXCLUDE_ACCESSORY_MODE, DEFAULT_EXCLUDE_ACCESSORY_MODE
     )
     homekit_mode: str = options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
-    entity_config: dict[str, Any] = options.get(CONF_ENTITY_CONFIG, {}).copy()
+    # Deep copy: what is added per entity at start must not end up in the
+    # stored options.
+    entity_config: dict[str, Any] = deepcopy(options.get(CONF_ENTITY_CONFIG, {}))
     entity_filter: EntityFilter = FILTER_SCHEMA(options.get(CONF_FILTER, {}))
     devices: list[str] = options.get(CONF_DEVICES, [])
 
@@ -535,18 +538,7 @@ class HomeKit:
     def _async_update_accessories_hash(self) -> bool:
         """Update the accessories hash."""
         assert self.driver is not None
-        driver = self.driver
-        old_hash = driver.state.accessories_hash
-        new_hash = driver.accessories_hash
-        if driver.state.set_accessories_hash(new_hash):
-            _LOGGER.debug(
-                "Updating HomeKit accessories hash from %s -> %s", old_hash, new_hash
-            )
-            driver.async_persist()
-            driver.async_update_advertisement()
-            return True
-        _LOGGER.debug("HomeKit accessories hash is unchanged: %s", new_hash)
-        return False
+        return self.driver.async_update_accessories_hash()
 
     def add_bridge_accessory(self, state: State) -> HomeAccessory | None:
         """Try adding accessory to bridge if configured beforehand."""
@@ -907,8 +899,10 @@ class HomeKit:
             valid_device_triggers: list[dict[str, Any]] = []
             for trigger in device_triggers:
                 try:
-                    await async_validate_trigger_config(self.hass, trigger)
-                except probatio.Invalid as ex:
+                    validated_trigger = await async_validate_trigger_config(
+                        self.hass, trigger
+                    )
+                except (probatio.Invalid, InvalidDeviceAutomationConfig) as ex:
                     _LOGGER.debug(
                         (
                             "%s: cannot add unsupported trigger %s because it requires"
@@ -919,7 +913,15 @@ class HomeKit:
                         ex,
                     )
                     continue
-                valid_device_triggers.append(trigger)
+                except Exception:
+                    # A bug in the validator of an integration
+                    _LOGGER.exception(
+                        "%s: Unexpected error validating trigger %s",
+                        self._name,
+                        trigger,
+                    )
+                    continue
+                valid_device_triggers.append(validated_trigger)
             await self.add_bridge_triggers_accessory(device, valid_device_triggers)
 
     async def _async_create_accessories(self) -> bool:

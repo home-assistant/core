@@ -398,14 +398,14 @@ async def async_setup_entry(
 
     coordinator = config_entry.runtime_data
 
-    async_add_entities(
+    entities: list[SensorEntity] = [
         HabiticaSensor(coordinator, description)
         for description in SENSOR_DESCRIPTIONS + SENSOR_DESCRIPTIONS_COMMON
-    )
+    ]
 
     if party := coordinator.data.user.party.id:
         party_coordinator = hass.data[HABITICA_KEY][party]
-        async_add_entities(
+        entities.extend(
             HabiticaPartySensor(
                 party_coordinator,
                 config_entry,
@@ -431,6 +431,8 @@ async def async_setup_entry(
                     ],
                     config_subentry_id=subentry_id,
                 )
+
+    async_add_entities(entities)
 
 
 class HabiticaSensor(HabiticaBase, SensorEntity):

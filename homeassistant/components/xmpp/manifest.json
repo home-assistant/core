@@ -1,6 +1,6 @@
 {
   "domain": "xmpp",
-  "name": "Jabber (XMPP)",
+  "name": "XMPP",
   "categories": ["messaging_notifications.chat_apps"],
   "codeowners": ["@fabaff", "@flowolf"],
   "connectivity": ["cloud", "network"],
@@ -8,5 +8,5 @@
   "iot_class": "cloud_push",
   "loggers": ["pyasn1", "slixmpp"],
   "quality_scale": "legacy",
-  "requirements": ["slixmpp==1.17.0", "emoji==2.8.0"]
+  "requirements": ["slixmpp==1.18.0", "emoji==2.8.0"]
 }

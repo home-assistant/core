@@ -93,6 +93,8 @@ def create_mock_controller(
         "Setpoint": "24.0",
         "Temp": "22.0",
         "RAS": ras_mode,
+        "Tag1": "1 Example Street",
+        "Tag2": "Exampleville",
         "CtrlZone": zone_ctrl,
         "EcoLock": "true",
         "EcoMax": "30.0",
@@ -211,7 +213,7 @@ def patch_discovered_controllers(
 ) -> Generator[tuple[AsyncMock, AsyncMock, AsyncMock]]:
     """Patch discovery helpers using mock controllers' uid/ip.
 
-    User Search scan notes each controller onto the Discovered shelf.
+    User Search notes each controller onto the Discovered shelf.
     """
     if isinstance(controllers, dict):
         ctrl_list = list(controllers.values())
@@ -229,7 +231,7 @@ def patch_discovered_controllers(
     ) -> dict[str, ControllerEndpoint]:
         return dict(endpoints)
 
-    async def _scan(hass: HomeAssistant) -> None:
+    async def _search(hass: HomeAssistant) -> None:
         for endpoint in endpoints.values():
             izone_discovery.async_note_integration_discovery(hass, endpoint)
 
@@ -244,7 +246,7 @@ def patch_discovered_controllers(
         return endpoint
 
     mock_discover_all = AsyncMock(side_effect=_discover_all)
-    mock_scan = AsyncMock(side_effect=_scan)
+    mock_search = AsyncMock(side_effect=_search)
     mock_discover_one = AsyncMock(side_effect=_discover_one)
     mock_discover_by_host = AsyncMock(side_effect=_discover_by_host)
     with (
@@ -253,8 +255,8 @@ def patch_discovered_controllers(
             new=mock_discover_all,
         ),
         patch(
-            "homeassistant.components.izone.discovery.async_scan",
-            new=mock_scan,
+            "homeassistant.components.izone.discovery.async_search",
+            new=mock_search,
         ),
         patch(
             "homeassistant.components.izone.discovery.async_discover_endpoint",
@@ -265,7 +267,7 @@ def patch_discovered_controllers(
             new=mock_discover_by_host,
         ),
     ):
-        yield mock_discover_all, mock_discover_one, mock_scan
+        yield mock_discover_all, mock_discover_one, mock_search
 
 
 async def async_start_user_discover(

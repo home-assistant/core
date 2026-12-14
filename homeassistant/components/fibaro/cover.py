@@ -5,10 +5,9 @@ from typing import Any, cast, override
 from pyfibaro.fibaro_device import DeviceModel
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -33,7 +32,7 @@ async def async_setup_entry(
             entities.append(PositionableFibaroCover(device, controller))
         else:
             entities.append(FibaroCover(device, controller))
-    async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class PositionableFibaroCover(FibaroEntity, CoverEntity):
@@ -43,7 +42,7 @@ class PositionableFibaroCover(FibaroEntity, CoverEntity):
         self, fibaro_device: DeviceModel, controller: FibaroController
     ) -> None:
         """Initialize the device."""
-        super().__init__(fibaro_device, controller)
+        super().__init__(fibaro_device, controller, use_child_device_info=True)
         # HC3 reports value2 for every roller shutter module, also without slats.
         self._has_tilt = fibaro_device.properties.get("deviceRole") in (
             None,
@@ -62,9 +61,9 @@ class PositionableFibaroCover(FibaroEntity, CoverEntity):
         return position
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
 
         self._attr_current_cover_position = self.bound(self.level)
         if self._has_tilt:
@@ -85,12 +84,12 @@ class PositionableFibaroCover(FibaroEntity, CoverEntity):
     @override
     def set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        self.set_level(cast(int, kwargs.get(ATTR_POSITION)))
+        self.set_level(cast(int, kwargs.get(CoverServiceArgument.POSITION)))
 
     @override
     def set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the slats to a specific position."""
-        self.set_level2(cast(int, kwargs.get(ATTR_TILT_POSITION)))
+        self.set_level2(cast(int, kwargs.get(CoverServiceArgument.TILT_POSITION)))
 
     @override
     def open_cover(self, **kwargs: Any) -> None:
@@ -125,7 +124,7 @@ class FibaroCover(FibaroEntity, CoverEntity):
         self, fibaro_device: DeviceModel, controller: FibaroController
     ) -> None:
         """Initialize the device."""
-        super().__init__(fibaro_device, controller)
+        super().__init__(fibaro_device, controller, use_child_device_info=True)
 
         self._attr_supported_features = (
             CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
@@ -140,9 +139,9 @@ class FibaroCover(FibaroEntity, CoverEntity):
             self._attr_supported_features |= CoverEntityFeature.STOP_TILT
 
     @override
-    def update(self) -> None:
+    def _async_update_data(self) -> None:
         """Update the state."""
-        super().update()
+        super()._async_update_data()
 
         device_state = self.fibaro_device.state.str_value(default="").lower()
 

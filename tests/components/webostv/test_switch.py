@@ -5,15 +5,14 @@ from unittest.mock import AsyncMock
 from aiowebostv import WebOsTvCommandError, WebOsTvServiceNotFoundError
 import pytest
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.webostv.const import DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -72,11 +71,32 @@ async def test_screen_switch_state_updates(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_screen_switch_assumed_state(
+    hass: HomeAssistant,
+    client: AsyncMock,
+) -> None:
+    """Test the screen switch follows the client assumed screen state."""
+    await setup_webostv(hass)
+
+    state = hass.states.get(SWITCH_ENTITY_ID)
+    assert state is not None
+    assert EntityStateAttribute.ASSUMED_STATE not in state.attributes
+
+    client.screen_state_assumed = True
+    await client.mock_state_update()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(SWITCH_ENTITY_ID)
+    assert state is not None
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("service", "screen_state"),
     [
-        (SERVICE_TURN_ON, True),
-        (SERVICE_TURN_OFF, False),
+        (SwitchService.TURN_ON, True),
+        (SwitchService.TURN_OFF, False),
     ],
 )
 async def test_screen_switch_commands(
@@ -91,7 +111,7 @@ async def test_screen_switch_commands(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+        {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
         blocking=True,
     )
 
@@ -99,7 +119,7 @@ async def test_screen_switch_commands(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_screen_switch_command_error(
     hass: HomeAssistant,
     client: AsyncMock,
@@ -113,7 +133,7 @@ async def test_screen_switch_command_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+            {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
             blocking=True,
         )
 
@@ -122,7 +142,7 @@ async def test_screen_switch_command_error(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_screen_switch_not_supported(
     hass: HomeAssistant,
     client: AsyncMock,
@@ -138,7 +158,7 @@ async def test_screen_switch_not_supported(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: SWITCH_ENTITY_ID},
+            {TargetKey.ENTITY_ID: SWITCH_ENTITY_ID},
             blocking=True,
         )
 

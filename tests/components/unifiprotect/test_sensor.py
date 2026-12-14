@@ -43,9 +43,9 @@ from homeassistant.components.unifiprotect.sensor import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -202,7 +202,7 @@ async def test_sensor_setup_sensor(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Signal strength
     unique_id, entity_id = await ids_from_device_description(
@@ -227,7 +227,7 @@ async def test_sensor_setup_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-71"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Signal quality
     _, entity_id = await ids_from_device_description(
@@ -279,7 +279,7 @@ async def test_sensor_setup_sensor_none(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_battery_public_ws_update(
@@ -443,7 +443,7 @@ async def test_sensor_setup_nvr(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     expected_values = ("50.0", "50.0", "50.0")
     for index, description in enumerate(NVR_DISABLED_SENSORS):
@@ -461,7 +461,7 @@ async def test_sensor_setup_nvr(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_nvr_missing_values(
@@ -496,7 +496,7 @@ async def test_sensor_nvr_missing_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Recording capacity
     description = get_sensor_by_key(NVR_SENSORS, "record_capacity")
@@ -511,7 +511,7 @@ async def test_sensor_nvr_missing_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "0"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Memory utilization
     description = get_sensor_by_key(NVR_DISABLED_SENSORS, "memory_utilization")
@@ -529,7 +529,7 @@ async def test_sensor_nvr_missing_values(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_setup_camera(
@@ -565,7 +565,7 @@ async def test_sensor_setup_camera(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     expected_values = ("0.0001", "0.0001")
     for index, description in enumerate(CAMERA_DISABLED_SENSORS):
@@ -583,7 +583,7 @@ async def test_sensor_setup_camera(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Wired signal (phy_rate / link speed)
     unique_id, entity_id = await ids_from_device_description(
@@ -603,7 +603,7 @@ async def test_sensor_setup_camera(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "1000"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Wi-Fi signal
     unique_id, entity_id = await ids_from_device_description(
@@ -623,7 +623,7 @@ async def test_sensor_setup_camera(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "-50"
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -662,7 +662,7 @@ async def test_sensor_setup_camera_with_last_trip_time(
         state.state
         == (fixed_now - timedelta(hours=1)).replace(microsecond=0).isoformat()
     )
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_sensor_camera_without_doorbell_has_no_last_ring(
@@ -771,7 +771,7 @@ async def test_sensor_update_alarm_with_last_trip_time(
         state.state
         == (fixed_now - timedelta(hours=2)).replace(microsecond=0).isoformat()
     )
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     # Door and motion map to different public fields; asserting both with
     # different offsets is what catches a swapped path.

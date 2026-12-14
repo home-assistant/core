@@ -79,6 +79,13 @@ get_recipes:
           max: 100
           mode: box
           unit_of_measurement: recipes
+    page:
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 1000000
+          mode: box
 
 get_shopping_list_items:
   target:
