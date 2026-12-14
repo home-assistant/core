@@ -153,9 +153,9 @@ def _resume_records(records: list[Any], start: float, after_bills: bool) -> list
 
 
 def _aggregate_realtime_usage_reads(
-    usage_reads: list[UsageRead], tz: tzinfo
+    usage_reads: list[UsageRead],
 ) -> list[CostRead]:
-    """Aggregate realtime usage reads into complete hourly CostReads."""
+    """Aggregate realtime usage reads into complete hourly UTC CostReads."""
     buckets: dict[datetime, dict[tuple[datetime, datetime], float]] = defaultdict(dict)
     one_hour = timedelta(hours=1)
     for read in usage_reads:
@@ -180,8 +180,8 @@ def _aggregate_realtime_usage_reads(
             if expected == hour_end:
                 hourly_reads.append(
                     CostRead(
-                        start_time=hour_start.astimezone(tz),
-                        end_time=hour_end.astimezone(tz),
+                        start_time=hour_start,
+                        end_time=hour_end,
                         consumption=total,
                         provided_cost=None,
                     )
@@ -977,7 +977,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         _LOGGER.debug("Got %s hourly cost reads", len(hourly_cost_reads))
         _update_with_finer_cost_reads(cost_reads, hourly_cost_reads)
         fine_reads += hourly_cost_reads
-        if self.api.utility.supports_realtime_usage() and tz is not None:
+        if self.api.utility.supports_realtime_usage():
             try:
                 realtime_usage_reads = await self.api.async_get_realtime_usage_reads(
                     account
@@ -989,21 +989,28 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     err,
                 )
             else:
-                realtime_reads = _aggregate_realtime_usage_reads(
-                    realtime_usage_reads, tz
-                )
+                realtime_reads = _aggregate_realtime_usage_reads(realtime_usage_reads)
                 _LOGGER.debug(
                     "Got %s realtime usage reads (%s complete hourly reads)",
                     len(realtime_usage_reads),
                     len(realtime_reads),
                 )
-                verified_starts = {read.start_time for read in cost_reads}
+                cost_intervals = [
+                    (read.start_time.timestamp(), read.end_time.timestamp())
+                    for read in cost_reads
+                ]
                 extra = [
-                    r for r in realtime_reads if r.start_time not in verified_starts
+                    r
+                    for r in realtime_reads
+                    if not any(
+                        c_start < r.end_time.timestamp()
+                        and r.start_time.timestamp() < c_end
+                        for c_start, c_end in cost_intervals
+                    )
                 ]
                 if extra:
                     cost_reads = sorted(
-                        cost_reads + extra, key=lambda read: read.start_time
+                        cost_reads + extra, key=lambda read: read.start_time.timestamp()
                     )
         _LOGGER.debug("Got %s cost reads", len(cost_reads))
         return cost_reads, bill_reads, fine_reads
