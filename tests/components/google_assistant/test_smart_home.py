@@ -1017,6 +1017,15 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
             id="on_off",
         ),
         pytest.param(
+            State("camera.test", "idle"),
+            {
+                "command": "action.devices.commands.GetCameraStream",
+                "params": {"StreamToChromecast": True},
+            },
+            [],
+            id="camera_stream_changes_no_state",
+        ),
+        pytest.param(
             State("light.test", "off"),
             {
                 "command": "action.devices.commands.BrightnessAbsolute",
@@ -1367,6 +1376,199 @@ async def test_confirm_state_skips_used_up_deadline(
         [{"command": "action.devices.commands.OnOff", "params": {"on": True}}],
         asyncio.get_running_loop().time(),
     )
+
+
+@pytest.mark.parametrize(
+    ("state", "executions", "expected", "unmapped"),
+    [
+        pytest.param(
+            State("climate.test", "heat"),
+            [
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "heat"},
+                },
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "off"},
+                },
+            ],
+            {"on_off": False},
+            False,
+            id="mode_then_off",
+        ),
+        pytest.param(
+            State("light.test", "on"),
+            [
+                {
+                    "command": "action.devices.commands.BrightnessAbsolute",
+                    "params": {"brightness": 50},
+                },
+                {"command": "action.devices.commands.OnOff", "params": {"on": False}},
+            ],
+            {"on_off": False},
+            False,
+            id="brightness_then_off",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 255}),
+            [
+                {
+                    "command": "action.devices.commands.ColorAbsolute",
+                    "params": {
+                        "color": {
+                            "spectrumHSV": {"hue": 120, "saturation": 1, "value": 1}
+                        }
+                    },
+                },
+                {
+                    "command": "action.devices.commands.ColorAbsolute",
+                    "params": {"color": {"temperature": 2700}},
+                },
+            ],
+            {"brightness": 100, "color_temp": 2700, "on_off": True},
+            False,
+            id="hsv_then_color_temperature",
+        ),
+        pytest.param(
+            State("climate.test", "heat"),
+            [
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "heat"},
+                },
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "eco"},
+                },
+            ],
+            {"preset": "eco"},
+            False,
+            id="mode_then_preset",
+        ),
+        pytest.param(
+            State("climate.test", "heat"),
+            [
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "eco"},
+                },
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "cool"},
+                },
+            ],
+            {"hvac_mode": "cool"},
+            False,
+            id="preset_then_mode",
+        ),
+        pytest.param(
+            State("camera.test", "idle"),
+            [
+                {
+                    "command": "action.devices.commands.GetCameraStream",
+                    "params": {"StreamToChromecast": True},
+                },
+                {"command": "action.devices.commands.OnOff", "params": {"on": True}},
+            ],
+            {"on_off": True},
+            False,
+            id="camera_stream_is_mapped",
+        ),
+        pytest.param(
+            State("media_player.test", "off"),
+            [
+                {"command": "action.devices.commands.OnOff", "params": {"on": True}},
+                {
+                    "command": "action.devices.commands.SetVolume",
+                    "params": {"volumeLevel": 40},
+                },
+            ],
+            {"on_off": True},
+            True,
+            id="mapped_and_unmapped",
+        ),
+    ],
+)
+def test_expected_states_supersede_earlier_commands(
+    state: State,
+    executions: list[dict[str, Any]],
+    expected: dict[str, Any],
+    unmapped: bool,
+) -> None:
+    """Test later commands drop the expectations they make unreachable."""
+    assert sh._expected_states(state, executions) == (expected, unmapped)
+
+
+async def test_confirm_state_requires_every_dimension_on_each_report(
+    hass: HomeAssistant,
+) -> None:
+    """Test an intermediate report does not complete an already matching mode."""
+    hass.states.async_set("climate.test", "heat", {"temperature": 20})
+    state = hass.states.get("climate.test")
+    assert state is not None
+    entity = sh.GoogleEntity(hass, MockConfig(), state)
+
+    task = hass.async_create_task(
+        sh._async_confirm_state(
+            entity,
+            [
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "cool"},
+                },
+                {
+                    "command": "action.devices.commands.ThermostatSetMode",
+                    "params": {"thermostatMode": "heat"},
+                },
+                {
+                    "command": "action.devices.commands.ThermostatTemperatureSetpoint",
+                    "params": {"thermostatTemperatureSetpoint": 22},
+                },
+            ],
+            asyncio.get_running_loop().time() + 1,
+        )
+    )
+    await asyncio.sleep(0)
+
+    hass.states.async_set("climate.test", "cool", {"temperature": 22})
+    await asyncio.sleep(0)
+    assert not task.done()
+
+    hass.states.async_set("climate.test", "heat", {"temperature": 22})
+    await asyncio.wait_for(task, timeout=1)
+
+
+async def test_confirm_state_waits_for_pending_dimensions(
+    hass: HomeAssistant,
+) -> None:
+    """Test an unmapped report does not end the wait while power is pending."""
+    hass.states.async_set("media_player.test", "off", {"volume_level": 0.3})
+    baseline = hass.states.get("media_player.test")
+    assert baseline is not None
+    entity = sh.GoogleEntity(hass, MockConfig(), baseline)
+
+    # The blocking volume call reported before confirmation started.
+    hass.states.async_set("media_player.test", "off", {"volume_level": 0.6})
+
+    task = hass.async_create_task(
+        sh._async_confirm_state(
+            entity,
+            [
+                {"command": "action.devices.commands.OnOff", "params": {"on": True}},
+                {
+                    "command": "action.devices.commands.SetVolume",
+                    "params": {"volumeLevel": 60},
+                },
+            ],
+            asyncio.get_running_loop().time() + 1,
+        )
+    )
+    await asyncio.sleep(0)
+    assert not task.done()
+
+    hass.states.async_set("media_player.test", "on", {"volume_level": 0.6})
+    await asyncio.wait_for(task, timeout=1)
 
 
 async def test_execute_propagates_unexpected_error(

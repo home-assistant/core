@@ -220,6 +220,10 @@ def _expected_state(
     command = command_payload.get("command")
     params = command_payload.get("params") or {}
 
+    if command == "action.devices.commands.GetCameraStream":
+        # Starting the stream reports its URL, not a new entity state.
+        return []
+
     if command == "action.devices.commands.OnOff" and "on" in params:
         return [("on_off", bool(params["on"]))]
 
@@ -363,6 +367,30 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
     return False
 
 
+def _merge_expectation(expected: dict[str, Any], result: list[tuple[str, Any]]) -> None:
+    """Merge a command's expectations, dropping the ones it supersedes."""
+    for kind, value in result:
+        if kind == "on_off":
+            # Turning on restores a mode we cannot predict; turning off clears
+            # the attributes only a powered device reports.
+            expected.pop("hvac_mode", None)
+            expected.pop("preset", None)
+            if not value:
+                for cleared in ("brightness", "color_temp", "color_hs"):
+                    expected.pop(cleared, None)
+        elif kind == "hvac_mode":
+            expected.pop("on_off", None)
+            expected.pop("preset", None)
+        elif kind == "preset":
+            expected.pop("on_off", None)
+            expected.pop("hvac_mode", None)
+        elif kind == "color_temp":
+            expected.pop("color_hs", None)
+        elif kind == "color_hs":
+            expected.pop("color_temp", None)
+        expected[kind] = value
+
+
 def _expected_states(
     state: State, executions: list[Any]
 ) -> tuple[dict[str, Any], bool]:
@@ -373,7 +401,7 @@ def _expected_states(
         if (result := _expected_state(execution, state)) is None:
             unmapped = True
             continue
-        expected |= dict(result)
+        _merge_expectation(expected, result)
     return expected, unmapped
 
 
@@ -406,7 +434,7 @@ async def _async_confirm_state(
     }
     if not pending and not unmapped:
         return
-    if unmapped and _state_signature(current) != before_sig:
+    if unmapped and not pending and _state_signature(current) != before_sig:
         # A blocking service call already updated the state machine.
         return
 
@@ -416,8 +444,10 @@ async def _async_confirm_state(
     def _state_changed(event: Event[EventStateChangedData]) -> None:
         if (new_state := event.data["new_state"]) is None:
             return
-        if pending and not all(
-            _state_matches(new_state, (kind, value)) for kind, value in pending.items()
+        # Every expected dimension, not just the initially pending ones: a
+        # report can move an already matching dimension away again.
+        if not all(
+            _state_matches(new_state, (kind, value)) for kind, value in expected.items()
         ):
             return
         if unmapped and _state_signature(new_state) == before_sig:
