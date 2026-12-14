@@ -338,7 +338,7 @@ async def test_initial_ONVIF_not_supported(
 ) -> None:
     """Test setup when initial ONVIF is not supported."""
 
-    def test_supported(ch, key):
+    def test_supported(ch, key, sub_channel=None):
         """Test supported function."""
         if key == "initial_ONVIF_state":
             return False
@@ -358,7 +358,7 @@ async def test_ONVIF_not_supported(
 ) -> None:
     """Test setup is not blocked when ONVIF API returns NotSupportedError."""
 
-    def test_supported(ch, key):
+    def test_supported(ch, key, sub_channel=None):
         """Test supported function."""
         if key == "initial_ONVIF_state":
             return False
@@ -381,7 +381,7 @@ async def test_immediate_fast_polling_ONVIF_not_supported(
 ) -> None:
     """Test immediate fast polling if ONVIF not supported."""
 
-    def test_supported(ch, key):
+    def test_supported(ch, key, sub_channel=None):
         """Test supported function."""
         if key == "ONVIF":
             return False
