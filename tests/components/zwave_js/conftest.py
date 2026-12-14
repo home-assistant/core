@@ -14,6 +14,8 @@ from pytest_homeassistant.common import (
     load_json_array_fixture,
     load_json_object_fixture,
 )
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
 from zwave_js_server.event import Event
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node
@@ -1377,6 +1379,17 @@ def ge_in_wall_dimmer_switch_fixture(client, ge_in_wall_dimmer_switch_state) -> 
 def aeotec_zw164_siren_fixture(client, aeotec_zw164_siren_state) -> Node:
     """Mock a aeotec zw164 siren node."""
     node = Node(client, aeotec_zw164_siren_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.fixture(name="aeotec_zw164_siren_no_tone_id_endpoint_2")
+def aeotec_zw164_siren_no_tone_id_endpoint_2_fixture(
+    client: MagicMock, aeotec_zw164_siren_state: dict[str, Any]
+) -> Node:
+    """Mock an Aeotec ZW164 siren without the tone ID value on endpoint 2."""
+    node = Node(client, aeotec_zw164_siren_state)
+    del node.values[f"{node.node_id}-{CommandClass.SOUND_SWITCH}-2-{TONE_ID_PROPERTY}"]
     client.driver.controller.nodes[node.node_id] = node
     return node
 
