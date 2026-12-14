@@ -38,6 +38,41 @@ INPUT = "sensor.heating_electricity"
 OBSOLETE_OUTPUT = "sensor.other_heat"
 
 
+class _EnergyClient:
+    """Send Energy commands through a native WebSocket connection."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Open an owner connection that decodes queued responses."""
+        self.responses: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.connection = websocket_api.ActiveConnection(
+            logging.getLogger(__name__),
+            hass,
+            self._send,
+            MockUser(is_owner=True),
+            None,
+            remote=None,
+        )
+
+    def _send(self, message: bytes | str | dict[str, Any]) -> None:
+        response = message if isinstance(message, dict) else json_loads(message)
+        assert isinstance(response, dict)
+        self.responses.put_nowait(response)
+
+    async def receive(self) -> dict[str, Any]:
+        """Wait for the next response."""
+        return await asyncio.wait_for(self.responses.get(), timeout=5)
+
+    async def command(self, name: str, **fields: Any) -> dict[str, Any]:
+        """Send the next message ID and return its response."""
+        message_id = self.connection.last_id + 1
+        self.connection.async_handle(
+            {"id": message_id, "type": f"energy/{name}", **fields}
+        )
+        response = await self.receive()
+        assert response["id"] == message_id
+        return response
+
+
 async def _save_heat_preferences(config_dir: Path, outputs: set[str]) -> None:
     """Save native Heat preferences before simulating thermal corruption."""
     async with async_test_home_assistant(config_dir=str(config_dir)) as hass:
@@ -374,31 +409,8 @@ async def test_save_prefs_disk_write_failure(
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         energy_ws.async_setup(hass)
-        responses: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-
-        def send(message: bytes | str | dict[str, Any]) -> None:
-            response = message if isinstance(message, dict) else json_loads(message)
-            assert isinstance(response, dict)
-            responses.put_nowait(response)
-
-        connection = websocket_api.ActiveConnection(
-            logging.getLogger(__name__),
-            hass,
-            send,
-            MockUser(is_owner=True),
-            None,
-            remote=None,
-        )
-
-        async def command(name: str, **fields: Any) -> dict[str, Any]:
-            message_id = connection.last_id + 1
-            connection.async_handle(
-                {"id": message_id, "type": f"energy/{name}", **fields}
-            )
-            response = await asyncio.wait_for(responses.get(), timeout=5)
-            assert response["id"] == message_id
-            return response
-
+        client = _EnergyClient(hass)
+        command = client.command
         writing = asyncio.Event()
         release = threading.Event()
 
@@ -414,18 +426,18 @@ async def test_save_prefs_disk_write_failure(
             with patch(
                 "homeassistant.helpers.storage.write_utf8_file_atomic", new=write
             ):
-                connection.async_handle(
+                client.connection.async_handle(
                     {"id": 42, "type": "energy/save_prefs", "energy_sources": []}
                 )
                 try:
                     await asyncio.wait_for(writing.wait(), timeout=5)
-                    assert responses.empty()
+                    assert client.responses.empty()
                     assert load_json(str(native))["data"] == expected
                     assert thermal.read_bytes() == original_thermal
                 finally:
                     release.set()
 
-            assert await asyncio.wait_for(responses.get(), timeout=5) == {
+            assert await client.receive() == {
                 "id": 42,
                 "type": "result",
                 "success": False,
@@ -446,7 +458,7 @@ async def test_save_prefs_disk_write_failure(
                 OUTPUT: {"revision": retired["revision"]}
             }
         finally:
-            connection.async_handle_close()
+            client.connection.async_handle_close()
             await hass.async_stop(force=True)
 
 
@@ -510,23 +522,8 @@ async def test_unavailable_thermal_storage(
         ) as write,
     ):
         assert await async_setup_component(hass, DOMAIN, {})
-        responses: asyncio.Queue[bytes | str | dict[str, Any]] = asyncio.Queue()
-        connection = websocket_api.ActiveConnection(
-            logging.getLogger(__name__),
-            hass,
-            responses.put_nowait,
-            MockUser(is_owner=True),
-            None,
-            remote=None,
-        )
-
-        async def command(name: str, **fields: Any) -> dict[str, Any]:
-            connection.async_handle(
-                {"id": connection.last_id + 1, "type": f"energy/{name}", **fields}
-            )
-            response = await asyncio.wait_for(responses.get(), timeout=5)
-            return response if isinstance(response, dict) else json_loads(response)
-
+        client = _EnergyClient(hass)
+        command = client.command
         response = await command("get_prefs")
         assert response["success"], response
         assert response["result"] == prefs
@@ -565,7 +562,7 @@ async def test_unavailable_thermal_storage(
                 ],
             )
         ) == {
-            "id": connection.last_id,
+            "id": client.connection.last_id,
             "type": "result",
             "success": False,
             "error": unavailable,
@@ -760,20 +757,7 @@ async def test_invalid_thermal_payload(tmp_path: Path, payload: object) -> None:
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         try:
             energy_ws.async_setup(hass)
-            responses: asyncio.Queue[bytes | str | dict[str, Any]] = asyncio.Queue()
-            connection = websocket_api.ActiveConnection(
-                logging.getLogger(__name__),
-                hass,
-                responses.put_nowait,
-                MockUser(is_owner=True),
-                None,
-                remote=None,
-            )
-            connection.async_handle({"id": 1, "type": "energy/get_thermal_systems"})
-            response = await asyncio.wait_for(responses.get(), timeout=5)
-            if not isinstance(response, dict):
-                response = json_loads(response)
-            assert response == {
+            assert await _EnergyClient(hass).command("get_thermal_systems") == {
                 "id": 1,
                 "type": "result",
                 "success": False,
@@ -915,26 +899,195 @@ async def test_replacement_at_thermal_quarantine_rename(
             await hass.async_stop(force=True)
 
 
-async def test_interrupted_quarantine_does_not_offer_reset(tmp_path: Path) -> None:
-    """Leave an unclassified snapshot for manual recovery after restart."""
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        pytest.param("recovery.interrupted", id="interrupted"),
+        pytest.param("corrupt.restored", id="restored-backup"),
+    ],
+)
+async def test_interrupted_quarantine_does_not_offer_reset(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, suffix: str
+) -> None:
+    """Leave usable bytes for a manual recovery the warning points to."""
     directory = tmp_path / ".storage"
     directory.mkdir()
     thermal_file = directory / data.THERMAL_STORAGE_KEY
-    recovery = directory / f"{thermal_file.name}.recovery.interrupted"
+    recovery = directory / f"{thermal_file.name}.{suffix}"
     recovered = b'{"version":1,"data":{}}'
     recovery.write_bytes(recovered)
-    (directory / f"{thermal_file.name}.corrupt.old").write_bytes(b"not valid JSON")
+    old = directory / f"{thermal_file.name}.corrupt.old"
+    old.write_bytes(b"not valid JSON")
 
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         try:
-            manager = await data.async_get_manager(hass)
+            with caplog.at_level(logging.INFO, logger=data.__name__):
+                manager = await data.async_get_manager(hass)
+            assert [
+                (record.levelno, record.getMessage())
+                for record in caplog.records
+                if record.name == data.__name__
+            ] == [
+                (
+                    logging.WARNING,
+                    f"Thermal system storage {thermal_file} is unavailable; stop "
+                    "Home Assistant before repairing it and inspect these recovery "
+                    f"files: {', '.join(sorted((str(old), str(recovery))))}",
+                )
+            ]
             with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
                 await manager.async_get_thermal_systems()
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            issue = registry.async_get_issue(DOMAIN, "thermal_storage_unavailable")
+            assert issue is not None
+            assert not issue.is_fixable
+            assert issue.translation_placeholders == {
+                "original_path": str(thermal_file)
+            }
+            assert registry.async_get_issue(DOMAIN, "thermal_storage_corrupt") is None
             assert (
                 await manager.async_recover_thermal_storage() == "no_longer_quarantined"
             )
             assert not thermal_file.exists()
             assert recovery.read_bytes() == recovered
+        finally:
+            await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b'{"version":1,"data":[]}', b'{"data":'],
+    ids=["invalid-payload", "invalid-json"],
+)
+@pytest.mark.parametrize(
+    ("atomic_restores", "active_revision"),
+    [
+        pytest.param((), "restored", id="in-place"),
+        pytest.param(("latest",), "latest", id="then-atomic"),
+    ],
+)
+async def test_in_place_restore_at_quarantine_promotion(
+    tmp_path: Path,
+    raw: bytes,
+    atomic_restores: tuple[str, ...],
+    active_revision: str,
+) -> None:
+    """Keep a restore an open writer finishes after corruption was confirmed."""
+    directory = tmp_path / ".storage"
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    await _save_heat_preferences(tmp_path, {OUTPUT})
+    thermal_file.write_bytes(raw)
+
+    def envelope(revision: str) -> bytes:
+        return json.dumps(
+            {
+                "version": data.THERMAL_STORAGE_VERSION,
+                "minor_version": 1,
+                "key": data.THERMAL_STORAGE_KEY,
+                "data": {OUTPUT: {"revision": revision}},
+            }
+        ).encode()
+
+    restored = envelope("restored")
+    (directory / "latest").write_bytes(envelope("latest"))
+    recovery_prefix = f"{thermal_file}.recovery."
+    corrupt_prefix = f"{thermal_file}.corrupt."
+    real_rename = os.rename
+    promotions: list[str] = []
+
+    with thermal_file.open("r+b") as writer:
+
+        def finish_restore(src: str, dst: str) -> None:
+            if promotions or not (
+                src.startswith(recovery_prefix) and dst.startswith(corrupt_prefix)
+            ):
+                return
+            promotions.append(dst)
+            # The writer opened the active inode before quarantine moved it.
+            before = os.stat(src)
+            writer.seek(0)
+            writer.truncate()
+            writer.write(restored)
+            writer.flush()
+            os.utime(src, ns=(before.st_atime_ns, before.st_mtime_ns))
+            for name in atomic_restores:
+                (directory / name).replace(thermal_file)
+
+        def rename(src: str, dst: str) -> None:
+            finish_restore(src, dst)
+            real_rename(src, dst)
+
+        async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+            try:
+                with patch(
+                    "homeassistant.components.energy.data.os.rename", side_effect=rename
+                ):
+                    await data.async_get_manager(hass)
+                assert len(promotions) == 1
+                assert json_loads(thermal_file.read_bytes())["data"] == {
+                    OUTPUT: {"revision": active_revision}
+                }
+                assert restored in [
+                    path.read_bytes()
+                    for path in directory.iterdir()
+                    if path.name.startswith(thermal_file.name)
+                ]
+                assert not list(directory.glob(f"{thermal_file.name}.corrupt.*"))
+                assert not list(directory.glob(f"{thermal_file.name}.recovery.*"))
+                # pylint: disable-next=home-assistant-tests-registry-fixtures
+                registry = ir.async_get(hass)
+                assert (
+                    registry.async_get_issue(DOMAIN, "thermal_storage_corrupt") is None
+                )
+                assert not [
+                    key
+                    for key, issue in registry.issues.items()
+                    if issue.translation_key == "storage_corruption"
+                ]
+            finally:
+                await hass.async_stop(force=True)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            await ir.async_load(hass)
+            manager = await data.async_get_manager(hass)
+            assert await manager.async_get_thermal_systems() == {
+                OUTPUT: {"revision": active_revision}
+            }
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            assert registry.async_get_issue(DOMAIN, "thermal_storage_corrupt") is None
+            assert (
+                registry.async_get_issue(DOMAIN, "thermal_storage_unavailable") is None
+            )
+            assert not [
+                key
+                for key, issue in registry.issues.items()
+                if issue.translation_key == "storage_corruption"
+            ]
+        finally:
+            await hass.async_stop(force=True)
+
+
+async def test_first_use_does_not_log_thermal_storage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A missing thermal store without recovery artifacts is a normal first use."""
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        try:
+            with caplog.at_level(logging.INFO, logger=data.__name__):
+                manager = await data.async_get_manager(hass)
+            assert await manager.async_get_thermal_systems() == {}
+            # pylint: disable-next=home-assistant-tests-registry-fixtures
+            registry = ir.async_get(hass)
+            assert (
+                registry.async_get_issue(DOMAIN, "thermal_storage_unavailable") is None
+            )
+            assert registry.async_get_issue(DOMAIN, "thermal_storage_corrupt") is None
+            assert not [
+                record for record in caplog.records if record.name == data.__name__
+            ]
         finally:
             await hass.async_stop(force=True)
 
@@ -1019,7 +1172,10 @@ async def test_newer_thermal_storage_version(
                 record.getMessage()
                 for record in caplog.records
                 if record.name == data.__name__
-            ] == ["Unable to load thermal system storage"]
+            ] == [
+                f"Thermal system storage {thermal_file} is unavailable; stop Home Assistant "
+                "before repairing it and inspect these recovery files: none"
+            ]
             with pytest.raises(data.ThermalSystemError, match="storage is unavailable"):
                 await manager.async_get_thermal_systems()
             # pylint: disable-next=home-assistant-tests-registry-fixtures
@@ -1435,23 +1591,7 @@ async def test_first_link_uses_read_api_revision(
     sources = [{"type": "heat", "stat_energy_from": OUTPUT}]
     async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
         energy_ws.async_setup(hass)
-        responses: asyncio.Queue[bytes | str | dict[str, Any]] = asyncio.Queue()
-        connection = websocket_api.ActiveConnection(
-            logging.getLogger(__name__),
-            hass,
-            responses.put_nowait,
-            MockUser(is_owner=True),
-            None,
-            remote=None,
-        )
-
-        async def command(name: str, **fields: Any) -> dict[str, Any]:
-            connection.async_handle(
-                {"id": connection.last_id + 1, "type": f"energy/{name}", **fields}
-            )
-            response = await asyncio.wait_for(responses.get(), timeout=5)
-            return response if isinstance(response, dict) else json_loads(response)
-
+        command = _EnergyClient(hass).command
         try:
             assert not thermal_file.exists()
             assert (await command("get_thermal_systems"))["result"] == {}

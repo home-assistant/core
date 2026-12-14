@@ -167,9 +167,13 @@ async def test_prune_orphan_on_load(
     assert systems[REMOVED_OUTPUT] == {"revision": revision, "retired": True}
 
     reloaded = data.EnergyManager(hass)
-    with patch.object(reloaded._thermal_store, "async_save") as save:
+    with patch.object(
+        Store, "_async_write_data", autospec=True, side_effect=Store._async_write_data
+    ) as write:
         await reloaded.async_initialize()
-    save.assert_not_awaited()
+    assert not any(
+        call.args[0].key == data.THERMAL_STORAGE_KEY for call in write.call_args_list
+    )
     await reloaded.async_update(
         {
             "energy_sources": data.ENERGY_SOURCE_SCHEMA(

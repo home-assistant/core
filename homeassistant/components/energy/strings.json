@@ -118,7 +118,7 @@
         },
         "step": {
           "confirm": {
-            "description": "There is no active file for the electrical input links for your Heat sources. Saved copies are available at {backup_path}, but they may contain invalid data. Home Assistant does not select a copy automatically.\n\nTo recover your links, cancel this repair, copy a known-good backup to {original_path}, then restart Home Assistant.\n\nTo start over with empty links, confirm the reset, then open Energy settings to link your inputs again. Resetting keeps your other Energy preferences and the saved files.",
+            "description": "There is no active file for the electrical input links for your Heat sources. Saved copies are available at {backup_path}, but they may contain invalid data. Home Assistant does not select a copy automatically.\n\nTo recover your links:\n1. Cancel this repair and stop Home Assistant.\n2. Copy a known-good backup to {original_path}.\n3. Start Home Assistant.\n\nTo start over with empty links, confirm the reset, then open Energy settings to link your inputs again. Resetting keeps your other Energy preferences and the saved files.",
             "title": "Reset Heat source links"
           }
         }
@@ -130,7 +130,7 @@
       "title": "Restart Home Assistant to reload Heat source links"
     },
     "thermal_storage_unavailable": {
-      "description": "Energy could not read the file containing your Heat source links. Check the Home Assistant logs for details. If the file was saved by a newer Home Assistant version, upgrade to that version or later. If the file is unreadable, restore it from a compatible backup or correct the storage access problem. Restart Home Assistant to load the file before editing Heat sources or their electrical input links.",
+      "description": "Energy could not read {original_path}, the file containing your Heat source links. The Home Assistant logs list the recovery files kept next to it. Do not edit Heat sources or their electrical input links until the file loads.\n\nIf the file was saved by a newer Home Assistant version:\n1. Upgrade to that version or later.\n2. Restart Home Assistant.\n\nOtherwise:\n1. Stop Home Assistant.\n2. Correct the storage access problem, or restore {original_path} from a compatible backup or recovery file.\n3. Start Home Assistant.",
       "title": "Heat source links are unavailable"
     }
   },

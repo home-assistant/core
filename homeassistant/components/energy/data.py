@@ -1303,7 +1303,39 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
                         backups.append(entry.path)
         except FileNotFoundError:
             return False, ()
+        # A writer holding the old inode can make a backup usable again.
+        has_store = has_store or any(map(self._is_recoverable, backups))
         return has_store, tuple(sorted(backups))
+
+    def recovery_files(self) -> tuple[str, ...]:
+        """List the files kept next to the active path for manual recovery."""
+        directory, filename = os.path.split(self.path)
+        with os.scandir(directory) as entries:
+            return tuple(
+                sorted(
+                    entry.path
+                    for entry in entries
+                    if entry.name.startswith(f"{filename}.")
+                )
+            )
+
+    def _is_recoverable(self, path: str, *, decode_error_only: bool = False) -> bool:
+        """Treat bytes that cannot be read as possibly recoverable."""
+        try:
+            return not self._is_corrupt(path, decode_error_only=decode_error_only)
+        except OSError:
+            return True
+
+    def _restore_unless_corrupt(
+        self, src: str, preserved: str, *, decode_error_only: bool
+    ) -> bool:
+        """Link usable bytes back to a free active path and keep a copy."""
+        if not self._is_recoverable(src, decode_error_only=decode_error_only):
+            return False
+        with suppress(FileExistsError):
+            os.link(src, self.path, follow_symlinks=False)
+        os.rename(src, preserved)
+        return True
 
     def _is_corrupt(self, path: str, *, decode_error_only: bool) -> bool:
         """Check the current bytes without treating read errors as corruption."""
@@ -1347,17 +1379,17 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
                 with suppress(FileNotFoundError):
                     os.rename(recovery, preserved)
             return True, backups
-        try:
-            corrupt = self._is_corrupt(recovery, decode_error_only=decode_error_only)
-        except OSError:
-            corrupt = False
-        if not corrupt:
-            with suppress(FileExistsError):
-                os.link(recovery, path, follow_symlinks=False)
-            os.rename(recovery, preserved)
+        if self._restore_unless_corrupt(
+            recovery, preserved, decode_error_only=decode_error_only
+        ):
             return True, backups
         backup = path + (postfix or f".corrupt.{uuid4().hex}")
         os.rename(recovery, backup)
+        # A writer that opened the file before it moved can still change it.
+        if self._restore_unless_corrupt(
+            backup, preserved, decode_error_only=decode_error_only
+        ):
+            return True, backups
         _LOGGER.warning("Invalid thermal system storage saved as %s", backup)
         has_store, _ = self.storage_files()
         return has_store, (backup,)
@@ -1408,6 +1440,7 @@ class EnergyManager:
         """Initialize the energy integration."""
         self.data = await self._store.async_load()
         backups: tuple[str, ...] = ()
+        load_error: Exception | None = None
         try:
             try:
                 systems = await self._thermal_store.async_load()
@@ -1426,8 +1459,8 @@ class EnergyManager:
                 self._thermal_storage_available = systems is None and not (
                     has_store or backups
                 )
-        except HomeAssistantError, OSError:
-            _LOGGER.warning("Unable to load thermal system storage", exc_info=True)
+        except (HomeAssistantError, OSError) as err:
+            load_error = err
         if self._thermal_quarantined:
             ir.async_create_issue(
                 self._hass,
@@ -1445,6 +1478,22 @@ class EnergyManager:
             ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
         ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_RESTART_REQUIRED)
         if not self._thermal_storage_available and not self._thermal_quarantined:
+            path = self._thermal_store.path
+            try:
+                files = ", ".join(
+                    await self._hass.async_add_executor_job(
+                        self._thermal_store.recovery_files
+                    )
+                )
+            except OSError:
+                files = f"{path}.*"
+            _LOGGER.warning(
+                "Thermal system storage %s is unavailable; stop Home Assistant "
+                "before repairing it and inspect these recovery files: %s",
+                path,
+                files or "none",
+                exc_info=load_error,
+            )
             ir.async_create_issue(
                 self._hass,
                 DOMAIN,
@@ -1452,6 +1501,7 @@ class EnergyManager:
                 is_fixable=False,
                 severity=ir.IssueSeverity.ERROR,
                 translation_key=THERMAL_STORAGE_UNAVAILABLE,
+                translation_placeholders={"original_path": path},
             )
         else:
             ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_UNAVAILABLE)
