@@ -22,7 +22,7 @@ from homeassistant.const import (
     CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
@@ -51,22 +51,26 @@ async def test_setup_and_unload(
     mock_anylist_client.close.assert_awaited_once()
 
 
-async def test_service_device_created_with_first_list(
+async def test_service_device_exists_before_first_list(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_anylist_client: MagicMock,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Create the account device when the first list is discovered."""
+    """Register the account device before the first list is discovered."""
     state = mock_anylist_client.state
     shopping_list = state.shopping_lists.pop(LIST_ID)
     state.ordered_shopping_list_ids.clear()
 
     await setup_integration(hass, mock_config_entry)
 
-    assert not dr.async_entries_for_config_entry(
+    (device,) = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id
     )
+    assert device.entry_type is dr.DeviceEntryType.SERVICE
+    assert device.identifiers == {(DOMAIN, mock_config_entry.unique_id)}
+    assert device.configuration_url == "https://www.anylist.com/account"
     assert hass.states.get(ENTITY_ID) is None
 
     state.shopping_lists[LIST_ID] = shopping_list
@@ -75,12 +79,12 @@ async def test_service_device_created_with_first_list(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID) is not None
-    (device,) = dr.async_entries_for_config_entry(
+    assert (entity := entity_registry.async_get(ENTITY_ID)) is not None
+    assert entity.device_id == device.id
+    (same_device,) = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id
     )
-    assert device.entry_type is dr.DeviceEntryType.SERVICE
-    assert device.identifiers == {(DOMAIN, mock_config_entry.unique_id)}
-    assert device.configuration_url == "https://www.anylist.com/account"
+    assert same_device.id == device.id
 
     await hass.config_entries.async_remove(mock_config_entry.entry_id)
     await hass.async_block_till_done()
