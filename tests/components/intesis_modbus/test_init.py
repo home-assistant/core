@@ -8,10 +8,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.intesis_modbus.const import DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_TYPE, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from . import (
@@ -118,7 +118,7 @@ async def test_connection_in_use_with_other_settings_is_setup_error(
         "existing_params": "19200 8E1",
         "params": "9600 8N2",
     }
-    mock_get_unit.side_effect = HomeAssistantError(
+    mock_get_unit.side_effect = ModbusDeviceInUseError(
         translation_domain="modbus",
         translation_key="device_in_use",
         translation_placeholders=placeholders,
