@@ -3610,6 +3610,17 @@ async def test_subscribe_condition_error(
                 ),
             },
         ),
+        # An incomplete entity ID submitted while editing condition YAML
+        (
+            {"condition": "state", "entity_id": "sensor.fixture_", "state": "on"},
+            {
+                "code": "invalid_format",
+                "message": (
+                    "Entity sensor.fixture_ is neither a valid entity ID nor a valid UUID"
+                    " at 'condition.entity_id'. Got 'sensor.fixture_'"
+                ),
+            },
+        ),
         # Empty device or domain of a device condition, raised as probatio.Invalid
         (
             {"condition": "device", "domain": "", "device_id": "abc123"},
