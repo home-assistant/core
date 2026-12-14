@@ -118,7 +118,10 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
         item_type: str,
         keys: set[str],
         key_values: dict[str, float | str],
+        timestamp: float,
     ):
+        clock = int(timestamp)
+        ns = int((timestamp - clock) * 1_000_000_000)
         keys_count = len(keys)
         keys.update(key_values)
         if len(keys) > keys_count:
@@ -131,7 +134,11 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
             metrics.append(metric)
         for key, value in key_values.items():
             metric = ItemValue(
-                publish_states_host, f"homeassistant.{item_type}[{key}]", value
+                publish_states_host,
+                f"homeassistant.{item_type}[{key}]",
+                value,
+                clock=clock,
+                ns=ns,
             )
             metrics.append(metric)
 
@@ -176,12 +183,14 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 floats[attribute_id] = float_value
 
         metrics: list[ItemValue] = []
-        update_metrics(metrics, "float", float_keys, floats)
+        update_metrics(metrics, "float", float_keys, floats, event.time_fired_timestamp)
 
         if not publish_string_states:
             return metrics
 
-        update_metrics(metrics, "string", string_keys, strings)
+        update_metrics(
+            metrics, "string", string_keys, strings, event.time_fired_timestamp
+        )
         return metrics
 
     if publish_states_host:
