@@ -208,7 +208,7 @@ def build_epex_payload(
     granularity: EpexGranularity = EpexGranularity.HOURLY,
 ) -> EpexPayload:
     """Build an EPEX payload of Brussels-offset slots covering the window with rising values."""
-    step = timedelta(minutes=granularity.value)
+    step = timedelta(minutes=granularity.minutes)
     slots: list[EpexSlot] = []
     moment = start.astimezone(UTC)
     end_utc = end.astimezone(UTC)
