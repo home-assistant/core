@@ -120,6 +120,14 @@ async def test_unregister_twice(
         unreg()
 
 
+async def test_get_api_empty_list(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """Test getting an llm api without any API ids."""
+    with pytest.raises(ValueError, match="No APIs provided"):
+        await llm.async_get_api(hass, [], llm_context)
+
+
 async def test_multiple_apis(hass: HomeAssistant, llm_context: llm.LLMContext) -> None:
     """Test registering multiple APIs."""
 

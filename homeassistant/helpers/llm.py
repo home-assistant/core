@@ -134,7 +134,7 @@ async def async_get_api(
         else:
             _LOGGER.debug("Skipping LLM API %s, it requires an admin user", api.id)
 
-    if not authorized_apis:
+    if llm_apis and not authorized_apis:
         raise Unauthorized(context=llm_context.context)
     if len(authorized_apis) == 1:
         return await authorized_apis[0].async_get_api_instance(llm_context)
