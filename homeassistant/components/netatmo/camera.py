@@ -184,7 +184,7 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     @callback
     @override
     def async_update_callback(self) -> None:
-        """Update the entity's state (fallback/default callback)."""
+        """Update state from the latest data; defaults to the HOME-poll handler."""
         self.async_home_update_callback()
 
     @callback
