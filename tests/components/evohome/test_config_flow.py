@@ -1,0 +1,150 @@
+"""The tests for the evohome config flow."""
+
+from copy import deepcopy
+from typing import Any
+from unittest.mock import AsyncMock, PropertyMock, patch
+
+import evohomeasync2 as ec2
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.evohome.const import DOMAIN
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.typing import ConfigType
+
+from .conftest import mock_evohome_api
+from .const import CACHED_TOKENS, USER_ID, USERNAME
+
+FLOW_ERROR_TESTS = [
+    pytest.param(
+        ec2.BadUserCredentialsError("Bad credentials"),
+        "invalid_auth",
+        id="invalid_auth",
+    ),
+    pytest.param(
+        ec2.ApiConnectionFailedError("Connection failed"),
+        "cannot_connect",
+        id="cannot_connect",
+    ),
+    pytest.param(
+        ec2.ApiRateLimitExceededError("Rate limit exceeded"),
+        "rate_limited",
+        id="rate_limited",
+    ),
+    pytest.param(
+        ec2.BadApiResponseError("Invalid response"),
+        "cannot_connect",
+        id="response_invalid",
+    ),
+    pytest.param(ValueError("Unexpected"), "unknown", id="unknown"),
+]
+
+
+async def test_user_flow(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    config: ConfigType,
+    mock_token_request: AsyncMock,
+) -> None:
+    """Test the user step creates an entry, which sets up without logging in again."""
+
+    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)  # the flow must not use these
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {}
+
+    with mock_evohome_api("default"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == USERNAME
+    assert result["data"] == config
+    assert result["result"].unique_id == USER_ID
+    assert result["result"].state is ConfigEntryState.LOADED
+
+    assert (
+        mock_token_request.call_count == 1
+    )  # by the flow, as the setup used its tokens
+    assert hass_storage[DOMAIN]["data"]["username"] == USERNAME
+    assert hass_storage[DOMAIN] != CACHED_TOKENS
+
+
+@pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
+async def test_user_flow_errors(
+    hass: HomeAssistant,
+    config: ConfigType,
+    exception: Exception,
+    error: str,
+) -> None:
+    """Test the user step shows an error by its reason, and can then recover."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with patch.object(ec2.EvohomeClient, "setup", side_effect=exception):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    with mock_evohome_api("default"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_flow_no_systems(hass: HomeAssistant, config: ConfigType) -> None:
+    """Test the user step shows an error if no location has a TCS."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with (
+        mock_evohome_api("default"),
+        patch.object(ec2.Location, "tcs", new_callable=PropertyMock, return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "no_systems"}
+
+    with mock_evohome_api("default"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_flow_single_instance(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test a second account can't be set up."""
+
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "single_instance_allowed"
