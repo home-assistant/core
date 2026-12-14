@@ -60,8 +60,6 @@ from homeassistant.util.yaml import dump
 
 from .const import (
     CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
-    CONF_TRACK_NEW,
     DEFAULT_CONSIDER_HOME,
     DOMAIN,
     LOGGER,
@@ -78,6 +76,8 @@ SERVICE_SEE: Final = "see"
 PLATFORM_TYPE_LEGACY: Final = "legacy"
 
 CONF_NEW_DEVICE_DEFAULTS: Final = "new_device_defaults"
+CONF_SCAN_INTERVAL: Final = "interval_seconds"
+CONF_TRACK_NEW: Final = "track_new_devices"
 DEFAULT_TRACK_NEW: Final = True
 
 ATTR_ATTRIBUTES: Final = "attributes"
