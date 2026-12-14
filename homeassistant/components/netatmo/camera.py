@@ -327,7 +327,7 @@ class NetatmoCamera(NetatmoBaseCamera):
     ) -> None:
         """Initialize the camera."""
         super().__init__(netatmo_device)
-        # Serialize async_turn_on and async_turn_off to prevent races on monitoring state and _override_on
+        # Serialize turn_on/turn_off so overlapping calls don't clobber _override_on
         self._lock = asyncio.Lock()
 
     @override
