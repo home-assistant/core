@@ -444,10 +444,12 @@ async def test_reconfigure_stt_disable_hints(
 
 
 @pytest.mark.usefixtures("mock_models")
+@pytest.mark.parametrize("enable_web_search", [False, True])
 async def test_create_conversation_agent(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    enable_web_search: bool,
 ) -> None:
     """Test creating a conversation agent."""
     await setup_integration(hass, mock_config_entry)
@@ -471,7 +473,7 @@ async def test_create_conversation_agent(
             CONF_MODEL: "gpt-3.5-turbo",
             CONF_PROMPT: "you are an assistant",
             CONF_LLM_HASS_API: ["assist"],
-            CONF_WEB_SEARCH: False,
+            CONF_WEB_SEARCH: enable_web_search,
         },
     )
 
@@ -481,7 +483,7 @@ async def test_create_conversation_agent(
         CONF_MODEL: "gpt-3.5-turbo",
         CONF_PROMPT: "you are an assistant",
         CONF_LLM_HASS_API: ["assist"],
-        CONF_WEB_SEARCH: False,
+        CONF_WEB_SEARCH: enable_web_search,
     }
 
 
@@ -687,33 +689,6 @@ async def test_reconfigure_conversation_agent(
     assert subentry.data[CONF_PROMPT] == "updated prompt"
     assert subentry.data[CONF_LLM_HASS_API] == ["assist"]
     assert subentry.data[CONF_WEB_SEARCH] is True
-
-
-@pytest.mark.usefixtures("mock_models")
-async def test_create_conversation_agent_web_search(
-    hass: HomeAssistant,
-    mock_openai_client: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test creating a conversation agent with web search enabled."""
-    await setup_integration(hass, mock_config_entry)
-
-    result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "conversation"),
-        context={"source": SOURCE_USER},
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {
-            CONF_MODEL: "gpt-3.5-turbo",
-            CONF_PROMPT: "you are an assistant",
-            CONF_LLM_HASS_API: ["assist"],
-            CONF_WEB_SEARCH: True,
-        },
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_WEB_SEARCH] is True
 
 
 @pytest.mark.usefixtures("mock_models")
