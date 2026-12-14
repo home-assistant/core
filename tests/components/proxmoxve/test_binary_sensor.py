@@ -156,13 +156,6 @@ VM_WEB_AGENT_ENTITY_ID = "binary_sensor.vm_web_guest_agent"
 VM_DB_AGENT_ENTITY_ID = "binary_sensor.vm_db_guest_agent"
 
 
-async def _tick_agent(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
-    """Let the guest agents be pinged again."""
-    freezer.tick(AGENT_UPDATE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-
 async def test_guest_agent_not_responding(
     hass: HomeAssistant,
     mock_proxmox_client: MagicMock,
@@ -177,7 +170,9 @@ async def test_guest_agent_not_responding(
 
     ping = mock_proxmox_client._qemu_mocks[100].agent.ping
     ping.return_value = QemuAgentStatus.NOT_RUNNING
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_OFF
 
@@ -199,7 +194,9 @@ async def test_guest_agent_configured_later(
     assert entity_registry.async_get(VM_DB_AGENT_ENTITY_ID) is None
 
     ping.return_value = QemuAgentStatus.RESPONDING
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_ON
 
@@ -217,13 +214,17 @@ async def test_guest_agent_deconfigured(
 
     ping = mock_proxmox_client._qemu_mocks[100].agent.ping
     ping.return_value = QemuAgentStatus.NOT_CONFIGURED
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entity_registry.async_get(VM_WEB_AGENT_ENTITY_ID) is None
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID) is None
 
     ping.return_value = QemuAgentStatus.RESPONDING
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_ON
 
@@ -281,16 +282,24 @@ async def test_guest_agent_ping_fails(
 
     ping = mock_proxmox_client._qemu_mocks[100].agent.ping
     ping.side_effect = exception
-    await _tick_agent(hass, freezer)
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_UNAVAILABLE
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert caplog.text.count(failed_log) == 1
 
     ping.side_effect = None
-    await _tick_agent(hass, freezer)
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_ON
     assert caplog.text.count(recovered_log) == 1
@@ -311,7 +320,9 @@ async def test_guest_agent_ping_fails_on_setup(
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID) is None
 
     ping.side_effect = None
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(VM_WEB_AGENT_ENTITY_ID).state == STATE_ON
 
@@ -367,7 +378,9 @@ async def test_guest_agent_vm_gone_during_ping(
     ping.side_effect = _vm_deleted_meanwhile
     # A status refresh at the same time would find the VM again
     mock_proxmox_client.cluster.resources.side_effect = ProxmoxConnectionError("down")
-    await _tick_agent(hass, freezer)
+    freezer.tick(AGENT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert entity_registry.async_get(VM_WEB_AGENT_ENTITY_ID) is None
     assert 100 not in agent_coordinator.known_agents
