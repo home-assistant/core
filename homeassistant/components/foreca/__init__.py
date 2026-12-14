@@ -8,7 +8,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, SUBENTRY_TYPE_LOCATION
+from .const import CONF_TRACK_HOME, DOMAIN, SUBENTRY_TYPE_LOCATION
 from .coordinator import (
     ForecaAirQualityCoordinator,
     ForecaConfigEntry,
@@ -50,12 +50,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ForecaConfigEntry) -> No
             hass, entry, subentry, client
         )
         await precipitation_totals.async_refresh()
-        coordinators[subentry.subentry_id] = ForecaLocationCoordinators(
+        location = coordinators[subentry.subentry_id] = ForecaLocationCoordinators(
             weather=weather,
             observation=observation,
             air_quality=air_quality,
             precipitation_totals=precipitation_totals,
         )
+        if subentry.data.get(CONF_TRACK_HOME):
+            entry.async_on_unload(location.async_follow_home(hass))
 
     entry.runtime_data = coordinators
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))

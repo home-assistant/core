@@ -21,8 +21,12 @@ DOMAIN = "foreca"
 ATTRIBUTION = "Data provided by Foreca"
 SUBENTRY_TYPE_LOCATION = "location"
 CONF_STATION = "station"
+CONF_TRACK_HOME = "track_home"
+HOME_UNIQUE_ID = "home"
 # The most stations the Foreca API returns around a location.
 STATION_CHOICES = 6
+# A moving home asks for new weather only once it has stayed put this long.
+HOME_SETTLE_TIME = timedelta(minutes=1)
 UPDATE_INTERVAL = timedelta(minutes=30)
 HOURLY_PERIODS = 168
 DAILY_PERIODS = 14

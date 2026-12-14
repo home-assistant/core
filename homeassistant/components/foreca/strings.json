@@ -39,8 +39,10 @@
       },
       "entry_type": "Location",
       "error": {
+        "already_tracking_home": "Another location already follows the home location",
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+        "station_with_track_home": "A location that follows the home location always uses the nearest station",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
       "initiate_flow": {
@@ -58,10 +60,12 @@
         },
         "reconfigure": {
           "data": {
-            "station": "Observation station"
+            "station": "Observation station",
+            "track_home": "Follow the home location"
           },
           "data_description": {
-            "station": "The weather station the observation sensors read. The list has the stations reporting near the location."
+            "station": "The weather station the observation sensors read. The list has the stations reporting near the location.",
+            "track_home": "Use the home location of Home Assistant, and move with it when it changes. A location that follows home always uses the nearest station."
           }
         }
       }
