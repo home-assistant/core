@@ -48,7 +48,7 @@ from homeassistant.util import dt as dt_util
 
 from .test_light import LIGHT_ON_OFF
 
-from tests.components.usb import patch_scanned_serial_ports
+from tests.components.usb import async_request_scan, patch_scanned_serial_ports
 from tests.components.usb.conftest import force_usb_polling_watcher  # noqa: F401
 
 DATA_RADIO_TYPE = "ezsp"
@@ -524,6 +524,76 @@ async def test_device_path_follows_moved_radio(
         CONF_FLOW_CONTROL: "hardware",
     }
     assert config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("force_usb_polling_watcher")
+async def test_setup_retried_when_radio_connected_again(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_zigpy_connect: ControllerApplication,
+) -> None:
+    """Setup is retried when the radio is connected again, without the retry wait."""
+    config_entry.add_to_hass(hass)
+    device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
+
+    radio = USBDevice(
+        device=device_path,
+        vid="303A",
+        pid="831A",
+        serial_number="80B54EF10CA0",
+        manufacturer="Nabu Casa",
+        description="ZBT-2",
+    )
+    other = USBDevice(
+        device="/dev/ttyUSB7",
+        vid="1A86",
+        pid="55D3",
+        serial_number="1234",
+        manufacturer="WCH",
+        description="USB Single Serial",
+    )
+
+    with (
+        patch("homeassistant.components.usb.async_get_usb", return_value=[]),
+        patch_scanned_serial_ports(return_value=[]),
+    ):
+        assert await async_setup_component(hass, "usb", {"usb": {}})
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    radio_connected = False
+
+    async def startup(*args: typing.Any, **kwargs: typing.Any) -> None:
+        if not radio_connected:
+            raise TransientConnectionError
+
+    with patch.object(
+        mock_zigpy_connect, "startup", side_effect=startup
+    ) as mock_startup:
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+        # Another port does not trigger a retry
+        with patch_scanned_serial_ports(return_value=[other]):
+            await async_request_scan(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert len(mock_startup.mock_calls) == 1
+
+        # Let the USB scan debouncer cool off
+        with patch_scanned_serial_ports(return_value=[other]):
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert config_entry.state is ConfigEntryState.SETUP_RETRY
+        radio_connected = True
+
+        with patch_scanned_serial_ports(return_value=[other, radio]):
+            await async_request_scan(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert config_entry.state is ConfigEntryState.LOADED
 
 
 async def test_device_path_not_changed_when_already_unique(

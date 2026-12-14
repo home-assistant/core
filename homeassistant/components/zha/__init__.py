@@ -20,10 +20,12 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_register_firmware_info_provider,
 )
 from homeassistant.components.usb import (
+    USBDevice,
     async_find_moved_serial_port,
+    async_register_port_event_callback,
     usb_device_from_path,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     CONF_TYPE,
     EVENT_CORE_CONFIG_UPDATE,
@@ -135,6 +137,31 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_register_firmware_info_provider(hass, DOMAIN, homeassistant_hardware)
 
     async_setup_services(hass)
+
+    @callback
+    def async_port_event_callback(
+        added: set[USBDevice], removed: set[USBDevice]
+    ) -> None:
+        """Retry setup when the radio is connected again."""
+        if not added:
+            return
+
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            # The setup retry backs off up to 10 minutes. A running radio reconnects
+            # by itself
+            if entry.state is not ConfigEntryState.SETUP_RETRY:
+                continue
+
+            device_path = entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
+
+            if (
+                any(device.device == device_path for device in added)
+                or async_find_moved_serial_port(hass, device_path) is not None
+            ):
+                _LOGGER.debug("Radio at %s is connected again, retrying", device_path)
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async_register_port_event_callback(hass, async_port_event_callback)
 
     return True
 
