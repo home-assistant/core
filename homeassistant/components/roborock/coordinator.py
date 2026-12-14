@@ -197,14 +197,22 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
     @override
     async def _async_setup(self) -> None:
         """Set up the coordinator."""
-        await self._verify_api()
         try:
             await self.properties_api.status.refresh()
         except RoborockException as err:
+            if self.properties_api.home.home_map_info is None:
+                try:
+                    await self.properties_api.home.discover_home()
+                except RoborockException:
+                    pass
+                else:
+                    self.last_home_update = dt_util.utcnow() - IMAGE_CACHE_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_data_fail",
             ) from err
+
+        await self._verify_api()
 
         self._last_home_update_attempt = dt_util.utcnow()
 

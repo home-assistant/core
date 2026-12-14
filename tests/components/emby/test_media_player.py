@@ -10,9 +10,11 @@ from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
 )
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
+    STATE_UNAVAILABLE,
     EntityStateAttribute,
     TargetKey,
 )
@@ -89,11 +91,11 @@ def mock_emby_server(mock_device: MagicMock) -> Generator[MagicMock]:
     ) as server_class:
         server = server_class.return_value
         server.devices = {DEVICE_ID: mock_device}
+        server.connected = True
         yield server
 
 
-@pytest.fixture
-async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
+async def setup_platform(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
     """Set up the Emby platform and add the mocked device."""
     assert await async_setup_component(
         hass,
@@ -107,6 +109,39 @@ async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
     new_devices_callback = mock_emby_server.add_new_devices_callback.call_args[0][0]
     new_devices_callback(None)
     await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
+    """Set up the Emby platform with a connected server."""
+    await setup_platform(hass, mock_emby_server)
+
+
+@pytest.mark.usefixtures("setup_emby")
+async def test_availability_follows_connection(
+    hass: HomeAssistant, mock_emby_server: MagicMock
+) -> None:
+    """Test that the entity is unavailable while the server connection is down."""
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    connection_callback = mock_emby_server.add_connection_callback.call_args[0][0]
+
+    mock_emby_server.connected = False
+    connection_callback(False)
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_emby_server.connected = True
+    connection_callback(True)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+
+
+async def test_unavailable_until_connected(
+    hass: HomeAssistant, mock_emby_server: MagicMock
+) -> None:
+    """Test that the entity is unavailable until the server connection is live."""
+    mock_emby_server.connected = False
+    await setup_platform(hass, mock_emby_server)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("setup_emby")

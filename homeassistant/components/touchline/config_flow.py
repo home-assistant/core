@@ -43,6 +43,13 @@ STEP_MANUAL_DATA_SCHEMA = probatio.Schema(
 )
 
 
+def _add_scheme(host: str) -> str:
+    """Return the controller URL, adding http:// when the user left it out."""
+    if "://" not in host:
+        return f"http://{host}"
+    return host
+
+
 async def _async_validate_input(hass: HomeAssistant, data: dict[str, Any]) -> str:
     """Validate the user input allows us to connect, and return the controller ID."""
     host = data[CONF_HOST]
@@ -167,10 +174,11 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            self._async_abort_entries_match({CONF_HOST: user_input[CONF_HOST]})
+            host = _add_scheme(user_input[CONF_HOST])
+            self._async_abort_entries_match({CONF_HOST: host})
 
             try:
-                unique_id = await _async_validate_input(self.hass, user_input)
+                unique_id = await _async_validate_input(self.hass, {CONF_HOST: host})
 
             except CannotConnect:
                 errors["base"] = "cannot_connect"
@@ -181,13 +189,42 @@ class TouchlineConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 await self.async_set_unique_id(unique_id, raise_on_progress=False)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title=user_input[CONF_HOST], data=user_input
-                )
+                return self.async_create_entry(title=host, data={CONF_HOST: host})
 
         return self.async_show_form(
             step_id="manual",
             data_schema=STEP_MANUAL_DATA_SCHEMA,
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle a new URL for a controller that is already set up."""
+        errors: dict[str, str] = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            host = _add_scheme(user_input[CONF_HOST])
+            try:
+                unique_id = await _async_validate_input(self.hass, {CONF_HOST: host})
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                await self.async_set_unique_id(unique_id)
+                self._abort_if_unique_id_mismatch(reason="wrong_controller")
+                return self.async_update_reload_and_abort(
+                    reconfigure_entry, data_updates={CONF_HOST: host}
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MANUAL_DATA_SCHEMA, user_input or reconfigure_entry.data
+            ),
             errors=errors,
         )
 
