@@ -42,7 +42,7 @@ from homeassistant.helpers.script_variables import ScriptVariables
 from homeassistant.helpers.template import Template
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
-from homeassistant.util.yaml import load_yaml_dict
+from homeassistant.util.yaml import UndefinedSubstitution, load_yaml_dict
 
 from .conftest import (
     ConfigurationStyle,
@@ -1239,6 +1239,101 @@ async def test_setup_component_unknown_device_skips_section(
 
     assert hass.states.async_entity_ids() == ["binary_sensor.valid"]
     assert expected_error in caplog.text
+    assert "Setup failed for 'template'" not in caplog.text
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("use_blueprint", "expected_error"),
+    [
+        pytest.param(
+            {"path": "does_not_exist.yaml"},
+            "Invalid config for 'template': Failed to load blueprint:"
+            " Unable to find does_not_exist.yaml 'use_blueprint', got"
+            " {'path': 'does_not_exist.yaml'}\n",
+            id="blueprint_not_found",
+        ),
+        pytest.param(
+            {"path": "../automation/test_event_service.yaml"},
+            "Invalid config for 'template': Invalid blueprint inputs: Invalid path at"
+            " 'use_blueprint.path'. Got '../automation/test_event_service.yaml'"
+            " 'use_blueprint', got"
+            " {'path': '../automation/test_event_service.yaml'}\n",
+            id="invalid_path",
+        ),
+        pytest.param(
+            {"path": "test_binary_sensor_with_variables.yaml"},
+            "Invalid config for 'template': Missing input sensor 'use_blueprint', got"
+            " {'path': 'test_binary_sensor_with_variables.yaml'}\n",
+            id="missing_input",
+        ),
+        pytest.param(
+            {"path": "test_binary_sensor_with_variables.yaml", "input": "sensor.test"},
+            "Invalid config for 'template': Invalid blueprint inputs: expected a"
+            " mapping at 'use_blueprint.input'. Got 'sensor.test' 'use_blueprint', got"
+            " {'path': 'test_binary_sensor_with_variables.yaml',"
+            " 'input': 'sensor.test'}\n",
+            id="invalid_inputs",
+        ),
+    ],
+)
+async def test_setup_component_blueprint_error_skips_section(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    use_blueprint: ConfigType,
+    expected_error: str,
+) -> None:
+    """Test a section with a blueprint error is skipped, other sections are set up."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {"use_blueprint": use_blueprint, "name": "invalid"},
+                {"binary_sensor": {"name": "valid", "state": "{{ true }}"}},
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["binary_sensor.valid"]
+    assert expected_error in caplog.text
+    assert "Setup failed for 'template'" not in caplog.text
+    assert "Traceback" not in caplog.text
+
+
+async def test_setup_component_blueprint_substitution_error_skips_section(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a section with a substitution error is skipped."""
+    with patch(
+        "homeassistant.components.blueprint.models.BlueprintInputs.async_substitute",
+        side_effect=UndefinedSubstitution("blah"),
+    ):
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {
+                DOMAIN: [
+                    {
+                        "use_blueprint": {
+                            "path": "test_binary_sensor_with_variables.yaml",
+                            "input": {"sensor": "sensor.test"},
+                        },
+                        "name": "invalid",
+                    },
+                    {"binary_sensor": {"name": "valid", "state": "{{ true }}"}},
+                ]
+            },
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.async_entity_ids() == ["binary_sensor.valid"]
+    assert (
+        "Invalid config for 'template': No substitution found for input blah"
+        " 'use_blueprint', got {'path': 'test_binary_sensor_with_variables.yaml',"
+        " 'input': {'sensor': 'sensor.test'}}\n"
+    ) in caplog.text
     assert "Setup failed for 'template'" not in caplog.text
     assert "Traceback" not in caplog.text
 

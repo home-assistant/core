@@ -9,7 +9,12 @@ from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_i
 
 from homeassistant import config_entries
 from homeassistant.components.victron_ble.const import DOMAIN
-from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_BLUETOOTH,
+    SOURCE_IGNORE,
+    SOURCE_USER,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -272,6 +277,39 @@ async def test_async_step_user_with_found_devices_already_setup(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_devices_found"
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_discovered_service_info")
+async def test_async_step_user_replaces_ignored_device(hass: HomeAssistant) -> None:
+    """Test the user flow can set up a device whose discovery was ignored."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=VICTRON_VEBUS_SERVICE_INFO.address,
+        source=SOURCE_IGNORE,
+        data={},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ADDRESS: VICTRON_VEBUS_SERVICE_INFO.address},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == VICTRON_VEBUS_SERVICE_INFO.address
+    assert result["result"].source == SOURCE_USER
 
 
 async def test_async_step_bluetooth_devices_already_setup(
