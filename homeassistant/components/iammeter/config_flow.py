@@ -26,7 +26,9 @@ class IammeterConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_create_meter_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
         """Check the connection before creating the entry."""
-        client = Client(data[CONF_HOST], data[CONF_PORT])
+        client = await self.hass.async_add_executor_job(
+            Client, data[CONF_HOST], data[CONF_PORT]
+        )
         meter = await async_read_meter(self.hass, client)
         await self.async_set_unique_id(meter["sn"])
         self._abort_if_unique_id_configured()

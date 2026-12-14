@@ -48,7 +48,9 @@ async def async_read_meter(hass: HomeAssistant, client: Client) -> dict[str, Any
 
 async def async_setup_entry(hass: HomeAssistant, entry: IammeterConfigEntry) -> None:
     """Set up the meter from a config entry."""
-    client = Client(entry.data[CONF_HOST], entry.data[CONF_PORT])
+    client = await hass.async_add_executor_job(
+        Client, entry.data[CONF_HOST], entry.data[CONF_PORT]
+    )
 
     async def async_update_data() -> dict[str, Any]:
         data = await async_read_meter(hass, client)

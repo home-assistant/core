@@ -92,11 +92,14 @@ async def test_yaml_import(
     assert entry.title == "Kitchen"
     assert entry.data == MOCK_INPUT
     assert issue_registry.async_get_issue("homeassistant", "deprecated_yaml_iammeter")
-    assert entity_registry.async_get(old.entity_id).config_entry_id == entry.entry_id
-    assert hass.states.get(old.entity_id).state == "460.0"
+    assert (record := entity_registry.async_get(old.entity_id)) is not None
+    assert record.config_entry_id == entry.entry_id
+    assert (state := hass.states.get(old.entity_id)) is not None
+    assert state.state == "460.0"
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get(old.entity_id).state == "460.0"
+    assert (state := hass.states.get(old.entity_id)) is not None
+    assert state.state == "460.0"
 
 
 async def test_offline_import(
@@ -144,5 +147,7 @@ async def test_conflicting_entity_ids(
         hass, "sensor", {"sensor": {"platform": DOMAIN, **MOCK_INPUT}}
     )
     await hass.async_block_till_done()
-    assert entity_registry.async_get(old.entity_id).unique_id == old.unique_id
-    assert hass.states.get(current.entity_id).state == "460.0"
+    assert (record := entity_registry.async_get(old.entity_id)) is not None
+    assert record.unique_id == old.unique_id
+    assert (state := hass.states.get(current.entity_id)) is not None
+    assert state.state == "460.0"
