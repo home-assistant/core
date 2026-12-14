@@ -22,7 +22,13 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    TargetKey,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -519,6 +525,14 @@ class Light(HomeAccessory):
         # controller was never created, and the base class skips reloads when
         # the old state is unavailable. Recreate it once the modes appear.
         new_state = event.data["new_state"]
+        # Only a state the entity reports after the request acknowledges it.
+        # The snapshot a replacement accessory loads is not one: the request
+        # may still be on its way.
+        if new_state and new_state.state in (STATE_ON, STATE_OFF):
+            if new_state.state == STATE_ON:
+                self._light_commands.pending_turn_on = False
+            else:
+                self._light_commands.pending_turn_off = False
         if (
             not self._adaptive_lighting_enabled
             and new_state
@@ -921,10 +935,7 @@ class Light(HomeAccessory):
         # Handle State
         state = new_state.state
         attributes = new_state.attributes
-        if state == STATE_ON:
-            self._light_commands.pending_turn_on = False
-        else:
-            self._light_commands.pending_turn_off = False
+        if state != STATE_ON:
             # The light is off: a point of the curve still waiting would switch
             # it on.
             self._light_commands.drop_curve()
