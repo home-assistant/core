@@ -946,6 +946,9 @@ def test_deprecated_legacy_constants(
     ("constant_name", "value"),
     [
         pytest.param("ATTR_CONSIDER_HOME", "consider_home", id="ATTR_CONSIDER_HOME"),
+        pytest.param(
+            "PLATFORM_TYPE_ENTITY", "entity_platform", id="PLATFORM_TYPE_ENTITY"
+        ),
         pytest.param("PLATFORM_TYPE_LEGACY", "legacy", id="PLATFORM_TYPE_LEGACY"),
     ],
 )

@@ -20,8 +20,6 @@ LOGGER: Final = logging.getLogger(__package__)
 
 ENTITY_ID_FORMAT: Final = DOMAIN + ".{}"
 
-PLATFORM_TYPE_ENTITY: Final = "entity_platform"
-
 
 class SourceType(StrEnum):
     """Source type for device trackers."""
@@ -94,6 +92,7 @@ ATTR_SOURCE_TYPE: Final = "source_type"
 ATTR_TRACKING_TYPE: Final = "tracking_type"
 ATTR_IP: Final = "ip"
 
+# Constants of the legacy platform, removed together with it
 _DEPRECATED_ATTR_ATTRIBUTES = DeprecatedConstant("attributes", None, "2027.5.0")
 _DEPRECATED_ATTR_BATTERY = DeprecatedConstant("battery", None, "2027.5.0")
 _DEPRECATED_ATTR_CONSIDER_HOME = DeprecatedConstant("consider_home", None, "2027.5.0")
@@ -108,6 +107,9 @@ _DEPRECATED_CONF_SCAN_INTERVAL = DeprecatedConstant(
 )
 _DEPRECATED_CONF_TRACK_NEW = DeprecatedConstant("track_new_devices", None, "2027.5.0")
 _DEPRECATED_DEFAULT_TRACK_NEW = DeprecatedConstant(True, None, "2027.5.0")
+_DEPRECATED_PLATFORM_TYPE_ENTITY = DeprecatedConstant(
+    "entity_platform", None, "2027.5.0"
+)
 _DEPRECATED_PLATFORM_TYPE_LEGACY = DeprecatedConstant("legacy", None, "2027.5.0")
 
 __getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
