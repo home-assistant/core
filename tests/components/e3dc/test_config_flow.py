@@ -11,12 +11,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.e3dc.const import DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.network import Adapter
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from . import MOCK_ENTRY_DATA, MOCK_MODEL, MOCK_SERIAL, MOCK_TITLE, seed, seed_identity
@@ -130,7 +130,7 @@ async def test_user_step_success(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        pytest.param(HomeAssistantError("in use"), "cannot_connect", id="in_use"),
+        pytest.param(ModbusDeviceInUseError("in use"), "cannot_connect", id="in_use"),
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
     ],
 )
