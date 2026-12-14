@@ -32,6 +32,7 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.exceptions import HomeAssistantError
 
 from . import setup_integration
 from .conftest import MOCK_HOST, MOCK_PORT, MOCK_SERIAL
@@ -220,6 +221,20 @@ async def test_user_flow_device_in_use(
         result["flow_id"], USER_INPUT
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_neopool_client")
+async def test_user_flow_unrelated_error_is_not_cannot_connect(
+    hass: HomeAssistant,
+) -> None:
+    """Only the dedicated error stands for a device held on other link settings."""
+    result = await _advance_to_step(hass, TYPE_TCP)
+
+    with (
+        _raising_temporary_unit(HomeAssistantError("other")),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
 
 
 @pytest.mark.usefixtures("mock_neopool_client")

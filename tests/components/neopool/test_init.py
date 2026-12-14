@@ -14,6 +14,7 @@ from homeassistant.components.neopool.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from . import setup_integration
@@ -103,6 +104,22 @@ async def test_setup_link_conflict_fails_setup(
         await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_setup_unrelated_error_is_not_a_link_conflict(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_neopool_client: MagicMock,
+) -> None:
+    """Only the dedicated error is reported as a link conflict."""
+    with patch(
+        "homeassistant.components.neopool.async_get_unit",
+        side_effect=HomeAssistantError("other"),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key is None
 
 
 @pytest.mark.usefixtures("mock_neopool_client")
