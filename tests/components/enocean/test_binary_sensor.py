@@ -433,10 +433,11 @@ async def test_yaml_import_skips_an_ignored_gateway(
 @pytest.mark.usefixtures("mock_gateway")
 async def test_yaml_import_of_two_sensors_with_the_same_id(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     issue_registry: ir.IssueRegistry,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that the user is told when a second sensor of a device is not imported.
+    """Test that a second sensor of a device is not imported and keeps its entity.
 
     The YAML entries are set up as separate tasks, so either of them can be the
     one that is imported.
@@ -465,9 +466,20 @@ async def test_yaml_import_of_two_sensors_with_the_same_id(
     imported = subentry.title
     (not_imported,) = device_classes.keys() - {imported}
     assert subentry.data.get(CONF_DEVICE_CLASS) == device_classes[imported]
-    assert hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN) == [
-        f"binary_sensor.{imported}"
+    assert sorted(hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)) == [
+        "binary_sensor.button",
+        "binary_sensor.door",
     ]
+    imported_entity = entity_registry.async_get(f"binary_sensor.{imported}")
+    assert imported_entity is not None
+    assert imported_entity.config_entry_id == mock_config_entry.entry_id
+    yaml_entity = entity_registry.async_get(f"binary_sensor.{not_imported}")
+    assert yaml_entity is not None
+    assert yaml_entity.config_entry_id is None
+    assert yaml_entity.unique_id == f"3735928559-{device_classes[not_imported]}"
+    state = hass.states.get(f"binary_sensor.{not_imported}")
+    assert state is not None
+    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_classes[not_imported]
     issue = issue_registry.async_get_issue(
         DOMAIN,
         "deprecated_yaml_import_issue_already_configured_binary_sensor_"
@@ -478,6 +490,7 @@ async def test_yaml_import_of_two_sensors_with_the_same_id(
         "platform": "binary_sensor",
         "name": not_imported,
         "id": DEVICE_ADDRESS,
+        "device_class": device_classes[not_imported] or "none",
     }
     assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_binary_sensor")
 
@@ -527,6 +540,64 @@ async def test_yaml_import_of_three_sensors_with_the_same_id(
         assert issue is not None
         assert issue.translation_placeholders is not None
         assert issue.translation_placeholders["name"] == name
+        assert issue.translation_placeholders["device_class"] == device_classes[name]
+    assert len(hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)) == 3
+
+
+async def test_yaml_sensor_that_is_not_imported_keeps_working(
+    hass: HomeAssistant, mock_gateway: Mock
+) -> None:
+    """Test that a YAML sensor of a stored device still fires its button event."""
+    config_entry = _config_entry(_stored_device(DEVICE_TYPE_ROCKER_SWITCH))
+    config_entry.add_to_hass(hass)
+
+    assert await async_setup_component(
+        hass, BINARY_SENSOR_DOMAIN, _yaml_config(name="door", device_class="door")
+    )
+    await hass.async_block_till_done()
+
+    assert sorted(hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)) == [
+        "binary_sensor.button",
+        "binary_sensor.door",
+    ]
+    assert len(config_entry.subentries) == 1
+
+    events = async_capture_events(hass, "button_pressed")
+    mock_gateway.add_erp1_received_callback.call_args.args[0](
+        ERP1Telegram(RORG.RORG_RPS, b"\x70", EURID(DEVICE_ADDRESS), 0x30)
+    )
+    await hass.async_block_till_done()
+
+    # one event from each binary sensor, as when both were set up from YAML
+    assert len(events) == 2
+
+
+@pytest.mark.usefixtures("mock_gateway")
+async def test_yaml_sensor_that_is_not_imported_keeps_the_existing_entity(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test that a YAML sensor of a stored device keeps its entity ID."""
+    entity_registry.async_get_or_create(
+        BINARY_SENSOR_DOMAIN,
+        DOMAIN,
+        "3735928559-door",
+        suggested_object_id="hallway_door",
+    )
+    config_entry = _config_entry(_stored_device(DEVICE_TYPE_ROCKER_SWITCH))
+    config_entry.add_to_hass(hass)
+
+    assert await async_setup_component(
+        hass, BINARY_SENSOR_DOMAIN, _yaml_config(name="door", device_class="door")
+    )
+    await hass.async_block_till_done()
+
+    assert sorted(hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)) == [
+        "binary_sensor.button",
+        "binary_sensor.hallway_door",
+    ]
+    entity = entity_registry.async_get("binary_sensor.hallway_door")
+    assert entity is not None
+    assert entity.config_entry_id is None
 
 
 @pytest.mark.usefixtures("mock_gateway")

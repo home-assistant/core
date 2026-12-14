@@ -63,7 +63,7 @@
       "title": "The EnOcean {platform} YAML configuration is being removed"
     },
     "deprecated_yaml_import_issue_already_configured": {
-      "description": "The device {name} configured under `{platform}` in your `configuration.yaml` file has the ID {id}. A device with this ID is already set up in the EnOcean integration with other settings, and a device can only be set up once, so this entry could not be imported.\n\nRemove the entry from your `configuration.yaml` file and restart Home Assistant to fix this issue.",
+      "description": "The device {name} (device class: {device_class}) configured under `{platform}` in your `configuration.yaml` file has the ID {id}. A device with this ID is already set up in the EnOcean integration with other settings, and a device can only be set up once, so this entry could not be imported. Its entity keeps working until the YAML configuration is removed.\n\nRemove the entry from your `configuration.yaml` file and restart Home Assistant to fix this issue.",
       "title": "[%key:component::enocean::issues::deprecated_yaml_import_issue_invalid_id::title%]"
     },
     "deprecated_yaml_import_issue_invalid_id": {

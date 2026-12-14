@@ -55,17 +55,25 @@ async def async_setup_platform(
     async_add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Import a binary sensor configured in YAML into the config entry."""
-    async_import_yaml_device(
+    """Import a binary sensor configured in YAML into the config entry.
+
+    An entry that cannot be imported, because a device with its ID is already
+    stored with other settings, keeps its entity until the YAML support is
+    removed.
+    """
+    device_class: BinarySensorDeviceClass | None = config.get(CONF_DEVICE_CLASS)
+    keep_yaml_entity = async_import_yaml_device(
         hass,
         Platform.BINARY_SENSOR,
         config[CONF_ID],
         config[CONF_NAME],
         DEVICE_TYPE_ROCKER_SWITCH,
-        {CONF_DEVICE_CLASS: config[CONF_DEVICE_CLASS].value}
-        if CONF_DEVICE_CLASS in config
-        else {},
+        {CONF_DEVICE_CLASS: device_class.value} if device_class else {},
     )
+    if keep_yaml_entity:
+        async_add_entities(
+            [EnOceanBinarySensor(config[CONF_ID], config[CONF_NAME], device_class)]
+        )
 
 
 async def async_setup_entry(
@@ -118,9 +126,12 @@ class EnOceanBinarySensor(EnOceanEntity, BinarySensorEntity):
         dev_id: list[int],
         dev_name: str,
         device_class: BinarySensorDeviceClass | None,
-        subentry_id: str,
+        subentry_id: str | None = None,
     ) -> None:
-        """Initialize the EnOcean binary sensor."""
+        """Initialize the EnOcean binary sensor.
+
+        A binary sensor that is still set up from YAML has no subentry.
+        """
         super().__init__(dev_id)
         self._attr_device_class = device_class
         self.which = -1
@@ -133,6 +144,8 @@ class EnOceanBinarySensor(EnOceanEntity, BinarySensorEntity):
     async def async_added_to_hass(self) -> None:
         """Register callbacks, also for a renamed device."""
         await super().async_added_to_hass()
+        if self._subentry_id is None:
+            return
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
