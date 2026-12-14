@@ -204,6 +204,7 @@ async def async_send_battery_command(
             issue_id,
             config_entry_id=config.entry_id,
             is_fixable=False,
+            is_persistent=True,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_REMOTE_SERVICES_DISABLED,
             translation_placeholders=placeholders,
