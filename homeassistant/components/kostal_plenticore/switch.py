@@ -215,7 +215,6 @@ class PlenticoreDataSwitch(
         if await self.coordinator.async_write_data(
             self.module_id, {self.data_id: self.on_value}
         ):
-            self.coordinator.name = f"{self.data_id} {self.on_label}"
             await self.coordinator.async_request_refresh()
 
     @override
@@ -224,17 +223,12 @@ class PlenticoreDataSwitch(
         if await self.coordinator.async_write_data(
             self.module_id, {self.data_id: self.off_value}
         ):
-            self.coordinator.name = f"{self.data_id} {self.off_label}"
             await self.coordinator.async_request_refresh()
 
     @property
     @override
     def is_on(self) -> bool:
         """Return true if device is on."""
-        if self.coordinator.data[self.module_id][self.data_id] == self._is_on:
-            self.coordinator.name = f"{self.data_id} {self.on_label}"
-        else:
-            self.coordinator.name = f"{self.data_id} {self.off_label}"
         return bool(self.coordinator.data[self.module_id][self.data_id] == self._is_on)
 
 
