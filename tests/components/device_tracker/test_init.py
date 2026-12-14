@@ -650,7 +650,7 @@ async def test_async_added_to_hass(hass: HomeAssistant) -> None:
         EntityStateAttribute.LATITUDE: -33,
         DeviceTrackerEntityStateAttribute.SOURCE_TYPE: "gps",
         TrackerEntityStateAttribute.GPS_ACCURACY: 2,
-        const.ATTR_BATTERY: 100,
+        legacy.ATTR_BATTERY: 100,
     }
     mock_restore_cache(hass, [State("device_tracker.jk", "home", attr)])
 

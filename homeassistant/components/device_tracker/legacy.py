@@ -59,21 +59,12 @@ from homeassistant.util.async_ import create_eager_task
 from homeassistant.util.yaml import dump
 
 from .const import (
-    ATTR_ATTRIBUTES,
-    ATTR_BATTERY,
-    ATTR_CONSIDER_HOME,
-    ATTR_DEV_ID,
-    ATTR_GPS,
-    ATTR_LOCATION_NAME,
     CONF_CONSIDER_HOME,
-    CONF_NEW_DEVICE_DEFAULTS,
     CONF_SCAN_INTERVAL,
     CONF_TRACK_NEW,
     DEFAULT_CONSIDER_HOME,
-    DEFAULT_TRACK_NEW,
     DOMAIN,
     LOGGER,
-    PLATFORM_TYPE_LEGACY,
     SCAN_INTERVAL,
     DeviceTrackerEntityStateAttribute,
     SourceType,
@@ -84,7 +75,18 @@ _LOGGER = logging.getLogger(__name__)
 
 SERVICE_SEE: Final = "see"
 
+PLATFORM_TYPE_LEGACY: Final = "legacy"
+
+CONF_NEW_DEVICE_DEFAULTS: Final = "new_device_defaults"
+DEFAULT_TRACK_NEW: Final = True
+
+ATTR_ATTRIBUTES: Final = "attributes"
+ATTR_BATTERY: Final = "battery"
+ATTR_CONSIDER_HOME: Final = "consider_home"
+ATTR_DEV_ID: Final = "dev_id"
+ATTR_GPS: Final = "gps"
 ATTR_HOST_NAME: Final = "host_name"
+ATTR_LOCATION_NAME: Final = "location_name"
 ATTR_MAC: Final = "mac"
 ATTR_SOURCE_TYPE: Final = "source_type"
 
