@@ -1144,6 +1144,7 @@ async def test_battery_services_remote_services_disabled(
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue
     assert issue.translation_key == "remote_services_disabled"
+    assert issue.is_persistent
     assert issue.translation_placeholders == {"site": "Energy Site"}
 
     with patch(

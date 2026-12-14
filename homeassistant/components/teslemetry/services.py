@@ -187,33 +187,35 @@ async def async_send_battery_command(
 ) -> None:
     """Send a battery command and track whether Remote Services blocks it."""
     issue_id = f"{ISSUE_REMOTE_SERVICES_DISABLED}_{config.entry_id}_{site.id}"
-    try:
-        await handle_energy_site_command(hass, config, command)
-    except HomeAssistantError as err:
-        cause = err.__cause__
-        if not (
-            isinstance(cause, InvalidResource)
-            and isinstance(cause.data, dict)
-            and cause.data.get("error") == ENERGY_REMOTE_ACCESS_DISABLED
-        ):
-            raise
-        placeholders = {"site": site.device["name"]}
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            issue_id,
-            config_entry_id=config.entry_id,
-            is_fixable=False,
-            is_persistent=True,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_REMOTE_SERVICES_DISABLED,
-            translation_placeholders=placeholders,
-        )
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key=ISSUE_REMOTE_SERVICES_DISABLED,
-            translation_placeholders=placeholders,
-        ) from cause
+
+    async def send() -> dict[str, Any]:
+        try:
+            return await command
+        except InvalidResource as err:
+            if not (
+                isinstance(err.data, dict)
+                and err.data.get("error") == ENERGY_REMOTE_ACCESS_DISABLED
+            ):
+                raise
+            placeholders = {"site": site.device["name"]}
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                config_entry_id=config.entry_id,
+                is_fixable=False,
+                is_persistent=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_REMOTE_SERVICES_DISABLED,
+                translation_placeholders=placeholders,
+            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=ISSUE_REMOTE_SERVICES_DISABLED,
+                translation_placeholders=placeholders,
+            ) from err
+
+    await handle_energy_site_command(hass, config, send())
     ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
