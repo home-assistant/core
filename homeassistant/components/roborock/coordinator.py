@@ -450,6 +450,7 @@ class RoborockMapUpdateCoordinator(DataUpdateCoordinator[datetime | None]):
         if self._updating:
             return
         self.data = dt_util.utcnow()
+        self.last_update_success = True
         self.async_update_listeners()
 
     @callback
