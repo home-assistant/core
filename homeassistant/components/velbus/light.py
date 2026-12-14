@@ -154,6 +154,8 @@ class VelbusEdgeLitLight(VelbusEntity, LightEntity):
             red, green, blue = kwargs[LightServiceArgument.RGB_COLOR]
         if LightServiceArgument.BRIGHTNESS in kwargs:
             brightness = int(kwargs[LightServiceArgument.BRIGHTNESS])
+        elif brightness == 0:
+            brightness = max(red, green, blue) or 255
         if isinstance(self._channel, EdgeLitFeedbackBase):
             await self._channel.apply_rgb(
                 red, green, blue, brightness, turn_off=False, activate=True
@@ -218,6 +220,27 @@ def _scale_rgb_components(
         return max(0, min(255, int(component * factor)))
 
     return (_scale(rgb[0]), _scale(rgb[1]), _scale(rgb[2]))
+
+
+def _scale_rgbw_components(
+    rgbw: tuple[int, int, int, int], old_brightness: int, new_brightness: int
+) -> tuple[int, int, int, int]:
+    """Scale RGBW when only the brightness slider changes."""
+    red, green, blue, white = rgbw
+    scaled_red, scaled_green, scaled_blue = _scale_rgb_components(
+        (red, green, blue), old_brightness, new_brightness
+    )
+    safe_old = old_brightness if old_brightness > 0 else 1
+    factor = new_brightness / safe_old
+
+    def _scale_white(component: int) -> int:
+        if component == 0:
+            return 0
+        if old_brightness <= 0:
+            return max(0, min(255, int(max(component, 1) * factor)))
+        return max(0, min(255, int(component * factor)))
+
+    return (scaled_red, scaled_green, scaled_blue, _scale_white(white))
 
 
 class VelbusLedPwmLight(VelbusEntity, LightEntity):
@@ -321,9 +344,14 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
                 if max(red, green, blue, white) == 0:
                     red, green, blue, white = 254, 254, 254, 0
                     old_brightness = max(red, green, blue, white)
-                red, green, blue = _scale_rgb_components(
-                    (red, green, blue), old_brightness, brightness
-                )
+                if self._attr_color_mode == ColorMode.RGBW:
+                    red, green, blue, white = _scale_rgbw_components(
+                        (red, green, blue, white), old_brightness, brightness
+                    )
+                else:
+                    red, green, blue = _scale_rgb_components(
+                        (red, green, blue), old_brightness, brightness
+                    )
 
             await self._async_set_color(
                 red,
@@ -336,7 +364,9 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
 
         if LightServiceArgument.RGBW_COLOR in kwargs:
             rgbw = kwargs[LightServiceArgument.RGBW_COLOR]
-            color_brightness = max(int(rgbw[0]), int(rgbw[1]), int(rgbw[2]))
+            color_brightness = max(
+                int(rgbw[0]), int(rgbw[1]), int(rgbw[2]), int(rgbw[3])
+            )
             brightness = (
                 _led_pwm_read_brightness(self._channel)
                 if self.is_on and self.brightness
@@ -368,6 +398,15 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
         if self.is_on:
             red, green, blue, white = _led_pwm_read_rgbw(self._channel)
             brightness = _led_pwm_read_brightness(self._channel)
+            await self._async_set_color(
+                red, green, blue, brightness=brightness, white=white
+            )
+            return
+
+        red, green, blue, white = _led_pwm_read_rgbw(self._channel)
+        stored_brightness = _led_pwm_read_brightness(self._channel)
+        if max(red, green, blue, white) > 0:
+            brightness = stored_brightness or max(red, green, blue, white)
             await self._async_set_color(
                 red, green, blue, brightness=brightness, white=white
             )

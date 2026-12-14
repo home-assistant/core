@@ -23,6 +23,7 @@ from homeassistant.components.velbus.light import (
     _led_pwm_read_brightness,
     _led_pwm_read_rgbw,
     _scale_rgb_components,
+    _scale_rgbw_components,
 )
 from homeassistant.const import EntityCategory, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -193,6 +194,41 @@ async def test_edge_lit_ambient_light_service(
         blocking=True,
     )
     mock_edge_ambient.apply_rgb.assert_awaited_with(1, 2, 3, 128, turn_off=False)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_pwm_rgb_channel_light_service(
+    hass: HomeAssistant,
+    controller: MagicMock,
+    mock_led_pwm_rgb: MagicMock,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """RGB PWM channels are discovered in production RGBW mode and accept rgb_color."""
+    mock_led_pwm_rgb.is_on.return_value = False
+    controller.return_value.get_all_led_pwm_light.return_value = [mock_led_pwm_rgb]
+    controller.return_value.get_all_edge_lit.return_value = []
+    with patch("homeassistant.components.velbus.PLATFORMS", [Platform.LIGHT]):
+        await init_integration(hass, config_entry)
+    entity_id = get_entity_id(entity_registry, LIGHT_DOMAIN, "a1b2c3d4e5f6g7-6")
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["supported_color_modes"] == [ColorMode.RGBW]
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGB_COLOR: (5, 6, 7),
+        },
+        blocking=True,
+    )
+    mock_led_pwm_rgb.set_color.assert_awaited()
+    args, kwargs = mock_led_pwm_rgb.set_color.await_args
+    # HA converts rgb_color to rgbw_color for RGBW-mode entities.
+    assert args == (0, 1, 3)
+    assert kwargs["brightness"] == 7
+    assert kwargs["white"] == 7
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -380,6 +416,18 @@ def test_edge_lit_ambient_enabled_by_default(mock_edge_ambient: MagicMock) -> No
 
 
 @pytest.mark.asyncio
+async def test_edge_lit_turn_on_rgb_when_stored_brightness_zero(
+    mock_edge_feedback: MagicMock,
+) -> None:
+    """RGB turn-on without brightness uses max channel component when stored is 0."""
+    entity = VelbusEdgeLitLight(mock_edge_feedback)
+    await entity.async_turn_on(rgb_color=(100, 50, 25))
+    mock_edge_feedback.apply_rgb.assert_awaited_once_with(
+        100, 50, 25, 100, turn_off=False, activate=True
+    )
+
+
+@pytest.mark.asyncio
 async def test_edge_lit_turn_on_feedback(mock_edge_feedback: MagicMock) -> None:
     """Feedback turn on activates the stored RGB with activate=True."""
     mock_edge_feedback.get_rgb.return_value = (9, 8, 7)
@@ -444,6 +492,20 @@ def test_scale_rgb_components_preserves_zero_channels() -> None:
     assert _scale_rgb_components((50, 0, 0), 50, 100) == (100, 0, 0)
 
 
+def test_scale_rgbw_components_scales_white_with_rgb() -> None:
+    """RGBW brightness scaling preserves the white-to-RGB ratio."""
+    assert _scale_rgbw_components((10, 20, 30, 40), 30, 60) == (20, 40, 60, 80)
+
+
+def test_led_pwm_rgb_channel_exposed_as_rgbw_in_production(
+    mock_led_pwm_rgb: MagicMock,
+) -> None:
+    """Production LED PWM RGB channels are exposed as RGBW for parity."""
+    entity = VelbusLedPwmLight(mock_led_pwm_rgb)
+    assert entity.color_mode == ColorMode.RGBW
+    assert entity.rgbw_color == (10, 20, 30, 0)
+
+
 def test_led_pwm_light_rgbw_mode(mock_led_pwm_rgbw: MagicMock) -> None:
     """LED PWM RGBW channels are exposed in RGBW color mode."""
     entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
@@ -502,6 +564,20 @@ async def test_led_pwm_turn_on_rgbw_when_off(mock_led_pwm_rgbw: MagicMock) -> No
 
 
 @pytest.mark.asyncio
+async def test_led_pwm_turn_on_rgbw_white_only_when_off(
+    mock_led_pwm_rgbw: MagicMock,
+) -> None:
+    """White-only RGBW turn on while off uses the white level as brightness."""
+    mock_led_pwm_rgbw.is_on.return_value = False
+    entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
+    await entity.async_turn_on(rgbw_color=(0, 0, 0, 200))
+    args, kwargs = mock_led_pwm_rgbw.set_color.await_args
+    assert args == (0, 0, 0)
+    assert kwargs["brightness"] == 200
+    assert kwargs["white"] == 200
+
+
+@pytest.mark.asyncio
 async def test_led_pwm_turn_on_brightness_scales_rgb(
     mock_led_pwm_rgbw: MagicMock,
 ) -> None:
@@ -511,7 +587,7 @@ async def test_led_pwm_turn_on_brightness_scales_rgb(
     args, kwargs = mock_led_pwm_rgbw.set_color.await_args
     assert args == (20, 40, 60)
     assert kwargs["brightness"] == 60
-    assert kwargs["white"] == 40
+    assert kwargs["white"] == 80
 
 
 @pytest.mark.asyncio
@@ -589,10 +665,26 @@ async def test_led_pwm_turn_on_default_white_when_off(
 ) -> None:
     """Turn on without color uses a default white when the light was off."""
     mock_led_pwm_rgbw.is_on.return_value = False
+    mock_led_pwm_rgbw.get_rgbw.return_value = (0, 0, 0, 0)
+    mock_led_pwm_rgbw.get_rgb.return_value = (0, 0, 0)
+    mock_led_pwm_rgbw.get_brightness.return_value = 0
     entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
     await entity.async_turn_on()
     mock_led_pwm_rgbw.set_color.assert_awaited_once_with(
         254, 254, 254, brightness=254, white=0
+    )
+
+
+@pytest.mark.asyncio
+async def test_led_pwm_turn_on_when_off_preserves_stored_color(
+    mock_led_pwm_rgbw: MagicMock,
+) -> None:
+    """Parameterless turn on restores stored PWM levels when the light is off."""
+    mock_led_pwm_rgbw.is_on.return_value = False
+    entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
+    await entity.async_turn_on()
+    mock_led_pwm_rgbw.set_color.assert_awaited_once_with(
+        10, 20, 30, brightness=30, white=40
     )
 
 
