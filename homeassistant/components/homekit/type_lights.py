@@ -82,8 +82,13 @@ _LOGGER = logging.getLogger(__name__)
 
 CHANGE_COALESCE_TIME_WINDOW = 0.01
 
-# How long a command waits behind the call in flight before it gives up.
+# How long a point of the curve waits behind the call in flight before it
+# expires.
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
+
+# How long the queue waits for a call that has not returned before it lets the
+# next command go. The call itself is never cancelled.
+LIGHT_CALL_ABANDON_TIMEOUT = 30
 
 # Characteristics that only describe colour, never on/off intent.
 COLOR_ONLY_CHARS = {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
@@ -148,6 +153,7 @@ class _LightCommandSlot:
         self.turn_off_token = 0
         self._waiting_value: _LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
+        self._abandon_timer: CALLBACK_TYPE | None = None
 
     @property
     def _waiting(self) -> _LightCommand | None:
@@ -228,10 +234,30 @@ class _LightCommandSlot:
         if task.done():
             return
         self._active = task
+        self._abandon_timer = async_call_later(
+            self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
+        )
         task.add_done_callback(self._async_done)
 
     @callback
-    def _async_done(self, _task: asyncio.Task[bool]) -> None:
+    def _async_done(self, task: asyncio.Task[bool]) -> None:
+        if task is not self._active:
+            # A call the queue stopped waiting for: whatever came after it
+            # owns the slot now.
+            return
+        if self._abandon_timer:
+            self._abandon_timer()
+            self._abandon_timer = None
+        self._release()
+
+    @callback
+    def _async_abandon_call(self, _now: datetime) -> None:
+        """Stop waiting for a call that has not returned, without cancelling it."""
+        self._abandon_timer = None
+        self._release()
+
+    def _release(self) -> None:
+        """Free the slot for the next command, the one waiting first."""
         self._active = None
         waiting, self._waiting = self._waiting, None
         if waiting is None:

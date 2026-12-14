@@ -59,6 +59,7 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_lights import (
     CHANGE_COALESCE_TIME_WINDOW,
+    LIGHT_CALL_ABANDON_TIMEOUT,
     LIGHT_COMMAND_WAIT_TIMEOUT,
     Light,
 )
@@ -2787,3 +2788,100 @@ async def test_a_brightness_waiting_is_still_sent_to_a_light_turned_off_meanwhil
 
     assert len(landed) == 2
     assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 40
+
+
+def _let_time_pass(hass: HomeAssistant, seconds: int) -> None:
+    """Fire the timers that fall due after the given time."""
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+
+
+async def test_an_off_goes_out_when_the_call_in_flight_never_returns(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A handler that hangs does not hold back the Off of the person for ever."""
+    acc = await _setup_light(hass, hk_driver)
+    hung_call = asyncio.Event()
+    await _start_a_slow_curve_write(hass, acc, [hung_call])
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    assert turned_off == []
+
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+
+    assert len(turned_off) == 1
+    hung_call.set()
+    await hass.async_block_till_done()
+
+
+async def test_a_slow_call_that_returns_in_time_still_holds_the_next_command_back(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The queue only gives up on a call after the whole timeout."""
+    acc = await _setup_light(hass, hk_driver)
+    slow_call = asyncio.Event()
+    await _start_a_slow_curve_write(hass, acc, [slow_call])
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT - 1)
+    await asyncio.sleep(0)
+    assert turned_off == []
+
+    slow_call.set()
+    await hass.async_block_till_done()
+    assert len(turned_off) == 1
+
+
+async def test_a_call_given_up_on_that_ends_late_does_not_release_the_slot_again(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """What the abandoned call leaves behind does not undo the Off that followed."""
+    acc = await _setup_light(hass, hk_driver)
+    hung_call = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [hung_call, next_gate])
+    off_gate = asyncio.Event()
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+        await off_gate.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+    assert len(turned_off) == 1
+    assert acc.turn_off_pending
+
+    # The call that was given up on ends now, while the Off is in flight.
+    hung_call.set()
+    await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    # The brightness waits for the Off, as if the old call had never ended.
+    assert len(landed) == 1
+    off_gate.set()
+    await hass.async_block_till_done()
+    assert len(landed) == 2
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
