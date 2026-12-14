@@ -2730,3 +2730,60 @@ async def test_a_light_coming_on_confirms_the_turn_on_even_from_an_unavailable_s
     await hass.async_block_till_done()
 
     assert not acc.turn_on_pending
+
+
+async def _switch_the_light_off_elsewhere(hass: HomeAssistant) -> None:
+    """Report the light off, as if another source had switched it off."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_OFF,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await asyncio.sleep(0)
+
+
+async def test_a_colour_write_waiting_does_not_switch_on_a_light_turned_off_meanwhile(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A colour on its own is never a request to turn the light back on."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, next_gate])
+    await _send_chars(hk_driver, acc, {"color_temp": 400})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    await _switch_the_light_off_elsewhere(hass)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
+async def test_a_brightness_waiting_is_still_sent_to_a_light_turned_off_meanwhile(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A brightness is a request to turn the light on, and goes out."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, next_gate])
+    await _send_chars(hk_driver, acc, {"brightness": 40, "color_temp": 400})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    await _switch_the_light_off_elsewhere(hass)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 2
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 40

@@ -708,22 +708,16 @@ class Light(HomeAccessory):
         # default below and switch the light on by itself. A colour only write
         # is never a request to turn a light on, unless we just asked for On
         # and the state has not caught up yet.
-        if (
-            self.adaptive_lighting
-            and not has_on
-            and char_values
-            and not char_values.keys() - COLOR_ONLY_CHARS
+        if self.adaptive_lighting and self._colour_write_would_switch_on_the_light(
+            char_values
         ):
-            if self._light_commands.pending_turn_off or (
-                not entity_on and not self._light_commands.pending_turn_on
-            ):
-                _LOGGER.debug(
-                    "%s: ignoring colour only write %s, the light is off",
-                    self.entity_id,
-                    char_values,
-                )
-                self.adaptive_lighting.discard_applied()
-                return
+            _LOGGER.debug(
+                "%s: ignoring colour only write %s, the light is off",
+                self.entity_id,
+                char_values,
+            )
+            self.adaptive_lighting.discard_applied()
+            return
 
         turn_on_token = None
         wants_turn_on = False
@@ -791,6 +785,22 @@ class Light(HomeAccessory):
             )
         )
 
+    def _colour_write_would_switch_on_the_light(
+        self, char_values: dict[str, Any]
+    ) -> bool:
+        """Whether the colour these values carry is all there is, for a light that is off."""
+        if (
+            not self.adaptive_lighting
+            or not char_values
+            or char_values.keys() - COLOR_ONLY_CHARS
+        ):
+            return False
+        state = self.hass.states.get(self.entity_id)
+        entity_on = state is not None and state.state == STATE_ON
+        return self._light_commands.pending_turn_off or (
+            not entity_on and not self._light_commands.pending_turn_on
+        )
+
     @callback
     def _async_dispatch(self, command: _LightCommand) -> None:
         """Send the command through the queue of an adaptive light, or at once."""
@@ -812,6 +822,17 @@ class Light(HomeAccessory):
             params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
             description = command.description
         else:
+            if self._colour_write_would_switch_on_the_light(command.char_values):
+                # The light went off while the colour waited for its turn, and
+                # a colour on its own is never a request to turn it back on.
+                _LOGGER.debug(
+                    "%s: dropping colour only write %s, the light is off",
+                    self.entity_id,
+                    command.char_values,
+                )
+                if self.adaptive_lighting:
+                    self.adaptive_lighting.discard_applied()
+                return True
             params, events = self._async_light_params(command.char_values)
             description = ", ".join(events)
             _LOGGER.debug(
