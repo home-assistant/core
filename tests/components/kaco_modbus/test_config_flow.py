@@ -16,6 +16,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 
 from . import MOCK_MODEL, MOCK_SERIAL, MOCK_USER_INPUT
 
@@ -81,6 +82,8 @@ async def test_user_step_success(
         (lambda: _raising(ModbusTimeoutError("no answer")), "cannot_connect"),
         # The device is already held on different link settings.
         (lambda: _raising(ModbusDeviceInUseError("in use")), "cannot_connect"),
+        # Only the dedicated error stands for a device already held.
+        (lambda: _raising(HomeAssistantError("other")), "unknown"),
         (lambda: _raising(RuntimeError("boom")), "unknown"),
     ],
 )
