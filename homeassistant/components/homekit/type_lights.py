@@ -539,14 +539,16 @@ class Light(HomeAccessory):
         # controller was never created, and the base class skips reloads when
         # the old state is unavailable. Recreate it once the modes appear.
         new_state = event.data["new_state"]
-        # Only a state the entity reports after the request acknowledges it.
+        # Only a change the entity reports after the request acknowledges it.
         # The snapshot a replacement accessory loads is not one: the request
-        # may still be on its way.
+        # may still be on its way. Neither is an attribute update of a light
+        # that was already on.
         if new_state and new_state.state in (STATE_ON, STATE_OFF):
-            if new_state.state == STATE_ON:
-                self._light_commands.pending_turn_on = False
-            else:
+            old_state = event.data["old_state"]
+            if new_state.state == STATE_OFF:
                 self._light_commands.pending_turn_off = False
+            elif old_state is None or old_state.state != STATE_ON:
+                self._light_commands.pending_turn_on = False
         if (
             not self._adaptive_lighting_enabled
             and new_state

@@ -2673,3 +2673,60 @@ async def test_an_older_turn_on_of_the_old_accessory_does_not_undo_a_newer_off(
 
     assert len(turned_off) == 1
     assert len(started) == 1
+
+
+async def test_a_brightness_update_of_a_light_already_on_does_not_confirm_a_turn_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the light coming on confirms the On, not a change while it stays on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    attributes: dict[str, Any] = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+        LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+    }
+
+    # The mocked services leave the state on, like an entity that has not
+    # caught up with either request.
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    assert len(call_turn_on) == 1
+
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {**attributes, LightEntityStateAttribute.BRIGHTNESS: 128},
+    )
+    await hass.async_block_till_done()
+    assert acc.turn_on_pending
+
+    # The off arrives late, and the colour write that follows is still wanted.
+    hass.states.async_set("light.demo", STATE_OFF, attributes)
+    await hass.async_block_till_done()
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 2
+
+
+async def test_a_light_coming_on_confirms_the_turn_on_even_from_an_unavailable_state(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A state that was not on, whatever it was, is the light answering the On."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    attributes: dict[str, Any] = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+        LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+    }
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    assert acc.turn_on_pending
+    hass.states.async_set("light.demo", STATE_UNAVAILABLE, attributes)
+    await hass.async_block_till_done()
+    hass.states.async_set("light.demo", STATE_ON, attributes)
+    await hass.async_block_till_done()
+
+    assert not acc.turn_on_pending
