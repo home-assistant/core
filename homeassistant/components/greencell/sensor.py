@@ -224,7 +224,7 @@ async def async_setup_entry(
         nonlocal unavailable_logged
         if access.is_disabled():
             if not unavailable_logged:
-                _LOGGER.warning("Device %s is unavailable", serial_number)
+                _LOGGER.info("Device %s is unavailable", serial_number)
                 unavailable_logged = True
         elif unavailable_logged:
             _LOGGER.info("Device %s is available again", serial_number)
