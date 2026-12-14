@@ -10,5 +10,14 @@ CONF_MODEL: Final = "model"
 CONF_TEMPERATURE_FORMAT: Final = "temperature_format"
 CONF_HAS_VANE: Final = "has_vane"
 
+# The gateways the entities were written for. The library knows more: some
+# other brands lack registers, and expose fan speeds and vane positions that
+# the entities do not handle yet.
+SUPPORTED_MODELS: Final = frozenset({"INMBSMHI001R000"})
+
 TYPE_SERIAL: Final = "serial"
 TYPE_TCP: Final = "tcp"
+
+# Repair issues that continue in the reconfigure flow of the entry
+ISSUE_DEVICE_IN_USE: Final = "device_in_use"
+ISSUE_WRONG_MODEL: Final = "wrong_model"

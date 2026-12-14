@@ -21,11 +21,13 @@ from dsmr_parser.obis_references import (
     ELECTRICITY_ACTIVE_TARIFF,
     ELECTRICITY_EXPORTED_TOTAL,
     ELECTRICITY_IMPORTED_TOTAL,
+    ELECTRICITY_USED_TARIFF_1,
     GAS_METER_READING,
     HOURLY_GAS_METER_READING,
     MBUS_DEVICE_TYPE,
     MBUS_EQUIPMENT_IDENTIFIER,
     MBUS_METER_READING,
+    VOLTAGE_SWELL_L2_COUNT,
 )
 from dsmr_parser.objects import CosemObject, MBusObject, MBusObjectPeak, Telegram
 import pytest
@@ -282,6 +284,42 @@ async def test_removed_entity_stops_receiving_telegrams(
     await hass.async_block_till_done()
 
     assert entity.native_value == Decimal("10.0")
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_zero_total_increasing_values(
+    hass: HomeAssistant,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+) -> None:
+    """Test a zero meter reading is unknown, while a zero event counter is kept."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_fixture
+    telegram_callback = await _async_setup_power_entry(hass, connection_factory)
+
+    telegram = Telegram()
+    telegram.add(
+        ELECTRICITY_USED_TARIFF_1,
+        CosemObject(
+            (0, 0),
+            [{"value": Decimal("0.000"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_USED_TARIFF_1",
+    )
+    telegram.add(
+        VOLTAGE_SWELL_L2_COUNT,
+        CosemObject((0, 0), [{"value": 0, "unit": None}]),
+        "VOLTAGE_SWELL_L2_COUNT",
+    )
+    telegram_callback(telegram)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("sensor.electricity_meter_energy_consumption_tarif_1").state
+        == STATE_UNKNOWN
+    )
+    assert (
+        hass.states.get("sensor.electricity_meter_voltage_swells_phase_l2").state
+        == "0.0"
+    )
 
 
 async def test_setup_only_energy(

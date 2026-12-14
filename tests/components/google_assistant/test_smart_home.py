@@ -1115,6 +1115,87 @@ async def test_device_class_binary_sensor(
     }
 
 
+@pytest.mark.parametrize("device_class", ["motion", "occupancy"])
+async def test_occupancy_binary_sensor(hass: HomeAssistant, device_class: str) -> None:
+    """Test that motion and occupancy binary sensors sync and report their state."""
+    hass.states.async_set(
+        "binary_sensor.office_occupancy",
+        "on",
+        {"device_class": device_class, "friendly_name": "Office occupancy"},
+    )
+
+    result = await sh.async_handle_message(
+        hass,
+        BASIC_CONFIG,
+        "test-agent",
+        "test-agent",
+        {"requestId": REQ_ID, "inputs": [{"intent": "action.devices.SYNC"}]},
+        const.SOURCE_CLOUD,
+    )
+
+    assert result == {
+        "requestId": REQ_ID,
+        "payload": {
+            "agentUserId": "test-agent",
+            "devices": [
+                {
+                    "attributes": {},
+                    "id": "binary_sensor.office_occupancy",
+                    "name": {"name": "Office occupancy"},
+                    "traits": ["action.devices.traits.OccupancySensing"],
+                    "type": "action.devices.types.SENSOR",
+                    "willReportState": False,
+                }
+            ],
+        },
+    }
+
+    result = await sh.async_handle_message(
+        hass,
+        BASIC_CONFIG,
+        "test-agent",
+        "test-agent",
+        {
+            "requestId": REQ_ID,
+            "inputs": [
+                {
+                    "intent": "action.devices.QUERY",
+                    "payload": {"devices": [{"id": "binary_sensor.office_occupancy"}]},
+                }
+            ],
+        },
+        const.SOURCE_CLOUD,
+    )
+
+    assert result == {
+        "requestId": REQ_ID,
+        "payload": {
+            "devices": {
+                "binary_sensor.office_occupancy": {
+                    "online": True,
+                    "occupancy": "OCCUPIED",
+                }
+            }
+        },
+    }
+
+
+async def test_presence_binary_sensor_not_synced(hass: HomeAssistant) -> None:
+    """Test that presence binary sensors are not synced."""
+    hass.states.async_set("binary_sensor.test", "on", {"device_class": "presence"})
+
+    result = await sh.async_handle_message(
+        hass,
+        BASIC_CONFIG,
+        "test-agent",
+        "test-agent",
+        {"requestId": REQ_ID, "inputs": [{"intent": "action.devices.SYNC"}]},
+        const.SOURCE_CLOUD,
+    )
+
+    assert result["payload"]["devices"] == []
+
+
 @pytest.mark.parametrize(
     ("device_class", "google_type"),
     [
@@ -1254,9 +1335,15 @@ async def test_trait_execute_adding_query_data(hass: HomeAssistant) -> None:
         {"supported_features": CameraEntityFeature.STREAM},
     )
 
-    with patch(
-        "homeassistant.components.camera.async_request_stream",
-        return_value="/api/streams/bla",
+    with (
+        patch(
+            "homeassistant.components.camera.async_request_stream",
+            return_value="/api/streams/bla",
+        ),
+        patch(
+            "homeassistant.components.google_assistant.trait.CameraStreamTrait.supported_by_entity",
+            return_value=True,
+        ),
     ):
         result = await sh.async_handle_message(
             hass,

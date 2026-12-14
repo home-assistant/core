@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 import copy
 from datetime import timedelta
+from enum import StrEnum
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -18,12 +19,14 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
     async_mock_service,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_restore_cache,
 )
 from pytest_homeassistant.components.repairs import get_repairs
 from pytest_homeassistant.typing import WebSocketGenerator
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import automation, input_boolean, script
 from homeassistant.components.automation import (
@@ -32,12 +35,14 @@ from homeassistant.components.automation import (
     EVENT_AUTOMATION_RELOADED,
     EVENT_AUTOMATION_TRIGGERED,
     AutomationEntity,
+    AutomationEntityStateAttribute,
 )
 from homeassistant.components.automation.const import (
     AutomationService,
     AutomationServiceArgument,
 )
 from homeassistant.components.automation.entity import BaseAutomationEntity
+from homeassistant.config import async_hass_config_yaml
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -348,6 +353,65 @@ async def test_two_conditions_with_and(
     assert len(calls) == 1
 
     hass.states.async_set(entity_id, 151)
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+async def test_conditions_with_options(
+    hass: HomeAssistant, calls: list[ServiceCall]
+) -> None:
+    """Test old-style conditions with their fields in options."""
+    entity_id = "test.entity"
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "triggers": [
+                    {"platform": "event", "event_type": "test_event", "id": "event"}
+                ],
+                "conditions": [
+                    {"condition": "trigger", "options": {"id": "event"}},
+                    {
+                        "or": [
+                            {
+                                "condition": "state",
+                                "options": {"entity_id": entity_id, "state": "100"},
+                            },
+                            {
+                                "condition": "template",
+                                "enabled": "{{ false }}",
+                                "options": {"value_template": "{{ true }}"},
+                            },
+                        ]
+                    },
+                ],
+                "actions": [
+                    {
+                        "condition": "numeric_state",
+                        "options": {"entity_id": entity_id, "below": 150},
+                    },
+                    {
+                        "if": [
+                            {
+                                "condition": "time",
+                                "options": {"after": "00:00:00"},
+                            }
+                        ],
+                        "then": [{"action": "test.automation"}],
+                    },
+                ],
+            }
+        },
+    )
+
+    hass.states.async_set(entity_id, 100)
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+    hass.states.async_set(entity_id, 101)
     hass.bus.async_fire("test_event")
     await hass.async_block_till_done()
     assert len(calls) == 1
@@ -2128,6 +2192,43 @@ def _error_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
             "validation_failed_schema",
         ),
         (
+            # Old-style conditions with their fields in options
+            {
+                "triggers": [],
+                "conditions": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "and": [
+                            {
+                                "condition": "numeric_state",
+                                "options": {
+                                    "entity_id": "sensor.test",
+                                    "above": "invalid",
+                                },
+                            }
+                        ]
+                    },
+                ],
+                "actions": [
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    }
+                ],
+            },
+            "could not be validated",
+            "required key not provided at 'conditions[0].options.entity_id'."
+            " Got None\n"
+            "expected float at 'conditions[1].and[0].options.above'. Got 'invalid'\n"
+            "required key not provided at"
+            " 'actions[0].if[0].options.value_template'. Got None\n"
+            "Invalid time specified: invalid at"
+            " 'actions[0].then[0].options.after'. Got 'invalid'",
+            "validation_failed_schema",
+        ),
+        (
             # A null key, which YAML gives for `~:`, next to a renamed key
             {
                 None: "oops",
@@ -2218,6 +2319,230 @@ async def test_automation_bad_config_validation(
         )
     issues = await get_repairs(hass, hass_ws_client)
     assert len(issues) == 0
+
+
+_FILE_AND_LINE_YAML_FILES = {
+    "configuration.yaml": """\
+homeassistant:
+  packages:
+    my_package:
+      automation:
+        - alias: in_package
+          triggers:
+            - trigger: event
+              event_type: test_event
+          actions:
+            - not_an_action: 1
+
+automation:
+  - alias: two_sections
+    triggers:
+      - trigger: event
+        event_type: test_event
+      - trigger: not_a_platform
+    conditions:
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: light.kitchen
+            state: "on"
+          - condition: not_a_condition
+    actions:
+      - delay: 1
+      - choose:
+          - conditions: []
+            sequence:
+              - delay: not_a_delay
+
+  - alias: string_value
+    triggers:
+      - trigger: event
+        event_type: "{{ broken"
+    actions: []
+
+  - !include included_automation.yaml
+
+  - alias: blueprint_instance
+    use_blueprint:
+      path: bad_blueprint.yaml
+      input:
+        trigger_event: test_event
+        a_delay: not_a_delay
+
+  - alias: missing_key
+    triggers:
+      - trigger: event
+    actions: []
+
+  - alias: missing_section
+    triggers:
+      - trigger: event
+        event_type: test_event
+
+  - alias: blueprint_inputs
+    use_blueprint:
+      path: input_blueprint.yaml
+      input:
+        a_delay: -1
+        an_action:
+          dict: not allowed
+
+  - alias: blueprint_key_conflict
+    use_blueprint:
+      path: input_blueprint.yaml
+      input:
+        a_delay: 1
+        an_action: test.automation
+    trigger:
+      - trigger: event
+        event_type: test_event
+    triggers:
+      - trigger: event
+        event_type: test_event
+""",
+    "included_automation.yaml": """\
+alias: included
+trigger:
+  trigger: event
+  event_type: test_event
+action:
+  - delay: 1
+  - not_an_action: 1
+""",
+    "blueprints/automation/bad_blueprint.yaml": """\
+blueprint:
+  name: Bad blueprint
+  domain: automation
+  input:
+    trigger_event:
+    a_delay:
+triggers:
+  - trigger: event
+    event_type: !input trigger_event
+actions:
+  - delay: !input a_delay
+  - not_an_action: 1
+""",
+    "blueprints/automation/input_blueprint.yaml": """\
+blueprint:
+  name: Input blueprint
+  domain: automation
+  input:
+    a_delay:
+    an_action:
+    a_default:
+      default: -1
+triggers:
+  - trigger: event
+    event_type: test_event
+actions:
+  - delay: !input a_delay
+  - action: !input an_action
+  - delay: !input a_default
+""",
+}
+
+
+@pytest.mark.parametrize("hass_config_yaml_files", [_FILE_AND_LINE_YAML_FILES])
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_automation_bad_config_validation_file_and_line(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the errors of a config loaded from YAML have the file and the line."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    assert _error_messages(caplog) == snapshot(name="log")
+    issues = await get_repairs(hass, hass_ws_client)
+    assert {
+        issue["issue_id"]: issue["translation_placeholders"]["error"]
+        for issue in issues
+    } == snapshot(name="issues")
+
+
+_NOT_A_MAPPING_PARAMS = [
+    pytest.param(None, "None", id="none"),
+    pytest.param("abc", "'abc'", id="string"),
+    pytest.param(["ab"], "['ab']", id="list_of_string"),
+    pytest.param([1], "[1]", id="list_of_int"),
+    pytest.param(5, "5", id="int"),
+    pytest.param(True, "True", id="bool"),
+]
+
+
+@pytest.mark.parametrize(("broken_config", "got"), _NOT_A_MAPPING_PARAMS)
+async def test_automation_config_not_a_mapping(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    broken_config: Any,
+    got: str,
+) -> None:
+    """Test an automation which is not a mapping does not fail the others."""
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                broken_config,
+                {
+                    "alias": "good_automation",
+                    "triggers": {"trigger": "event", "event_type": "test_event"},
+                    "actions": [],
+                },
+            ]
+        },
+    )
+
+    assert _error_messages(caplog) == [
+        "Unnamed automation could not be validated and has been disabled:"
+        f" expected a mapping. Got {got}"
+    ]
+    # It has no ID or alias to create an entity from
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["automation.good_automation"]
+    assert hass.states.get("automation.good_automation").state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    "hass_config_yaml_files",
+    [
+        {
+            "configuration.yaml": """\
+automation:
+  -
+  - abc
+  - alias: good_automation
+    triggers:
+      - trigger: event
+        event_type: test_event
+    actions: []
+"""
+        }
+    ],
+)
+@pytest.mark.usefixtures("mock_hass_config_yaml")
+async def test_automation_empty_yaml_item(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an empty or string automation in YAML does not fail the others."""
+    config = await async_hass_config_yaml(hass)
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    assert _error_messages(caplog) == [
+        "Unnamed automation could not be validated and has been disabled:"
+        " expected a mapping. Got None",
+        "Unnamed automation could not be validated and has been disabled:"
+        " expected a mapping (configuration.yaml, line 3). Got 'abc'",
+    ]
+    assert await get_repairs(hass, hass_ws_client) == []
+    assert hass.states.async_entity_ids(DOMAIN) == ["automation.good_automation"]
+    assert hass.states.get("automation.good_automation").state == STATE_ON
 
 
 async def test_automation_valid_config_does_not_collect_errors(
@@ -4180,7 +4505,9 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': 'blueprint_event',"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.service'. Got {'dict': 'not allowed'}",
+            "value should be a string at 'actions.service'"
+            " (blueprints/automation/test_event_service.yaml, line 19)."
+            " Got {'dict': 'not allowed'}",
         ),
         (
             # Wrong inputs, used in triggers and actions
@@ -4192,9 +4519,11 @@ async def test_blueprint_automation_override(
             "Blueprint 'Call service based on event' generated invalid automation"
             " with inputs {'trigger_event': {'dict': 'not allowed'},"
             " 'service_to_call': {'dict': 'not allowed'}, 'a_number': 5}",
-            "value should be a string at 'actions.service'."
+            "value should be a string at 'actions.service'"
+            " (blueprints/automation/test_event_service.yaml, line 19)."
             " Got {'dict': 'not allowed'}\n"
-            "template value should be a string at 'triggers.event_type[0]'. Got None",
+            "template value should be a string at 'triggers.event_type[0]'"
+            " (blueprints/automation/test_event_service.yaml, line 17). Got None",
         ),
     ],
 )
@@ -4236,6 +4565,87 @@ async def test_blueprint_automation_bad_config(
     # The automation is broken, but still listed under its blueprint
     assert automation.automations_with_blueprint(hass, "test_event_service.yaml") == [
         "automation.automation_0"
+    ]
+
+
+@pytest.mark.parametrize(
+    "conflicting_config",
+    [
+        pytest.param(
+            {
+                "trigger": {"trigger": "event", "event_type": "test_event"},
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+            },
+            id="trigger_and_triggers",
+        ),
+        pytest.param(
+            {
+                "condition": {"condition": "template", "value_template": "1"},
+                "conditions": {"condition": "template", "value_template": "1"},
+            },
+            id="condition_and_conditions",
+        ),
+        pytest.param(
+            {
+                "action": {"action": "test.automation"},
+                "actions": {"action": "test.automation"},
+            },
+            id="action_and_actions",
+        ),
+    ],
+)
+async def test_blueprint_automation_key_conflict(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
+    conflicting_config: dict[str, Any],
+) -> None:
+    """Test blueprint automation with both a key and the key it is renamed to."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            "automation": [
+                {
+                    "alias": "bad_automation",
+                    "use_blueprint": {
+                        "path": "test_event_service.yaml",
+                        "input": {
+                            "trigger_event": "blueprint_event",
+                            "service_to_call": "test.automation",
+                            "a_number": 5,
+                        },
+                    },
+                    **conflicting_config,
+                },
+                {
+                    "alias": "good_automation",
+                    "triggers": {"trigger": "event", "event_type": "test_event"},
+                    "actions": {"action": "test.automation"},
+                },
+            ]
+        },
+    )
+    assert _error_messages(caplog) == snapshot(name="log")
+
+    issues = await get_repairs(hass, hass_ws_client)
+    assert len(issues) == 1
+    issue = "validation_failed_blueprint"
+    assert issues[0]["issue_id"] == f"automation.bad_automation_{issue}"
+    assert issues[0]["translation_key"] == issue
+    assert issues[0]["translation_placeholders"] == snapshot(name="issue")
+
+    assert set(hass.states.async_entity_ids(DOMAIN)) == {
+        "automation.bad_automation",
+        "automation.good_automation",
+    }
+    assert hass.states.get("automation.bad_automation").state == STATE_UNAVAILABLE
+    assert hass.states.get("automation.good_automation").state == STATE_ON
+
+    # The automation is broken, but still listed under its blueprint
+    assert automation.automations_with_blueprint(hass, "test_event_service.yaml") == [
+        "automation.bad_automation"
     ]
 
 
@@ -5908,3 +6318,28 @@ async def test_not_triggered_trace_isolated_from_chained_run(
     child_trace = await _get_only_trace("child")
     assert child_trace["not_triggered"] is True
     assert set(child_trace["trace"]) == {"trigger/0"}
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            AutomationEntityStateAttribute.LAST_TRIGGERED,
+            "ATTR_",
+            id="ATTR_LAST_TRIGGERED",
+        ),
+        pytest.param(AutomationService.RELOAD, "SERVICE_", id="SERVICE_RELOAD"),
+        pytest.param(AutomationService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(AutomationService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(AutomationService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, automation, replacement, constant_prefix, "2028.2.0"
+    )
