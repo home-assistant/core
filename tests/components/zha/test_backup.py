@@ -51,6 +51,19 @@ async def test_pre_backup_timeout(
     assert "Coordinator backup did not finish within 0 seconds" in caplog.text
 
 
+async def test_pre_backup_radio_timeout(
+    hass: HomeAssistant,
+    zigpy_app_controller: ControllerApplication,
+    setup_zha: Callable[..., Coroutine[None]],
+) -> None:
+    """Test a command timeout from the coordinator still fails the backup."""
+    await setup_zha()
+
+    zigpy_app_controller.backups.create_backup = AsyncMock(side_effect=TimeoutError)
+    with pytest.raises(TimeoutError):
+        await async_pre_backup(hass)
+
+
 @patch("homeassistant.components.zha.backup.get_zha_gateway", side_effect=ValueError())
 async def test_pre_backup_no_gateway(
     hass: HomeAssistant, setup_zha: Callable[..., Coroutine[None]]

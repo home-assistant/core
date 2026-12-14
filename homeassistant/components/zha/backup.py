@@ -26,12 +26,16 @@ async def async_pre_backup(hass: HomeAssistant) -> None:
         _LOGGER.warning("No ZHA gateway exists, skipping coordinator backup")
         return
 
+    backup_timeout = asyncio.timeout(COORDINATOR_BACKUP_TIMEOUT)
     try:
-        async with asyncio.timeout(COORDINATOR_BACKUP_TIMEOUT):
+        async with backup_timeout:
             await zha_gateway.application_controller.backups.create_backup(
                 load_devices=True
             )
     except TimeoutError:
+        if not backup_timeout.expired():
+            # A command to the coordinator timed out, fail like other radio errors
+            raise
         _LOGGER.warning(
             "Coordinator backup did not finish within %s seconds, "
             "the backup will contain the most recent earlier coordinator backup",
