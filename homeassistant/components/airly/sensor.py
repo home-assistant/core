@@ -96,6 +96,7 @@ SENSOR_TYPES: tuple[AirlySensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         attrs=lambda data: _pollutant_attrs(data, ATTR_API_PM25),
+        translation_key="pm25",
     ),
     AirlySensorEntityDescription(
         key=ATTR_API_PM10,
@@ -104,6 +105,7 @@ SENSOR_TYPES: tuple[AirlySensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         attrs=lambda data: _pollutant_attrs(data, ATTR_API_PM10),
+        translation_key="pm10",
     ),
     AirlySensorEntityDescription(
         key=ATTR_API_HUMIDITY,
@@ -133,6 +135,7 @@ SENSOR_TYPES: tuple[AirlySensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         attrs=lambda data: _pollutant_attrs(data, ATTR_API_CO),
+        translation_key="co",
     ),
     AirlySensorEntityDescription(
         key=ATTR_API_NO2,
@@ -141,6 +144,7 @@ SENSOR_TYPES: tuple[AirlySensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         attrs=lambda data: _pollutant_attrs(data, ATTR_API_NO2),
+        translation_key="no2",
     ),
     AirlySensorEntityDescription(
         key=ATTR_API_SO2,
@@ -149,6 +153,7 @@ SENSOR_TYPES: tuple[AirlySensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         attrs=lambda data: _pollutant_attrs(data, ATTR_API_SO2),
+        translation_key="so2",
     ),
     AirlySensorEntityDescription(
         key=ATTR_API_O3,
@@ -157,6 +162,7 @@ SENSOR_TYPES: tuple[AirlySensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         attrs=lambda data: _pollutant_attrs(data, ATTR_API_O3),
+        translation_key="o3",
     ),
 )
 

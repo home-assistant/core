@@ -1,7 +1,7 @@
 """Common utilities for VeSync Component."""
 
 import logging
-from typing import TypeGuard
+from typing import Any, TypeGuard
 
 from pyvesync.base_devices import VeSyncHumidifier
 from pyvesync.base_devices.fan_base import VeSyncFanBase
@@ -38,31 +38,31 @@ def rgetattr(obj: object, attr: str) -> object | str | None:
     return obj
 
 
-def is_humidifier(device: VeSyncBaseDevice) -> TypeGuard[VeSyncHumidifier]:
+def is_humidifier(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncHumidifier]:
     """Check if the device represents a humidifier."""
 
     return device.product_type == ProductTypes.HUMIDIFIER
 
 
-def is_fan(device: VeSyncBaseDevice) -> TypeGuard[VeSyncFanBase]:
+def is_fan(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncFanBase]:
     """Check if the device represents a fan."""
 
     return device.product_type == ProductTypes.FAN
 
 
-def is_outlet(device: VeSyncBaseDevice) -> TypeGuard[VeSyncOutlet]:
+def is_outlet(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncOutlet]:
     """Check if the device represents an outlet."""
 
     return device.product_type == ProductTypes.OUTLET
 
 
-def is_pedestal_fan(device: VeSyncBaseDevice) -> TypeGuard[VeSyncPedestalFan]:
+def is_pedestal_fan(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncPedestalFan]:
     """Check if the device represents a pedestal fan."""
 
     return isinstance(device, VeSyncPedestalFan)
 
 
-def is_wall_switch(device: VeSyncBaseDevice) -> TypeGuard[VeSyncWallSwitch]:
+def is_wall_switch(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncWallSwitch]:
     """Check if the device represents a wall switch."""
     if device.product_type != ProductTypes.SWITCH:
         return False
@@ -70,13 +70,13 @@ def is_wall_switch(device: VeSyncBaseDevice) -> TypeGuard[VeSyncWallSwitch]:
     return getattr(device, "supports_dimmable", False) is False
 
 
-def is_purifier(device: VeSyncBaseDevice) -> TypeGuard[VeSyncPurifier]:
+def is_purifier(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncPurifier]:
     """Check if the device represents an air purifier."""
 
     return device.product_type == ProductTypes.PURIFIER
 
 
-def is_air_fryer(device: VeSyncBaseDevice) -> TypeGuard[VeSyncFryer]:
+def is_air_fryer(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncFryer]:
     """Check if the device represents an air fryer."""
 
     return device.product_type == ProductTypes.AIR_FRYER

@@ -18,15 +18,20 @@ from aioproxmox.exceptions import (
 )
 from aioproxmox.model import PVEPermissions
 from aioproxmox.model.pve import (
+    ClusterContainerResource,
     ClusterNodeResource,
+    ClusterQemuResource,
+    ClusterResourcesCollection,
     ContainerResource,
     NodeAptUpdateProperty,
     NodeStorageResource,
     NodeTask,
     NodeVersion,
     OperationalStatus,
+    QemuAgentStatus,
     QemuResource,
 )
+from aioproxmox.privileges import required_privileges
 from yarl import URL
 
 from homeassistant.config_entries import ConfigEntry
@@ -37,10 +42,11 @@ from homeassistant.const import (
     CONF_TOKEN,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    Platform,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -62,6 +68,14 @@ type ProxmoxConfigEntry = ConfigEntry[ProxmoxRuntimeData]
 
 STATUS_UPDATE_INTERVAL = timedelta(seconds=60)
 SOFTWARE_UPDATE_INTERVAL = timedelta(minutes=30)
+AGENT_UPDATE_INTERVAL = timedelta(seconds=60)
+
+# Proxmox VE runs an API call in one of the (by default 3) pveproxy workers of
+# the node of the VM, and a silent agent holds the worker for 3 seconds, so
+# leave a worker free for the other calls
+AGENT_PINGS_PER_NODE = 2
+# What Proxmox VE requires to ping a guest agent, from its API schema
+AGENT_PING_CHECK = required_privileges("POST", "nodes/{node}/qemu/{vmid}/agent/ping")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -101,26 +115,27 @@ class ProxmoxRuntimeData:
 
     status: ProxmoxStatusCoordinator
     software: ProxmoxSoftwareCoordinator
+    agent: ProxmoxAgentCoordinator
 
 
-async def _gather_per_node[_T](
-    coros: dict[str, Coroutine[Any, Any, _T]],
-) -> tuple[dict[str, _T], dict[str, ProxmoxAPIError]]:
-    """Run a fetch per node in parallel, collecting the API errors of failed nodes.
+async def _gather_per_key[_K, _T](
+    coros: dict[_K, Coroutine[Any, Any, _T]],
+) -> tuple[dict[_K, _T], dict[_K, ProxmoxAPIError]]:
+    """Run a fetch per node or guest in parallel, collecting the API errors.
 
     Other errors concern the connection to the API host, so they fail the refresh,
-    as does every node failing.
+    as does every fetch failing.
     """
     results = await asyncio.gather(*coros.values(), return_exceptions=True)
-    data: dict[str, _T] = {}
-    failed: dict[str, ProxmoxAPIError] = {}
-    for node, result in zip(coros, results, strict=True):
+    data: dict[_K, _T] = {}
+    failed: dict[_K, ProxmoxAPIError] = {}
+    for key, result in zip(coros, results, strict=True):
         if isinstance(result, ProxmoxAPIError):
-            failed[node] = result
+            failed[key] = result
         elif isinstance(result, BaseException):
             raise result
         else:
-            data[node] = result
+            data[key] = result
     if failed and not data:
         raise next(iter(failed.values()))
     return data, failed
@@ -192,8 +207,13 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         self.proxmox: ProxmoxVE
 
         self.known_nodes: set[str] = set()
-        self.known_vms: set[tuple[str, int]] = set()
-        self.known_containers: set[tuple[str, int]] = set()
+        self.known_vms: set[int] = set()
+        self.known_containers: set[int] = set()
+        # The node each guest runs on, by vmid, which PVE keeps unique across
+        # VMs and containers
+        self.guest_nodes: dict[int, str] = {}
+        # The vmids in guest_nodes that are containers; the others are VMs
+        self.container_ids: set[int] = set()
         self.known_storages: set[tuple[str, str]] = set()
         self.permissions = PVEPermissions()
         # Online nodes whose resources could not be fetched in the last refresh
@@ -249,16 +269,18 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     async def _async_update_data(self) -> dict[str, ProxmoxNodeData]:
         """Fetch data from Proxmox VE API."""
         with _translate_update_errors():
-            nodes, node_resources, failed = await self._fetch_all_nodes()
+            cluster_resources, node_resources, failed = await self._fetch_all_nodes()
 
         fetched = {
-            node.node for node in nodes if node.status == OperationalStatus.ONLINE
+            node.node
+            for node in cluster_resources.nodes
+            if node.status == OperationalStatus.ONLINE
         } - failed.keys()
         _log_failed_nodes("resources", self.failed_nodes, failed, fetched)
         self.failed_nodes = set(failed)
         previous_data = self.data or {}
         data: dict[str, ProxmoxNodeData] = {}
-        for node in nodes:
+        for node in cluster_resources.nodes:
             if (resources := node_resources.get(node.node)) is None:
                 # Keep the last known guests, so they are not added again on recovery
                 previous = previous_data.get(node.node)
@@ -278,7 +300,31 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 backups=resources.backups,
             )
 
+        previous_guest_nodes = self.guest_nodes
+        cluster_guests: list[ClusterQemuResource | ClusterContainerResource] = [
+            *cluster_resources.qemu,
+            *cluster_resources.lxc,
+        ]
+        # A node that answered knows its own guests best; cluster resources
+        # cover the guests of offline and failed nodes.
+        self.guest_nodes = {
+            guest.vmid: guest.node for guest in cluster_guests if guest.node in data
+        }
+        self.container_ids = {
+            guest.vmid
+            for guest in cluster_resources.lxc
+            if guest.vmid in self.guest_nodes
+        }
+        for node_name, node_data in data.items():
+            if node_name not in self.failed_nodes:
+                self.guest_nodes.update(
+                    dict.fromkeys((*node_data.vms, *node_data.containers), node_name)
+                )
+                self.container_ids.difference_update(node_data.vms)
+                self.container_ids.update(node_data.containers)
+
         self._async_add_remove_nodes(data)
+        self._async_update_moved_guests(data, previous_guest_nodes)
         return data
 
     async def _init_proxmox(self) -> None:
@@ -315,7 +361,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
     async def _fetch_all_nodes(
         self,
     ) -> tuple[
-        list[ClusterNodeResource],
+        ClusterResourcesCollection,
         dict[str, NodeResources],
         dict[str, ProxmoxAPIError],
     ]:
@@ -325,7 +371,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
         # guest memory that pvestatd reads from the balloon driver.
         guest_memory = {vm.vmid: vm.mem for vm in cluster_resources.qemu}
         # Offline nodes are not fetched, so they don't count towards every node failing
-        node_resources, failed = await _gather_per_node(
+        node_resources, failed = await _gather_per_key(
             {
                 node.node: self._get_node_data(node, guest_memory)
                 for node in cluster_resources.nodes
@@ -344,7 +390,7 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                     storages=[],
                     backups=[],
                 )
-        return cluster_resources.nodes, node_resources, failed
+        return cluster_resources, node_resources, failed
 
     async def _get_node_data(
         self,
@@ -394,12 +440,14 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             (node_name, vmid)
             for node_name, node_data in data.items()
             for vmid in node_data.vms
+            if self.guest_nodes.get(vmid) == node_name
         }
-        self.known_vms &= current_vms
-        new_vms = current_vms - self.known_vms
+        # A guest stays known while the cluster lists it, also when its node is down
+        self.known_vms &= self.guest_nodes.keys() - self.container_ids
+        new_vms = {guest for guest in current_vms if guest[1] not in self.known_vms}
         if new_vms:
             _LOGGER.debug("New VMs found: %s", new_vms)
-            self.known_vms.update(new_vms)
+            self.known_vms.update(vmid for _, vmid in new_vms)
             new_vm_data = [
                 (data[node_name], data[node_name].vms[vmid])
                 for node_name, vmid in new_vms
@@ -411,12 +459,17 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             (node_name, vmid)
             for node_name, node_data in data.items()
             for vmid in node_data.containers
+            if self.guest_nodes.get(vmid) == node_name
         }
-        self.known_containers &= current_containers
-        new_containers = current_containers - self.known_containers
+        self.known_containers &= self.container_ids
+        new_containers = {
+            guest
+            for guest in current_containers
+            if guest[1] not in self.known_containers
+        }
         if new_containers:
             _LOGGER.debug("New containers found: %s", new_containers)
-            self.known_containers.update(new_containers)
+            self.known_containers.update(vmid for _, vmid in new_containers)
             new_container_data = [
                 (data[node_name], data[node_name].containers[vmid])
                 for node_name, vmid in new_containers
@@ -464,16 +517,14 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
                 f"{self.config_entry.entry_id}_node_{node_data.node.id}"
             )
             valid_identifiers.update(
-                f"{self.config_entry.entry_id}_vm_{vmid}" for vmid in node_data.vms
-            )
-            valid_identifiers.update(
-                f"{self.config_entry.entry_id}_container_{vmid}"
-                for vmid in node_data.containers
-            )
-            valid_identifiers.update(
                 f"{self.config_entry.entry_id}_storage_{storage}"
                 for storage in node_data.storages
             )
+
+        valid_identifiers.update(
+            f"{entry_id}_{'container' if vmid in self.container_ids else 'vm'}_{vmid}"
+            for vmid in self.guest_nodes
+        )
 
         for device in dr.async_entries_for_config_entry(
             registry, self.config_entry.entry_id
@@ -486,6 +537,28 @@ class ProxmoxStatusCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeData]]
             ):
                 _LOGGER.debug("Removing stale device: %s", device.identifiers)
                 registry.async_remove_device(device.id)
+
+    @callback
+    def _async_update_moved_guests(
+        self, data: dict[str, ProxmoxNodeData], previous: dict[int, str]
+    ) -> None:
+        """Link the devices of migrated guests to their new node."""
+        registry = dr.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        for vmid, node_name in self.guest_nodes.items():
+            if previous.get(vmid, node_name) == node_name:
+                continue
+            node_device = registry.async_get_device_by_identifier(
+                (DOMAIN, f"{entry_id}_node_{data[node_name].node.id}"), entry_id
+            )
+            for kind in ("vm", "container"):
+                guest_device = registry.async_get_device_by_identifier(
+                    (DOMAIN, f"{entry_id}_{kind}_{vmid}"), entry_id
+                )
+                if guest_device is not None and node_device is not None:
+                    registry.async_update_device(
+                        guest_device.id, via_device_id=node_device.id
+                    )
 
 
 class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoftware]]):
@@ -518,7 +591,7 @@ class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoft
     async def _async_update_data(self) -> dict[str, ProxmoxNodeSoftware]:
         """Fetch version and pending updates of the online nodes."""
         with _translate_update_errors():
-            data, failed = await _gather_per_node(
+            data, failed = await _gather_per_key(
                 {node: self._get_node_software(node) for node in self._online_nodes()}
             )
         _log_failed_nodes("software", self.failed_nodes, failed, set(data))
@@ -552,6 +625,131 @@ class ProxmoxSoftwareCoordinator(DataUpdateCoordinator[dict[str, ProxmoxNodeSoft
             self.config_entry.async_create_background_task(
                 self.hass, self.async_request_refresh(), "proxmoxve_software"
             )
+
+
+class ProxmoxAgentCoordinator(DataUpdateCoordinator[dict[int, QemuAgentStatus]]):
+    """Coordinator pinging the QEMU guest agent of the VMs."""
+
+    config_entry: ProxmoxConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: ProxmoxConfigEntry,
+        status: ProxmoxStatusCoordinator,
+    ) -> None:
+        """Initialize the Proxmox VE guest agent coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_agent",
+            update_interval=AGENT_UPDATE_INTERVAL,
+        )
+        self.status = status
+        # VMs with a configured guest agent, which have an entity
+        self.known_agents: set[int] = set()
+        self.new_agents_callbacks: list[Callable[[list[int]], None]] = []
+        self.failed_agents: set[int] = set()
+        # Keep pinging without entities listening, to find agents getting configured
+        config_entry.async_on_unload(self.async_add_listener(lambda: None))
+
+    @override
+    async def _async_update_data(self) -> dict[int, QemuAgentStatus]:
+        """Ping the guest agent of the VMs on the nodes that answered.
+
+        Stopped VMs are pinged too: Proxmox answers whether an agent is
+        configured before checking the VM runs, so this costs no wait.
+        """
+        pingable = self._pingable_vms()
+        limits = {
+            node: asyncio.Semaphore(AGENT_PINGS_PER_NODE)
+            for node in set(pingable.values())
+        }
+        with _translate_update_errors():
+            data, failed = await _gather_per_key(
+                {
+                    vmid: self._ping(node, vmid, limits[node])
+                    for vmid, node in pingable.items()
+                }
+            )
+        for vmid in failed.keys() - self.failed_agents:
+            _LOGGER.info(
+                "Failed to ping the guest agent of VM %s: %s", vmid, failed[vmid]
+            )
+        for vmid in self.failed_agents & data.keys():
+            _LOGGER.info("Pinging the guest agent of VM %s works again", vmid)
+        self.failed_agents = set(failed)
+        self._async_add_remove_agents(data)
+        return data
+
+    async def _ping(
+        self, node: str, vmid: int, limit: asyncio.Semaphore
+    ) -> QemuAgentStatus:
+        """Ping the guest agent of a VM, with a limited number per node at once."""
+        async with limit:
+            return await self.status.proxmox.nodes(node).qemu(vmid).agent.ping()
+
+    def _may_ping(self, vmid: int) -> bool:
+        """Return if the user has the privileges to ping the agent of a VM.
+
+        Without a check known to the library, a refused ping leaves the sensor
+        unavailable.
+        """
+        permissions = self.status.permissions
+        return AGENT_PING_CHECK is None or any(
+            (any if alternative.any_of else all)(
+                permissions.has_permission(alternative.path, privilege)
+                for privilege in alternative.privileges
+            )
+            for alternative in AGENT_PING_CHECK.substitute(vmid=vmid)
+        )
+
+    def _pingable_vms(self) -> dict[int, str]:
+        """Return the node of each VM whose guest agent may be pinged."""
+        status = self.status
+        return {
+            vmid: node
+            for node, node_data in status.data.items()
+            if node_data.node.status == OperationalStatus.ONLINE
+            and node not in status.failed_nodes
+            for vmid in node_data.vms
+            if status.guest_nodes.get(vmid) == node and self._may_ping(vmid)
+        }
+
+    @callback
+    def _async_add_remove_agents(self, data: dict[int, QemuAgentStatus]) -> None:
+        """Add entities for agents that got configured, remove deconfigured ones."""
+        # Deleted VMs lose their entities with their device
+        self.known_agents &= self.status.guest_nodes.keys()
+
+        # Also after a restart, when the agent was deconfigured in between
+        registry = er.async_get(self.hass)
+        for vmid, agent_status in data.items():
+            if agent_status != QemuAgentStatus.NOT_CONFIGURED:
+                continue
+            self.known_agents.discard(vmid)
+            if entity_id := registry.async_get_entity_id(
+                Platform.BINARY_SENSOR,
+                DOMAIN,
+                f"{self.config_entry.entry_id}_{vmid}_guest_agent",
+            ):
+                _LOGGER.debug("Guest agent of VM %s no longer configured", vmid)
+                registry.async_remove(entity_id)
+
+        # Any other answer means an agent is configured, as Proxmox checks
+        # that before it checks the VM runs
+        new_agents = [
+            vmid
+            for vmid, agent_status in data.items()
+            if agent_status != QemuAgentStatus.NOT_CONFIGURED
+            and vmid not in self.known_agents
+        ]
+        if new_agents:
+            _LOGGER.debug("New guest agents found: %s", new_agents)
+            self.known_agents.update(new_agents)
+            for agents_callback in self.new_agents_callbacks:
+                agents_callback(new_agents)
 
 
 def node_device_info(
