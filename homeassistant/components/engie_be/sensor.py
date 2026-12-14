@@ -2,7 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from itertools import product
@@ -129,9 +129,20 @@ def _has_several_slot_meters(keys: Iterable[_TouSensorKey]) -> bool:
     return len({key.ean for key in keys}) > 1
 
 
+@dataclass
+class _TouKnownSensors:
+    """Slot sensors already added for one household.
+
+    unsuffixed is True once any of them was named without EAN digits.
+    """
+
+    keys: set[_TouSensorKey] = field(default_factory=set)
+    unsuffixed: bool = False
+
+
 def _new_household_tou_sensors(
     household: EngieBeHouseholdCoordinators,
-    known_sensors: set[_TouSensorKey],
+    known: _TouKnownSensors,
 ) -> list[EngieBeTouSlotSensor]:
     """Build the slot sensors of one household's EAN/direction combinations not yet known.
 
@@ -144,9 +155,9 @@ def _new_household_tou_sensors(
     add_ean_suffix = _has_several_slot_meters(slot_keys)
     new_entities: list[EngieBeTouSlotSensor] = []
     for key in slot_keys:
-        if key in known_sensors:
+        if key in known.keys:
             continue
-        known_sensors.add(key)
+        known.keys.add(key)
         new_entities.append(
             EngieBeTouSlotSensor(
                 tou,
@@ -156,19 +167,19 @@ def _new_household_tou_sensors(
                 ean_suffix=bare_ean(key.ean)[-4:] if add_ean_suffix else "",
             )
         )
+    if new_entities:
+        known.unsuffixed = known.unsuffixed or not add_ean_suffix
     return new_entities
 
 
 def _tou_names_outdated(
     households: Mapping[str, EngieBeHouseholdCoordinators],
-    known_sensors: Mapping[str, set[_TouSensorKey]],
+    known_sensors: Mapping[str, _TouKnownSensors],
 ) -> bool:
-    """Return True when a household got a second slot meter after its slot sensors were named without EAN digits."""
+    """Return True when a household has several slot meters while an existing slot sensor was named without EAN digits."""
     return any(
-        bool(household_sensors)
-        and not _has_several_slot_meters(household_sensors)
-        and _has_several_slot_meters(_tou_slot_keys(tou.data))
-        for ban, household_sensors in known_sensors.items()
+        sensors.unsuffixed and _has_several_slot_meters(_tou_slot_keys(tou.data))
+        for ban, sensors in known_sensors.items()
         if (household := households.get(ban)) is not None
         and (tou := household.tou) is not None
         and tou.data is not None
@@ -177,14 +188,14 @@ def _tou_names_outdated(
 
 def _new_tou_sensors(
     households: Mapping[str, EngieBeHouseholdCoordinators],
-    known_sensors: dict[str, set[_TouSensorKey]],
+    known_sensors: dict[str, _TouKnownSensors],
 ) -> list[EngieBeTouSlotSensor]:
     """Build the slot sensors of any household/EAN/direction combination not yet known."""
     return [
         sensor
-        for ban, household_sensors in known_sensors.items()
+        for ban, sensors in known_sensors.items()
         if (household := households.get(ban)) is not None
-        for sensor in _new_household_tou_sensors(household, household_sensors)
+        for sensor in _new_household_tou_sensors(household, sensors)
     ]
 
 
@@ -281,7 +292,7 @@ async def async_setup_entry(
 
     runtime_data.async_add_epex_entities(_async_add_epex_sensors)
 
-    known_tou_sensors: dict[str, set[_TouSensorKey]] = {}
+    known_tou_sensors: dict[str, _TouKnownSensors] = {}
 
     @callback
     def _async_reload_once_to_rename_tou_sensors() -> None:
@@ -309,7 +320,7 @@ async def async_setup_entry(
             household = runtime_data.households[ban]
             if TYPE_CHECKING:
                 assert household.tou is not None
-            known_tou_sensors[ban] = set()
+            known_tou_sensors[ban] = _TouKnownSensors()
             entry.async_on_unload(
                 household.tou.async_add_listener(_async_add_new_tou_sensors)
             )

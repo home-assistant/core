@@ -1624,6 +1624,22 @@ async def test_tou_slot_boundary_wakes_entities(
     assert hass.states.get(offtake_id).state == "peak"
 
 
+def assert_suffixed_slot_sensor_names(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    *eans: str,
+) -> None:
+    """Assert the slot sensors of the given EANs carry their last 4 EAN digits."""
+    for ean in eans:
+        state = get_state(
+            hass,
+            entity_registry,
+            Platform.SENSOR,
+            f"{BAN}_{ean}_supplier_offtake",
+        )
+        assert state.name.endswith(f"({bare_ean(ean)[-4:]})")
+
+
 async def test_tou_duplicate_ean_suffix(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1637,14 +1653,7 @@ async def test_tou_duplicate_ean_suffix(
     )
     await setup_entry(hass, mock_config_entry)
 
-    for ean in eans:
-        state = get_state(
-            hass,
-            entity_registry,
-            Platform.SENSOR,
-            f"{BAN}_{ean}_supplier_offtake",
-        )
-        assert state.name.endswith(f"({bare_ean(ean)[-4:]})")
+    assert_suffixed_slot_sensor_names(hass, entity_registry, *eans)
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
@@ -1727,6 +1736,50 @@ async def test_second_slot_meter_reloads_once(
         await advance_time(hass, freezer, TOU_SCAN_INTERVAL)
 
     mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_slot_meter_seen_alone_then_together_renames_with_ean_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test meters seen alone in turn and then together still get suffixed slot sensor names."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN)
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(SECOND_ELECTRICITY_EAN)
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+    for ean in (OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN):
+        state = get_state(
+            hass,
+            entity_registry,
+            Platform.SENSOR,
+            f"{BAN}_{ean}_supplier_offtake",
+        )
+        assert state.name.endswith("Supplier offtake slot")
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN)
+    )
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as mock_reload:
+        await advance_time(hass, freezer, TOU_SCAN_INTERVAL)
+
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert_suffixed_slot_sensor_names(
+        hass, entity_registry, OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN
+    )
 
 
 async def test_tou_fetch_failure_makes_slot_sensors_unavailable(
