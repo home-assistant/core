@@ -187,7 +187,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="crossline_person",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "crossline", loc, "people"
+            ch, "crossline", loc, "people", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_crossline", sub)
@@ -200,7 +200,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="crossline_vehicle",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "crossline", loc, "vehicle"
+            ch, "crossline", loc, "vehicle", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_crossline", sub)
@@ -213,7 +213,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="crossline_dog_cat",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "crossline", loc, "dog_cat"
+            ch, "crossline", loc, "dog_cat", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_crossline", sub)
@@ -226,7 +226,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="intrusion_person",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "intrusion", loc, "people"
+            ch, "intrusion", loc, "people", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_intrusion", sub)
@@ -239,7 +239,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="intrusion_vehicle",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "intrusion", loc, "vehicle"
+            ch, "intrusion", loc, "vehicle", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_intrusion", sub)
@@ -252,7 +252,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="intrusion_dog_cat",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "intrusion", loc, "dog_cat"
+            ch, "intrusion", loc, "dog_cat", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_intrusion", sub)
@@ -265,7 +265,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="linger_person",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "loitering", loc, "people"
+            ch, "loitering", loc, "people", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_linger", sub)
@@ -278,7 +278,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="linger_vehicle",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "loitering", loc, "vehicle"
+            ch, "loitering", loc, "vehicle", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_linger", sub)
@@ -291,7 +291,7 @@ BINARY_SMART_AI_SENSORS = (
         cmd_id=33,
         translation_key="linger_dog_cat",
         value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
-            ch, "loitering", loc, "dog_cat"
+            ch, "loitering", loc, "dog_cat", sub
         ),
         supported=lambda api, ch, sub, loc: (
             api.supported(ch, "ai_linger", sub)
@@ -303,7 +303,9 @@ BINARY_SMART_AI_SENSORS = (
         smart_type="legacy",
         cmd_id=33,
         translation_key="forgotten_item",
-        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(ch, "legacy", loc),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
+            ch, "legacy", loc, sub_channel=sub
+        ),
         supported=lambda api, ch, sub, loc: api.supported(ch, "ai_forgotten_item", sub),
     ),
     ReolinkSmartAIBinarySensorEntityDescription(
@@ -311,7 +313,9 @@ BINARY_SMART_AI_SENSORS = (
         smart_type="loss",
         cmd_id=33,
         translation_key="taken_item",
-        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(ch, "loss", loc),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_state(
+            ch, "loss", loc, sub_channel=sub
+        ),
         supported=lambda api, ch, sub, loc: api.supported(ch, "ai_taken_item", sub),
     ),
 )
