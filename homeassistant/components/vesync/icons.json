@@ -134,7 +134,7 @@
           "standby": "mdi:power-standby"
         }
       },
-      "drying_time_remaining": {
+      "drying_end_time": {
         "default": "mdi:timer-sand"
       },
       "hepa_filter_life": {

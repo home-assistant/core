@@ -220,8 +220,8 @@
       "current_voltage": {
         "name": "Current voltage"
       },
-      "drying_time_remaining": {
-        "name": "Drying time remaining"
+      "drying_end_time": {
+        "name": "Drying end time"
       },
       "energy_month": {
         "name": "Energy use monthly"

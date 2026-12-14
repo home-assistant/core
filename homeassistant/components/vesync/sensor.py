@@ -70,6 +70,9 @@ class VeSyncSensorEntityDescription(SensorEntityDescription):
     use_device_temperature_unit: bool = False
     # The state value is a remaining time in seconds, shown as the time it ends.
     end_time_from_remaining: bool = False
+    # How far the end time may move before it is updated; defaults to the
+    # device's time unit.
+    end_time_variance: timedelta | None = None
 
 
 def _get_cook_status(state: FryerState) -> str | None:
@@ -101,6 +104,8 @@ def _end_time(remaining: int) -> datetime:
 # a fryer reporting minutes steps a whole minute when polled near its boundary.
 END_TIME_VARIANCE_SECONDS = timedelta(seconds=5)
 END_TIME_VARIANCE_MINUTES = timedelta(seconds=90)
+# The cloud only lowers the drying countdown every few minutes.
+DRYING_END_TIME_VARIANCE = timedelta(minutes=5)
 
 
 def _get_air_quality(device: VeSyncBaseDevice) -> str | None:
@@ -265,15 +270,16 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         ),
     ),
     VeSyncSensorEntityDescription(
-        key="drying_time_remaining",
-        translation_key="drying_time_remaining",
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.SECONDS,
+        key="drying_end_time",
+        translation_key="drying_end_time",
+        device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda device: (
             device.state.drying_mode_time_remain
             if device.state.drying_mode_status == DryingModes.RUNNING
             else None
         ),
+        end_time_from_remaining=True,
+        end_time_variance=DRYING_END_TIME_VARIANCE,
         exists_fn=lambda device: (
             is_humidifier(device) and HumidifierFeatures.DRYING_MODE in device.features
         ),
@@ -426,7 +432,7 @@ class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice], SensorEntity):
         self._end_time_variance: timedelta | None = None
         self._get_end_time: Callable[[int], datetime] | None = None
         if description.end_time_from_remaining:
-            self._end_time_variance = (
+            self._end_time_variance = description.end_time_variance or (
                 END_TIME_VARIANCE_SECONDS
                 if rgetattr(device, "time_units") == TimeUnits.SECONDS
                 else END_TIME_VARIANCE_MINUTES
@@ -436,22 +442,24 @@ class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice], SensorEntity):
     @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
+        value: StateType
         if self.entity_description.state_value_fn is not None:
             if self._fryer_state is None:
                 return None
             value = self.entity_description.state_value_fn(self._fryer_state)
-            if self._end_time_variance is None:
-                return value
-            if value is None:
-                # Paused, stopped or done: the next cook starts from a fresh end time.
-                self._get_end_time = None
-                return None
-            if self._get_end_time is None:
-                self._get_end_time = ignore_variance(_end_time, self._end_time_variance)
-            return self._get_end_time(int(value))
-        if self.entity_description.value_fn is None:
+        elif self.entity_description.value_fn is not None:
+            value = self.entity_description.value_fn(self.device)
+        else:
             return None
-        return self.entity_description.value_fn(self.device)
+        if self._end_time_variance is None:
+            return value
+        if value is None:
+            # Paused, stopped or done: the next run starts from a fresh end time.
+            self._get_end_time = None
+            return None
+        if self._get_end_time is None:
+            self._get_end_time = ignore_variance(_end_time, self._end_time_variance)
+        return self._get_end_time(int(value))
 
     @property
     @override
