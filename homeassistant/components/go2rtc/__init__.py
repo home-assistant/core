@@ -133,6 +133,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     url: str | None = None
     username: str | None = None
     password: str | None = None
+    managed = False
 
     if DOMAIN not in config and DEFAULT_CONFIG_DOMAIN not in config:
         await _remove_go2rtc_entries(hass)
@@ -193,6 +194,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, on_stop)
 
         url = HA_MANAGED_URL
+        managed = True
     elif username and password:
         session = async_create_clientsession(
             hass, headers={"Authorization": encode_basic_auth(username, password)}
@@ -200,7 +202,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     else:
         session = async_get_clientsession(hass)
 
-    hass.data[_DATA_GO2RTC] = Go2RtcConfig(url, session)
+    hass.data[_DATA_GO2RTC] = Go2RtcConfig(url, session, managed)
     discovery_flow.async_create_flow(
         hass, DOMAIN, context={"source": SOURCE_SYSTEM}, data={}
     )
@@ -272,7 +274,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: Go2RtcConfigEntry) -> No
 
     ir.async_delete_issue(hass, DOMAIN, "unsupported_version")
 
-    provider = entry.runtime_data = WebRTCProvider(hass, url, session, client)
+    provider = entry.runtime_data = WebRTCProvider(
+        hass, url, session, client, managed=config.managed
+    )
     await provider.initialize()
     entry.async_on_unload(async_register_webrtc_provider(hass, provider))
 
@@ -304,10 +308,13 @@ class WebRTCProvider(CameraWebRTCProvider):
         url: str,
         session: ClientSession,
         rest_client: Go2RtcRestClient,
+        *,
+        managed: bool = False,
     ) -> None:
         """Initialize the WebRTC provider."""
         self._hass = hass
         self._url = url
+        self._managed = managed
         self._session = session
         self._rest_client = rest_client
         self._sessions: dict[str, _SessionInfo] = {}
@@ -328,7 +335,12 @@ class WebRTCProvider(CameraWebRTCProvider):
     @override
     def async_is_supported(self, stream_source: str) -> bool:
         """Return if this provider is supports the Camera as source."""
-        return stream_source.partition(":")[0] in self._supported_schemes
+        scheme = stream_source.partition(":")[0]
+        # A homekit:// source holds Home Assistant's pairing key for the
+        # accessory, so it only goes to the server Home Assistant manages
+        if scheme == "homekit" and not self._managed:
+            return False
+        return scheme in self._supported_schemes
 
     @override
     async def async_handle_async_webrtc_offer(
@@ -417,9 +429,18 @@ class WebRTCProvider(CameraWebRTCProvider):
 
     async def _update_stream_source(self, camera: Camera) -> None:
         """Update the stream source in go2rtc config if needed."""
-        if not (stream_source := await camera.stream_source()):
+        # Resolve each source once, as stream_source can be slow (e.g. it asks
+        # the camera for its URLs) and is the default webrtc_source
+        ffmpeg_source = await camera.stream_source()
+        if getattr(camera.webrtc_source, "__func__", None) is Camera.webrtc_source:
+            stream_source = ffmpeg_source
+        else:
+            stream_source = await camera.webrtc_source()
+        if not stream_source:
             await self._close_camera_sessions(camera)
             raise HomeAssistantError("Camera has no stream source")
+        # A source native to go2rtc, which FFmpeg can't open
+        native_source = stream_source != ffmpeg_source
 
         if camera.platform.platform_name == "generic":
             # This is a workaround to use ffmpeg for generic cameras
@@ -434,7 +455,12 @@ class WebRTCProvider(CameraWebRTCProvider):
         camera_prefs = await get_dynamic_camera_stream_settings(
             self._hass, camera.entity_id
         )
-        if camera_prefs.orientation is not Orientation.NO_TRANSFORM:
+        # FFmpeg applies the orientation, so live view of a native source
+        # isn't transformed
+        if (
+            camera_prefs.orientation is not Orientation.NO_TRANSFORM
+            and not native_source
+        ):
             # Camera orientation manually set by user
             if not stream_source.startswith(_FFMPEG):
                 stream_source = _FFMPEG + ":" + stream_source
@@ -557,3 +583,4 @@ class Go2RtcConfig:
 
     url: str
     session: ClientSession
+    managed: bool = False
