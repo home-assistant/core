@@ -17,7 +17,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant import config_entries, data_entry_flow
+from homeassistant import config_entries, data_entry_flow, loader
 from homeassistant.components import config as config_component
 from homeassistant.components.config.llm import (
     ConfigureFlowTool,
@@ -954,6 +954,38 @@ async def test_search_integrations(
             assert isinstance(item, dict)
             assert isinstance(categories := item["categories"], list)
             assert any(str(cat).partition(".")[0] == category for cat in categories)
+
+
+async def test_search_integrations_custom_overrides_brand_members(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test custom integrations replacing brand members are searched instead."""
+    # "nad" is a brand in the generated data holding "nad" and "nad_infrared"
+    custom_components = {
+        domain: loader.Integration(
+            hass, f"custom_components.{domain}", None, {"domain": domain, **manifest}
+        )
+        for domain, manifest in (
+            ("nad", {"name": "Custom NAD", "config_flow": True}),
+            ("nad_infrared", {"name": "Custom NAD Infrared"}),
+        )
+    }
+    tool = SearchIntegrationsTool()
+    with patch(
+        "homeassistant.loader.async_get_custom_components",
+        return_value=custom_components,
+    ):
+        res = await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"query": "nad"}), llm_context
+        )
+
+    assert res.error is False
+    assert isinstance(items := res.data["result"], list)
+    found = {item["domain"]: item["name"] for item in items if isinstance(item, dict)}
+    # The custom NAD has a config flow, the custom NAD Infrared does not
+    assert found.get("nad") == "Custom NAD"
+    assert "nad_infrared" not in found
 
 
 async def test_search_integrations_pagination(

@@ -523,17 +523,11 @@ async def async_get_integration_descriptions(
         if integration.integration_type in ("entity", "system"):
             continue
 
+        # Brands are kept complete, including their member with the same domain:
+        # consumers overlay custom integrations onto brand members
         for integration_type in ("integration", "helper"):
             flows = core_flows[integration_type]
-            if (entry := flows.get(integration.domain)) is None:
-                continue
-            if "integration_type" in entry:
-                del flows[integration.domain]
-                continue
-            # Brand: only remove the overridden member, keep the rest of the brand
-            if members := entry.get("integrations"):
-                members.pop(integration.domain, None)
-            if not entry.get("integrations") and not entry.get("iot_standards"):
+            if "integration_type" in flows.get(integration.domain, {}):
                 del flows[integration.domain]
         if integration.domain in core_flows["translated_name"]:
             core_flows["translated_name"].remove(integration.domain)

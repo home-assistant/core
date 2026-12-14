@@ -943,16 +943,17 @@ async def test_integration_descriptions_custom_connectivity(
 async def test_integration_descriptions_custom_overrides_brand_member(
     hass: HomeAssistant,
 ) -> None:
-    """Test a custom integration replacing a brand member keeps the brand."""
-    # "nad" is a brand group in the generated data holding the "nad" and
-    # "nad_infrared" integrations.
+    """Test custom integrations replacing brand members keep the brand complete."""
+    # "nad" is a brand in the generated data holding the "nad" and
+    # "nad_infrared" integrations, "met" is a plain integration.
     custom_components = {
-        "nad": loader.Integration(
+        domain: loader.Integration(
             hass,
-            "custom_components.nad",
+            f"custom_components.{domain}",
             None,
-            {"domain": "nad", "name": "NAD", "config_flow": True},
+            {"domain": domain, "name": f"Custom {domain}"},
         )
+        for domain in ("nad", "nad_infrared", "met")
     }
 
     with patch(
@@ -962,10 +963,14 @@ async def test_integration_descriptions_custom_overrides_brand_member(
         descriptions = await loader.async_get_integration_descriptions(hass)
 
     core = descriptions["core"]["integration"]
-    assert "nad" in core
-    assert "nad" not in core["nad"]["integrations"]
-    assert "nad_infrared" in core["nad"]["integrations"]
-    assert descriptions["custom"]["integration"]["nad"]["name"] == "NAD"
+    # Consumers overlay the custom integrations onto the brand members
+    assert set(core["nad"]["integrations"]) == {"nad", "nad_infrared"}
+    assert "met" not in core
+    assert set(descriptions["custom"]["integration"]) == {
+        "nad",
+        "nad_infrared",
+        "met",
+    }
 
 
 async def test_integration_descriptions_custom_keeps_iot_standards_brand(

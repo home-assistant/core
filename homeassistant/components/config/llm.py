@@ -222,15 +222,20 @@ def _iter_searchable_matches(
     - 1: all query words match domain or name
     - 2: all query words match domain, name, or brand
     """
+    custom: dict[str, Any] = descriptions["custom"]["integration"]
     sources: list[tuple[str, dict[str, Any], str]] = []
-    for key, info in (
-        descriptions["core"]["integration"] | descriptions["custom"]["integration"]
-    ).items():
+    for key, info in descriptions["core"]["integration"].items():
         if "integration_type" in info:
             sources.append((key, info, ""))
         elif sub := info.get("integrations"):
             brand = info.get("name", key).casefold()
-            sources.extend((dom, meta, brand) for dom, meta in sub.items())
+            # A custom integration replacing a brand member stays under its brand
+            sources.extend(
+                (dom, custom.get(dom, meta), brand) for dom, meta in sub.items()
+            )
+    sources.extend(
+        (key, info, "") for key, info in custom.items() if "integration_type" in info
+    )
     sources.extend(
         (dom, meta, "")
         for dom, meta in (
