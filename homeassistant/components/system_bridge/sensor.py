@@ -1,5 +1,6 @@
 """Support for System Bridge sensors."""
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -38,7 +39,8 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_platform, entity_registry as er
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
@@ -1248,6 +1250,7 @@ async def async_setup_entry(
     _async_update_dynamic_sensors()
     entry.async_on_unload(coordinator.async_add_listener(_async_update_dynamic_sensors))
 
+    platform = entity_platform.async_get_current_platform()
     known_battery_sensors: set[str] = set()
 
     @callback
@@ -1256,14 +1259,13 @@ async def async_setup_entry(
         if not (battery_data := coordinator.data.battery):
             return
         entity_registry = er.async_get(hass)
+        replaced: list[Entity] = []
         # Batteries with a serial were keyed on their name before. Live sensors
-        # look their battery up by name, so they're replaced rather than moved
+        # look their battery up by name, so they're replaced once moved
         for battery in battery_data.batteries:
             if not battery.serial:
                 continue
             for suffix in ("", "_state"):
-                if f"battery_{battery.name}{suffix}" in known_battery_sensors:
-                    continue
                 old_unique_id = f"{entry.unique_id}_battery_{battery.name}{suffix}"
                 new_unique_id = f"{entry.unique_id}_battery_{battery.serial}{suffix}"
                 if (
@@ -1276,6 +1278,9 @@ async def async_setup_entry(
                     entity_registry.async_update_entity(
                         entity_id, new_unique_id=new_unique_id
                     )
+                    known_battery_sensors.discard(f"battery_{battery.name}{suffix}")
+                    if live_entity := platform.entities.get(entity_id):
+                        replaced.append(live_entity)
 
         descriptions = [
             description
@@ -1300,10 +1305,23 @@ async def async_setup_entry(
         known_battery_sensors.update(
             description.key for description in new_descriptions
         )
-        async_add_entities(
+        new_entities = [
             SystemBridgeSensor(coordinator, description, entry.data[CONF_PORT])
             for description in new_descriptions
-        )
+        ]
+        if not replaced:
+            async_add_entities(new_entities)
+            return
+
+        async def _async_replace_battery_sensors() -> None:
+            # The replacements take the moved registry entries, which a live
+            # entity would still hold
+            await asyncio.gather(
+                *(entity.async_remove(force_remove=True) for entity in replaced)
+            )
+            async_add_entities(new_entities)
+
+        entry.async_create_task(hass, _async_replace_battery_sensors())
 
     _async_update_battery_sensors()
     entry.async_on_unload(coordinator.async_add_listener(_async_update_battery_sensors))

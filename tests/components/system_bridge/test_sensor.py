@@ -601,11 +601,12 @@ async def test_sensor_battery_serial_reported_later(
     mock_websocket_client: MagicMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a battery's live sensors move to its serial when it's first reported."""
+    """Test a battery's sensors move to its serial when it's first reported."""
     mock_websocket_client.listen.side_effect = None
     system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    modules_data = mock_websocket_client.get_data.return_value
     mock_websocket_client.get_data.return_value = replace(
-        mock_websocket_client.get_data.return_value,
+        modules_data,
         battery=replace(
             FIXTURE_BATTERY,
             batteries=[system_battery, replace(mouse_battery, serial=None)],
@@ -619,21 +620,31 @@ async def test_sensor_battery_serial_reported_later(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery"))
     assert entry.unique_id == f"{FIXTURE_UUID}_battery_hidpp_battery_1"
-
-    await mock_config_entry.runtime_data.async_handle_module(
-        Module.BATTERY,
-        replace(
-            FIXTURE_BATTERY,
-            batteries=[system_battery, replace(mouse_battery, percentage=50)],
-        ),
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery", new_entity_id="sensor.my_mouse"
+    )
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery_state",
+        disabled_by=er.RegistryEntryDisabler.USER,
     )
     await hass.async_block_till_done()
 
-    assert (state := hass.states.get("sensor.hostname_mouse_battery"))
+    battery = replace(
+        FIXTURE_BATTERY,
+        batteries=[system_battery, replace(mouse_battery, percentage=50)],
+    )
+    mock_websocket_client.get_data.return_value = replace(modules_data, battery=battery)
+    await mock_config_entry.runtime_data.async_handle_module(Module.BATTERY, battery)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.my_mouse"))
     assert state.state == "50"
-    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery"))
+    assert (entry := entity_registry.async_get("sensor.my_mouse"))
     assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"
-    assert hass.states.get("sensor.hostname_mouse_battery_2") is None
+    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery_state"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b_state"
+    assert entry.disabled_by is er.RegistryEntryDisabler.USER
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
 
 
 @pytest.mark.usefixtures("mock_version", "mock_websocket_client")
