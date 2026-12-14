@@ -30,6 +30,7 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFl
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import (
@@ -300,6 +301,18 @@ async def test_cannot_connect(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == MOCK_ENTRY_DATA
     assert result["options"] == MOCK_ENTRY_OPTIONS
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_unrelated_error_is_not_reported_as_port_in_use(
+    hass: HomeAssistant,
+) -> None:
+    """Only the dedicated error means the port is in use with other settings."""
+    with (
+        patch(TARGET, return_value=_RaisingTemporaryUnit(HomeAssistantError("other"))),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await _submit_link(hass)
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
