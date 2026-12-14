@@ -43,6 +43,13 @@ SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
 )
 
 
+def _attribute_key(description: SensorEntityDescription) -> str:
+    """Return the camera attribute backing a sensor description."""
+    if description.key == TYPE_TEMPERATURE:
+        return "temperature_calibrated"
+    return description.key
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: BlinkConfigEntry,
@@ -52,9 +59,10 @@ async def async_setup_entry(
 
     coordinator = config_entry.runtime_data
     entities = [
-        BlinkSensor(coordinator, camera, description)
-        for camera in coordinator.api.cameras
+        BlinkSensor(coordinator, name, description)
+        for name, camera in coordinator.api.cameras.items()
         for description in SENSOR_TYPES
+        if camera.attributes.get(_attribute_key(description)) is not None
     ]
 
     async_add_entities(entities)
@@ -78,11 +86,7 @@ class BlinkSensor(CoordinatorEntity[BlinkUpdateCoordinator], SensorEntity):
         self._camera = coordinator.api.cameras[camera]
         serial = self._camera.serial
         self._attr_unique_id = f"{serial}-{description.key}"
-        self._sensor_key = (
-            "temperature_calibrated"
-            if description.key == "temperature"
-            else description.key
-        )
+        self._sensor_key = _attribute_key(description)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, serial)},
             serial_number=serial,
