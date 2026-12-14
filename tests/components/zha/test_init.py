@@ -470,10 +470,10 @@ async def test_device_path_migration_to_unique_path(
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_device_path_migration_is_saved(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     hass_storage: dict[str, typing.Any],
 ) -> None:
     """Test that the migrated device path is saved to the config entry store."""
