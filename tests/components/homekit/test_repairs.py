@@ -1,6 +1,7 @@
 """Test the HomeKit repairs."""
 
 import asyncio
+from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components.homekit.const import (
     CONF_ENTITY_CONFIG,
     CONF_FILTER,
+    CONF_STREAM_SOURCE,
     DATA_MANAGER,
     DOMAIN,
     STATUS_STOPPED,
@@ -23,7 +25,7 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.manager import AppleHomeManager
 from homeassistant.components.homekit.models import EntryNotCreated
 from homeassistant.components.homekit.rules import Rules
-from homeassistant.const import CONF_NAME, CONF_PORT
+from homeassistant.const import ATTR_CODE, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -599,6 +601,60 @@ async def test_option_conflict_repair(
         assert manager.entity_config_for(entry.entry_id)["light.kitchen"] == {
             CONF_NAME: "Kitchen"
         }
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "state", "first_options", "second_options", "entries"),
+    [
+        pytest.param(
+            "lock.front_door",
+            "locked",
+            {ATTR_CODE: "1234"},
+            {ATTR_CODE: "4321"},
+            "- First: code: ••••\n- Second: code: ••••",
+            id="code",
+        ),
+        pytest.param(
+            "camera.porch",
+            "idle",
+            {CONF_STREAM_SOURCE: "rtsp://user:secret@porch.local"},
+            {},
+            "- First: stream_source: ••••\n- Second: -",
+            id="stream_source",
+        ),
+    ],
+)
+async def test_option_conflict_repair_hides_secrets(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    entity_id: str,
+    state: str,
+    first_options: dict[str, Any],
+    second_options: dict[str, Any],
+    entries: str,
+) -> None:
+    """Test the repair tells apart settings without showing a code or stream source."""
+    hass.states.async_set(entity_id, state)
+    for name, port, options in (
+        ("First", 21063, first_options),
+        ("Second", 21064, second_options),
+    ):
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=name,
+            data={CONF_NAME: name, CONF_PORT: port},
+            options={
+                CONF_FILTER: {CONF_INCLUDE_ENTITIES: [entity_id]},
+                CONF_ENTITY_CONFIG: {entity_id: options},
+            },
+        ).add_to_hass(hass)
+    assert await async_setup_component(hass, "repairs", {})
+    await async_setup_homekit(hass)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, f"option_conflict_{entity_id}")
+
+    assert data["description_placeholders"]["entries"] == entries
 
 
 async def test_option_conflict_repair_without_a_removed_bridge(
