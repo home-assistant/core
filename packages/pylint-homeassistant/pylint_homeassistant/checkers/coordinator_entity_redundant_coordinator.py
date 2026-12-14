@@ -13,9 +13,10 @@ Assigning something derived from it (``coordinator.data``), a second
 coordinator that doesn't reach ``BaseCoordinatorEntity``, or a parameter that
 is assigned again in ``__init__`` is not flagged. Entities whose MRO can't be
 worked out, and ``__init__`` methods with more than one parent ``__init__``
-call or with ``super(...)`` arguments, are skipped, and so are ``__init__``
-methods that set ``self.coordinator`` to something else. Assignments before
-the parent ``__init__`` call are not flagged, as the call may read them.
+call or with ``super(...)`` arguments, are skipped, and so are entities where
+an ``__init__`` along the chain sets ``self.coordinator`` to something else.
+Assignments before the parent ``__init__`` call are not flagged, as the call
+may read them.
 
 ``W7471`` (``home-assistant-coordinator-entity-redundant-coordinator``)
 """
@@ -144,7 +145,11 @@ def _coordinator_param(
     mro: list[nodes.ClassDef],
     depth: int = 0,
 ) -> str | None:
-    """Return the parameter of *init* that ends up in ``CoordinatorEntity``."""
+    """Return the parameter of *init* that ends up in ``self.coordinator``.
+
+    Returns None when *init*, or an ``__init__`` it calls, sets
+    ``self.coordinator`` to something else.
+    """
     if depth > _MAX_DEPTH:
         return None
     if (parent := _parent_init_call(klass, init, mro)) is None:
@@ -159,7 +164,14 @@ def _coordinator_param(
     match _passed_argument(call, target, param, skipped):
         # A parameter that is assigned again may hold something else
         case nodes.Name(name=str(name)) if (
-            name in init.argnames() and len(init.locals.get(name, [])) == 1
+            name in init.argnames()
+            and len(init.locals.get(name, [])) == 1
+            and not any(
+                _replaces_coordinator(assign, name)
+                for assign in init.nodes_of_class(
+                    nodes.AssignAttr, skip_klass=nodes.FunctionDef
+                )
+            )
         ):
             return name
     return None
@@ -226,13 +238,9 @@ class CoordinatorEntityRedundantCoordinatorChecker(BaseChecker):
         ) is None:
             return
         parent_call_end = parent[0].tolineno
-        assigns = list(
-            init.nodes_of_class(nodes.AssignAttr, skip_klass=nodes.FunctionDef)
-        )
-        if any(_replaces_coordinator(assign, param) for assign in assigns):
-            return
-
-        for assign in assigns:
+        for assign in init.nodes_of_class(
+            nodes.AssignAttr, skip_klass=nodes.FunctionDef
+        ):
             match assign:
                 # Before the parent call, the assignment may still be needed
                 case nodes.AssignAttr(
