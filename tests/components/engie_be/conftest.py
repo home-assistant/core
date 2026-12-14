@@ -269,6 +269,27 @@ def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesR
     )
 
 
+def build_offtake_tou_schedules(*eans: str) -> TouSchedulesResponse:
+    """Build a ToU schedules response with a bi-horaire supplier offtake schedule on each EAN."""
+    return TouSchedulesResponse(
+        items=tuple(
+            TouScheduleItem(
+                ean_with_suffix=ean,
+                grid_meter_schedules=(
+                    TouGridMeterSchedule(
+                        grid_meter_number=f"meter-{index}",
+                        supplier=TouSchedule(
+                            active_configuration_id="supplier-config-1",
+                            offtake=build_bi_horaire_tou_schedule(),
+                        ),
+                    ),
+                ),
+            )
+            for index, ean in enumerate(eans)
+        )
+    )
+
+
 def _api_timestamp(moment: datetime) -> datetime:
     """Return a timestamp carrying the fixed Brussels offset the API would send."""
     wall = BRUSSELS_TIME_ZONE.fromutc(moment.replace(tzinfo=BRUSSELS_TIME_ZONE))

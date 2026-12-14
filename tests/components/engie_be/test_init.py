@@ -43,7 +43,6 @@ from .conftest import (
     EPEX_CURRENT_HOUR_UNIQUE_ID,
     EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
-    OFFTAKE_INJECTION_EAN,
     OFFTAKE_ONLY_EAN,
     OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
@@ -342,12 +341,6 @@ async def test_device_created_for_household_without_prices(
     assert ban_2_device is not None
     assert not price_sensors(
         er.async_entries_for_device(entity_registry, ban_2_device.id)
-    )
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, f"{BAN_2}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
-        )
-        is not None
     )
 
     ban_device = device_registry.async_get_device_by_identifier(

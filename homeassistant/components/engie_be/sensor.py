@@ -39,6 +39,7 @@ from .coordinator import (
     EngieBePricesCoordinator,
     EngieBePricesData,
     EngieBeTouCoordinator,
+    EngieBeTouData,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
@@ -104,42 +105,64 @@ class EngieBeTouDirection(StrEnum):
         )
 
 
+def _tou_slot_keys(
+    tou_data: EngieBeTouData,
+) -> list[tuple[str, EngieBeTouDirection]]:
+    """Return the EAN and direction of each multi-rate supplier schedule."""
+    return [
+        (ean, direction)
+        for ean, meter in tou_data.meters.items()
+        if (supplier := meter.supplier) is not None
+        for direction in EngieBeTouDirection
+        if (slots := direction.schedule(supplier)) is not None
+        and slots.has_multiple_slot_codes()
+    ]
+
+
 def _new_household_tou_sensors(
     household: EngieBeHouseholdCoordinators,
     known_sensors: set[tuple[str, EngieBeTouDirection]],
 ) -> list[EngieBeTouSlotSensor]:
-    """Build the slot sensors of one household's EAN/direction combinations not yet known."""
+    """Build the slot sensors of one household's EAN/direction combinations not yet known.
+
+    Names get the last 4 EAN digits when more than one meter of the household has a slot sensor.
+    """
     tou = household.tou
     prices = household.prices
     if tou is None or tou.data is None or prices.data is None:
         return []
-    electricity_eans = tou.data.meters.keys() | {
-        ean
-        for ean in prices.data.eans
-        if _energy_type_key(ean, prices.ean_energy_types) == "electricity"
-    }
-    add_ean_suffix = len(electricity_eans) > 1
+    slot_keys = _tou_slot_keys(tou.data)
+    add_ean_suffix = len({ean for ean, _ in slot_keys}) > 1
     new_entities: list[EngieBeTouSlotSensor] = []
-    for ean, meter in tou.data.meters.items():
-        if (schedule := meter.supplier) is None:
+    for ean, direction in slot_keys:
+        if (ean, direction) in known_sensors:
             continue
-        for direction in EngieBeTouDirection:
-            if (ean, direction) in known_sensors or not (
-                (slots := direction.schedule(schedule)) is not None
-                and slots.has_multiple_slot_codes()
-            ):
-                continue
-            known_sensors.add((ean, direction))
-            new_entities.append(
-                EngieBeTouSlotSensor(
-                    tou,
-                    device_info=prices.device_info,
-                    meter_ean=ean,
-                    direction=direction,
-                    ean_suffix=bare_ean(ean)[-4:] if add_ean_suffix else "",
-                )
+        known_sensors.add((ean, direction))
+        new_entities.append(
+            EngieBeTouSlotSensor(
+                tou,
+                device_info=prices.device_info,
+                meter_ean=ean,
+                direction=direction,
+                ean_suffix=bare_ean(ean)[-4:] if add_ean_suffix else "",
             )
+        )
     return new_entities
+
+
+def _tou_names_outdated(
+    households: Mapping[str, EngieBeHouseholdCoordinators],
+    known_sensors: Mapping[str, set[tuple[str, EngieBeTouDirection]]],
+) -> bool:
+    """Return True when a household got a second slot meter after its slot sensors were named without EAN digits."""
+    return any(
+        len({ean for ean, _ in household_sensors}) == 1
+        and len({ean for ean, _ in _tou_slot_keys(tou.data)}) > 1
+        for ban, household_sensors in known_sensors.items()
+        if (household := households.get(ban)) is not None
+        and (tou := household.tou) is not None
+        and tou.data is not None
+    )
 
 
 def _new_tou_sensors(
@@ -253,6 +276,10 @@ async def async_setup_entry(
     @callback
     def _async_add_new_tou_sensors() -> None:
         """Add slot sensors for any household/EAN/direction combination not yet known."""
+        if _tou_names_outdated(runtime_data.households, known_tou_sensors):
+            known_tou_sensors.clear()
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+            return
         new_entities = _new_tou_sensors(runtime_data.households, known_tou_sensors)
         if new_entities:
             async_add_entities(new_entities)
