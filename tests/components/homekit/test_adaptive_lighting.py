@@ -3231,25 +3231,22 @@ async def test_an_abandoned_call_with_nothing_newer_sends_nothing_again(
     assert not turned_off
 
 
-async def test_the_curve_point_sent_after_giving_up_is_not_repeated_stale(
+async def test_a_brightness_goes_out_without_the_curve_while_a_call_is_abandoned(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """Only what the person asked for is sent again."""
+    """Only what the person asked for is sent behind the abandoned call."""
     acc = await _setup_light(hass, hk_driver)
     landed, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
     _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
     await asyncio.sleep(0)
-    await _send_chars(hk_driver, acc, {"brightness": 50})
-    acc.async_set_adaptive_color_temperature(400)
-    _fire_light_coalesce(hass)
-    await asyncio.sleep(0)
-    assert LightServiceArgument.COLOR_TEMP_KELVIN in landed[-1].data
 
-    hung_call.set()
-    await hass.async_block_till_done()
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    await _write_a_curve_point(hass, acc)
 
     assert landed[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
     assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[-1].data
+    hung_call.set()
+    await hass.async_block_till_done()
 
 
 async def test_a_command_that_waits_stays_newer_than_the_one_sent_again(
@@ -3499,3 +3496,86 @@ async def test_a_replacement_that_starts_off_does_not_stay_blocked_by_an_old_off
     await _wait_for_light_coalesce(hass)
 
     assert call_turn_on
+
+
+async def _hang_every_turn_on(
+    hass: HomeAssistant, acc: Light
+) -> tuple[list[ServiceCall], asyncio.Event]:
+    """Send a curve point to a service that holds every call until released."""
+    started: list[ServiceCall] = []
+    release = asyncio.Event()
+
+    async def turn_on(call: ServiceCall) -> None:
+        started.append(call)
+        await release.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    acc.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    return started, release
+
+
+async def _write_a_curve_point(
+    hass: HomeAssistant, acc: Light, mireds: int = 400
+) -> None:
+    """Let the curve write one point and the batch go out."""
+    acc.async_set_adaptive_color_temperature(mireds)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+
+async def test_curve_points_do_not_pile_up_behind_an_abandoned_call(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light that never answers gets no new call for each point of the curve."""
+    acc = await _setup_light(hass, hk_driver)
+    started, release = await _hang_every_turn_on(hass, acc)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+
+    for mireds in (310, 320, 330):
+        await _write_a_curve_point(hass, acc, mireds)
+        _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+        await asyncio.sleep(0)
+
+    assert len(started) == 1
+    release.set()
+    await hass.async_block_till_done()
+
+
+async def test_a_curve_point_waiting_when_the_call_is_given_up_on_is_not_sent(
+    hass: HomeAssistant, hk_driver: HomeDriver, freezer: FrozenDateTimeFactory
+) -> None:
+    """The point that waited does not become a second call that hangs."""
+    acc = await _setup_light(hass, hk_driver)
+    started, release = await _hang_every_turn_on(hass, acc)
+    freezer.tick(LIGHT_CALL_ABANDON_TIMEOUT - 5)
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)
+    await _write_a_curve_point(hass, acc)
+
+    # The call is given up on before the point is old enough to expire.
+    freezer.tick(6)
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)
+
+    assert len(started) == 1
+    release.set()
+    await hass.async_block_till_done()
+
+
+async def test_the_curve_is_written_again_once_the_abandoned_call_returns(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Points are only held back while the old call is outstanding."""
+    acc = await _setup_light(hass, hk_driver)
+    started, release = await _hang_every_turn_on(hass, acc)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+    release.set()
+    await hass.async_block_till_done()
+
+    await _write_a_curve_point(hass, acc)
+
+    assert len(started) == 2

@@ -363,6 +363,13 @@ class _LightCommandSlot:
             self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
 
     def _start(self, command: _LightCommand) -> None:
+        if self._abandoned and command.curve:
+            # A light that has not answered would gather one more call for
+            # each point of the curve, so only what a person asked for is sent.
+            self._discard_curve()
+            if (person := command.without_curve()) is None:
+                return
+            command = person
         self.record(command)
         task = self._hass.async_create_task(self._run(command), eager_start=True)
         if task.done():
