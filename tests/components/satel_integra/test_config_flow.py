@@ -47,6 +47,7 @@ from homeassistant.const import CONF_CODE, CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.data_entry_flow import (
     EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE,
+    EVENT_DATA_ENTRY_FLOW_PROGRESSED,
     FlowResultType,
     InvalidData,
 )
@@ -369,6 +370,51 @@ async def test_setup_adds_discovered_resources_from_all_categories(
     assert hass.states.get("switch.light_relay") is not None
 
 
+async def test_scan_reports_progress_for_each_category(
+    hass: HomeAssistant, mock_satel: AsyncMock
+) -> None:
+    """Show the current category and report progress within it."""
+    progress: asyncio.Queue[float] = asyncio.Queue()
+    continue_scan = asyncio.Semaphore(0)
+    refresh = asyncio.Event()
+
+    @callback
+    def report_progress(event: Event) -> None:
+        progress.put_nowait(event.data["progress"])
+
+    @callback
+    def flow_progressed(event: Event) -> None:
+        if event.data.get("refresh"):
+            refresh.set()
+
+    async def scan(*, on_progress: Callable[[int, int], None]) -> list[object]:
+        on_progress(1, 4)
+        await continue_scan.acquire()
+        return []
+
+    hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE, report_progress)
+    hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESSED, flow_progressed)
+    mock_satel.scan_partitions.side_effect = scan
+    mock_satel.scan_zones.side_effect = scan
+    mock_satel.scan_outputs.side_effect = scan
+
+    result = await _start_scan(hass)
+    flow_id = result["flow_id"]
+    try:
+        assert result["progress_action"] == "connecting"
+        for action in ("scanning_partitions", "scanning_zones", "scanning_outputs"):
+            assert await asyncio.wait_for(progress.get(), timeout=1) == 0.25
+            assert refresh.is_set()
+            result = await hass.config_entries.flow.async_configure(flow_id)
+            assert result["type"] is FlowResultType.SHOW_PROGRESS
+            assert result["progress_action"] == action
+            refresh.clear()
+            continue_scan.release()
+    finally:
+        hass.config_entries.flow.async_abort(flow_id)
+    await hass.async_block_till_done()
+
+
 @pytest.mark.parametrize(
     ("failed_scan", "expected_error"),
     [(None, "nothing_found"), ("partitions", "scan_failed"), ("zones", "scan_failed")],
@@ -422,7 +468,7 @@ async def test_cancel_partition_scan_closes_connection(
 
     @callback
     def report_progress(event: Event) -> None:
-        if event.data["progress"] == 1 / 12:
+        if event.data["progress"] == 0.25:
             progress.set()
 
     hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE, report_progress)

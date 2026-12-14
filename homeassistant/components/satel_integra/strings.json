@@ -16,7 +16,10 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "progress": {
-      "scanning": "Scanning the alarm panel…"
+      "connecting": "Connecting to the alarm panel",
+      "scanning_outputs": "Scanning outputs",
+      "scanning_partitions": "Scanning partitions",
+      "scanning_zones": "Scanning zones"
     },
     "step": {
       "finish_scan": {

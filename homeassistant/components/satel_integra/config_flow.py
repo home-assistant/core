@@ -218,6 +218,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
 
     _connection_data: dict[str, Any]
     _scan_task: asyncio.Task[ScanResult | None] | None = None
+    _scan_action = "connecting"
 
     @staticmethod
     @callback
@@ -285,7 +286,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_progress(
             step_id="scan",
-            progress_action="scanning",
+            progress_action=self._scan_action,
             progress_task=self._scan_task,
         )
 
@@ -299,19 +300,25 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             await controller.connect(raise_exceptions=True)
             await controller.start(enable_monitoring=False)
+            self._scan_action = "scanning_partitions"
+            self.async_notify_flow_changed()
             partitions = await controller.scan_partitions(
                 on_progress=lambda completed, total: self.async_update_progress(
-                    completed / total / 3
+                    completed / total
                 )
             )
+            self._scan_action = "scanning_zones"
+            self.async_notify_flow_changed()
             zones = await controller.scan_zones(
                 on_progress=lambda completed, total: self.async_update_progress(
-                    (1 + completed / total) / 3
+                    completed / total
                 )
             )
+            self._scan_action = "scanning_outputs"
+            self.async_notify_flow_changed()
             outputs = await controller.scan_outputs(
                 on_progress=lambda completed, total: self.async_update_progress(
-                    (2 + completed / total) / 3
+                    completed / total
                 )
             )
         except SatelIntegraError as err:
