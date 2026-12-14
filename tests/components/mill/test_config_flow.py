@@ -170,6 +170,7 @@ async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) 
             "name": "panel heater gen. 3",
             "version": "0x210927",
             "operation_key": "",
+            "mac_address": "AC:EB:E6:C6:E5:28",
             "status": "ok",
         },
     ):
@@ -182,22 +183,31 @@ async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == test_data[CONF_IP_ADDRESS]
     assert result["data"] == test_data
-    assert result["result"].unique_id == "192.168.1.59"
+    assert result["result"].unique_id == "ac:eb:e6:c6:e5:28"
 
 
+@pytest.mark.parametrize(
+    ("entry_ip_address", "entry_unique_id", "entry_minor_version"),
+    [
+        pytest.param("192.168.1.10", "ac:eb:e6:c6:e5:28", 2, id="same_mac"),
+        pytest.param("192.168.1.59", "192.168.1.59", 1, id="unmigrated_same_ip"),
+    ],
+)
 async def test_local_flow_entry_already_exists(
-    recorder_mock: Recorder, hass: HomeAssistant
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry_ip_address: str,
+    entry_unique_id: str,
+    entry_minor_version: int,
 ) -> None:
     """Test user input for config_entry that already exists."""
 
-    test_data = {
-        CONF_IP_ADDRESS: "192.168.1.59",
-    }
-
     first_entry = MockConfigEntry(
         domain="mill",
-        data=test_data,
-        unique_id=test_data[CONF_IP_ADDRESS],
+        data={CONF_IP_ADDRESS: entry_ip_address, CONNECTION_TYPE: LOCAL},
+        unique_id=entry_unique_id,
+        minor_version=entry_minor_version,
+        disabled_by=config_entries.ConfigEntryDisabler.USER,
     )
     first_entry.add_to_hass(hass)
 
@@ -225,6 +235,7 @@ async def test_local_flow_entry_already_exists(
             "name": "panel heater gen. 3",
             "version": "0x210927",
             "operation_key": "",
+            "mac_address": "AC:EB:E6:C6:E5:28",
             "status": "ok",
         },
     ):
@@ -278,6 +289,7 @@ async def test_local_connection_error(
             "name": "panel heater gen. 3",
             "version": "0x210927",
             "operation_key": "",
+            "mac_address": "AC:EB:E6:C6:E5:28",
             "status": "ok",
         },
     ):

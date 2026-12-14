@@ -9,6 +9,7 @@ import probatio
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import format_mac
 
 from .const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL
 
@@ -17,6 +18,7 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Mill integration."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     @override
     async def async_step_user(
@@ -55,20 +57,24 @@ class MillConfigFlow(ConfigFlow, domain=DOMAIN):
                 data_schema=data_schema,
             )
 
+        # A disabled entry does not migrate, so it can still have the IP
+        # address as unique ID.
+        self._async_abort_entries_match({CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]})
+
         mill_data_connection = MillLocal(
             user_input[CONF_IP_ADDRESS],
             websession=async_get_clientsession(self.hass),
         )
 
-        await self.async_set_unique_id(mill_data_connection.device_ip)
-        self._abort_if_unique_id_configured()
-
-        if not await mill_data_connection.connect():
+        if not (status := await mill_data_connection.connect()):
             return self.async_show_form(
                 step_id="local",
                 data_schema=data_schema,
                 errors={"base": "cannot_connect"},
             )
+
+        await self.async_set_unique_id(format_mac(status["mac_address"]))
+        self._abort_if_unique_id_configured()
 
         return self.async_create_entry(
             title=user_input[CONF_IP_ADDRESS],
