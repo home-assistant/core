@@ -1,6 +1,7 @@
 """Data update coordinator for E3/DC devices."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -30,16 +31,15 @@ POLLED_COMPONENTS = (
     "inverter_mode_control",
     "grid_control",
     "inverters",
+    "wallboxes",
 )
-# The components that tell which optional hardware is installed, read once
-HARDWARE_COMPONENTS = ("wallboxes",)
 # Rescan the empty inverter slots this often, because a rescan reads each of them
 INVERTER_SCAN_INTERVAL = timedelta(minutes=10)
 
 
 @dataclass(frozen=True, kw_only=True, order=True)
 class E3dcPart:
-    """A power meter or inverter of the power station, with its own device."""
+    """A power meter, inverter or wallbox of the power station, with its own device."""
 
     kind: PartKind
     slot: int  # E3/DC counts the slots from 0
@@ -53,6 +53,10 @@ class E3dcPart:
     def built_in(self) -> bool:
         """Whether this is the power station's own inverter."""
         return self.kind is PartKind.INVERTER and self.slot == 0
+
+    def identifier(self, serial: str) -> str:
+        """Return the part's device identifier, which also prefixes its unique IDs."""
+        return f"{serial}_{self.kind}_{self.number}"
 
 
 def _installed_meters(device: E3dcPowerStation) -> list[int]:
@@ -76,9 +80,15 @@ def _connected_inverters(device: E3dcPowerStation) -> list[int]:
     ]
 
 
+def _configured_wallboxes(device: E3dcPowerStation) -> list[int]:
+    """The wallbox slots with a wallbox the power station reaches."""
+    return list(device.wallboxes.configured)
+
+
 PART_SLOTS: dict[PartKind, Callable[[E3dcPowerStation], Iterable[int]]] = {
     PartKind.POWER_METER: _installed_meters,
     PartKind.INVERTER: _connected_inverters,
+    PartKind.WALLBOX: _configured_wallboxes,
 }
 
 type E3dcConfigEntry = ConfigEntry[E3dcDataUpdateCoordinator]
@@ -107,6 +117,8 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self.device = device
         # The parts the power station reported in the last successful poll
         self.parts: set[E3dcPart] = set()
+        # The parts each platform added entities for
+        self.added_parts: list[set[E3dcPart]] = []
         self._next_inverter_scan = dt_util.utcnow() + INVERTER_SCAN_INTERVAL
 
     @cached_property
@@ -126,8 +138,8 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     @override
     async def _async_setup(self) -> None:
-        # The first poll also reads the identity and probes which blocks the station serves
-        await self._async_poll(HARDWARE_COMPONENTS)
+        with self._translate_errors():
+            await self.device.async_ensure_setup()
         self._async_delete_issue("not_e3dc")
         if self.device.serial_number != self.config_entry.unique_id:
             placeholders = {
@@ -197,10 +209,11 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
         """Return the ID of the entry's repair issue for a setup error."""
         return f"{key}_{self.config_entry.entry_id}"
 
-    async def _async_poll(self, components: tuple[str, ...]) -> None:
-        """Read the components from the power station, or raise."""
+    @contextmanager
+    def _translate_errors(self) -> Iterator[None]:
+        """Raise the library's errors as config entry or update errors."""
         try:
-            report = await self.device.async_poll(components)
+            yield
         except NotAnE3dcError as err:
             self._async_create_issue("not_e3dc")
             raise ConfigEntryError(
@@ -212,6 +225,11 @@ class E3dcDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
             ) from err
+
+    async def _async_poll(self, components: tuple[str, ...]) -> None:
+        """Read the components from the power station, or raise."""
+        with self._translate_errors():
+            report = await self.device.async_poll(components)
         if report.failed:
             raise UpdateFailed(
                 translation_domain=DOMAIN,

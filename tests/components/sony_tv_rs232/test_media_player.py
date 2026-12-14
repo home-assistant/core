@@ -25,13 +25,9 @@ from sony_tv_rs232 import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MP_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -145,9 +141,9 @@ async def test_on_poll_queries_everything(
     mock_sony_tv.query_sound_mode.assert_awaited_once()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.35
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
-    assert state.attributes[ATTR_SOUND_MODE] == "custom"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.35
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "custom"
 
 
 async def test_poll_reflects_remote_changes(
@@ -365,10 +361,10 @@ async def test_pushed_state_updates_entity(
     await hass.async_block_till_done()
 
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_INPUT_SOURCE] == "hdmi2"
-    assert attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.5
-    assert attributes[ATTR_MEDIA_VOLUME_MUTED] is True
-    assert attributes[ATTR_SOUND_MODE] == "custom"
+    assert attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi2"
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.5
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
+    assert attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "custom"
 
 
 async def test_state_unknown_when_nothing_known(
@@ -382,9 +378,11 @@ async def test_state_unknown_when_nothing_known(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
-    assert state.attributes.get(ATTR_SOUND_MODE) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+    )
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.SOUND_MODE) is None
 
 
 async def test_power_on_push_schedules_refresh(
@@ -516,7 +514,12 @@ async def test_volume_controls(
     """Test volume state and controls."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
+        == 0.2
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -549,7 +552,12 @@ async def test_mute_controls(
     """Test mute state and controls."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
+        is False
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -581,10 +589,14 @@ async def test_source_and_sound_mode_controls(
     await setup_integration(hass, mock_config_entry)
 
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_INPUT_SOURCE] == "hdmi1"
-    assert "hdmi1" in attributes[ATTR_INPUT_SOURCE_LIST]
-    assert attributes[ATTR_SOUND_MODE] == "standard"
-    assert attributes[ATTR_SOUND_MODE_LIST] == ["dynamic", "standard", "custom"]
+    assert attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi1"
+    assert "hdmi1" in attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST]
+    assert attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "standard"
+    assert attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "dynamic",
+        "standard",
+        "custom",
+    ]
 
     await hass.services.async_call(
         MP_DOMAIN,

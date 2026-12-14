@@ -510,6 +510,7 @@ class Repository:
         self.validate = Validate()
         self.releases = RepositoryReleases()
         self.pending_restart = False
+        self.installed_before = False
         # The last request for the repository on GitHub could not reach it
         self.unreachable = False
         self.tree: list[GitHubGitTreeEntryModel] = []
@@ -1245,6 +1246,7 @@ class Repository:
         """Run the install steps around writing the content."""
         self._async_dispatch_install_progress(30)
         self.logger.info("%s Running installation steps", self.string)
+        self.installed_before = self.data.installed
         await install_repository()
         self._async_dispatch_install_progress(90)
         self.logger.info("%s Installation steps completed", self.string)
@@ -1306,6 +1308,13 @@ class Repository:
         """
         self.additional_info = ""
         self.updated_info = False
+
+    @property
+    def restart_issue_translation_key(self) -> str:
+        """Return the translation of the repair asking to restart after the install."""
+        return (
+            "restart_required_update" if self.installed_before else "restart_required"
+        )
 
     async def async_post_installation(self) -> None:
         """Run post install steps."""

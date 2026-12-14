@@ -54,13 +54,13 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    issue_registry as ir,
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml_dict
 
 from . import (
     SERIAL,
-    async_enable_components,
     async_setup_lifx_entries,
     async_setup_lifx_entry,
     async_trigger_update,
@@ -80,6 +80,7 @@ from .helpers import (
     create_mock_mirror_light,
     create_mock_multizone_light,
     record_paint,
+    run_sky_effect,
 )
 
 ENTITY_ID = "light.my_group_my_bulb"
@@ -192,7 +193,9 @@ async def test_white_light_modes(
                 LIFXService.EFFECT_FLAME,
                 LIFXService.EFFECT_PULSE,
                 LIFXService.EFFECT_MORPH,
-                LIFXService.EFFECT_SKY,
+                LIFXService.EFFECT_CLOUDS,
+                LIFXService.EFFECT_SUNRISE,
+                LIFXService.EFFECT_SUNSET,
                 LIFXService.EFFECT_STOP,
             ],
             (),
@@ -215,7 +218,9 @@ async def test_white_light_modes(
                 LIFXService.EFFECT_FLAME,
                 LIFXService.EFFECT_PULSE,
                 LIFXService.EFFECT_MORPH,
-                LIFXService.EFFECT_SKY,
+                LIFXService.EFFECT_CLOUDS,
+                LIFXService.EFFECT_SUNRISE,
+                LIFXService.EFFECT_SUNSET,
                 LIFXService.EFFECT_STOP,
             ],
             ("uplight", "downlight"),
@@ -227,7 +232,9 @@ async def test_white_light_modes(
                 LIFXService.EFFECT_FLAME,
                 LIFXService.EFFECT_PULSE,
                 LIFXService.EFFECT_MORPH,
-                LIFXService.EFFECT_SKY,
+                LIFXService.EFFECT_CLOUDS,
+                LIFXService.EFFECT_SUNRISE,
+                LIFXService.EFFECT_SUNSET,
                 LIFXService.EFFECT_COLORSWEEP,
                 LIFXService.EFFECT_STOP,
             ],
@@ -242,7 +249,7 @@ async def test_zoned_effect_names_and_firmware_state(
     effect_list: list[str],
     component_keys: tuple[str, ...],
 ) -> None:
-    """Test existing zoned effect names, alongside any disabled component entities."""
+    """Test existing zoned effect names, alongside any component entities."""
     device = factory()
     device.state.effect = FirmwareEffect.MOVE
     await async_setup_lifx_entry(hass, device)
@@ -713,8 +720,195 @@ async def test_morph_theme_powers_on_an_off_light(hass: HomeAssistant) -> None:
     device.set_power.assert_awaited_once_with(True, duration=0.0)
 
 
-async def test_sky_effect_uses_public_firmware_api(hass: HomeAssistant) -> None:
-    """Test sky service delegates public enum and palette values."""
+SKY_SERVICES = (
+    LIFXService.EFFECT_CLOUDS,
+    LIFXService.EFFECT_SKY,
+    LIFXService.EFFECT_SUNRISE,
+    LIFXService.EFFECT_SUNSET,
+)
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data", "expected_kwargs"),
+    [
+        pytest.param(
+            LIFXService.EFFECT_CLOUDS,
+            {},
+            {
+                "speed": 50,
+                "duration": 0,
+                "palette": None,
+                "sky_type": TileEffectSkyType.CLOUDS,
+                "cloud_saturation_min": 50,
+                "cloud_saturation_max": 180,
+            },
+            id="clouds-defaults",
+        ),
+        pytest.param(
+            LIFXService.EFFECT_CLOUDS,
+            {
+                LIFXServiceArgument.SPEED: 20,
+                LIFXServiceArgument.DURATION: 600,
+                LIFXServiceArgument.CLOUD_SATURATION_MIN: 10,
+                LIFXServiceArgument.CLOUD_SATURATION_MAX: 200,
+                LIFXServiceArgument.PALETTE: [
+                    (200, 1, 0.01, 3500),
+                    (40, 50, 100, 3500),
+                ],
+            },
+            {
+                "speed": 20,
+                "duration": 600_000_000_000,
+                "palette": [HSBK(200, 1.0, 0.01, 3500), HSBK(40, 0.5, 1.0, 3500)],
+                "sky_type": TileEffectSkyType.CLOUDS,
+                "cloud_saturation_min": 10,
+                "cloud_saturation_max": 200,
+            },
+            id="clouds",
+        ),
+        # A sunrise or sunset plays once across half an hour, as in the LIFX app
+        pytest.param(
+            LIFXService.EFFECT_SUNRISE,
+            {},
+            {
+                "speed": 0,
+                "duration": 1_800_000_000_000,
+                "palette": None,
+                "sky_type": TileEffectSkyType.SUNRISE,
+            },
+            id="sunrise-defaults",
+        ),
+        pytest.param(
+            LIFXService.EFFECT_SUNRISE,
+            {LIFXServiceArgument.DURATION: 600},
+            {
+                "speed": 0,
+                "duration": 600_000_000_000,
+                "palette": None,
+                "sky_type": TileEffectSkyType.SUNRISE,
+            },
+            id="sunrise",
+        ),
+        pytest.param(
+            LIFXService.EFFECT_SUNSET,
+            {},
+            {
+                "speed": 0,
+                "duration": 1_800_000_000_000,
+                "palette": None,
+                "sky_type": TileEffectSkyType.SUNSET,
+                "soft_off": True,
+            },
+            id="sunset-defaults",
+        ),
+        pytest.param(
+            LIFXService.EFFECT_SUNSET,
+            {
+                LIFXServiceArgument.DURATION: 600,
+                LIFXServiceArgument.POWER_OFF: False,
+            },
+            {
+                "speed": 0,
+                "duration": 600_000_000_000,
+                "palette": None,
+                "sky_type": TileEffectSkyType.SUNSET,
+                "soft_off": False,
+            },
+            id="sunset-stays-on",
+        ),
+    ],
+)
+async def test_sky_type_effects_use_public_firmware_api(
+    hass: HomeAssistant,
+    service: str,
+    service_data: dict[str, Any],
+    expected_kwargs: dict[str, Any],
+) -> None:
+    """Test each sky type action starts the Sky effect with its own defaults."""
+    device = create_mock_ceiling_light()
+    await async_setup_lifx_entry(hass, device)
+
+    await hass.services.async_call(
+        DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
+        blocking=True,
+    )
+
+    device.set_effect.assert_awaited_once_with(FirmwareEffect.SKY, **expected_kwargs)
+
+
+@pytest.mark.parametrize(
+    "service", [LIFXService.EFFECT_SUNRISE, LIFXService.EFFECT_SUNSET]
+)
+async def test_sun_effect_needs_a_duration(hass: HomeAssistant, service: str) -> None:
+    """Test a sunrise or sunset refuses to play once across no time at all."""
+    device = create_mock_ceiling_light()
+    await async_setup_lifx_entry(hass, device)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.DURATION: 0},
+            blocking=True,
+        )
+
+    device.set_effect.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("sky_type", "replacement", "expected_kwargs"),
+    [
+        pytest.param(
+            "Clouds",
+            "lifx.effect_clouds",
+            {
+                "speed": 50,
+                "duration": 0,
+                "palette": [HSBK(200, 1.0, 0.01, 3500), HSBK(40, 0.5, 1.0, 3500)],
+                "sky_type": TileEffectSkyType.CLOUDS,
+                "cloud_saturation_min": 50,
+                "cloud_saturation_max": 180,
+            },
+            id="clouds",
+        ),
+        pytest.param(
+            "Sunrise",
+            "lifx.effect_sunrise",
+            {
+                "speed": 50,
+                "duration": 0,
+                "palette": [HSBK(200, 1.0, 0.01, 3500), HSBK(40, 0.5, 1.0, 3500)],
+                "sky_type": TileEffectSkyType.SUNRISE,
+                "cloud_saturation_min": 50,
+                "cloud_saturation_max": 180,
+            },
+            id="sunrise",
+        ),
+        pytest.param(
+            "Sunset",
+            "lifx.effect_sunset",
+            {
+                "speed": 50,
+                "duration": 0,
+                "palette": [HSBK(200, 1.0, 0.01, 3500), HSBK(40, 0.5, 1.0, 3500)],
+                "sky_type": TileEffectSkyType.SUNSET,
+                "cloud_saturation_min": 50,
+                "cloud_saturation_max": 180,
+            },
+            id="sunset",
+        ),
+    ],
+)
+async def test_deprecated_sky_effect_still_runs_and_raises_an_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    sky_type: str,
+    replacement: str,
+    expected_kwargs: dict[str, Any],
+) -> None:
+    """Test the Sky action keeps its old defaults and names its replacement."""
     device = create_mock_ceiling_light()
     await async_setup_lifx_entry(hass, device)
 
@@ -723,24 +917,71 @@ async def test_sky_effect_uses_public_firmware_api(hass: HomeAssistant) -> None:
         LIFXService.EFFECT_SKY,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            LIFXServiceArgument.SPEED: 50,
-            LIFXServiceArgument.SKY_TYPE: "Clouds",
-            LIFXServiceArgument.CLOUD_SATURATION_MIN: 50,
-            LIFXServiceArgument.CLOUD_SATURATION_MAX: 180,
+            LIFXServiceArgument.SKY_TYPE: sky_type,
             LIFXServiceArgument.PALETTE: [(200, 1, 0.01, 3500), (40, 50, 100, 3500)],
         },
         blocking=True,
     )
 
-    device.set_effect.assert_awaited_once_with(
-        FirmwareEffect.SKY,
-        speed=50,
-        duration=0,
-        palette=[HSBK(200, 1.0, 0.01, 3500), HSBK(40, 0.5, 1.0, 3500)],
-        sky_type=TileEffectSkyType.CLOUDS,
-        cloud_saturation_min=50,
-        cloud_saturation_max=180,
+    device.set_effect.assert_awaited_once_with(FirmwareEffect.SKY, **expected_kwargs)
+    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_effect_sky")
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert not issue.is_fixable
+    assert (
+        issue.learn_more_url == f"https://www.home-assistant.io/actions/{replacement}/"
     )
+    assert issue.translation_placeholders == {
+        "sky_type": sky_type,
+        "replacement": replacement,
+    }
+
+
+async def test_sky_effect_from_turn_on_raises_the_deprecation_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test light.turn_on still starts the Sky effect, which is deprecated."""
+    device = create_mock_ceiling_light()
+    await async_setup_lifx_entry(hass, device)
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            LightServiceArgument.EFFECT: LIFXService.EFFECT_SKY,
+        },
+        blocking=True,
+    )
+
+    assert device.set_effect.await_args.kwargs["sky_type"] is TileEffectSkyType.CLOUDS
+    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_effect_sky")
+    assert issue is not None
+    assert issue.translation_placeholders == {
+        "sky_type": "Clouds",
+        "replacement": "lifx.effect_clouds",
+    }
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        LIFXService.EFFECT_CLOUDS,
+        LIFXService.EFFECT_SUNRISE,
+        LIFXService.EFFECT_SUNSET,
+    ],
+)
+async def test_sky_type_effects_raise_no_deprecation_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, service: str
+) -> None:
+    """Test only the deprecated Sky action raises its issue."""
+    await async_setup_lifx_entry(hass, create_mock_ceiling_light())
+
+    await hass.services.async_call(
+        DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+
+    assert issue_registry.async_get_issue(DOMAIN, "deprecated_effect_sky") is None
 
 
 async def test_sky_effect_plays_once_across_a_duration(
@@ -767,8 +1008,9 @@ async def test_sky_effect_plays_once_across_a_duration(
     assert device.set_effect.await_args.kwargs["sky_type"] is TileEffectSkyType.SUNRISE
 
 
+@pytest.mark.parametrize("service", [LIFXService.EFFECT_CLOUDS, LIFXService.EFFECT_SKY])
 async def test_sky_effect_speed_zero_needs_a_duration(
-    hass: HomeAssistant,
+    hass: HomeAssistant, service: str
 ) -> None:
     """Test speed 0 without a duration is refused instead of quietly changed."""
     device = create_mock_ceiling_light()
@@ -777,7 +1019,7 @@ async def test_sky_effect_speed_zero_needs_a_duration(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            LIFXService.EFFECT_SKY,
+            service,
             {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.SPEED: 0},
             blocking=True,
         )
@@ -786,8 +1028,52 @@ async def test_sky_effect_speed_zero_needs_a_duration(
     device.set_effect.assert_not_awaited()
 
 
+@pytest.mark.parametrize("service", SKY_SERVICES)
+async def test_sky_effect_named_on_firmware_3_is_rejected(
+    hass: HomeAssistant, service: str
+) -> None:
+    """Test Sky named on a matrix light too old to run it reports that."""
+    device = create_mock_matrix_light()
+    await async_setup_lifx_entry(hass, device)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+        )
+
+    assert exc_info.value.translation_key == "no_sky_target"
+    device.set_power.assert_not_awaited()
+    device.set_effect.assert_not_awaited()
+
+
+@pytest.mark.parametrize("service", SKY_SERVICES)
+async def test_sky_effect_skips_matrix_lights_on_firmware_3(
+    hass: HomeAssistant, service: str
+) -> None:
+    """Test Sky only reaches the lights that run it when an older one is named."""
+    ceiling = create_mock_ceiling_light()
+    matrix = create_mock_matrix_light()
+    matrix.ip = OTHER_IP_ADDRESS
+    matrix.serial = matrix.state.serial = OTHER_SERIAL
+    matrix.state.mac_address = OTHER_MAC_ADDRESS
+    matrix.state.label = OTHER_LABEL
+    await async_setup_lifx_entries(hass, [ceiling, matrix])
+
+    await hass.services.async_call(
+        DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: [ENTITY_ID, OTHER_ENTITY_ID]},
+        blocking=True,
+    )
+
+    ceiling.set_effect.assert_awaited_once()
+    matrix.set_power.assert_not_awaited()
+    matrix.set_effect.assert_not_awaited()
+
+
+@pytest.mark.parametrize("service", SKY_SERVICES)
 async def test_sky_effect_without_a_palette_omits_it(
-    hass: HomeAssistant,
+    hass: HomeAssistant, service: str
 ) -> None:
     """Test omitting the palette sends no palette and skips the power on."""
     device = create_mock_ceiling_light()
@@ -795,7 +1081,7 @@ async def test_sky_effect_without_a_palette_omits_it(
 
     await hass.services.async_call(
         DOMAIN,
-        LIFXService.EFFECT_SKY,
+        service,
         {TargetKey.ENTITY_ID: ENTITY_ID, LIFXServiceArgument.POWER_ON: False},
         blocking=True,
     )
@@ -803,6 +1089,40 @@ async def test_sky_effect_without_a_palette_omits_it(
     # The library rejects an empty palette, so it is not given one at all
     assert device.set_effect.await_args.kwargs["palette"] is None
     device.set_power.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("sky_type", "expected_effect"),
+    [
+        pytest.param(TileEffectSkyType.CLOUDS, "effect_clouds", id="clouds"),
+        pytest.param(TileEffectSkyType.SUNRISE, "effect_sunrise", id="sunrise"),
+        pytest.param(TileEffectSkyType.SUNSET, "effect_sunset", id="sunset"),
+        # The Mirror's own button runs a Color Sweep the protocol reads as Sky
+        pytest.param(TileEffectSkyType(13), None, id="undocumented"),
+    ],
+)
+async def test_running_sky_effect_is_reported_by_sky_type(
+    hass: HomeAssistant, sky_type: TileEffectSkyType, expected_effect: str | None
+) -> None:
+    """Test a running Sky effect is reported as the action for its sky type."""
+    device = create_mock_mirror_light()
+    run_sky_effect(device, sky_type)
+    await async_setup_lifx_entry(hass, device)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == expected_effect
+
+
+async def test_sky_effect_not_read_back_is_not_reported(hass: HomeAssistant) -> None:
+    """Test a Sky effect whose sky type has not been read reports no effect."""
+    device = create_mock_ceiling_light()
+    device.state.effect = FirmwareEffect.SKY
+    await async_setup_lifx_entry(hass, device)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
 
 @pytest.mark.parametrize(
@@ -2000,6 +2320,11 @@ async def test_effect_without_a_lifx_target_is_rejected(hass: HomeAssistant) -> 
             "no LIFX multizone light",
             id="move-needs-multizone",
         ),
+        pytest.param(
+            LIFXService.EFFECT_SKY,
+            "no LIFX light that runs the Sky effect",
+            id="sky-needs-sky-firmware",
+        ),
     ],
 )
 async def test_firmware_effect_named_on_an_incapable_light_is_rejected(
@@ -2515,8 +2840,7 @@ async def test_set_mood_rejects_a_component_only_target(
     Moods paint whole devices, so naming only a component must not paint the light.
     """
     device = create_mock_ceiling_light()
-    entry = await async_setup_lifx_entry(hass, device)
-    await async_enable_components(hass, entry, entity_registry, device, ("downlight",))
+    await async_setup_lifx_entry(hass, device)
     downlight = entity_registry.async_get_entity_id(
         Platform.LIGHT, DOMAIN, f"{SERIAL}_downlight"
     )
@@ -2568,9 +2892,9 @@ async def test_set_mood_on_an_area_applies_each_whole_light_once(
     """Test an area holding a Ceiling and its components applies the Ceiling once."""
     device = create_mock_ceiling_light()
     entry = await async_setup_lifx_entry(hass, device)
-    await async_enable_components(
-        hass, entry, entity_registry, device, ("uplight", "downlight")
-    )
+    # Area targets skip hidden entities, so the components only count once shown
+    for key in ("uplight", "downlight"):
+        entity_registry.async_update_entity(f"{ENTITY_ID}_{key}", hidden_by=None)
     area = area_registry.async_create("Living Room")
     registered = device_registry.async_get_device_by_identifier(
         (DOMAIN, SERIAL), entry.entry_id

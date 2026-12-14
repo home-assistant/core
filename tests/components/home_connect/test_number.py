@@ -36,17 +36,20 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     DEFAULT_MAX_VALUE,
     DEFAULT_MIN_VALUE,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -655,9 +658,9 @@ async def test_options_functionality(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.attributes["unit_of_measurement"] == unit
-    assert entity_state.attributes[ATTR_MIN] == min
-    assert entity_state.attributes[ATTR_MAX] == max
-    assert entity_state.attributes[ATTR_STEP] == step_size
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.MIN] == min
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.MAX] == max
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.STEP] == step_size
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -841,4 +844,4 @@ async def test_restore_option_entity(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert not state.attributes.get(ATTR_RESTORED)
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)
