@@ -18,6 +18,7 @@ from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
+from homeassistant.util.variance import ignore_variance
 
 from .const import CONF_HAS_AMBIENT, CONF_PROBE_COUNT, MAX_PROBE_COUNT
 from .coordinator import ToGrillConfigEntry, ToGrillCoordinator
@@ -122,12 +123,18 @@ PHASE_STATES = {
 }
 
 
+def _estimated_done_fn() -> Callable[[Estimate], datetime | None]:
+    # Estimates jitter from sample to sample
+    done = ignore_variance(lambda done: done, timedelta(minutes=1))
+    return lambda estimate: done(estimate.done) if estimate.done else None
+
+
 @dataclass(kw_only=True, frozen=True)
 class ToGrillEstimateSensorEntityDescription(SensorEntityDescription):
     """Description of a sensor based on the estimate of a probe."""
 
-    value_fn: Callable[[Estimate], StateType | datetime]
-    is_significant: Callable[[Any, Any], bool] = lambda old, new: True
+    create_value_fn: Callable[[], Callable[[Estimate], StateType | datetime]]
+    """Create the value function of one entity, which may keep state."""
 
 
 ESTIMATE_DESCRIPTIONS = (
@@ -135,16 +142,14 @@ ESTIMATE_DESCRIPTIONS = (
         key="estimated_done",
         translation_key="estimated_done",
         device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=lambda estimate: estimate.done,
-        # Estimates jitter from sample to sample
-        is_significant=lambda old, new: abs(new - old) > timedelta(minutes=1),
+        create_value_fn=_estimated_done_fn,
     ),
     ToGrillEstimateSensorEntityDescription(
         key="cook_phase",
         translation_key="cook_phase",
         device_class=SensorDeviceClass.ENUM,
         options=list(PHASE_STATES.values()),
-        value_fn=lambda estimate: PHASE_STATES[estimate.phase],
+        create_value_fn=lambda: lambda estimate: PHASE_STATES[estimate.phase],
     ),
 )
 
@@ -223,22 +228,16 @@ class ToGrillEstimateSensor(ToGrillEntity, SensorEntity):
         self._attr_unique_id = (
             f"{coordinator.address}_{entity_description.key}_{probe_number}"
         )
+        self._value_fn = entity_description.create_value_fn()
         self._attr_native_value = self._get_value()
 
     def _get_value(self) -> StateType | datetime:
         if estimate := self.coordinator.estimator.estimate(self._probe_number):
-            return self.entity_description.value_fn(estimate)
+            return self._value_fn(estimate)
         return None
 
     @callback
     @override
     def _handle_coordinator_update(self) -> None:
-        value = self._get_value()
-        current = self._attr_native_value
-        if (
-            value is None
-            or current is None
-            or self.entity_description.is_significant(current, value)
-        ):
-            self._attr_native_value = value
+        self._attr_native_value = self._get_value()
         super()._handle_coordinator_update()

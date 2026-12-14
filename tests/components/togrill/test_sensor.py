@@ -17,7 +17,7 @@ from togrill_bluetooth.packets import (
     PacketA8Notify,
 )
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -192,47 +192,17 @@ async def test_ambient_sensor_not_created_without_config(
     assert entry is None
 
 
-@pytest.mark.parametrize(
-    ("temperature", "target", "expected_phase", "expected_done"),
-    [
-        pytest.param(
-            lambda seconds: 20 + seconds / 60,
-            50.0,
-            "heating",
-            datetime(2026, 1, 1, 12, 30, tzinfo=UTC),
-            id="heating_with_target",
-        ),
-        pytest.param(
-            lambda seconds: 20 + seconds / 60,
-            None,
-            "heating",
-            None,
-            id="heating_without_target",
-        ),
-        pytest.param(
-            lambda seconds: 21.0,
-            50.0,
-            "steady",
-            None,
-            id="steady",
-        ),
-    ],
-)
-async def test_estimate(
+DONE = datetime(2026, 1, 1, 12, 30, tzinfo=UTC)
+
+
+async def _cook(
     hass: HomeAssistant,
-    mock_entry: MockConfigEntry,
     mock_client: Mock,
     temperature: Callable[[float], float],
     target: float | None,
-    expected_phase: str,
-    expected_done: datetime | None,
 ) -> None:
-    """Test the estimate sensors follow the probe temperature."""
-    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
-    await setup_entry(hass, mock_entry, [Platform.SENSOR])
-
-    start = dt_util.parse_datetime("2026-01-01T12:00:00+00:00")
-
+    """Feed 20 minutes of probe 1 temperatures, starting at 12:00."""
+    start = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     mock_client.mocked_notify(
         PacketA0Notify(
             battery=100,
@@ -248,7 +218,7 @@ async def test_estimate(
     mock_client.mocked_notify(
         PacketA8Notify(
             probe=1,
-            alarm_type=AlarmType.TEMPERATURE_TARGET if target else None,
+            alarm_type=AlarmType.TEMPERATURE_TARGET,
             temperature_1=target,
         )
     )
@@ -258,44 +228,134 @@ async def test_estimate(
             mock_client.mocked_notify(PacketA1Notify([temperature(seconds), None]))
     await hass.async_block_till_done()
 
+
+@pytest.mark.parametrize(
+    ("temperature", "target", "expected_phase"),
+    [
+        pytest.param(
+            lambda seconds: 20 + seconds / 60, 50.0, "heating", id="heating_with_target"
+        ),
+        pytest.param(
+            lambda seconds: 20 + seconds / 60,
+            None,
+            "heating",
+            id="heating_without_target",
+        ),
+        pytest.param(lambda seconds: 21.0, 50.0, "steady", id="steady"),
+    ],
+)
+async def test_cook_phase(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    temperature: Callable[[float], float],
+    target: float | None,
+    expected_phase: str,
+) -> None:
+    """Test the cook phase follows the probe temperature."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    await _cook(hass, mock_client, temperature, target)
+
     state = hass.states.get("sensor.pro_05_probe_1_cook_phase")
     assert state
     assert state.state == expected_phase
 
-    state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
-    assert state
-    if expected_done is None:
-        assert state.state == "unknown"
-    else:
-        done = dt_util.parse_datetime(state.state)
-        assert done
-        assert abs(done - expected_done) <= timedelta(seconds=1)
-
     state = hass.states.get("sensor.pro_05_probe_2_cook_phase")
     assert state
-    assert state.state == "unknown"
+    assert state.state == STATE_UNKNOWN
 
 
-@pytest.mark.parametrize(
-    ("offsets", "expected"),
-    [
-        pytest.param([0, 50, -50, 40, -40], "12:30:00", id="jitter_kept"),
-        pytest.param([0, 60, -60], "12:30:00", id="exactly_one_minute_kept"),
-        pytest.param([0, 61], "12:31:01", id="more_than_one_minute_updates"),
-        pytest.param([0, 20, 40, 60], "12:30:00", id="slow_drift_kept"),
-        pytest.param([0, 20, 40, 60, 80], "12:31:20", id="slow_drift_updates"),
-        pytest.param([0, None], "unknown", id="unknown_updates"),
-        pytest.param([0, None, 30], "12:30:30", id="known_again_updates"),
-    ],
-)
-async def test_estimated_done_hysteresis(
+async def test_estimated_done(
     hass: HomeAssistant,
     mock_entry: MockConfigEntry,
     mock_client: Mock,
-    offsets: list[int | None],
+) -> None:
+    """Test the estimated done time of a probe heading for its target."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    await _cook(hass, mock_client, lambda seconds: 20 + seconds / 60, 50.0)
+
+    state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
+    assert state
+    done = dt_util.parse_datetime(state.state)
+    assert done
+    assert abs(done - DONE) <= timedelta(seconds=1)
+
+
+@pytest.mark.parametrize(
+    ("temperature", "target"),
+    [
+        pytest.param(lambda seconds: 20 + seconds / 60, None, id="no_target"),
+        pytest.param(lambda seconds: 21.0, 50.0, id="steady"),
+    ],
+)
+async def test_estimated_done_unknown(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    temperature: Callable[[float], float],
+    target: float | None,
+) -> None:
+    """Test the estimated done time is unknown when it can not be estimated."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    await _cook(hass, mock_client, temperature, target)
+
+    state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+
+def _done(seconds: int) -> datetime:
+    return DONE + timedelta(seconds=seconds)
+
+
+@pytest.mark.parametrize(
+    ("dones", "expected"),
+    [
+        pytest.param(
+            [_done(0), _done(50), _done(-50), _done(40), _done(-40)],
+            "2026-01-01T12:30:00+00:00",
+            id="jitter_kept",
+        ),
+        pytest.param(
+            [_done(0), _done(60)], "2026-01-01T12:31:00+00:00", id="one_minute_updates"
+        ),
+        pytest.param(
+            [_done(0), _done(20), _done(40)],
+            "2026-01-01T12:30:00+00:00",
+            id="slow_drift_kept",
+        ),
+        pytest.param(
+            [_done(0), _done(20), _done(40), _done(60)],
+            "2026-01-01T12:31:00+00:00",
+            id="slow_drift_updates",
+        ),
+        pytest.param([_done(0), None], STATE_UNKNOWN, id="unknown_updates"),
+        pytest.param(
+            [_done(0), None, _done(30)],
+            "2026-01-01T12:30:00+00:00",
+            id="known_again_kept",
+        ),
+        pytest.param(
+            [_done(0), None, _done(90)],
+            "2026-01-01T12:31:30+00:00",
+            id="known_again_updates",
+        ),
+    ],
+)
+async def test_estimated_done_ignores_variance(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+    dones: list[datetime | None],
     expected: str,
 ) -> None:
-    """Test estimated done only changes when it moves more than a minute."""
+    """Test estimated done only changes when it moves a minute or more."""
     inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
     with patch(
         "homeassistant.components.togrill.coordinator.DeviceEstimator", autospec=True
@@ -303,14 +363,13 @@ async def test_estimated_done_hysteresis(
         estimator.return_value.estimate.return_value = None
         await setup_entry(hass, mock_entry, [Platform.SENSOR])
 
-    done = dt_util.parse_datetime("2026-01-01T12:30:00+00:00")
-    for offset in offsets:
+    for done in dones:
         estimator.return_value.estimate.return_value = Estimate(
             phase=Phase.HEATING,
             temperature=40.0,
             rate=1.0,
             remaining=None,
-            done=None if offset is None else done + timedelta(seconds=offset),
+            done=done,
             ambient=None,
         )
         mock_client.mocked_notify(PacketA1Notify([40.0, None]))
@@ -318,6 +377,4 @@ async def test_estimated_done_hysteresis(
 
     state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
     assert state
-    assert state.state == (
-        expected if expected == "unknown" else f"2026-01-01T{expected}+00:00"
-    )
+    assert state.state == expected
