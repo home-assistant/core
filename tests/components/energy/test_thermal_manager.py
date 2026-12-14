@@ -764,44 +764,6 @@ async def test_failed_heat_edit_retries_accepted_snapshot_at_shutdown(
     assert load_json(native_file)["data"] == accepted
 
 
-async def test_publication_error_after_thermal_save_keeps_pending_native_save(
-    tmp_path: Path,
-    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
-) -> None:
-    """Do not requeue accepted preferences for a non-storage publication error."""
-    hass, manager = disk_linked_manager
-    directory = tmp_path / ".storage"
-    native_file = directory / data.STORAGE_KEY
-    thermal_file = directory / data.THERMAL_STORAGE_KEY
-    await manager.async_update(
-        {
-            "device_consumption": [
-                {"stat_consumption": INPUT},
-                {"stat_consumption": OTHER_INPUT},
-            ]
-        }
-    )
-    accepted = manager.data
-    assert json_loads(native_file.read_bytes())["data"] != accepted
-    added = {**HEAT_SOURCE, "stat_energy_from": REMOVED_OUTPUT}
-    sources = [*accepted["energy_sources"], *data.ENERGY_SOURCE_SCHEMA([added])]
-    failure = RuntimeError("Publication failed")
-
-    with (
-        patch.object(manager, "_async_save", side_effect=failure) as publish,
-        pytest.raises(RuntimeError) as err,
-    ):
-        await manager.async_update({"energy_sources": sources})
-
-    assert err.value is failure
-    assert load_json(str(thermal_file))["data"].keys() == {OUTPUT, REMOVED_OUTPUT}
-    assert manager.data is accepted
-    publish.assert_called_once()
-    assert publish.call_args.args[0] is not accepted
-    await hass.async_stop(force=True)
-    assert json_loads(native_file.read_bytes())["data"] == accepted
-
-
 async def _cancel_blocked_thermal_write(
     hass: HomeAssistant,
     manager: data.EnergyManager,

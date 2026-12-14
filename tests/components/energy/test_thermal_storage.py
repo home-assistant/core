@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
+from datetime import timedelta
 import json
 import logging
 import os
@@ -15,7 +16,12 @@ from unittest.mock import patch
 
 from atomicwrites import AtomicWriter
 import pytest
-from pytest_homeassistant.common import MockUser, async_test_home_assistant, flush_store
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    async_test_home_assistant,
+    flush_store,
+)
 
 from homeassistant.components import repairs, websocket_api
 from homeassistant.components.energy import DOMAIN, data, websocket_api as energy_ws
@@ -32,6 +38,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.llm import LLMContext, ToolInput
 from homeassistant.helpers.storage import Store
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 from homeassistant.util.file import WriteError, write_utf8_file_atomic
 from homeassistant.util.json import json_loads, load_json
 
@@ -481,6 +488,66 @@ async def test_save_prefs_disk_write_failure(
         finally:
             client.connection.async_handle_close()
             await hass.async_stop(force=True)
+
+
+async def test_failed_heat_addition_keeps_accepted_preferences(tmp_path: Path) -> None:
+    """A failed thermal write must not discard an earlier accepted edit."""
+    await _save_heat_preferences(tmp_path, {OUTPUT})
+    directory = tmp_path / ".storage"
+    native = directory / data.STORAGE_KEY
+    thermal = directory / data.THERMAL_STORAGE_KEY
+    original_native = native.read_bytes()
+    original_thermal = thermal.read_bytes()
+    attempts: list[str] = []
+
+    def write(path: str, *args: Any, **kwargs: Any) -> None:
+        if path in (str(native), str(thermal)):
+            attempts.append(path)
+            raise WriteError("Energy storage write failed")
+        write_utf8_file_atomic(path, *args, **kwargs)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        energy_ws.async_setup(hass)
+        client = _EnergyClient(hass)
+        try:
+            response = await client.command(
+                "save_prefs", device_consumption=[{"stat_consumption": INPUT}]
+            )
+            assert response["success"]
+            accepted = response["result"]
+            assert accepted["device_consumption"] == [{"stat_consumption": INPUT}]
+            assert native.read_bytes() == original_native
+            systems = (await client.command("get_thermal_systems"))["result"]
+            assert systems.keys() == {OUTPUT}
+
+            with patch(
+                "homeassistant.helpers.storage.write_utf8_file_atomic", new=write
+            ):
+                # Consume the delayed save without writing it, then reject the Heat edit.
+                async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+                await hass.async_block_till_done()
+                response = await client.command(
+                    "save_prefs",
+                    energy_sources=[
+                        *accepted["energy_sources"],
+                        {"type": "heat", "stat_energy_from": OBSOLETE_OUTPUT},
+                    ],
+                )
+            assert attempts == [str(native), str(thermal)]
+            assert not response["success"]
+            assert response["error"] == {
+                "code": "home_assistant_error",
+                "message": "Energy storage write failed",
+            }
+            assert (await client.command("get_prefs"))["result"] == accepted
+            assert (await client.command("get_thermal_systems"))["result"] == systems
+            assert thermal.read_bytes() == original_thermal
+        finally:
+            client.connection.async_handle_close()
+            await hass.async_stop(force=True)
+
+    assert json.loads(native.read_bytes())["data"] == accepted
+    assert thermal.read_bytes() == original_thermal
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -1688,7 +1755,7 @@ async def test_first_link_uses_read_api_revision(
                 ),
                 patch(
                     "homeassistant.components.recorder.is_entity_recorded",
-                    return_value=False,
+                    return_value=True,
                 ),
             ):
                 result = await command(
@@ -1698,6 +1765,7 @@ async def test_first_link_uses_read_api_revision(
                     revision=revision,
                     input=VALID_HEATING["input"],
                 )
+            assert result["success"], result
             linked = result["result"]
             assert linked["revision"] != revision
             assert linked["heating"]["input"] == VALID_HEATING["input"]

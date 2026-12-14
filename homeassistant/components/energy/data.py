@@ -2028,10 +2028,11 @@ class EnergyManager:
         status = statistics.get(stat, "unavailable")
         if status != "available" or not valid_entity_id(stat):
             return status
-        if (
-            not recorder.is_entity_recorded(self._hass, stat)
-            or (state := self._hass.states.get(stat)) is None
-            or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+        if not recorder.is_entity_recorded(self._hass, stat):
+            return "invalid"
+        if (state := self._hass.states.get(stat)) is None or state.state in (
+            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
         ):
             return "unavailable"
         try:

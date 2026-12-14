@@ -358,6 +358,35 @@ async def test_non_admin_can_read_only(
     assert (await _set_link(reader, REPLACEMENT))["error"]["code"] == "unauthorized"
 
 
+async def test_recorder_exclusion_rejects_relink_but_keeps_existing_link(
+    configured_client: MockHAClientWebSocket, recorder_mock: Recorder
+) -> None:
+    """Historical statistics alone do not make an excluded meter usable."""
+    client = configured_client
+    linked = (await _link_current(client, INPUT))["result"]
+    with patch.object(
+        recorder_mock, "entity_filter", lambda entity_id: entity_id != INPUT
+    ):
+        response = await _set_link(client, INPUT, linked["revision"])
+        assert not response["success"]
+        assert response["error"]["code"] == "invalid"
+        current = (await _command(client, "get_thermal_systems"))["result"][OUTPUT]
+        assert current == {
+            **linked,
+            "heating": {**linked["heating"], "status": "invalid"},
+        }
+
+
+async def test_link_offline_meter_with_statistics(
+    hass: HomeAssistant, configured_client: MockHAClientWebSocket
+) -> None:
+    """An offline meter still being recorded can use its historical statistics."""
+    hass.states.async_set(INPUT, STATE_UNAVAILABLE)
+    response = await _link_current(configured_client, INPUT)
+    assert response["success"]
+    assert response["result"]["heating"]["status"] == "unavailable"
+
+
 async def test_link_diagnostics(
     hass: HomeAssistant,
     configured_client: MockHAClientWebSocket,
