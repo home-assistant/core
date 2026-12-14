@@ -159,6 +159,17 @@ REPOSITORY_KEYS_TO_EXPORT: tuple[tuple[str, Any], ...] = (
 REPOSITORY_MANIFEST_KEYS_TO_EXPORT: tuple[tuple[str, Any], ...] = (("name", None),)
 
 
+def _sort_releases(
+    releases: list[GitHubReleaseModel],
+) -> list[GitHubReleaseModel]:
+    """Return releases ordered newest first."""
+    return sorted(
+        releases,
+        key=lambda release: release.published_at or release.created_at or "",
+        reverse=True,
+    )
+
+
 def _path_below(path: str, directory: str | None) -> str | None:
     """Return the path relative to the directory, None when it is not below it."""
     if not (directory := (directory or "").strip("/")):
@@ -1601,21 +1612,19 @@ class Repository:
     async def get_releases(
         self, prerelease: bool = False, returnlimit: int = RELEASE_LIMIT
     ) -> list[GitHubReleaseModel]:
-        """Return the repository releases."""
+        """Return the repository releases, newest first."""
         response = await self.marketplace.async_github_api_method(
             method=self.marketplace.githubapi.repos.releases.list,
             repository=self.data.full_name,
         )
-        releases: list[GitHubReleaseModel] = []
-        for release in response.data or []:
-            if len(releases) == returnlimit:
-                break
-            if release.draft or (release.prerelease and not prerelease):
-                continue
-            if not is_valid_ref(release.tag_name):
-                continue
-            releases.append(release)
-        return releases
+        releases: list[GitHubReleaseModel] = [
+            release
+            for release in response.data or []
+            if not release.draft
+            and (prerelease or not release.prerelease)
+            and is_valid_ref(release.tag_name)
+        ]
+        return _sort_releases(releases)[:returnlimit]
 
     async def common_update_data(
         self, ignore_issues: bool = False, force: bool = False
@@ -2445,7 +2454,7 @@ class Repository:
             self.data.installed_version = version
 
     async def async_get_releases(self) -> list[GitHubReleaseModel]:
-        """Get the last 30 releases of a repository."""
+        """Get the last 30 releases of a repository, newest first."""
         response = await self.marketplace.async_github_api_method(
             method=self.marketplace.githubapi.repos.releases.list,
             repository=self.data.full_name,
@@ -2453,9 +2462,9 @@ class Repository:
         )
         # A tag ends up in the URLs the version is installed by
         releases: list[GitHubReleaseModel] = [
-            release for release in response.data if is_valid_ref(release.tag_name)
+            release for release in response.data or [] if is_valid_ref(release.tag_name)
         ]
-        return releases
+        return _sort_releases(releases)
 
     async def async_set_last_commits(self) -> None:
         """Set the last commit for the repository."""
