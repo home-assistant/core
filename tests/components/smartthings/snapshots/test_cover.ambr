@@ -93,7 +93,6 @@
 # name: test_all_entities[ikea_kadrilj][cover.kitchen_ikea_kadrilj_window_blind-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'battery_level': 37,
       <CoverEntityStateAttribute.CURRENT_POSITION: 'current_position'>: 32,
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'shade',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Kitchen IKEA KADRILJ Window blind',

@@ -22,6 +22,7 @@ CONF_OPTIONS: Final = "scan_options"
 CONF_HOSTS_LIST: Final = "hosts_list"
 CONF_HOSTS_EXCLUDE: Final = "hosts_exclude"
 CONF_MAC_EXCLUDE: Final = "mac_exclude"
+CONF_INTERVAL_SECONDS: Final = "interval_seconds"
 DEFAULT_OPTIONS: Final = "-n -sn -PR -T4 --min-rate 10 --host-timeout 5s"
 
 TRACKER_SCAN_INTERVAL: Final = 120

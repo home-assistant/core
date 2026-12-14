@@ -27,10 +27,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodweConfigEntry) -> No
             family=model_family,
             retries=3,
         )
-    except InverterError as err:
+    except (InverterError, OSError) as err:
         try:
             inverter = await async_check_port(hass, entry, host)
-        except InverterError:
+        except InverterError, OSError:
             raise ConfigEntryNotReady from err
 
     device_info = DeviceInfo(
