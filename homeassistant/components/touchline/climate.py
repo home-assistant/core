@@ -11,6 +11,7 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
@@ -125,6 +126,14 @@ class Touchline(CoordinatorEntity[TouchlineCoordinator], ClimateEntity):
     def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._room.temperature
+
+    @property
+    @override
+    def hvac_action(self) -> HVACAction | None:
+        """Return whether the thermostat is calling for heat."""
+        if (heating := self._room.heating) is None:
+            return None
+        return HVACAction.HEATING if heating else HVACAction.IDLE
 
     @property
     @override
