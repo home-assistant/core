@@ -12,19 +12,27 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, KebaServiceArgument
+from .const import (
+    CONF_FS,
+    CONF_FS_FALLBACK,
+    CONF_FS_INTERVAL,
+    CONF_FS_PERSIST,
+    CONF_FS_TIMEOUT,
+    CONF_RFID,
+    DEFAULT_FS,
+    DEFAULT_FS_FALLBACK,
+    DEFAULT_FS_INTERVAL,
+    DEFAULT_FS_PERSIST,
+    DEFAULT_FS_TIMEOUT,
+    DEFAULT_RFID,
+    DOMAIN,
+    KebaServiceArgument,
+)
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = (Platform.BINARY_SENSOR, Platform.SENSOR, Platform.LOCK, Platform.NOTIFY)
-
-CONF_RFID = "rfid"
-CONF_FS = "failsafe"
-CONF_FS_TIMEOUT = "failsafe_timeout"
-CONF_FS_FALLBACK = "failsafe_fallback"
-CONF_FS_PERSIST = "failsafe_persist"
-CONF_FS_INTERVAL = "refresh_interval"
 
 MAX_POLLING_INTERVAL = 5  # in seconds
 MAX_FAST_POLLING_COUNT = 4
@@ -34,12 +42,20 @@ CONFIG_SCHEMA = probatio.Schema(
         DOMAIN: probatio.Schema(
             {
                 probatio.Required(CONF_HOST): cv.string,
-                probatio.Optional(CONF_RFID, default="00845500"): cv.string,
-                probatio.Optional(CONF_FS, default=False): cv.boolean,
-                probatio.Optional(CONF_FS_TIMEOUT, default=30): cv.positive_int,
-                probatio.Optional(CONF_FS_FALLBACK, default=6): cv.positive_int,
-                probatio.Optional(CONF_FS_PERSIST, default=0): cv.positive_int,
-                probatio.Optional(CONF_FS_INTERVAL, default=5): cv.positive_int,
+                probatio.Optional(CONF_RFID, default=DEFAULT_RFID): cv.string,
+                probatio.Optional(CONF_FS, default=DEFAULT_FS): cv.boolean,
+                probatio.Optional(
+                    CONF_FS_TIMEOUT, default=DEFAULT_FS_TIMEOUT
+                ): cv.positive_int,
+                probatio.Optional(
+                    CONF_FS_FALLBACK, default=DEFAULT_FS_FALLBACK
+                ): cv.positive_int,
+                probatio.Optional(
+                    CONF_FS_PERSIST, default=DEFAULT_FS_PERSIST
+                ): cv.positive_int,
+                probatio.Optional(
+                    CONF_FS_INTERVAL, default=DEFAULT_FS_INTERVAL
+                ): cv.positive_int,
             }
         )
     },
