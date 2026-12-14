@@ -8,10 +8,10 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.hr_energy_qube.const import CONF_SW_VERSION, DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from . import async_shared_connections, setup_integration
@@ -112,7 +112,7 @@ async def test_setup_entry_link_settings_in_use(
     """Test setup fails when the device is in use over other link settings."""
     with patch(
         "homeassistant.components.hr_energy_qube.async_get_unit",
-        side_effect=HomeAssistantError("in use"),
+        side_effect=ModbusDeviceInUseError("in use"),
     ):
         await setup_integration(hass, mock_config_entry)
 

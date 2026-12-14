@@ -15,11 +15,11 @@ from homeassistant.components.hr_energy_qube.const import (
     DOMAIN,
     MDNS_LOOKUP_TIMEOUT,
 )
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -139,7 +139,7 @@ async def test_flow_link_settings_in_use(hass: HomeAssistant) -> None:
     )
     with patch(
         "homeassistant.components.hr_energy_qube.config_flow.async_get_temporary_unit",
-        side_effect=HomeAssistantError,
+        side_effect=ModbusDeviceInUseError,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "1.2.3.4"}
