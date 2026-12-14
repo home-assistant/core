@@ -170,37 +170,12 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    @override
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
+    def _show_api_key_form(
+        self, errors: dict[str, str] | None = None
     ) -> ConfigFlowResult:
-        """Select the type of prices to track."""
-        if user_input is not None:
-            self.station_category = user_input[CONF_STATION_CATEGORY]
-            return await self.async_step_api_key()
-
-        return self.async_show_form(step_id="user", data_schema=STATION_CATEGORY_SCHEMA)
-
-    async def async_step_api_key(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Validate the API key and load companies."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            self._async_abort_entries_match(user_input)
-            api = Braendstofpriser(user_input[CONF_API_KEY], user_agent=SERVER_SOFTWARE)
-            companies, error = await _async_fetch_companies(api, self.station_category)
-            if error is None:
-                self.api = api
-                self.companies = companies
-                self.user_input = dict(user_input)
-                return await self.async_step_company_selection()
-
-            errors["base"] = error
-
+        """Show the API key form."""
         return self.async_show_form(
-            step_id="api_key",
+            step_id="user",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(probatio.Secret(CONF_API_KEY)): str,
@@ -208,6 +183,45 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
             description_placeholders={"website_url": WEBSITE_URL},
+        )
+
+    @override
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Collect the API key before asking for the station category."""
+        if user_input is None:
+            return self._show_api_key_form()
+
+        self._async_abort_entries_match(user_input)
+        self.api = Braendstofpriser(user_input[CONF_API_KEY], user_agent=SERVER_SOFTWARE)
+        self.user_input = dict(user_input)
+        return await self.async_step_station_category()
+
+    async def async_step_station_category(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Load companies for the selected category using the supplied key."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            self.station_category = user_input[CONF_STATION_CATEGORY]
+            companies, error = await _async_fetch_companies(
+                self.api, self.station_category
+            )
+            if error is None:
+                self.companies = companies
+                return await self.async_step_company_selection()
+
+            if error == "invalid_api_key":
+                return self._show_api_key_form({"base": error})
+
+            errors["base"] = error
+
+        return self.async_show_form(
+            step_id="station_category",
+            data_schema=STATION_CATEGORY_SCHEMA,
+            errors=errors,
         )
 
     async def async_step_company_selection(

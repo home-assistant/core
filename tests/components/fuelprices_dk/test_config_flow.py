@@ -92,13 +92,13 @@ async def test_full_user_flow(
     mock_braendstofpriser.list_companies.assert_not_awaited()
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], selection
-    )
-    assert result["step_id"] == "api_key"
-
-    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
     )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "station_category"
+    mock_braendstofpriser.list_companies.assert_not_awaited()
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], selection)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "company_selection"
 
@@ -152,18 +152,23 @@ async def test_user_flow_recovers_from_api_errors(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+        result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "api_key"
     assert result["errors"] == {"base": error}
+    if error == "invalid_api_key":
+        assert result["step_id"] == "user"
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
+        )
 
+    assert result["step_id"] == "station_category"
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "company_selection"
@@ -189,9 +194,6 @@ async def test_user_flow_duplicate_api_key_aborts(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
-    )
-    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
     )
 
@@ -215,10 +217,10 @@ async def test_user_flow_station_error_returns_to_company_selection(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+        result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_API_KEY: TEST_API_KEY}
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"company": TEST_COMPANY}
@@ -256,10 +258,10 @@ async def test_user_flow_allows_different_api_key(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+        result["flow_id"], {CONF_API_KEY: "other-api-key"}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_API_KEY: "other-api-key"}
+        result["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "company_selection"
@@ -305,16 +307,16 @@ async def test_overlapping_setup_flows_reject_duplicates(
         DOMAIN, context={"source": SOURCE_USER}
     )
     await hass.config_entries.flow.async_configure(
-        first_flow["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
-    )
-    await hass.config_entries.flow.async_configure(
         first_flow["flow_id"], {CONF_API_KEY: TEST_API_KEY}
     )
     await hass.config_entries.flow.async_configure(
-        second_flow["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
+        first_flow["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
     await hass.config_entries.flow.async_configure(
         second_flow["flow_id"], {CONF_API_KEY: api_key}
+    )
+    await hass.config_entries.flow.async_configure(
+        second_flow["flow_id"], {CONF_STATION_CATEGORY: CATEGORY_FUEL}
     )
     first = await hass.config_entries.flow.async_configure(
         first_flow["flow_id"], {"company": TEST_COMPANY}
