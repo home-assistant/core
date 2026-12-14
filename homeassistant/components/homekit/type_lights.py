@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any, override
-import weakref
 
 from pyhap.const import CATEGORY_LIGHTBULB
 from pyhap.delegates import ServiceDelegate
@@ -154,6 +153,16 @@ class _LightCommandSlot:
         self._waiting_value: _LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
+
+    @property
+    def in_use(self) -> bool:
+        """Whether a replacement accessory would miss something without this slot."""
+        return (
+            self._active is not None
+            or self._waiting is not None
+            or self.pending_turn_on
+            or self.pending_turn_off
+        )
 
     @property
     def _waiting(self) -> _LightCommand | None:
@@ -422,10 +431,8 @@ class Light(HomeAccessory):
                 self.hass, self._async_run_light_command, self._async_discard_curve
             )
         else:
-            slots: weakref.WeakValueDictionary[tuple[str, str], _LightCommandSlot] = (
-                self.hass.data.setdefault(
-                    DATA_LIGHT_COMMANDS, weakref.WeakValueDictionary()
-                )
+            slots: dict[tuple[str, str], _LightCommandSlot] = self.hass.data.setdefault(
+                DATA_LIGHT_COMMANDS, {}
             )
             slot_key = (self.driver.entry_id, self.entity_id)
             if (slot := slots.get(slot_key)) is None:

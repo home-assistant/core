@@ -2,10 +2,12 @@
 
 import asyncio
 import base64
+from collections.abc import Callable, Coroutine
 from datetime import timedelta
+import gc
 import time
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 from freezegun.api import FrozenDateTimeFactory
@@ -51,6 +53,7 @@ from homeassistant.components.homekit.const import (
     CONF_MIN_COLOR_TEMP_KELVIN,
     CONF_RGB_BELOW_KELVIN,
     CONF_WARM_RGB_COLOR,
+    DATA_LIGHT_COMMANDS,
     DOMAIN,
     HOMEKIT_MODE_BRIDGE,
     SERV_LIGHTBULB,
@@ -2932,3 +2935,108 @@ async def test_a_curve_point_still_coalescing_is_dropped_when_the_light_goes_off
     assert len(call_turn_on) == 1
     assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
     assert LightServiceArgument.COLOR_TEMP_KELVIN not in call_turn_on[0].data
+
+
+async def _switch_off_and_collect_the_accessory(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Send an Off the light does not report, then drop the accessory for good."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _send_chars(hk_driver, acc, {"on": 0})
+    await _wait_for_light_coalesce(hass)
+    acc.async_stop()
+    hk_driver.accessory = None
+    del acc
+    gc.collect()
+
+
+async def test_the_replacement_inherits_an_unconfirmed_off_after_garbage_collection(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The slot does not die with the accessory that was torn down."""
+    await _switch_off_and_collect_the_accessory(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    new = Light(
+        hass,
+        hk_driver,
+        "Light",
+        "light.demo",
+        1,
+        {CONF_ADAPTIVE_LIGHTING: True},
+    )
+    hk_driver.add_accessory(new)
+    new.run()
+    await _send_chars(hk_driver, new, {"color_temp": 300})
+    await _wait_for_light_coalesce(hass)
+
+    assert new.turn_off_pending
+    assert not call_turn_on
+
+
+async def _setup_and_unload_bridge_entry(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    use_the_bridge: Callable[[], Coroutine[Any, Any, None]],
+) -> MockConfigEntry:
+    """Use the bridge of a config entry and unload the entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock bridge", CONF_PORT: 12345},
+        options={},
+    )
+    entry.add_to_hass(hass)
+    hk_driver.entry_id = entry.entry_id
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
+        patch(
+            "homeassistant.components.network.async_get_source_ip",
+            return_value="1.2.3.4",
+        ),
+        patch(
+            "homeassistant.components.homekit.async_port_is_available",
+            return_value=True,
+        ),
+    ):
+        mock_homekit.return_value = homekit = MagicMock()
+        homekit.async_start = AsyncMock()
+        homekit.async_stop = AsyncMock()
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        await use_the_bridge()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+    return entry
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_unloading_the_entry_drops_the_slots_with_nothing_to_carry(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """An idle slot does not stay in memory after the bridge is unloaded."""
+
+    async def add_light() -> None:
+        await _setup_light(hass, hk_driver)
+
+    entry = await _setup_and_unload_bridge_entry(hass, hk_driver, add_light)
+
+    assert (entry.entry_id, "light.demo") not in hass.data[DATA_LIGHT_COMMANDS]
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_unloading_keeps_an_unconfirmed_off_until_the_entry_is_removed(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A bridge reload is an unload, so the request on its way is carried over."""
+
+    async def switch_off() -> None:
+        await _switch_off_and_collect_the_accessory(hass, hk_driver)
+
+    entry = await _setup_and_unload_bridge_entry(hass, hk_driver, switch_off)
+    assert hass.data[DATA_LIGHT_COMMANDS][entry.entry_id, "light.demo"].pending_turn_off
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (entry.entry_id, "light.demo") not in hass.data[DATA_LIGHT_COMMANDS]

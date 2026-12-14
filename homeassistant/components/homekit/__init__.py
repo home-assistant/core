@@ -109,6 +109,7 @@ from .const import (
     CONF_LINKED_PM25_SENSOR,
     CONF_LINKED_TEMPERATURE_SENSOR,
     CONFIG_OPTIONS,
+    DATA_LIGHT_COMMANDS,
     DEFAULT_EXCLUDE_ACCESSORY_MODE,
     DEFAULT_HOMEKIT_MODE,
     DEFAULT_PORT,
@@ -308,6 +309,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
     entry_data = entry.runtime_data
     homekit = entry_data.homekit
     await homekit.async_stop()
+    # A reload is an unload followed by a setup, so what is still on its way
+    # stays for the accessory that replaces this one.
+    _async_drop_light_commands(hass, entry.entry_id, keep_in_use=True)
 
     logged_shutdown_wait = False
     for _ in range(SHUTDOWN_TIMEOUT):
@@ -323,9 +327,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Remove a config entry."""
+    _async_drop_light_commands(hass, entry.entry_id, keep_in_use=False)
     await hass.async_add_executor_job(
         remove_state_files_for_entry_id, hass, entry.entry_id
     )
+
+
+@callback
+def _async_drop_light_commands(
+    hass: HomeAssistant, entry_id: str, *, keep_in_use: bool
+) -> None:
+    """Forget the light command slots of a config entry."""
+    slots = hass.data.get(DATA_LIGHT_COMMANDS, {})
+    for key, slot in list(slots.items()):
+        if key[0] == entry_id and not (keep_in_use and slot.in_use):
+            del slots[key]
 
 
 @callback
