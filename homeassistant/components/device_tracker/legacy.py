@@ -64,10 +64,7 @@ from .const import (
     ATTR_CONSIDER_HOME,
     ATTR_DEV_ID,
     ATTR_GPS,
-    ATTR_HOST_NAME,
     ATTR_LOCATION_NAME,
-    ATTR_MAC,
-    ATTR_SOURCE_TYPE,
     CONF_CONSIDER_HOME,
     CONF_NEW_DEVICE_DEFAULTS,
     CONF_SCAN_INTERVAL,
@@ -86,6 +83,10 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_SEE: Final = "see"
+
+_ATTR_HOST_NAME: Final = "host_name"
+_ATTR_MAC: Final = "mac"
+_ATTR_SOURCE_TYPE: Final = "source_type"
 
 SOURCE_TYPES = [cls.value for cls in SourceType]
 
@@ -113,17 +114,17 @@ PLATFORM_SCHEMA_BASE: Final[probatio.Schema] = cv.PLATFORM_SCHEMA_BASE.extend(
 
 SERVICE_SEE_PAYLOAD_SCHEMA: Final[probatio.Schema] = probatio.Schema(
     probatio.All(
-        probatio.AtLeastOne(ATTR_MAC, ATTR_DEV_ID),
+        probatio.AtLeastOne(_ATTR_MAC, ATTR_DEV_ID),
         {
-            ATTR_MAC: cv.string,
+            _ATTR_MAC: cv.string,
             ATTR_DEV_ID: cv.string,
-            ATTR_HOST_NAME: cv.string,
+            _ATTR_HOST_NAME: cv.string,
             ATTR_LOCATION_NAME: cv.string,
             ATTR_GPS: cv.gps,
             ATTR_GPS_ACCURACY: cv.positive_int,
             ATTR_BATTERY: cv.positive_int,
             ATTR_ATTRIBUTES: dict,
-            ATTR_SOURCE_TYPE: probatio.Coerce(SourceType),
+            _ATTR_SOURCE_TYPE: probatio.Coerce(SourceType),
             ATTR_CONSIDER_HOME: cv.time_period,
             # Temp workaround for iOS app introduced in 0.65
             probatio.Optional("battery_status"): str,
@@ -195,9 +196,9 @@ def see(
     data: dict[str, Any] = {
         key: value
         for key, value in (
-            (ATTR_MAC, mac),
+            (_ATTR_MAC, mac),
             (ATTR_DEV_ID, dev_id),
-            (ATTR_HOST_NAME, host_name),
+            (_ATTR_HOST_NAME, host_name),
             (ATTR_LOCATION_NAME, location_name),
             (ATTR_GPS, gps),
             (ATTR_GPS_ACCURACY, gps_accuracy),
@@ -726,8 +727,8 @@ class DeviceTracker:
             EVENT_NEW_DEVICE,
             {
                 ATTR_ENTITY_ID: device.entity_id,
-                ATTR_HOST_NAME: device.host_name,
-                ATTR_MAC: device.mac,
+                _ATTR_HOST_NAME: device.host_name,
+                _ATTR_MAC: device.mac,
             },
         )
 

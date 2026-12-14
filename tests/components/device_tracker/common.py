@@ -11,9 +11,7 @@ from homeassistant.components.device_tracker import (
     ATTR_BATTERY,
     ATTR_DEV_ID,
     ATTR_GPS,
-    ATTR_HOST_NAME,
     ATTR_LOCATION_NAME,
-    ATTR_MAC,
     DOMAIN,
     SERVICE_SEE,
     DeviceScanner,
@@ -41,9 +39,9 @@ def async_see(
     data = {
         key: value
         for key, value in (
-            (ATTR_MAC, mac),
+            ("mac", mac),
             (ATTR_DEV_ID, dev_id),
-            (ATTR_HOST_NAME, host_name),
+            ("host_name", host_name),
             (ATTR_LOCATION_NAME, location_name),
             (ATTR_GPS, gps),
             (ATTR_GPS_ACCURACY, gps_accuracy),
