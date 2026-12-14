@@ -2246,7 +2246,7 @@ pydaikin==2.24.3
 pydanfossair==1.0.0
 
 # homeassistant.components.llm
-pydantic-monty==1.6.0
+pydantic-monty==1.7.0
 
 # homeassistant.components.deako
 pydeako-community==0.7.1

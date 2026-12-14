@@ -506,9 +506,15 @@ async def test_sandbox_cannot_start(api_instance: llm.APIInstance) -> None:
 
 def _sandbox_count() -> int:
     """Return the number of running sandbox processes."""
-    return sum(
-        child.name() == "monty" for child in psutil.Process().children(recursive=True)
-    )
+    count = 0
+    for child in psutil.Process().children(recursive=True):
+        try:
+            # A cancelled worker can remain in the process table until Monty reaps it.
+            if child.name() == "monty" and child.status() != psutil.STATUS_ZOMBIE:
+                count += 1
+        except psutil.NoSuchProcess:
+            continue
+    return count
 
 
 async def test_sandbox_lives_with_chat_session(
