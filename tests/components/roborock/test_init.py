@@ -946,3 +946,72 @@ async def test_dynamic_device_discovery(
     state_2 = hass.states.get(sensor_entity_id_2)
     assert state_2 is not None
     assert state_2.state == "100"
+
+
+@pytest.mark.parametrize("platforms", [[Platform.IMAGE, Platform.SENSOR]])
+async def test_offline_startup_loads_cached_maps_and_defers_cloud_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_roborock_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test offline startup loads cached maps and defers cloud API verification."""
+    assert fake_vacuum.v1_properties is not None
+    fake_vacuum.is_connected = True
+    fake_vacuum.is_local_connected = False
+    fake_vacuum.v1_properties.status.refresh.side_effect = RoborockException("offline")
+
+    cached_map_info = fake_vacuum.v1_properties.home.home_map_info
+    fake_vacuum.v1_properties.home.home_map_info = None
+
+    async def load_cached_home() -> None:
+        fake_vacuum.v1_properties.home.home_map_info = cached_map_info
+
+    fake_vacuum.v1_properties.home.discover_home.side_effect = load_cached_home
+
+    await async_setup_component(hass, HA_DOMAIN, {})
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_roborock_entry.state is ConfigEntryState.LOADED
+    fake_vacuum.v1_properties.home.discover_home.assert_awaited_once()
+    assert hass.states.get("image.roborock_s7_maxv_upstairs") is not None
+    assert len(issue_registry.issues) == 0
+
+    # Once the vacuum comes back online, _async_setup retries and verifies the API.
+    fake_vacuum.v1_properties.status.refresh.side_effect = None
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: "sensor.roborock_s7_maxv_battery"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert len(issue_registry.issues) == 1
+    assert (
+        DOMAIN,
+        f"cloud_api_used_{mock_roborock_entry.entry_id}_{slugify(fake_vacuum.duid)}",
+    ) in issue_registry.issues
+
+
+@pytest.mark.parametrize("platforms", [[Platform.IMAGE]])
+async def test_offline_startup_discover_home_failure(
+    hass: HomeAssistant,
+    mock_roborock_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test offline startup tolerates discover_home failure when no cache exists."""
+    assert fake_vacuum.v1_properties is not None
+    fake_vacuum.v1_properties.status.refresh.side_effect = RoborockException("offline")
+    fake_vacuum.v1_properties.home.home_map_info = None
+    fake_vacuum.v1_properties.home.discover_home.side_effect = RoborockException(
+        "no cache"
+    )
+
+    await hass.config_entries.async_setup(mock_roborock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_roborock_entry.state is ConfigEntryState.LOADED
+    fake_vacuum.v1_properties.home.discover_home.assert_awaited_once()
+    assert hass.states.get("image.roborock_s7_maxv_upstairs") is None
