@@ -8,6 +8,7 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
+    FAN_TOP,
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
@@ -15,7 +16,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.components.coolmaster.climate import FAN_MODES
+from homeassistant.components.coolmaster.climate import FAN_MODES, FAN_VERY_LOW
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
@@ -32,6 +33,7 @@ async def test_climate_state(
     assert hass.states.get("climate.l1_102").state == HVACMode.COOL
     assert hass.states.get("climate.l1_103").state == HVACMode.COOL
     assert hass.states.get("climate.l1_104").state == HVACMode.COOL
+    assert hass.states.get("climate.l1_105").state == HVACMode.COOL
 
 
 async def test_climate_friendly_name(
@@ -58,6 +60,10 @@ async def test_climate_friendly_name(
     assert (
         hass.states.get("climate.l1_104").attributes[EntityStateAttribute.FRIENDLY_NAME]
         == "L1.104"
+    )
+    assert (
+        hass.states.get("climate.l1_105").attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "L1.105"
     )
 
 
@@ -120,6 +126,12 @@ async def test_climate_temperature(
         ]
         == 25
     )
+    assert (
+        hass.states.get("climate.l1_105").attributes[
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE
+        ]
+        == 25
+    )
 
 
 async def test_climate_thermostat(
@@ -157,6 +169,12 @@ async def test_climate_thermostat(
         ]
         == 25
     )
+    assert (
+        hass.states.get("climate.l1_105").attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 25
+    )
 
 
 async def test_climate_hvac_modes(
@@ -176,6 +194,7 @@ async def test_climate_hvac_modes(
         "climate.l1_102",
         "climate.l1_103",
         "climate.l1_104",
+        "climate.l1_105",
     ):
         assert (
             hass.states.get(unit).attributes[
@@ -208,7 +227,7 @@ async def test_climate_fan_mode(
         hass.states.get("climate.l1_102").attributes[
             ClimateEntityStateAttribute.FAN_MODE
         ]
-        is None
+        == FAN_VERY_LOW
     )
     assert (
         hass.states.get("climate.l1_103").attributes[
@@ -221,6 +240,12 @@ async def test_climate_fan_mode(
             ClimateEntityStateAttribute.FAN_MODE
         ]
         is None
+    )
+    assert (
+        hass.states.get("climate.l1_105").attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == FAN_TOP
     )
 
 
@@ -240,6 +265,7 @@ async def test_climate_fan_modes(
         "climate.l1_102",
         "climate.l1_103",
         "climate.l1_104",
+        "climate.l1_105",
     ):
         assert (
             hass.states.get(unit).attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
