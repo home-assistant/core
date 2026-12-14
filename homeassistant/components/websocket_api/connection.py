@@ -379,7 +379,7 @@ class ActiveConnection:
             code = const.ERR_INVALID_FORMAT
             err_message = humanize_error(msg, err)
             # Live condition tests can receive incomplete values during editing.
-if msg.get("type") == "subscribe_condition" and err.path[:1] == ["condition"]:
+            if msg.get("type") == "subscribe_condition" and err.path[:1] == ["condition"]:
                 log_handler = self.logger.debug
         elif isinstance(err, TimeoutError):
             code = const.ERR_TIMEOUT
