@@ -232,9 +232,13 @@ class ToGrillEstimateSensor(ToGrillEntity, SensorEntity):
         self._attr_native_value = self._get_value()
 
     def _get_value(self) -> StateType | datetime:
+        value = None
         if estimate := self.coordinator.estimator.estimate(self._probe_number):
-            return self._value_fn(estimate)
-        return None
+            value = self._value_fn(estimate)
+        if value is None:
+            # Start over, so a value after unknown is not held back
+            self._value_fn = self.entity_description.create_value_fn()
+        return value
 
     @callback
     @override

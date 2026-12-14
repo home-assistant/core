@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
+from freezegun import freeze_time
 from habluetooth import BluetoothServiceInfoBleak
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -202,7 +203,6 @@ async def _cook(
     target: float | None,
 ) -> None:
     """Feed 20 minutes of probe 1 temperatures, starting at 12:00."""
-    start = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     mock_client.mocked_notify(
         PacketA0Notify(
             battery=100,
@@ -222,10 +222,11 @@ async def _cook(
             temperature_1=target,
         )
     )
-    with patch("homeassistant.components.togrill.coordinator.dt_util.utcnow") as utcnow:
+    # Frozen only after setup, a frozen clock breaks the Bluetooth connection
+    with freeze_time(datetime(2026, 1, 1, 12, 0, tzinfo=UTC)) as frozen:
         for seconds in range(0, 1200, 10):
-            utcnow.return_value = start + timedelta(seconds=seconds)
             mock_client.mocked_notify(PacketA1Notify([temperature(seconds), None]))
+            frozen.tick(timedelta(seconds=10))
     await hass.async_block_till_done()
 
 
@@ -338,12 +339,7 @@ def _done(seconds: int) -> datetime:
         pytest.param([_done(0), None], STATE_UNKNOWN, id="unknown_updates"),
         pytest.param(
             [_done(0), None, _done(30)],
-            "2026-01-01T12:30:00+00:00",
-            id="known_again_kept",
-        ),
-        pytest.param(
-            [_done(0), None, _done(90)],
-            "2026-01-01T12:31:30+00:00",
+            "2026-01-01T12:30:30+00:00",
             id="known_again_updates",
         ),
     ],
@@ -378,3 +374,45 @@ async def test_estimated_done_ignores_variance(
     state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
     assert state
     assert state.state == expected
+
+
+async def test_estimated_done_restarts_without_estimate(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+) -> None:
+    """Test a done time after no estimate at all is not held back."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    with patch(
+        "homeassistant.components.togrill.coordinator.DeviceEstimator", autospec=True
+    ) as estimator:
+        estimator.return_value.estimate.return_value = None
+        await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    estimates = [
+        Estimate(
+            phase=Phase.HEATING,
+            temperature=40.0,
+            rate=1.0,
+            remaining=None,
+            done=_done(0),
+            ambient=None,
+        ),
+        None,
+        Estimate(
+            phase=Phase.HEATING,
+            temperature=40.0,
+            rate=1.0,
+            remaining=None,
+            done=_done(30),
+            ambient=None,
+        ),
+    ]
+    for estimate in estimates:
+        estimator.return_value.estimate.return_value = estimate
+        mock_client.mocked_notify(PacketA1Notify([40.0, None]))
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.pro_05_probe_1_estimated_done")
+    assert state
+    assert state.state == "2026-01-01T12:30:30+00:00"

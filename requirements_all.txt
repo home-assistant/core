@@ -3387,7 +3387,7 @@ tmodbus==1.1.0
 todoist-api-python==4.0.1
 
 # homeassistant.components.togrill
-togrill-bluetooth==0.11.0
+togrill-bluetooth[estimator]==0.11.0
 
 # homeassistant.components.tolo
 tololib==1.2.2
