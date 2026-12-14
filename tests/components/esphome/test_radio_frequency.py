@@ -1,5 +1,7 @@
 """Test ESPHome radio frequency platform."""
 
+from collections.abc import Callable
+
 from aioesphomeapi import (
     APIClient,
     APIConnectionError,
@@ -330,3 +332,38 @@ async def test_radio_frequency_supported_frequency_ranges(
         hass, 868_000_000, ModulationType.OOK
     )
     assert len(transmitters) == 0
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "get_entities"),
+    [
+        pytest.param(
+            RadioFrequencyCapability.TRANSMITTER,
+            radio_frequency.async_get_transmitters,
+            id="transmitter",
+        ),
+        pytest.param(
+            RadioFrequencyCapability.RECEIVER,
+            radio_frequency.async_get_receivers,
+            id="receiver",
+        ),
+    ],
+)
+async def test_radio_frequency_unspecified_frequency_range(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    capabilities: RadioFrequencyCapability,
+    get_entities: Callable[[HomeAssistant, int, ModulationType], list[str]],
+) -> None:
+    """Test a device reporting no frequency range supports any frequency."""
+    await _mock_rf_device(
+        mock_esphome_device,
+        mock_client,
+        capabilities,
+        frequency_min=0,
+        frequency_max=0,
+    )
+
+    for frequency in (315_000_000, 433_920_000, 868_000_000):
+        assert get_entities(hass, frequency, ModulationType.OOK) == [ENTITY_ID]

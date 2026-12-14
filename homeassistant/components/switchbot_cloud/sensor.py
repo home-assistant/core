@@ -303,6 +303,9 @@ SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Smart Lock Pro Wifi": (BATTERY_DESCRIPTION,),
     "Smart SwitchBot UWB Lock": (BATTERY_DESCRIPTION,),
     "Smart Lock Nano": (BATTERY_DESCRIPTION,),
+    "Keypad Touch": (BATTERY_DESCRIPTION,),
+    "Keypad Vision": (BATTERY_DESCRIPTION,),
+    "Keypad Vision Pro": (BATTERY_DESCRIPTION,),
     "Relay Switch 2PM": (
         RELAY_SWITCH_2PM_POWER_DESCRIPTION,
         RELAY_SWITCH_2PM_VOLTAGE_DESCRIPTION,

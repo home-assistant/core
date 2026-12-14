@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aioamazondevices.structures import AmazonSchedule
+from aioamazondevices.structures import AmazonDevice, AmazonSchedule
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -107,17 +107,28 @@ def mock_amazon_devices_client() -> Generator[AsyncMock]:
         dnd_event_handler: list[Callable[[dict[str, bool]], Awaitable[None]]] = []
         client.on_dnd_event.append.side_effect = dnd_event_handler.append
 
+        dnd_states: dict[str, bool] = {}
+
         async def _sync_dnd_state() -> None:
             assert dnd_event_handler, "on_dnd_event handler was not registered"
-            await dnd_event_handler[0](
+            dnd_states.clear()
+            dnd_states.update(
                 {
                     serial_num: False
                     for serial_num, device in client.get_devices_data.return_value.items()
                     if device.voice_control_supported
                 }
             )
+            await dnd_event_handler[0](dict(dnd_states))
 
         client.sync_dnd_state = AsyncMock(side_effect=_sync_dnd_state)
+
+        async def _set_do_not_disturb(device: AmazonDevice, enable: bool) -> None:
+            assert dnd_event_handler, "on_dnd_event handler was not registered"
+            dnd_states[device.serial_number] = enable
+            await dnd_event_handler[0](dict(dnd_states))
+
+        client.set_do_not_disturb = AsyncMock(side_effect=_set_do_not_disturb)
 
         async def _start_http2_processing(*_args, **_kwargs) -> asyncio.Task[None]:
             async def _completed_task() -> None:

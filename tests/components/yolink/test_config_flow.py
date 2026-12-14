@@ -8,9 +8,14 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator
 from yolink.const import OAUTH2_AUTHORIZE, OAUTH2_TOKEN
-from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.home_manager import YoLinkHomeInfo
+from yolink.endpoint import Endpoints
+from yolink.exception import (
+    YoLinkAuthFailError,
+    YoLinkClientError,
+    YoLinkConnectionError,
+)
 
+from homeassistant.components.yolink.api import YoLinkHomeInfo
 from homeassistant.components.yolink.const import (
     AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
@@ -45,6 +50,7 @@ HOME_LOOKUP_FAILURES = [
         id="client_error",
     ),
     pytest.param(TimeoutError(), "cannot_connect", id="timeout"),
+    pytest.param(YoLinkConnectionError(), "cannot_connect", id="connection_error"),
     pytest.param(RuntimeError("Boom"), "unknown", id="unexpected_error"),
 ]
 
@@ -438,15 +444,15 @@ async def test_oauth_reauthentication_aborts_when_home_lookup_fails(
 
 
 @pytest.mark.parametrize(
-    ("home_info", "title"),
+    ("home_name", "title"),
     [
         pytest.param(
-            YoLinkHomeInfo(id=TEST_HOME_ID, name=TEST_HOME_NAME),
+            TEST_HOME_NAME,
             TEST_HOME_NAME,
             id="named_home",
         ),
         pytest.param(
-            YoLinkHomeInfo(id=TEST_HOME_ID, name=None),
+            None,
             "YoLink Home",
             id="unnamed_home",
         ),
@@ -454,14 +460,19 @@ async def test_oauth_reauthentication_aborts_when_home_lookup_fails(
 )
 async def test_uac_flow(
     hass: HomeAssistant,
-    mock_get_home_info: AsyncMock,
-    mock_uac_auth_mgr: MagicMock,
+    aioclient_mock: AiohttpClientMocker,
     mock_setup_entry: AsyncMock,
-    home_info: YoLinkHomeInfo,
+    home_name: str | None,
     title: str,
 ) -> None:
     """Test the UAC flow creates an entry keyed by home id."""
-    mock_get_home_info.return_value = home_info
+    aioclient_mock.post(
+        OAUTH2_TOKEN, json={"access_token": "uac-token", "expires_in": 3600}
+    )
+    aioclient_mock.post(
+        Endpoints.US.value.url,
+        json={"code": "000000", "data": {"id": TEST_HOME_ID, "name": home_name}},
+    )
 
     flow_id = await _async_start_uac_flow(hass)
 
@@ -481,8 +492,57 @@ async def test_uac_flow(
     }
     assert result["result"].unique_id == TEST_HOME_ID
     assert len(mock_setup_entry.mock_calls) == 1
-    mock_uac_auth_mgr.assert_called_once_with(ANY, TEST_UAID, TEST_SECRET_KEY)
-    mock_get_home_info.assert_awaited_once_with(mock_uac_auth_mgr.return_value)
+
+
+@pytest.mark.parametrize(
+    "home_data",
+    [
+        pytest.param(["home"], id="non_dict_data"),
+        pytest.param({"name": TEST_HOME_NAME}, id="missing_id"),
+        pytest.param({"id": ""}, id="empty_id"),
+        pytest.param({"id": 123}, id="non_string_id"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_uac_flow_malformed_home_response(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    home_data: dict[str, str | int] | list[str],
+) -> None:
+    """Test that the UAC flow rejects malformed home data and can recover."""
+    aioclient_mock.post(
+        OAUTH2_TOKEN, json={"access_token": "uac-token", "expires_in": 3600}
+    )
+    aioclient_mock.post(
+        Endpoints.US.value.url, json={"code": "000000", "data": home_data}
+    )
+
+    flow_id = await _async_start_uac_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_UAID: TEST_UAID, CONF_SECRET_KEY: TEST_SECRET_KEY}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "uac"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        OAUTH2_TOKEN, json={"access_token": "uac-token", "expires_in": 3600}
+    )
+    aioclient_mock.post(
+        Endpoints.US.value.url,
+        json={"code": "000000", "data": {"id": TEST_HOME_ID, "name": TEST_HOME_NAME}},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_UAID: TEST_UAID, CONF_SECRET_KEY: TEST_SECRET_KEY}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == TEST_HOME_ID
 
 
 @pytest.mark.parametrize(

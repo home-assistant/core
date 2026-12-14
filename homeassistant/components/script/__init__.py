@@ -1,16 +1,21 @@
 """Support for scripts."""
 
+from functools import partial
 from typing import Any
 
 from homeassistant.components import websocket_api
 from homeassistant.const import CONF_MODE, STATE_ON
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .config import ScriptConfig
 from .const import (
-    ATTR_LAST_TRIGGERED,
+    _DEPRECATED_ATTR_LAST_TRIGGERED as _DEPRECATED_ATTR_LAST_TRIGGERED,
     DOMAIN,
     EVENT_SCRIPT_STARTED,
     LOGGER,
@@ -224,3 +229,9 @@ def websocket_config(
             "config": script.raw_config,
         },
     )
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
