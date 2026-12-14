@@ -1,44 +1,58 @@
 {
   "Solution_2000_3000": {
-    "latest_version": "v2.1.3.0",
-    "filename": "sol_2.1.3.0.update",
-    "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.0/sol_2.1.3.0.update",
+    "latest_version": "v2.2.1",
+    "filename": "sol_2.2.1.2.update",
+    "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.1/sol_2.2.1.2.update",
+    "sha256": "e8f93a86541701ef00deae3243f5b05929dcc22cb5a70b60ef1eb58e5cd18cb0",
     "release_notes_url": ""
   },
   "Solution_2100_3100": {
     "latest_version": "v1.1.0",
     "filename": "sol31_1100.update",
     "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.1/sol31_1100.update",
+    "sha256": "6767e9bb310f4596ab05c8eb98e05ad0558862855fd78a2f3cdbf70df0cb0acd",
     "release_notes_url": ""
   },
-  "Solution_4000_4100": {
+  "Solution_4000": {
+    "latest_version": "v1.1.1",
+    "filename": "sol4_1110.update",
+    "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.1/sol4_1110.update",
+    "sha256": "3355087d3cbdd2182610e1595581069240a1deb78b799660e0dd5c3adc1ebf57",
+    "release_notes_url": ""
+  },
+  "Solution_4100": {
     "latest_version": "v1.1.0",
     "filename": "sol41_1100.update",
     "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.1/sol41_1100.update",
+    "sha256": "3e220d2c23359118d61aa1e64a6384ed94dab151574170b2287013e8cd1094ed",
     "release_notes_url": ""
   },
   "B_Series": {
     "latest_version": "v3.15.110",
     "filename": "B3512_B4512_B5512_B6512_3.15.110.fwr",
     "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.0/B3512_B4512_B5512_B6512_3.15.110.fwr",
+    "sha256": "0b24a2ee3102574883b28926c9e41450919fa6c7e93f73af701e93d44cd9d7f4",
     "release_notes_url": ""
   },
   "G_Series": {
     "latest_version": "v3.15.110",
     "filename": "B8512_B9512_3.15.110.fwr",
     "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.0/B8512_B9512_3.15.110.fwr",
+    "sha256": "86cb3c9c3ea76f21d243b58a1f6557febd3d80c35437fdff7c853702d8c3ee93",
     "release_notes_url": ""
   },
   "Module_B426_M": {
     "latest_version": "v3.15.232",
     "filename": "B426M_3.15.232.kfw",
     "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.0/B426M_3.15.232.kfw",
+    "sha256": "08f734e123dca5af660ed16e3e374452086cd357b0ef87ec42d01019ebdd1b65",
     "release_notes_url": ""
   },
   "Module_B428_M": {
     "latest_version": "v1.00.000",
     "filename": "B428M_1.00.000.kfw",
     "download_url": "https://github.com/jayvarads/firmware-updates/releases/download/1.1/B428M_1.00.000.kfw",
+    "sha256": "5a7e160f6fee9cd21abd47e864f4303620cc5b3f4ef56116e4b6b92d3f6f6211",
     "release_notes_url": ""
   }
 }

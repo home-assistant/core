@@ -172,7 +172,7 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bosch Solution 3000 Firmware',
       <UpdateEntityStateAttribute.IN_PROGRESS: 'in_progress'>: False,
       <UpdateEntityStateAttribute.INSTALLED_VERSION: 'installed_version'>: '1.0.0',
-      <UpdateEntityStateAttribute.LATEST_VERSION: 'latest_version'>: 'v2.1.3.0',
+      <UpdateEntityStateAttribute.LATEST_VERSION: 'latest_version'>: 'v2.2.1',
       <UpdateEntityStateAttribute.RELEASE_SUMMARY: 'release_summary'>: None,
       <UpdateEntityStateAttribute.RELEASE_URL: 'release_url'>: None,
       <UpdateEntityStateAttribute.SKIPPED_VERSION: 'skipped_version'>: None,
