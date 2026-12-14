@@ -4,7 +4,6 @@ import asyncio
 from ipaddress import IPv4Address
 from typing import cast
 
-from aiohttp import ClientSession
 from mitsubishi_comfort import DeviceInfo, probe_candidate_ips
 import probatio
 
@@ -17,11 +16,14 @@ from homeassistant.components.repairs import (
 from homeassistant.config_entries import OperationNotAllowed, UnknownEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import CONF_ADDRESSES, CONF_CREDENTIALS
 from .coordinator import MitsubishiComfortConfigEntry
-from .helpers import async_reconcile_missing_address_issue, has_full_credentials
+from .helpers import (
+    async_disabled_serials,
+    async_reconcile_missing_address_issue,
+    has_full_credentials,
+)
 
 
 async def _async_reload_entry(
@@ -47,9 +49,7 @@ async def _async_reload_entry(
     async_reconcile_missing_address_issue(hass, entry)
 
 
-async def _async_probe(
-    serial: str, cred: dict[str, str], address: str, session: ClientSession
-) -> bool:
+async def _async_probe(serial: str, cred: dict[str, str], address: str) -> bool:
     """Return whether the device answers an authenticated probe at address."""
     info = DeviceInfo(
         serial=serial,
@@ -60,7 +60,9 @@ async def _async_probe(
         password=cred["password"],
         crypto_serial=cred["crypto_serial"],
     )
-    return bool(await probe_candidate_ips({serial: info}, [address], session=session))
+    # No shared session, so the probe's connection is closed once it answers
+    # rather than pooled, holding one of the adapter's few connection slots.
+    return bool(await probe_candidate_ips({serial: info}, [address]))
 
 
 class MissingAddressRepairFlow(RepairsFlow):
@@ -100,11 +102,14 @@ class MissingAddressRepairFlow(RepairsFlow):
         # may be empty (no discovery succeeded yet) or hold removed devices.
         # Only fully-credentialed devices (secrets plus MAC): a partial record
         # cannot pass the authenticated probe, and setup counts its device as
-        # incomplete rather than addressless.
+        # incomplete rather than addressless. Disabled devices are skipped:
+        # they may sit at another site and never be reachable from here.
+        disabled = async_disabled_serials(self.hass, self.entry.entry_id)
         macs: dict[str, str] = {
             formatted: serial
             for serial, cred in credentials.items()
             if has_full_credentials(cred)
+            and serial not in disabled
             and (formatted := dr.format_mac(cred["mac"])) not in stored
         }
         # The registry supplies friendly names; a device never registered
@@ -148,10 +153,9 @@ class MissingAddressRepairFlow(RepairsFlow):
                     for serial, cred in credentials.items()
                     if has_full_credentials(cred)
                 }
-                session = async_get_clientsession(self.hass)
                 reachable = await asyncio.gather(
                     *(
-                        _async_probe(*by_mac[mac], address, session)
+                        _async_probe(*by_mac[mac], address)
                         for mac, address in entered.items()
                     )
                 )

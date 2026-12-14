@@ -76,27 +76,29 @@ def test_run(hass: HomeAssistant, tmpdir: py.path.local) -> None:
 def test_run_executor_shutdown_throws(
     hass: HomeAssistant, tmpdir: py.path.local
 ) -> None:
-    """Test we can run and we still shutdown if the executor shutdown throws."""
+    """Test the runner closes its loop if executor shutdown raises."""
     test_dir = tmpdir.mkdir("config")
     default_config = runner.RuntimeConfig(test_dir)
+    loop = runner.create_event_loop()
 
     with (
-        patch.object(runner, "TASK_CANCELATION_TIMEOUT", 1),
-        pytest.raises(RuntimeError),
+        patch.object(runner, "create_event_loop", return_value=loop),
         patch("homeassistant.bootstrap.async_setup_hass", return_value=hass),
         patch("threading._shutdown"),
         patch(
-            "homeassistant.runner.InterruptibleThreadPoolExecutor.shutdown",
-            side_effect=RuntimeError,
-        ) as mock_shutdown,
-        patch(
             "homeassistant.core.HomeAssistant.async_run",
         ) as mock_run,
+        patch.object(
+            loop,
+            "shutdown_default_executor",
+            side_effect=RuntimeError("shutdown failed"),
+        ),
+        pytest.raises(RuntimeError, match="shutdown failed"),
     ):
         runner.run(default_config)
 
-    assert mock_shutdown.called
-    assert mock_run.called
+    mock_run.assert_awaited_once_with()
+    assert loop.is_closed()
 
 
 def test_run_does_not_block_forever_with_shielded_task(

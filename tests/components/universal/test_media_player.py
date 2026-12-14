@@ -1,6 +1,7 @@
 """The tests for the Universal Media player platform."""
 
 from copy import copy
+from typing import Any
 from unittest.mock import Mock, patch
 
 from probatio.error import MultipleInvalid
@@ -17,6 +18,7 @@ from homeassistant.components.media_player import (
     BrowseMedia,
     MediaClass,
     MediaPlayerEntityFeature,
+    MediaPlayerService,
 )
 from homeassistant.components.universal import media_player as universal
 from homeassistant.const import (
@@ -27,7 +29,7 @@ from homeassistant.const import (
     STATE_PLAYING,
     STATE_UNKNOWN,
 )
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.helpers.event import async_track_state_change_event
@@ -82,64 +84,64 @@ class MockMediaPlayer(media_player.MediaPlayerEntity):
 
         self.service_calls = {
             "turn_on": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_TURN_ON
+                hass, media_player.DOMAIN, MediaPlayerService.TURN_ON
             ),
             "turn_off": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_TURN_OFF
+                hass, media_player.DOMAIN, MediaPlayerService.TURN_OFF
             ),
             "mute_volume": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_MUTE
+                hass, media_player.DOMAIN, MediaPlayerService.VOLUME_MUTE
             ),
             "set_volume_level": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_SET
+                hass, media_player.DOMAIN, MediaPlayerService.VOLUME_SET
             ),
             "media_play": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PLAY
+                hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PLAY
             ),
             "media_pause": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE
+                hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PAUSE
             ),
             "media_stop": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_STOP
+                hass, media_player.DOMAIN, MediaPlayerService.MEDIA_STOP
             ),
             "media_previous_track": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PREVIOUS_TRACK
+                hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PREVIOUS_TRACK
             ),
             "media_next_track": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_NEXT_TRACK
+                hass, media_player.DOMAIN, MediaPlayerService.MEDIA_NEXT_TRACK
             ),
             "media_seek": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_SEEK
+                hass, media_player.DOMAIN, MediaPlayerService.MEDIA_SEEK
             ),
             "play_media": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_PLAY_MEDIA
+                hass, media_player.DOMAIN, MediaPlayerService.PLAY_MEDIA
             ),
             "volume_up": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_UP
+                hass, media_player.DOMAIN, MediaPlayerService.VOLUME_UP
             ),
             "volume_down": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_DOWN
+                hass, media_player.DOMAIN, MediaPlayerService.VOLUME_DOWN
             ),
             "media_play_pause": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PLAY_PAUSE
+                hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PLAY_PAUSE
             ),
             "select_sound_mode": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_SELECT_SOUND_MODE
+                hass, media_player.DOMAIN, MediaPlayerService.SELECT_SOUND_MODE
             ),
             "select_source": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_SELECT_SOURCE
+                hass, media_player.DOMAIN, MediaPlayerService.SELECT_SOURCE
             ),
             "toggle": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_TOGGLE
+                hass, media_player.DOMAIN, MediaPlayerService.TOGGLE
             ),
             "clear_playlist": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_CLEAR_PLAYLIST
+                hass, media_player.DOMAIN, MediaPlayerService.CLEAR_PLAYLIST
             ),
             "repeat_set": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_REPEAT_SET
+                hass, media_player.DOMAIN, MediaPlayerService.REPEAT_SET
             ),
             "shuffle_set": async_mock_service(
-                hass, media_player.DOMAIN, media_player.SERVICE_SHUFFLE_SET
+                hass, media_player.DOMAIN, MediaPlayerService.SHUFFLE_SET
             ),
         }
 
@@ -1091,6 +1093,7 @@ async def test_service_call_to_command(hass: HomeAssistant, mock_states) -> None
 
 async def test_state_template(hass: HomeAssistant) -> None:
     """Test with a simple valid state template."""
+    hass.set_state(CoreState.not_running)
     hass.states.async_set("sensor.test_sensor", STATE_ON)
 
     await async_setup_component(
@@ -1113,6 +1116,35 @@ async def test_state_template(hass: HomeAssistant) -> None:
     hass.states.async_set("sensor.test_sensor", STATE_OFF)
     await hass.async_block_till_done()
     assert hass.states.get("media_player.tv").state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"state_template": "{{ states.sensor.test_sensor.state }}"}, STATE_ON),
+        ({"children": ["media_player.mock1"]}, STATE_PLAYING),
+        (
+            {"children": ["media_player.mock1"], "active_child_template": "{{ 1 }}"},
+            STATE_PLAYING,
+        ),
+    ],
+)
+async def test_state_after_start(
+    hass: HomeAssistant, config: dict[str, Any], expected: str
+) -> None:
+    """Test the state is correct right away when set up after Home Assistant started."""
+    hass.states.async_set("sensor.test_sensor", STATE_ON)
+    hass.states.async_set("media_player.mock1", STATE_PLAYING)
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    await async_setup_component(
+        hass,
+        "media_player",
+        {"media_player": {"platform": "universal", "name": "tv", **config}},
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("media_player.tv").state == expected
 
 
 async def test_browse_media(hass: HomeAssistant) -> None:

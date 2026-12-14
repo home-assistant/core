@@ -15,15 +15,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.onewire.onewirehub import _DEVICE_SCAN_INTERVAL
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -120,7 +112,7 @@ async def test_switch_toggle(
 
 
 @pytest.mark.parametrize("device_id", ["05.111111111111"])
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_switch_write_failure(
     hass: HomeAssistant,
@@ -139,7 +131,7 @@ async def test_switch_write_failure(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "switch.05_111111111111_programmed_input_output"},
+            {TargetKey.ENTITY_ID: "switch.05_111111111111_programmed_input_output"},
             blocking=True,
         )
     assert exc_info.value.translation_key == "write_failed"

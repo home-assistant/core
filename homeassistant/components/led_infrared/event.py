@@ -53,20 +53,20 @@ class LEDIrEventEntity(LEDIrBaseEntity, InfraredReceiverConsumerEntity, EventEnt
 
     @callback
     @override
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Handle a received IR signal."""
         command_received = NECCommand.from_raw_timings(signal.timings)
         if command_received is None:
-            return
+            return False
 
         try:
             command_code = self._codes(command_received.command)
         except ValueError:
-            return
+            return False
 
         expected_command = cast(NECCommand, command_code.to_command())
         if command_received.address != expected_command.address:
-            return
+            return False
 
         event_type = command_code.name.lower()
 
@@ -77,3 +77,4 @@ class LEDIrEventEntity(LEDIrBaseEntity, InfraredReceiverConsumerEntity, EventEnt
         self._trigger_event(event_type)
         async_dispatcher_send(self.hass, self._entry.entry_id, event_type)
         self.async_write_ha_state()
+        return True

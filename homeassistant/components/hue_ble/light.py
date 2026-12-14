@@ -6,14 +6,11 @@ from typing import TYPE_CHECKING, Any, override
 from HueBLE import EffectType, HueBleLight
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_XY_COLOR,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant
@@ -134,18 +131,18 @@ class HueBLELight(LightEntity):
         """Set a light state using the effect API."""
 
         brightness = (
-            max(1, min(254, kwargs[ATTR_BRIGHTNESS]))
-            if kwargs.get(ATTR_BRIGHTNESS)
+            max(1, min(254, kwargs[LightServiceArgument.BRIGHTNESS]))
+            if kwargs.get(LightServiceArgument.BRIGHTNESS)
             else self._api.brightness
         )
 
         colour = None
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             colour = color_util.color_temperature_kelvin_to_mired(
-                kwargs[ATTR_COLOR_TEMP_KELVIN]
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             )
-        elif ATTR_XY_COLOR in kwargs:
-            colour = kwargs[ATTR_XY_COLOR]
+        elif LightServiceArgument.XY_COLOR in kwargs:
+            colour = kwargs[LightServiceArgument.XY_COLOR]
         else:
             colour = (
                 self._api.colour_temp
@@ -154,8 +151,8 @@ class HueBLELight(LightEntity):
             )
 
         effect = None
-        if ATTR_EFFECT in kwargs:
-            effect = _get_effect_type(kwargs[ATTR_EFFECT])
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = _get_effect_type(kwargs[LightServiceArgument.EFFECT])
         elif self._api.effect:
             effect = self._api.effect[0]
 
@@ -207,19 +204,19 @@ class HueBLELight(LightEntity):
             "Turning light %s on with args %s using legacy API", self.name, kwargs
         )
 
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             _LOGGER.debug("Setting brightness of %s to %s", self.name, brightness)
             await self._api.set_brightness(brightness)
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            color_temp_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            color_temp_kelvin = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             mireds = color_util.color_temperature_kelvin_to_mired(color_temp_kelvin)
             _LOGGER.debug("Setting color temp of %s to %s", self.name, mireds)
             await self._api.set_colour_temp(mireds)
 
-        if ATTR_XY_COLOR in kwargs:
-            xy_color = kwargs[ATTR_XY_COLOR]
+        if LightServiceArgument.XY_COLOR in kwargs:
+            xy_color = kwargs[LightServiceArgument.XY_COLOR]
             _LOGGER.debug("Setting XY color of %s to %s", self.name, xy_color)
             await self._api.set_colour_xy(xy_color[0], xy_color[1])
 
