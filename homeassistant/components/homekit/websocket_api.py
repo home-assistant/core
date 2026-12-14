@@ -11,7 +11,6 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_CODE,
     CONF_DEVICES,
     CONF_ENTITY_ID,
     CONF_IP_ADDRESS,
@@ -28,7 +27,6 @@ from homeassistant.util.hass_dict import HassKey
 from .const import (
     BRIDGE_NAME,
     CONF_ADVERTISE_IP,
-    CONF_STREAM_SOURCE,
     CONF_UNIQUE_LINKED_SENSORS,
     CONF_VIDEO_CODEC,
     DATA_MANAGER,
@@ -39,6 +37,7 @@ from .const import (
     ERR_PAUSED,
     MANAGEMENT_AUTO,
     MANAGEMENT_MANUAL,
+    SECRETS,
     SHARED_DOMAINS,
     SIGNAL_APPLE_HOME_UPDATED,
     STATUS_READY,
@@ -88,8 +87,6 @@ RULES_FIELD = probatio.All(dict, Rules.from_dict)
 UNMATCHED_FIELD = probatio.All(str, probatio.Coerce(Unmatched))
 NAME_FIELD = probatio.All(cv.string, mdns_name, probatio.Length(min=3, max=25))
 MANAGEMENT_FIELD = probatio.In((MANAGEMENT_AUTO, MANAGEMENT_MANUAL))
-# Entity options the page does not get back, as diagnostics leave them out too
-SECRETS = (ATTR_CODE, CONF_STREAM_SOURCE)
 
 
 # Encoded once per change, for every open page
