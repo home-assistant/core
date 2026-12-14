@@ -1,5 +1,6 @@
 """The LaCrosse integration."""
 
+import asyncio
 import logging
 from typing import Any
 
@@ -31,22 +32,41 @@ type LaCrosseConfigEntry = ConfigEntry[pylacrosse.LaCrosse]
 
 async def async_setup_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> None:
     """Set up LaCrosse from a config entry."""
-    try:
-        lacrosse = await hass.async_add_executor_job(
+
+    async def _async_create() -> pylacrosse.LaCrosse:
+        return await hass.async_add_executor_job(
             _create_lacrosse, hass, entry.entry_id, dict(entry.data)
         )
-    except SerialException as exc:
-        raise ConfigEntryNotReady(f"Unable to open serial port: {exc}") from exc
+
+    creation = entry.async_create_task(hass, _async_create(), eager_start=False)
+    creation_observed = False
 
     async def _async_close(*_: object) -> None:
-        await hass.async_add_executor_job(lacrosse.close)
+        await asyncio.wait({creation})
+        if creation.cancelled():
+            _LOGGER.error("LaCrosse receiver creation was cancelled before cleanup")
+            return
+        if exc := creation.exception():
+            if not creation_observed:
+                _LOGGER.error(
+                    "Unable to create LaCrosse receiver after setup was cancelled",
+                    exc_info=exc,
+                )
+            return
+        await hass.async_add_executor_job(creation.result().close)
+
+    entry.async_on_unload(_async_close)
+    await asyncio.wait({creation})
+    creation_observed = True
+    try:
+        lacrosse = creation.result()
+    except SerialException as exc:
+        raise ConfigEntryNotReady(f"Unable to open serial port: {exc}") from exc
 
     entry.runtime_data = lacrosse
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close)
     )
-    entry.async_on_unload(_async_close)
-
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
