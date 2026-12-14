@@ -76,6 +76,9 @@ _LOGGER = logging.getLogger(__name__)
 
 CHANGE_COALESCE_TIME_WINDOW = 0.01
 
+# How long a command waits behind the call in flight before it gives up.
+LIGHT_COMMAND_WAIT_TIMEOUT = 10
+
 # Characteristics that only describe colour, never on/off intent.
 COLOR_ONLY_CHARS = {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
 
@@ -113,7 +116,9 @@ class _LightCommandSlot:
     The call in flight is never cancelled: an integration may already have
     sent it to the device, and cancelling only hides the outcome. A newer
     command waits for it instead, and a single waiting place keeps the
-    newest intent, so a slow light never builds up a backlog.
+    newest intent, so a slow light never builds up a backlog. A command that
+    waits longer than LIGHT_COMMAND_WAIT_TIMEOUT is dropped rather than sent
+    alongside a call that may still be running, which could land after it.
     """
 
     def __init__(
@@ -121,19 +126,52 @@ class _LightCommandSlot:
         hass: HomeAssistant,
         run: Callable[[_LightCommand], Coroutine[Any, Any, bool]],
         discard_curve: Callable[[], None],
+        give_up: Callable[[_LightCommand], None],
     ) -> None:
         """Create the slot of a light."""
         self._hass = hass
         self._run = run
         self._discard_curve = discard_curve
+        self._give_up = give_up
         self._active: asyncio.Task[bool] | None = None
-        self._waiting: _LightCommand | None = None
+        self._waiting_value: _LightCommand | None = None
+        self._give_up_timer: CALLBACK_TYPE | None = None
+
+    @property
+    def _waiting(self) -> _LightCommand | None:
+        return self._waiting_value
+
+    @_waiting.setter
+    def _waiting(self, command: _LightCommand | None) -> None:
+        """Keep the give-up timer running while, and only while, a command waits."""
+        was_empty = self._waiting_value is None
+        self._waiting_value = command
+        if command is None:
+            if self._give_up_timer:
+                self._give_up_timer()
+                self._give_up_timer = None
+        elif was_empty:
+            self._give_up_timer = async_call_later(
+                self._hass, LIGHT_COMMAND_WAIT_TIMEOUT, self._async_give_up_waiting
+            )
+
+    @callback
+    def _async_give_up_waiting(self, _now: datetime) -> None:
+        """Drop the waiting command: the call in flight has not finished."""
+        self._give_up_timer = None
+        waiting, self._waiting = self._waiting, None
+        if waiting is None:
+            return
+        if waiting.curve:
+            self._discard_curve()
+        self._give_up(waiting)
 
     @callback
     def attach(
         self,
         run: Callable[[_LightCommand], Coroutine[Any, Any, bool]],
         discard_curve: Callable[[], None],
+        give_up: Callable[[_LightCommand], None],
     ) -> None:
         """Hand the slot to the accessory that replaced the previous one.
 
@@ -142,6 +180,7 @@ class _LightCommandSlot:
         """
         self._run = run
         self._discard_curve = discard_curve
+        self._give_up = give_up
 
     @callback
     def submit(self, command: _LightCommand) -> None:
@@ -312,10 +351,17 @@ class Light(HomeAccessory):
         slot_key = (self.driver.entry_id, self.entity_id)
         if (slot := slots.get(slot_key)) is None:
             slot = slots[slot_key] = _LightCommandSlot(
-                self.hass, self._async_run_light_command, self._async_discard_curve
+                self.hass,
+                self._async_run_light_command,
+                self._async_discard_curve,
+                self._async_command_failed,
             )
         else:
-            slot.attach(self._async_run_light_command, self._async_discard_curve)
+            slot.attach(
+                self._async_run_light_command,
+                self._async_discard_curve,
+                self._async_command_failed,
+            )
         self._light_commands = slot
 
         state = self.hass.states.get(self.entity_id)
@@ -790,24 +836,36 @@ class Light(HomeAccessory):
             LIGHT_DOMAIN, service, params, value
         )
         if not succeeded:
-            # Only the request that set the pending turn-on may clear it: a
-            # newer On=1 written while this call was in flight bumps the
-            # token and must survive the stale failure.
-            if (
-                turn_on_token is not None
-                and self._pending_turn_on_token == turn_on_token
-            ):
-                self._pending_turn_on = False
-            # Same for the pending turn-off: an older Off that fails after a
-            # newer one was accepted must not unblock the curve.
-            if (
-                turn_off_token is not None
-                and self._pending_turn_off_token == turn_off_token
-            ):
-                self._pending_turn_off = False
-            if sets_colour and self.adaptive_lighting:
-                self.adaptive_lighting.discard_applied()
+            self._async_command_failed(
+                _LightCommand(
+                    service,
+                    sets_colour=sets_colour,
+                    turn_on_token=turn_on_token,
+                    turn_off_token=turn_off_token,
+                )
+            )
         return succeeded
+
+    @callback
+    def _async_command_failed(self, command: _LightCommand) -> None:
+        """Undo what a command that never reached the light left pending."""
+        # Only the request that set the pending turn-on may clear it: a
+        # newer On=1 written while this call was in flight bumps the
+        # token and must survive the stale failure.
+        if (
+            command.turn_on_token is not None
+            and self._pending_turn_on_token == command.turn_on_token
+        ):
+            self._pending_turn_on = False
+        # Same for the pending turn-off: an older Off that fails after a
+        # newer one was accepted must not unblock the curve.
+        if (
+            command.turn_off_token is not None
+            and self._pending_turn_off_token == command.turn_off_token
+        ):
+            self._pending_turn_off = False
+        if command.sets_colour and self.adaptive_lighting:
+            self.adaptive_lighting.discard_applied()
 
     def _warm_rgb_color(self, mireds: int) -> tuple[int, ...] | None:
         """Return the colour for a temperature below the white channel's floor.

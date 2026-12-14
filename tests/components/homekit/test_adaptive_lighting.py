@@ -58,6 +58,7 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_lights import (
     CHANGE_COALESCE_TIME_WINDOW,
+    LIGHT_COMMAND_WAIT_TIMEOUT,
     Light,
 )
 from homeassistant.components.light import (
@@ -2176,3 +2177,86 @@ async def test_two_bridges_with_the_same_light_do_not_wait_for_each_other(
     await hass.async_block_till_done()
 
     assert landed_before_off == [0]
+
+
+async def test_a_command_waiting_behind_a_call_that_does_not_finish_is_dropped(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A turn-off is not sent alongside a call that may still be running."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    await _start_a_slow_curve_write(hass, acc, [curve_gate])
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    assert acc.turn_off_pending
+
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT)
+    )
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert turned_off == []
+    assert not acc.turn_off_pending
+
+
+async def test_a_command_waiting_less_than_the_timeout_is_still_sent(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The prazo only applies once it has run out."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    await _start_a_slow_curve_write(hass, acc, [curve_gate])
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT - 1)
+    )
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(turned_off) == 1
+
+
+async def test_a_light_takes_commands_again_after_one_was_dropped(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Dropping a waiting command leaves the light free once the call ends."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, next_gate])
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT)
+    )
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+    assert len(landed) == 1
+
+    await _send_chars(hk_driver, acc, {"brightness": 60})
+    await _wait_for_light_coalesce(hass)
+
+    assert len(landed) == 2
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 60
