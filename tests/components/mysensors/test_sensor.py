@@ -7,15 +7,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
     ATTR_BATTERY_LEVEL,
-    ATTR_DEVICE_CLASS,
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
+    EntityStateAttribute,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfTemperature,
@@ -111,9 +109,16 @@ async def test_power_sensor(
 
     assert state
     assert state.state == "1200"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.MEASUREMENT
+    )
     assert state.attributes[ATTR_BATTERY_LEVEL] == 0
 
 
@@ -129,9 +134,17 @@ async def test_energy_sensor(
 
     assert state
     assert state.state == "18000"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENERGY
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.KILO_WATT_HOUR
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.TOTAL_INCREASING
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.TOTAL_INCREASING
+    )
     assert state.attributes[ATTR_BATTERY_LEVEL] == 0
 
 
@@ -147,8 +160,11 @@ async def test_sound_sensor(
 
     assert state
     assert state.state == "10"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.SOUND_PRESSURE
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "dB"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.SOUND_PRESSURE
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dB"
     assert state.attributes[ATTR_BATTERY_LEVEL] == 0
 
 
@@ -164,9 +180,12 @@ async def test_distance_sensor(
 
     assert state
     assert state.state == "15"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.DISTANCE
-    assert ATTR_ICON not in state.attributes
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "cm"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.DISTANCE
+    )
+    assert EntityStateAttribute.ICON not in state.attributes
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "cm"
     assert state.attributes[ATTR_BATTERY_LEVEL] == 0
 
 
@@ -197,7 +216,13 @@ async def test_temperature_sensor(
 
     assert state
     assert state.state == temperature
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == unit
-    assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == unit
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.MEASUREMENT
+    )
     assert state.attributes[ATTR_BATTERY_LEVEL] == 0

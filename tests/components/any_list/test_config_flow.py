@@ -34,6 +34,7 @@ from .conftest import (
 )
 
 PASSWORD = "secret-password"
+NEW_EMAIL = "updated@example.com"
 
 
 @pytest.fixture(name="mock_setup_entry")
@@ -143,13 +144,15 @@ async def test_duplicate_account(
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.parametrize("email", [EMAIL, NEW_EMAIL])
 async def test_reauth_flow(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_setup_entry: AsyncMock,
     mock_anylist_client: MagicMock,
+    email: str,
 ) -> None:
-    """Test reauthentication updates the tokens of the entry."""
+    """Test reauthentication updates credentials for the same account."""
     mock_config_entry.add_to_hass(hass)
     mock_anylist_client.sign_in.return_value = AuthTokens(
         user_id=USER_ID,
@@ -161,22 +164,27 @@ async def test_reauth_flow(
     result = await mock_config_entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
+    assert any(
+        key.schema == CONF_EMAIL and key.description == {"suggested_value": EMAIL}
+        for key in result["data_schema"].schema
+    )
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: PASSWORD}
+        result["flow_id"], {CONF_EMAIL: email, CONF_PASSWORD: PASSWORD}
     )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.title == email
     assert mock_config_entry.data == {
-        CONF_EMAIL: EMAIL,
+        CONF_EMAIL: email,
         CONF_CLIENT_ID: CLIENT_ID,
         CONF_ACCESS_TOKEN: "new-access-token",
         CONF_REFRESH_TOKEN: "new-refresh-token",
         CONF_USER_LOCALE: "de-DE",
     }
-    mock_anylist_client.sign_in.assert_awaited_once_with(EMAIL, PASSWORD)
+    mock_anylist_client.sign_in.assert_awaited_once_with(email, PASSWORD)
     mock_anylist_client.close.assert_awaited_once()
     assert mock_setup_entry.call_count == 1
 
@@ -204,19 +212,26 @@ async def test_reauth_flow_errors_and_recovery(
     mock_anylist_client.sign_in.side_effect = error
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: PASSWORD}
+        result["flow_id"], {CONF_EMAIL: NEW_EMAIL, CONF_PASSWORD: PASSWORD}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": expected_error}
+    assert any(
+        key.schema == CONF_EMAIL and key.description == {"suggested_value": NEW_EMAIL}
+        for key in result["data_schema"].schema
+    )
 
     mock_anylist_client.sign_in.side_effect = None
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: PASSWORD}
+        result["flow_id"], {CONF_EMAIL: NEW_EMAIL, CONF_PASSWORD: PASSWORD}
     )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_EMAIL] == NEW_EMAIL
+    assert mock_config_entry.title == NEW_EMAIL
+    assert mock_anylist_client.sign_in.await_count == 2
 
 
 async def test_reauth_flow_wrong_account(
@@ -232,9 +247,11 @@ async def test_reauth_flow_wrong_account(
 
     result = await mock_config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_PASSWORD: PASSWORD}
+        result["flow_id"], {CONF_EMAIL: NEW_EMAIL, CONF_PASSWORD: PASSWORD}
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_account"
     assert mock_config_entry.data[CONF_ACCESS_TOKEN] == ACCESS_TOKEN
+    assert mock_config_entry.data[CONF_EMAIL] == EMAIL
+    assert mock_config_entry.title == EMAIL

@@ -44,7 +44,7 @@ class TimePattern:
 
             if not (0 <= number <= self.maximum):
                 raise probatio.Invalid(f"must be a value between 0 and {self.maximum}")
-        except ValueError as err:
+        except (TypeError, ValueError) as err:
             raise probatio.Invalid("invalid time_pattern value") from err
 
         return value  # type: ignore[no-any-return]

@@ -10,9 +10,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import cover, template
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_SPEED,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverEntityCapabilityAttribute,
     CoverEntityFeature,
@@ -24,15 +21,6 @@ from homeassistant.components.cover import (
 from homeassistant.components.template.const import COVER_REQUIRED_ACTIONS_OPTIONS
 from homeassistant.components.template.cover import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_TOGGLE,
-    SERVICE_TOGGLE_COVER_TILT,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -647,16 +635,16 @@ async def test_set_position(hass: HomeAssistant, calls: list[ServiceCall]) -> No
 
     expected_calls = 1
     for service, position, options in (
-        (SERVICE_OPEN_COVER, 100, {}),
-        (SERVICE_CLOSE_COVER, 0, {}),
-        (SERVICE_TOGGLE, 100, {}),
-        (SERVICE_TOGGLE, 0, {}),
-        (SERVICE_SET_COVER_POSITION, 25, {ATTR_POSITION: 25}),
+        (CoverService.OPEN, 100, {}),
+        (CoverService.CLOSE, 0, {}),
+        (CoverService.TOGGLE, 100, {}),
+        (CoverService.TOGGLE, 0, {}),
+        (CoverService.SET_POSITION, 25, {CoverServiceArgument.POSITION: 25}),
     ):
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: TEST_COVER.entity_id, **options},
+            {TargetKey.ENTITY_ID: TEST_COVER.entity_id, **options},
             blocking=True,
         )
         await hass.async_block_till_done()
@@ -720,15 +708,15 @@ async def test_supported_speeds(
     [
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_OPEN_COVER,
-            {ATTR_SPEED: "fast"},
+            CoverService.OPEN,
+            {CoverServiceArgument.SPEED: "fast"},
             "open_cover",
             {"speed": "fast"},
             id="open_with_speed",
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             {},
             "open_cover",
             {"speed": None},
@@ -736,15 +724,15 @@ async def test_supported_speeds(
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_CLOSE_COVER,
-            {ATTR_SPEED: "slow"},
+            CoverService.CLOSE,
+            {CoverServiceArgument.SPEED: "slow"},
             "close_cover",
             {"speed": "slow"},
             id="close_with_speed",
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             {},
             "close_cover",
             {"speed": None},
@@ -752,64 +740,64 @@ async def test_supported_speeds(
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 30, ATTR_SPEED: "fast"},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 30, CoverServiceArgument.SPEED: "fast"},
             "set_cover_position",
             {"position": 30, "speed": "fast"},
             id="set_position_with_speed",
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 30},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 30},
             "set_cover_position",
             {"position": 30, "speed": None},
             id="set_position_without_speed",
         ),
         pytest.param(
             {**SET_COVER_POSITION_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_OPEN_COVER,
-            {ATTR_SPEED: "slow"},
+            CoverService.OPEN,
+            {CoverServiceArgument.SPEED: "slow"},
             "set_cover_position",
             {"position": 100, "speed": "slow"},
             id="open_with_set_position_only",
         ),
         pytest.param(
             {**SET_COVER_POSITION_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_CLOSE_COVER,
-            {ATTR_SPEED: "slow"},
+            CoverService.CLOSE,
+            {CoverServiceArgument.SPEED: "slow"},
             "set_cover_position",
             {"position": 0, "speed": "slow"},
             id="close_with_set_position_only",
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_OPEN_COVER,
-            {ATTR_SPEED: "turbo"},
+            CoverService.OPEN,
+            {CoverServiceArgument.SPEED: "turbo"},
             "open_cover",
             {"speed": None},
             id="open_with_unsupported_speed",
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_CLOSE_COVER,
-            {ATTR_SPEED: "turbo"},
+            CoverService.CLOSE,
+            {CoverServiceArgument.SPEED: "turbo"},
             "close_cover",
             {"speed": None},
             id="close_with_unsupported_speed",
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "supported_speeds": TEST_SPEEDS},
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 30, ATTR_SPEED: "turbo"},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 30, CoverServiceArgument.SPEED: "turbo"},
             "set_cover_position",
             {"position": 30, "speed": None},
             id="set_position_with_unsupported_speed",
         ),
         pytest.param(
             {**COVER_ACTIONS_WITH_SPEED, "variables": {"speed": "configured"}},
-            SERVICE_OPEN_COVER,
-            {ATTR_SPEED: "fast"},
+            CoverService.OPEN,
+            {CoverServiceArgument.SPEED: "fast"},
             "open_cover",
             {"speed": "configured"},
             id="no_speeds_keeps_configured_variable",
@@ -832,7 +820,7 @@ async def test_speed_action(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_COVER.entity_id, **options},
+        {TargetKey.ENTITY_ID: TEST_COVER.entity_id, **options},
         blocking=True,
     )
 
@@ -850,12 +838,12 @@ async def test_speed_action(
     ("service", "options", "tilt_position"),
     [
         (
-            SERVICE_SET_COVER_TILT_POSITION,
-            {ATTR_TILT_POSITION: 42},
+            CoverService.SET_TILT_POSITION,
+            {CoverServiceArgument.TILT_POSITION: 42},
             42,
         ),
-        (SERVICE_OPEN_COVER_TILT, {}, 100),
-        (SERVICE_CLOSE_COVER_TILT, {}, 0),
+        (CoverService.OPEN_TILT, {}, 100),
+        (CoverService.CLOSE_TILT, {}, 0),
     ],
 )
 @pytest.mark.usefixtures("setup_cover")
@@ -870,7 +858,7 @@ async def test_set_tilt_position(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_COVER.entity_id, **options},
+        {TargetKey.ENTITY_ID: TEST_COVER.entity_id, **options},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -878,6 +866,378 @@ async def test_set_tilt_position(
     assert_action(
         TEST_COVER, calls, 1, "set_cover_tilt_position", tilt_position=tilt_position
     )
+
+
+TILT_COVER_ACTIONS = {**COVER_ACTIONS, **SET_COVER_TILT_POSITION}
+TILT_POSITION_TEMPLATE = {
+    "tilt": "{{ states('sensor.test_tilt_position') | float(None) }}"
+}
+OPEN_AT_HALF = {
+    "open_tilt_position": "{{ 50 }}",
+    "closed_tilt_positions": "{{ [0, 100] }}",
+}
+TILT_CAPABILITIES_FROM_SOURCE = {
+    option: f"{{{{ state_attr('{TEST_STATE_ENTITY_ID}', '{option}') }}}}"
+    for option in (
+        "open_tilt_position",
+        "closed_tilt_positions",
+        "tilt_start_angle",
+        "tilt_end_angle",
+    )
+}
+DEFAULT_TILT_CAPABILITIES = {
+    CoverEntityCapabilityAttribute.OPEN_TILT_POSITION: 100,
+    CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS: [0],
+}
+
+
+def assert_tilt_capabilities(
+    hass: HomeAssistant, expected: dict[CoverEntityCapabilityAttribute, Any]
+) -> None:
+    """Assert the tilt capability attributes of the test cover."""
+    state = hass.states.get(TEST_COVER.entity_id)
+    assert {
+        attribute: state.attributes[attribute]
+        for attribute in (
+            CoverEntityCapabilityAttribute.OPEN_TILT_POSITION,
+            CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS,
+            CoverEntityCapabilityAttribute.TILT_START_ANGLE,
+            CoverEntityCapabilityAttribute.TILT_END_ANGLE,
+        )
+        if attribute in state.attributes
+    } == expected
+
+
+@pytest.mark.parametrize("count", [1])
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(TILT_COVER_ACTIONS, DEFAULT_TILT_CAPABILITIES, id="defaults"),
+        pytest.param(
+            {**TILT_COVER_ACTIONS, **OPEN_AT_HALF},
+            {
+                CoverEntityCapabilityAttribute.OPEN_TILT_POSITION: 50,
+                CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS: [0, 100],
+            },
+            id="positions",
+        ),
+        pytest.param(
+            {
+                **TILT_COVER_ACTIONS,
+                "closed_tilt_positions": "{{ [100, 0] }}",
+                "open_tilt_position": "{{ '50' }}",
+            },
+            {
+                CoverEntityCapabilityAttribute.OPEN_TILT_POSITION: 50,
+                CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS: [0, 100],
+            },
+            id="unsorted_positions_and_string_number",
+        ),
+        pytest.param(
+            {
+                **TILT_COVER_ACTIONS,
+                "tilt_start_angle": "{{ -90 }}",
+                "tilt_end_angle": "{{ 90 }}",
+            },
+            {
+                CoverEntityCapabilityAttribute.OPEN_TILT_POSITION: 50,
+                CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS: [0, 100],
+                CoverEntityCapabilityAttribute.TILT_START_ANGLE: -90,
+                CoverEntityCapabilityAttribute.TILT_END_ANGLE: 90,
+            },
+            id="angles",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_cover")
+async def test_tilt_capabilities(
+    hass: HomeAssistant, expected: dict[CoverEntityCapabilityAttribute, Any]
+) -> None:
+    """Test the tilt capability attributes are rendered."""
+    # This forces a trigger for trigger based entities
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, None)
+
+    assert_tilt_capabilities(hass, expected)
+
+
+@pytest.mark.parametrize(
+    ("count", "config"),
+    [(1, {**TILT_COVER_ACTIONS, **TILT_CAPABILITIES_FROM_SOURCE})],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_cover")
+async def test_tilt_capabilities_from_another_cover(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test the tilt capabilities follow the attributes of another cover."""
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, STATE_UNAVAILABLE)
+    assert_tilt_capabilities(hass, DEFAULT_TILT_CAPABILITIES)
+
+    source_attributes = {
+        "open_tilt_position": 50,
+        "closed_tilt_positions": [0, 100],
+        "tilt_start_angle": -90,
+        "tilt_end_angle": 90,
+    }
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, CoverState.OPEN, source_attributes)
+    assert_tilt_capabilities(hass, source_attributes)
+    # The angles render one at a time, which is not logged as a conflict
+    assert "conflicting tilt options" not in caplog.text
+
+    # Only one angle renders
+    await async_trigger(
+        hass,
+        TEST_STATE_ENTITY_ID,
+        CoverState.OPEN,
+        {**source_attributes, "tilt_start_angle": None},
+    )
+    assert_tilt_capabilities(hass, DEFAULT_TILT_CAPABILITIES)
+    assert (
+        "Received conflicting tilt options for cover.test_template_cover:"
+        " open_tilt_position=50, closed_tilt_positions=[0, 100],"
+        " tilt_start_angle=None, tilt_end_angle=90" in caplog.text
+    )
+
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, CoverState.OPEN, source_attributes)
+    assert_tilt_capabilities(hass, source_attributes)
+
+
+@pytest.mark.parametrize(
+    ("count", "config"),
+    [
+        (
+            1,
+            {
+                **TILT_COVER_ACTIONS,
+                "tilt_start_angle": "{{ states('sensor.test_state') | int }}",
+                "tilt_end_angle": "{{ 90 }}",
+            },
+        )
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_cover")
+async def test_tilt_capability_template_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a tilt capability template error falls back to the defaults."""
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, "-90")
+    assert_tilt_capabilities(
+        hass,
+        {
+            CoverEntityCapabilityAttribute.OPEN_TILT_POSITION: 50,
+            CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS: [0, 100],
+            CoverEntityCapabilityAttribute.TILT_START_ANGLE: -90,
+            CoverEntityCapabilityAttribute.TILT_END_ANGLE: 90,
+        },
+    )
+
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, "not a number")
+    assert_tilt_capabilities(hass, DEFAULT_TILT_CAPABILITIES)
+    assert "tilt_start_angle=None, tilt_end_angle=90" in caplog.text
+
+
+@pytest.mark.parametrize("count", [1])
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        pytest.param(
+            {**TILT_COVER_ACTIONS, "open_tilt_position": "{{ 150 }}"},
+            "Received invalid cover open_tilt_position: 150",
+            id="open_out_of_range",
+        ),
+        pytest.param(
+            {**TILT_COVER_ACTIONS, "closed_tilt_positions": "{{ [50] }}"},
+            "Received invalid cover closed_tilt_positions: [50]",
+            id="closed_not_an_end",
+        ),
+        pytest.param(
+            {**TILT_COVER_ACTIONS, "closed_tilt_positions": "{{ 0 }}"},
+            "Received invalid cover closed_tilt_positions: 0",
+            id="closed_not_a_list",
+        ),
+        pytest.param(
+            {**TILT_COVER_ACTIONS, "closed_tilt_positions": "{{ [] }}"},
+            "Received invalid cover closed_tilt_positions: []",
+            id="closed_empty",
+        ),
+        pytest.param(
+            {
+                **TILT_COVER_ACTIONS,
+                "tilt_start_angle": "{{ -91 }}",
+                "tilt_end_angle": "{{ 90 }}",
+            },
+            "Received invalid cover tilt_start_angle: -91",
+            id="angle_out_of_range",
+        ),
+        pytest.param(
+            {
+                **TILT_COVER_ACTIONS,
+                "open_tilt_position": "{{ 0 }}",
+                "closed_tilt_positions": "{{ [0] }}",
+            },
+            "Received conflicting tilt options for cover.test_template_cover:"
+            " open_tilt_position=0, closed_tilt_positions=[0],"
+            " tilt_start_angle=None, tilt_end_angle=None",
+            id="open_is_closed",
+        ),
+        pytest.param(
+            {
+                **TILT_COVER_ACTIONS,
+                "tilt_start_angle": "{{ 10 }}",
+                "tilt_end_angle": "{{ 10 }}",
+            },
+            "Received conflicting tilt options for cover.test_template_cover:"
+            " open_tilt_position=None, closed_tilt_positions=None,"
+            " tilt_start_angle=10, tilt_end_angle=10",
+            id="equal_angles",
+        ),
+    ],
+)
+async def test_invalid_tilt_capabilities(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    style: ConfigurationStyle,
+    count: int,
+    config: ConfigType,
+    error: str,
+) -> None:
+    """Test invalid tilt capabilities fall back to the defaults."""
+    await setup_entity(hass, TEST_COVER, style, count, config)
+    # This forces a trigger for trigger based entities
+    await async_trigger(hass, TEST_STATE_ENTITY_ID, None)
+
+    assert error in caplog.text
+    assert_tilt_capabilities(hass, DEFAULT_TILT_CAPABILITIES)
+
+
+@pytest.mark.parametrize("count", [1])
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("config", "tilt", "service", "expected"),
+    [
+        pytest.param(
+            OPEN_AT_HALF, "0", CoverService.OPEN_TILT, 50, id="open_to_open_position"
+        ),
+        pytest.param(
+            OPEN_AT_HALF, "30", CoverService.CLOSE_TILT, 0, id="close_below_open"
+        ),
+        pytest.param(
+            OPEN_AT_HALF, "70", CoverService.CLOSE_TILT, 100, id="close_above_open"
+        ),
+        pytest.param(
+            OPEN_AT_HALF, "100", CoverService.CLOSE_TILT, 100, id="close_when_closed"
+        ),
+        pytest.param(
+            OPEN_AT_HALF,
+            STATE_UNKNOWN,
+            CoverService.CLOSE_TILT,
+            0,
+            id="close_from_unknown",
+        ),
+        pytest.param(
+            {**OPEN_AT_HALF, "open_tilt_position": "{{ 60 }}"},
+            "55",
+            CoverService.CLOSE_TILT,
+            0,
+            id="close_without_turning_through_open",
+        ),
+        pytest.param(
+            OPEN_AT_HALF, "100", CoverService.TOGGLE_TILT, 50, id="toggle_from_closed"
+        ),
+        pytest.param(
+            OPEN_AT_HALF, "70", CoverService.TOGGLE_TILT, 100, id="toggle_from_open"
+        ),
+        pytest.param(
+            {
+                "open_tilt_position": "{{ 0 }}",
+                "closed_tilt_positions": "{{ [100] }}",
+            },
+            "20",
+            CoverService.CLOSE_TILT,
+            100,
+            id="close_inverted",
+        ),
+        pytest.param(
+            {"tilt_start_angle": "{{ -90 }}", "tilt_end_angle": "{{ 90 }}"},
+            "0",
+            CoverService.OPEN_TILT,
+            50,
+            id="open_from_angles",
+        ),
+    ],
+)
+async def test_tilt_actions_with_tilt_capabilities(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    count: int,
+    config: ConfigType,
+    tilt: str,
+    service: str,
+    expected: int,
+    calls: list[ServiceCall],
+) -> None:
+    """Test the tilt actions move to the configured tilt positions."""
+    await setup_entity(
+        hass,
+        TEST_COVER,
+        style,
+        count,
+        {**TILT_COVER_ACTIONS, **TILT_POSITION_TEMPLATE, **config},
+    )
+    await async_trigger(hass, TEST_TILT_POSITION_ENTITY_ID, tilt)
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: TEST_COVER.entity_id},
+        blocking=True,
+    )
+
+    assert_action(
+        TEST_COVER, calls, 1, "set_cover_tilt_position", tilt_position=expected
+    )
+
+
+@pytest.mark.parametrize("count", [0])
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        pytest.param(
+            {**COVER_ACTIONS, "open_tilt_position": "{{ 50 }}"},
+            "Required option: 'set_cover_tilt_position' is missing for option"
+            " 'open_tilt_position'",
+            id="without_tilt_action",
+        ),
+        pytest.param(
+            {**TILT_COVER_ACTIONS, "tilt_start_angle": "{{ -90 }}"},
+            "some but not all values in the same group of inclusion 'tilt_angles'",
+            id="one_angle",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("setup_cover")
+async def test_invalid_tilt_capability_config(
+    hass: HomeAssistant, caplog_setup_text: str, error: str
+) -> None:
+    """Test invalid tilt capability configuration is rejected."""
+    assert hass.states.async_all("cover") == []
+    assert error in caplog_setup_text
 
 
 @pytest.mark.parametrize(("count", "config"), [(1, SET_COVER_POSITION)])
@@ -904,13 +1264,16 @@ async def test_set_position_optimistic(
     assert state.attributes.get("current_position") == 42.0
 
     for service, test_state in (
-        (SERVICE_CLOSE_COVER, CoverState.CLOSED),
-        (SERVICE_OPEN_COVER, CoverState.OPEN),
-        (SERVICE_TOGGLE, CoverState.CLOSED),
-        (SERVICE_TOGGLE, CoverState.OPEN),
+        (CoverService.CLOSE, CoverState.CLOSED),
+        (CoverService.OPEN, CoverState.OPEN),
+        (CoverService.TOGGLE, CoverState.CLOSED),
+        (CoverService.TOGGLE, CoverState.OPEN),
     ):
         await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: TEST_COVER.entity_id}, blocking=True
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: TEST_COVER.entity_id},
+            blocking=True,
         )
         await hass.async_block_till_done()
         state = hass.states.get(TEST_COVER.entity_id)
@@ -995,13 +1358,16 @@ async def test_set_tilt_position_optimistic(
     assert state.attributes.get("current_tilt_position") == 42.0
 
     for service, pos in (
-        (SERVICE_CLOSE_COVER_TILT, 0.0),
-        (SERVICE_OPEN_COVER_TILT, 100.0),
-        (SERVICE_TOGGLE_COVER_TILT, 0.0),
-        (SERVICE_TOGGLE_COVER_TILT, 100.0),
+        (CoverService.CLOSE_TILT, 0.0),
+        (CoverService.OPEN_TILT, 100.0),
+        (CoverService.TOGGLE_TILT, 0.0),
+        (CoverService.TOGGLE_TILT, 100.0),
     ):
         await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: TEST_COVER.entity_id}, blocking=True
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: TEST_COVER.entity_id},
+            blocking=True,
         )
         await hass.async_block_till_done()
         state = hass.states.get(TEST_COVER.entity_id)
@@ -1048,13 +1414,16 @@ async def test_set_tilt_position_optimistic_with_tilt_optimistic_true(
     assert state.attributes.get("current_tilt_position") == 42.0
 
     for service, pos in (
-        (SERVICE_CLOSE_COVER_TILT, 0.0),
-        (SERVICE_OPEN_COVER_TILT, 100.0),
-        (SERVICE_TOGGLE_COVER_TILT, 0.0),
-        (SERVICE_TOGGLE_COVER_TILT, 100.0),
+        (CoverService.CLOSE_TILT, 0.0),
+        (CoverService.OPEN_TILT, 100.0),
+        (CoverService.TOGGLE_TILT, 0.0),
+        (CoverService.TOGGLE_TILT, 100.0),
     ):
         await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: TEST_COVER.entity_id}, blocking=True
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: TEST_COVER.entity_id},
+            blocking=True,
         )
         await hass.async_block_till_done()
         state = hass.states.get(TEST_COVER.entity_id)
@@ -1105,13 +1474,16 @@ async def test_set_tilt_position_optimistic_with_tilt_optimistic_false(
     assert state.attributes.get("current_tilt_position") is None
 
     for service in (
-        SERVICE_CLOSE_COVER_TILT,
-        SERVICE_OPEN_COVER_TILT,
-        SERVICE_TOGGLE_COVER_TILT,
-        SERVICE_TOGGLE_COVER_TILT,
+        CoverService.CLOSE_TILT,
+        CoverService.OPEN_TILT,
+        CoverService.TOGGLE_TILT,
+        CoverService.TOGGLE_TILT,
     ):
         await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: TEST_COVER.entity_id}, blocking=True
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: TEST_COVER.entity_id},
+            blocking=True,
         )
         await hass.async_block_till_done()
         state = hass.states.get(TEST_COVER.entity_id)
@@ -1426,6 +1798,17 @@ async def test_flow_preview(
     assert state["state"] == CoverState.OPEN
 
 
+TILT_CAPABILITIES_FROM_POSITION = {
+    option: f"{{{{ state_attr('sensor.test_position', '{option}') }}}}"
+    for option in (
+        "open_tilt_position",
+        "closed_tilt_positions",
+        "tilt_start_angle",
+        "tilt_end_angle",
+    )
+}
+
+
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
@@ -1442,20 +1825,27 @@ async def test_flow_preview(
 )
 @pytest.mark.parametrize(
     (
+        "tilt_config",
         "saved_state",
         "saved_extra_data",
         "initial_state",
         "initial_attributes",
         "final_state",
+        "final_attributes",
     ),
     [
         (
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 10,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             CoverState.OPEN,
             {
@@ -1463,14 +1853,20 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.OPEN,
+            {},
         ),
         (
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 10,
                 "current_cover_tilt_position": 10,
                 "is_opening": True,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             CoverState.OPENING,
             {
@@ -1478,14 +1874,20 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.OPENING,
+            {},
         ),
         (
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 10,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": True,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             CoverState.CLOSING,
             {
@@ -1493,8 +1895,53 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.CLOSING,
+            {},
         ),
         (
+            {},
+            CoverState.OPEN,
+            {
+                "current_cover_position": 0,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.CLOSED,
+            {
+                "current_position": 0,
+                "current_tilt_position": 10,
+            },
+            CoverState.OPEN,
+            {},
+        ),
+        (
+            # Missing Key
+            {},
+            CoverState.OPEN,
+            {
+                "current_cover_position": 0,
+                "current_cover_tilt_position": 10,
+                "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            STATE_UNKNOWN,
+            {
+                "current_position": None,
+                "current_tilt_position": None,
+            },
+            CoverState.OPEN,
+            {},
+        ),
+        (
+            # Missing tilt capability keys
+            {},
             CoverState.OPEN,
             {
                 "current_cover_position": 0,
@@ -1508,29 +1955,20 @@ async def test_flow_preview(
                 "current_tilt_position": 10,
             },
             CoverState.OPEN,
+            {},
         ),
         (
-            # Missing Key
-            CoverState.OPEN,
-            {
-                "current_cover_position": 0,
-                "current_cover_tilt_position": 10,
-                "is_closing": False,
-            },
-            STATE_UNKNOWN,
-            {
-                "current_position": None,
-                "current_tilt_position": None,
-            },
-            CoverState.OPEN,
-        ),
-        (
+            {},
             STATE_UNAVAILABLE,
             {
                 "current_cover_position": 0,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             STATE_UNKNOWN,
             {
@@ -1538,14 +1976,20 @@ async def test_flow_preview(
                 "current_tilt_position": None,
             },
             CoverState.OPEN,
+            {},
         ),
         (
+            {},
             STATE_UNKNOWN,
             {
                 "current_cover_position": 0,
                 "current_cover_tilt_position": 10,
                 "is_opening": False,
                 "is_closing": False,
+                "open_tilt_position": None,
+                "closed_tilt_positions": None,
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
             },
             STATE_UNKNOWN,
             {
@@ -1553,6 +1997,124 @@ async def test_flow_preview(
                 "current_tilt_position": None,
             },
             CoverState.OPEN,
+            {},
+        ),
+        pytest.param(
+            TILT_CAPABILITIES_FROM_POSITION,
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "open_tilt_position": 40,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -60,
+                "tilt_end_angle": 90,
+            },
+            id="tilt_capability_templates",
+        ),
+        pytest.param(
+            {
+                "open_tilt_position": "50",
+                "closed_tilt_positions": "{{ [0, 100] }}",
+            },
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.OPEN,
+            {
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+            },
+            id="tilt_capability_static_value",
+        ),
+        pytest.param(
+            {},
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 100,
+                "closed_tilt_positions": [0],
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.OPEN,
+            DEFAULT_TILT_CAPABILITIES,
+            id="tilt_capability_options_removed",
+        ),
+        pytest.param(
+            {
+                "closed_tilt_positions": TILT_CAPABILITIES_FROM_POSITION[
+                    "closed_tilt_positions"
+                ]
+            },
+            CoverState.OPEN,
+            {
+                "current_cover_position": 10,
+                "current_cover_tilt_position": 10,
+                "is_opening": False,
+                "is_closing": False,
+                "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100],
+                "tilt_start_angle": None,
+                "tilt_end_angle": None,
+            },
+            CoverState.OPEN,
+            {
+                "current_position": 10,
+                "current_tilt_position": 10,
+                "open_tilt_position": 100,
+                "closed_tilt_positions": [0],
+            },
+            CoverState.OPEN,
+            DEFAULT_TILT_CAPABILITIES,
+            id="tilt_capability_conflict",
         ),
     ],
 )
@@ -1560,11 +2122,13 @@ async def test_restore_state(
     hass: HomeAssistant,
     config: ConfigType,
     style: ConfigurationStyle,
+    tilt_config: ConfigType,
     saved_state: CoverState | str,
     saved_extra_data: dict | None,
     initial_state: CoverState | str,
     initial_attributes: ConfigType,
     final_state: CoverState | str,
+    final_attributes: ConfigType,
 ) -> None:
     """Test restoring trigger template weather."""
 
@@ -1585,24 +2149,36 @@ async def test_restore_state(
         hass,
         TEST_COVER,
         style,
-        config,
+        {**config, **tilt_config},
         "states('sensor.test_position') | float(0) > 50",
     )
 
-    state = assert_state_and_attributes(
+    assert_state_and_attributes(
         hass,
         TEST_COVER,
         initial_state,
         initial_attributes,
     )
 
-    await async_trigger(hass, "sensor.test_position", "75")
+    await async_trigger(
+        hass,
+        "sensor.test_position",
+        "75",
+        {
+            "open_tilt_position": 40,
+            "closed_tilt_positions": [0, 100],
+            "tilt_start_angle": -60,
+            "tilt_end_angle": 90,
+        },
+    )
     await async_trigger(hass, "sensor.test_tilt_position", "75")
 
-    state = hass.states.get(TEST_COVER.entity_id)
-    assert state.state == final_state
-    assert state.attributes["current_position"] == 75
-    assert state.attributes["current_tilt_position"] == 75
+    assert_state_and_attributes(
+        hass,
+        TEST_COVER,
+        final_state,
+        {"current_position": 75, "current_tilt_position": 75, **final_attributes},
+    )
 
 
 @pytest.mark.parametrize(

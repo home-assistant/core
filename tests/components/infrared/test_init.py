@@ -1,7 +1,7 @@
 """Tests for the Infrared integration setup."""
 
 import re
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from infrared_protocols.commands.nec import NECCommand
@@ -195,7 +195,7 @@ async def test_async_subscribe_receiver_success(
     now = dt_util.utcnow()
     freezer.move_to(now)
 
-    signal_callback = Mock()
+    signal_callback = Mock(return_value=True)
     unsubscribe = async_subscribe_receiver(
         hass, mock_infrared_receiver_entity.entity_id, signal_callback
     )
@@ -238,6 +238,92 @@ async def test_handle_received_signal_isolates_callback_errors(
     assert "Error in signal callback" in caplog.text
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
+@pytest.mark.parametrize(
+    ("callback_results", "expected_state"),
+    [
+        pytest.param([], STATE_UNKNOWN, id="no_subscribers"),
+        pytest.param([False], STATE_UNKNOWN, id="not_recognized"),
+        pytest.param([False, False], STATE_UNKNOWN, id="none_recognized"),
+        pytest.param(
+            [RuntimeError("boom")], STATE_UNKNOWN, id="raising_not_recognized"
+        ),
+        pytest.param([True], "2026-01-01T12:00:00.000+00:00", id="recognized"),
+        pytest.param(
+            [False, True, False],
+            "2026-01-01T12:00:00.000+00:00",
+            id="one_recognized",
+        ),
+        pytest.param(
+            [True, True], "2026-01-01T12:00:00.000+00:00", id="all_recognized"
+        ),
+        pytest.param(
+            [RuntimeError("boom"), True],
+            "2026-01-01T12:00:00.000+00:00",
+            id="raising_and_recognized",
+        ),
+    ],
+)
+async def test_handle_received_signal_state_when_recognized(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    callback_results: list[bool | Exception],
+    expected_state: str,
+) -> None:
+    """Test the state is only updated when a subscriber recognizes the signal."""
+    callbacks = [Mock(side_effect=[result]) for result in callback_results]
+    for signal_callback in callbacks:
+        async_subscribe_receiver(
+            hass, mock_infrared_receiver_entity.entity_id, signal_callback
+        )
+
+    signal = InfraredReceivedSignal(timings=[100, 200, 300])
+    mock_infrared_receiver_entity._handle_received_signal(signal)
+
+    for signal_callback in callbacks:
+        signal_callback.assert_called_once_with(signal)
+    assert (state := hass.states.get("infrared.test_ir_receiver")) is not None
+    assert state.state == expected_state
+
+
+@patch("homeassistant.components.infrared.entity._WARNED_NONE_CALLBACKS", set())
+async def test_handle_received_signal_none_return_deprecated(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test callbacks returning None count as not recognized and each warns once."""
+
+    def legacy_callback(signal: InfraredReceivedSignal) -> None:
+        """Return None like callbacks did before the bool return value."""
+
+    def other_legacy_callback(signal: InfraredReceivedSignal) -> None:
+        """Return None like callbacks did before the bool return value."""
+
+    for signal_callback in (legacy_callback, other_legacy_callback):
+        async_subscribe_receiver(
+            hass,
+            mock_infrared_receiver_entity.entity_id,
+            signal_callback,  # type: ignore[arg-type]
+        )
+
+    signal = InfraredReceivedSignal(timings=[100, 200, 300])
+    mock_infrared_receiver_entity._handle_received_signal(signal)
+    mock_infrared_receiver_entity._handle_received_signal(signal)
+
+    assert (state := hass.states.get("infrared.test_ir_receiver")) is not None
+    assert state.state == STATE_UNKNOWN
+    for name in ("legacy_callback", "other_legacy_callback"):
+        assert (
+            caplog.text.count(
+                "Infrared signal callback "
+                f"{__name__}.test_handle_received_signal_none_return_deprecated"
+                f".<locals>.{name} returned None instead of a bool"
+            )
+            == 1
+        )
+
+
 async def test_handle_received_signal_unsubscribe_during_dispatch(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -245,8 +331,9 @@ async def test_handle_received_signal_unsubscribe_during_dispatch(
     """Test a subscriber can unsubscribe itself during dispatch without error."""
     other_callback = Mock()
 
-    def unsubscribing_callback(signal: InfraredReceivedSignal) -> None:
+    def unsubscribing_callback(signal: InfraredReceivedSignal) -> bool:
         unsubscribe()
+        return True
 
     self_unsub_mock = Mock(side_effect=unsubscribing_callback)
     unsubscribe = async_subscribe_receiver(

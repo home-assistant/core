@@ -1,0 +1,201 @@
+{
+  "derived": {
+    "access_point": false,
+    "fw_major": 1,
+    "mac": "CA:D4:3F:8B:28:BE",
+    "mac_interface": "br0",
+    "mode": "point_to_point",
+    "ptmp": false,
+    "ptp": true,
+    "role": "station",
+    "sku": "GBE",
+    "station": true
+  },
+  "host": {
+    "cpuload": 1.485149,
+    "device_id": "REDACTED",
+    "devmodel": "GigaBeam",
+    "freeram": 167194624,
+    "fwversion": "v1.5.1.3f54e8e6.250725.1224",
+    "height": 471,
+    "hostname": "REDACTED",
+    "loadavg": 0.049805,
+    "netrole": "bridge",
+    "power_time": 9978224,
+    "temperature": 0,
+    "time": "2026-12-09 19:52:23",
+    "timestamp": 1546013344,
+    "totalram": 241045504,
+    "uptime": 951194
+  },
+  "interfaces": [
+    {
+      "enabled": true,
+      "hwaddr": "CA:D4:3F:8C:28:BE",
+      "ifname": "eth0",
+      "mtu": 1500,
+      "status": {
+        "cable_len": 9035,
+        "duplex": true,
+        "ip6addr": null,
+        "ipaddr": "0.0.0.0",
+        "plugged": true,
+        "rx_bytes": 16955840715,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "rx_packets": 18525239,
+        "snr": [28609, 0, 0, 0],
+        "speed": 100,
+        "tx_bytes": 10094474321,
+        "tx_dropped": 0,
+        "tx_errors": 0,
+        "tx_packets": 15643738
+      }
+    },
+    {
+      "enabled": true,
+      "hwaddr": "CA:D4:3F:8B:28:BE",
+      "ifname": "ath0",
+      "mtu": 1500,
+      "status": {
+        "cable_len": null,
+        "duplex": false,
+        "ip6addr": null,
+        "ipaddr": "0.0.0.0",
+        "plugged": false,
+        "rx_bytes": 362186026,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "rx_packets": 367328,
+        "snr": null,
+        "speed": 0,
+        "tx_bytes": 374675904,
+        "tx_dropped": 0,
+        "tx_errors": 2,
+        "tx_packets": 389281
+      }
+    },
+    {
+      "enabled": true,
+      "hwaddr": "CA:D4:3F:8B:28:BE",
+      "ifname": "ubond0",
+      "mtu": 1500,
+      "status": {
+        "cable_len": null,
+        "duplex": false,
+        "ip6addr": null,
+        "ipaddr": "0.0.0.0",
+        "plugged": false,
+        "rx_bytes": 10774871407,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "rx_packets": 16685230,
+        "snr": null,
+        "speed": 0,
+        "tx_bytes": 24267382484,
+        "tx_dropped": 0,
+        "tx_errors": 2,
+        "tx_packets": 122042464
+      }
+    },
+    {
+      "enabled": true,
+      "hwaddr": "CA:D4:3F:8B:28:BE",
+      "ifname": "wlan0",
+      "mtu": 1500,
+      "status": {
+        "cable_len": null,
+        "duplex": false,
+        "ip6addr": null,
+        "ipaddr": "0.0.0.0",
+        "plugged": false,
+        "rx_bytes": 39817188432,
+        "rx_dropped": 0,
+        "rx_errors": 0,
+        "rx_packets": 8756193,
+        "snr": null,
+        "speed": 0,
+        "tx_bytes": 42289970541,
+        "tx_dropped": 0,
+        "tx_errors": 0,
+        "tx_packets": 57133744
+      }
+    },
+    {
+      "enabled": true,
+      "hwaddr": "CA:D4:3F:8B:28:BE",
+      "ifname": "br0",
+      "mtu": 1500,
+      "status": {
+        "cable_len": null,
+        "duplex": false,
+        "ip6addr": [
+          {
+            "addr": "::1",
+            "plen": 64
+          }
+        ],
+        "ipaddr": "127.0.0.32",
+        "plugged": true,
+        "rx_bytes": 847270228,
+        "rx_dropped": 478458,
+        "rx_errors": 0,
+        "rx_packets": 2103620,
+        "snr": null,
+        "speed": 0,
+        "tx_bytes": 85654495,
+        "tx_dropped": 0,
+        "tx_errors": 0,
+        "tx_packets": 173427
+      }
+    }
+  ],
+  "ntpclient": {
+    "last_sync": "2026-12-09 19:47:31"
+  },
+  "services": {
+    "airview": 1,
+    "dhcp6d_stateful": false,
+    "dhcpc": true,
+    "dhcpd": false,
+    "pppoe": false
+  },
+  "wireless": {
+    "active_band": "60ghz",
+    "antenna_gain": 10,
+    "distance": 86,
+    "essid": "WirelessABC",
+    "frequency": 64800,
+    "link_availability": 98.33,
+    "link_time": 7693406,
+    "polling": {
+      "dl_capacity": 1617000,
+      "ul_capacity": 1617000
+    },
+    "radio_5ghz": {
+      "availability": 98.12,
+      "channel_width": 40,
+      "connected_time": 7677368,
+      "dl_capacity": 359000,
+      "frequency": 5525,
+      "linked": true,
+      "signal": -52,
+      "snr": null,
+      "ul_capacity": 359000,
+      "uptime": 440293
+    },
+    "radio_60ghz": {
+      "availability": 95.39,
+      "channel_width": 2160,
+      "connected_time": 7463792,
+      "dl_capacity": 1617000,
+      "frequency": 64800,
+      "linked": true,
+      "signal": -60,
+      "snr": 12,
+      "ul_capacity": 1617000,
+      "uptime": 440953
+    },
+    "service_time": 7824201
+  }
+}

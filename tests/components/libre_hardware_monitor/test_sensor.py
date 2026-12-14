@@ -40,11 +40,10 @@ from homeassistant.components.libre_hardware_monitor.sensor import (
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfConductivity,
     UnitOfDataRate,
     UnitOfElectricCurrent,
@@ -328,8 +327,12 @@ async def test_sensor_device_class_mapping(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == expected_device_class
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == expected_device_class
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
 
 async def test_min_max_follow_selected_conductivity_unit(
@@ -361,7 +364,7 @@ async def test_min_max_follow_selected_conductivity_unit(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == (
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == (
         UnitOfConductivity.MILLISIEMENS_PER_CM
     )
     assert float(state.state) == pytest.approx(0.042)

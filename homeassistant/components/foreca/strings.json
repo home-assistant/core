@@ -163,6 +163,9 @@
       "precipitation_probability": {
         "name": "Precipitation probability"
       },
+      "symbol": {
+        "name": "Weather symbol"
+      },
       "thunderstorm_probability": {
         "name": "Thunderstorm probability"
       }

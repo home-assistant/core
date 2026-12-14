@@ -1,7 +1,12 @@
 """Test the LIFX binary sensor platform."""
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON, EntityCategory
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    EntityCategory,
+    EntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -21,7 +26,10 @@ async def test_hev_cycle_state(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.RUNNING
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.RUNNING
+    )
 
     registry_entry = entity_registry.async_get(entity_id)
     assert registry_entry

@@ -23,9 +23,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfVolumetricFlux,
 )
@@ -374,7 +374,7 @@ async def test_rainfall_is_always_in_millimeters_per_hour(
     assert state
     assert state.state == expected_state
     assert (
-        state.attributes[ATTR_UNIT_OF_MEASUREMENT]
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfVolumetricFlux.MILLIMETERS_PER_HOUR
     )
 

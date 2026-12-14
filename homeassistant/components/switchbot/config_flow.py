@@ -24,7 +24,7 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
 )
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.const import (
     CONF_ACCESS_TOKEN,
     CONF_ADDRESS,
@@ -552,7 +552,7 @@ class SwitchbotConfigFlow(
         )
 
 
-class SwitchbotOptionsFlowHandler(OptionsFlow):
+class SwitchbotOptionsFlowHandler(OptionsFlowWithReload):
     """Handle Switchbot options."""
 
     async def async_step_init(

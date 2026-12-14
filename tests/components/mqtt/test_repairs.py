@@ -36,6 +36,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.plugins import ClientSessionGenerator
 from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
+from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.const import (
     CONF_BROKER,
     CONF_CERTIFICATE,
@@ -52,7 +53,6 @@ from homeassistant.config_entries import (
     ConfigSubentry,
     ConfigSubentryData,
 )
-from homeassistant.const import CONF_PROTOCOL, SERVICE_RELOAD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
@@ -69,7 +69,7 @@ async def help_setup_yaml(hass: HomeAssistant, config: dict[str, str]) -> None:
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            MqttService.RELOAD,
             {},
             blocking=True,
         )
@@ -289,7 +289,7 @@ async def _async_setup_entry(
     """Set up the MQTT entry with the client certificate settings."""
     entry: MockConfigEntry = hass.config_entries.async_entries(DOMAIN)[0]
     hass.config_entries.async_update_entry(
-        entry, data={CONF_BROKER: "mock-broker", CONF_PROTOCOL: "5"} | data
+        entry, data={CONF_BROKER: "mock-broker"} | data
     )
     await mqtt_mock_entry()
     return entry

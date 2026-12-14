@@ -142,3 +142,72 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_options_flow_entry_not_loaded(
+    hass: HomeAssistant, openwebif_device_mock: AsyncMock
+) -> None:
+    """Test the options can be changed while the device can't be set up."""
+    openwebif_device_mock.get_about.side_effect = ClientError
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=TEST_FULL,
+        options={"source_bouquet": "Favourites (TV)"},
+        entry_id="1",
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert "source_bouquet" not in result["data_schema"].schema
+    openwebif_device_mock.get_all_bouquets.assert_not_called()
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"deep_standby": True}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {"deep_standby": True, "source_bouquet": "Favourites (TV)"}
+
+
+async def test_options_flow_cannot_connect(
+    hass: HomeAssistant, openwebif_device_mock: AsyncMock
+) -> None:
+    """Test the options can be changed when the bouquets can't be fetched."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=TEST_FULL,
+        options={"source_bouquet": "Favourites (TV)"},
+        entry_id="1",
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+
+    openwebif_device_mock.get_all_bouquets.side_effect = ClientError
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert "source_bouquet" not in result["data_schema"].schema
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"use_channel_icon": True}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {
+        "source_bouquet": "Favourites (TV)",
+        "use_channel_icon": True,
+    }
+    openwebif_device_mock.get_all_bouquets.assert_called_once()

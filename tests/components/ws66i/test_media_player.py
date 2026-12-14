@@ -8,12 +8,12 @@ from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.ws66i.const import (
     CONF_SOURCES,
@@ -23,17 +23,7 @@ from homeassistant.components.ws66i.const import (
     POLL_INTERVAL,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    CONF_IP_ADDRESS,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import CONF_IP_ADDRESS, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -185,10 +175,14 @@ async def test_update(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> No
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     ws66i.set_source(11, 3)
@@ -204,8 +198,8 @@ async def test_update(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> No
     state = hass.states.get(ZONE_1_ID)
 
     assert hass.states.is_state(ZONE_1_ID, STATE_ON)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_failed_update(
@@ -217,10 +211,14 @@ async def test_failed_update(
 
     # Changing media player to new state
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     await _call_media_player_service(
-        hass, SERVICE_SELECT_SOURCE, {"entity_id": ZONE_1_ID, "source": "one"}
+        hass,
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, "source": "one"},
     )
 
     ws66i.set_source(11, 3)
@@ -253,8 +251,8 @@ async def test_failed_update(
     state = hass.states.get(ZONE_1_ID)
 
     assert hass.states.is_state(ZONE_1_ID, STATE_ON)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 1.0
-    assert state.attributes[ATTR_INPUT_SOURCE] == "three"
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 1.0
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "three"
 
 
 async def test_supported_features(hass: HomeAssistant) -> None:
@@ -279,9 +277,9 @@ async def test_source_list(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == list(
-        INIT_OPTIONS_DEFAULT.values()
-    )
+    assert state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ] == list(INIT_OPTIONS_DEFAULT.values())
 
 
 async def test_source_list_with_options(hass: HomeAssistant) -> None:
@@ -290,7 +288,9 @@ async def test_source_list_with_options(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ZONE_1_ID)
     # Note, the list is sorted!
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == list(MOCK_SOURCE_DIC.values())
+    assert state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ] == list(MOCK_SOURCE_DIC.values())
 
 
 async def test_select_source(hass: HomeAssistant) -> None:
@@ -300,8 +300,8 @@ async def test_select_source(hass: HomeAssistant) -> None:
 
     await _call_media_player_service(
         hass,
-        SERVICE_SELECT_SOURCE,
-        {"entity_id": ZONE_1_ID, ATTR_INPUT_SOURCE: "three"},
+        MediaPlayerService.SELECT_SOURCE,
+        {"entity_id": ZONE_1_ID, MediaPlayerServiceArgument.SOURCE: "three"},
     )
     assert ws66i.zones[11].source == 3
 
@@ -321,7 +321,7 @@ async def test_source_select(
 
     state = hass.states.get(ZONE_1_ID)
 
-    assert state.attributes.get(ATTR_INPUT_SOURCE) == "five"
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) == "five"
 
 
 async def test_turn_on_off(hass: HomeAssistant) -> None:
@@ -329,10 +329,14 @@ async def test_turn_on_off(hass: HomeAssistant) -> None:
     ws66i = MockWs66i()
     await _setup_ws66i(hass, ws66i)
 
-    await _call_media_player_service(hass, SERVICE_TURN_OFF, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.TURN_OFF, {"entity_id": ZONE_1_ID}
+    )
     assert not ws66i.zones[11].power
 
-    await _call_media_player_service(hass, SERVICE_TURN_ON, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.TURN_ON, {"entity_id": ZONE_1_ID}
+    )
     assert ws66i.zones[11].power
 
 
@@ -342,15 +346,21 @@ async def test_mute_volume(hass: HomeAssistant) -> None:
     await _setup_ws66i(hass, ws66i)
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.5}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.5},
     )
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": False}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": False},
     )
     assert not ws66i.zones[11].mute
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": True}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": True},
     )
     assert ws66i.zones[11].mute
 
@@ -363,12 +373,14 @@ async def test_volume_up_down(
     _ = await _setup_ws66i(hass, ws66i)
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     assert ws66i.zones[11].volume == 0
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_DOWN, {"entity_id": ZONE_1_ID}
+        hass, MediaPlayerService.VOLUME_DOWN, {"entity_id": ZONE_1_ID}
     )
     freezer.tick(POLL_INTERVAL)
     async_fire_time_changed(hass)
@@ -376,21 +388,27 @@ async def test_volume_up_down(
     # should not go below zero
     assert ws66i.zones[11].volume == 0
 
-    await _call_media_player_service(hass, SERVICE_VOLUME_UP, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.VOLUME_UP, {"entity_id": ZONE_1_ID}
+    )
     freezer.tick(POLL_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert ws66i.zones[11].volume == 1
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 1.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 1.0},
     )
     freezer.tick(POLL_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert ws66i.zones[11].volume == MAX_VOL
 
-    await _call_media_player_service(hass, SERVICE_VOLUME_UP, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.VOLUME_UP, {"entity_id": ZONE_1_ID}
+    )
 
     freezer.tick(POLL_INTERVAL)
     async_fire_time_changed(hass)
@@ -399,7 +417,7 @@ async def test_volume_up_down(
     assert ws66i.zones[11].volume == MAX_VOL
 
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_DOWN, {"entity_id": ZONE_1_ID}
+        hass, MediaPlayerService.VOLUME_DOWN, {"entity_id": ZONE_1_ID}
     )
     assert ws66i.zones[11].volume == MAX_VOL - 1
 
@@ -411,49 +429,63 @@ async def test_volume_while_mute(hass: HomeAssistant) -> None:
 
     # Set vol to a known value
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 0.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 0.0},
     )
     assert ws66i.zones[11].volume == 0
 
     # Set mute to a known value, False
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": False}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": False},
     )
     assert not ws66i.zones[11].mute
 
     # Mute the zone
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": True}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": True},
     )
     assert ws66i.zones[11].mute
 
     # Increase volume. Mute state should go back to unmutted
-    await _call_media_player_service(hass, SERVICE_VOLUME_UP, {"entity_id": ZONE_1_ID})
+    await _call_media_player_service(
+        hass, MediaPlayerService.VOLUME_UP, {"entity_id": ZONE_1_ID}
+    )
     assert ws66i.zones[11].volume == 1
     assert not ws66i.zones[11].mute
 
     # Mute the zone again
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": True}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": True},
     )
     assert ws66i.zones[11].mute
 
     # Decrease volume. Mute state should go back to unmutted
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_DOWN, {"entity_id": ZONE_1_ID}
+        hass, MediaPlayerService.VOLUME_DOWN, {"entity_id": ZONE_1_ID}
     )
     assert ws66i.zones[11].volume == 0
     assert not ws66i.zones[11].mute
 
     # Mute the zone again
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_MUTE, {"entity_id": ZONE_1_ID, "is_volume_muted": True}
+        hass,
+        MediaPlayerService.VOLUME_MUTE,
+        {"entity_id": ZONE_1_ID, "is_volume_muted": True},
     )
     assert ws66i.zones[11].mute
 
     # Set to max volume. Mute state should go back to unmutted
     await _call_media_player_service(
-        hass, SERVICE_VOLUME_SET, {"entity_id": ZONE_1_ID, "volume_level": 1.0}
+        hass,
+        MediaPlayerService.VOLUME_SET,
+        {"entity_id": ZONE_1_ID, "volume_level": 1.0},
     )
     assert ws66i.zones[11].volume == MAX_VOL
     assert not ws66i.zones[11].mute

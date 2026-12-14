@@ -108,7 +108,7 @@
         'media_content_id': 'App',
         'media_content_type': 'app',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/xbox/logo.png',
         'title': 'Apps',
       }),
       dict({
@@ -120,7 +120,7 @@
         'media_content_id': 'Game',
         'media_content_type': 'game',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/xbox/logo.png',
         'title': 'Games',
       }),
     ]),

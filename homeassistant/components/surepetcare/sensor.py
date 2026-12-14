@@ -8,7 +8,7 @@ from surepy.entities.pet import Pet as SurepyPet
 from surepy.enums import EntityType
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import ATTR_VOLTAGE, PERCENTAGE, EntityCategory, UnitOfVolume
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -80,8 +80,8 @@ class SureBattery(SurePetcareEntity, SensorEntity):
         if state:
             voltage_per_battery = float(state["battery"]) / 4
             self._attr_extra_state_attributes = {
-                ATTR_VOLTAGE: f"{float(state['battery']):.2f}",
-                f"{ATTR_VOLTAGE}_per_battery": f"{voltage_per_battery:.2f}",
+                "voltage": f"{float(state['battery']):.2f}",
+                "voltage_per_battery": f"{voltage_per_battery:.2f}",
             }
         else:
             self._attr_extra_state_attributes = {}

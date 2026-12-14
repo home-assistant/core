@@ -4,7 +4,7 @@ import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_ON
+from homeassistant.const import STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from . import setup_integration
@@ -19,4 +19,7 @@ async def test_binary_sensors(
 
     state = hass.states.get("binary_sensor.mock_title_health")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.PROBLEM
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.PROBLEM
+    )

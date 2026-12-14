@@ -358,6 +358,23 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return native_unit_of_measurement
 
+    @property
+    @final
+    @override
+    def internal_original_unit_of_measurement(self) -> str | None:
+        """Return the unit of measurement before unit conversion."""
+        if (
+            native_unit_of_measurement := self.__native_unit_of_measurement_compat
+        ) is not None:
+            return native_unit_of_measurement
+
+        if (translation_key := self._unit_of_measurement_translation_key) is not None:
+            return self.platform_data.default_language_platform_translations.get(
+                translation_key
+            )
+
+        return None
+
     @cached_property
     def native_value(self) -> float | None:
         """Return the value reported by the number."""

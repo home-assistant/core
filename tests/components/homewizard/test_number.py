@@ -10,8 +10,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import number
 from homeassistant.components.homewizard.const import UPDATE_INTERVAL
-from homeassistant.components.number import ATTR_VALUE, SERVICE_SET_VALUE
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.components.number import NumberService, NumberServiceArgument
+from homeassistant.const import STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -55,10 +55,10 @@ async def test_number_entities(
     assert len(mock_homewizardenergy.state.mock_calls) == 0
     await hass.services.async_call(
         number.DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: state.entity_id,
-            ATTR_VALUE: 50,
+            TargetKey.ENTITY_ID: state.entity_id,
+            NumberServiceArgument.VALUE: 50,
         },
         blocking=True,
     )
@@ -73,10 +73,10 @@ async def test_number_entities(
     ):
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: state.entity_id,
-                ATTR_VALUE: 50,
+                TargetKey.ENTITY_ID: state.entity_id,
+                NumberServiceArgument.VALUE: 50,
             },
             blocking=True,
         )
@@ -88,10 +88,10 @@ async def test_number_entities(
     ):
         await hass.services.async_call(
             number.DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: state.entity_id,
-                ATTR_VALUE: 50,
+                TargetKey.ENTITY_ID: state.entity_id,
+                NumberServiceArgument.VALUE: 50,
             },
             blocking=True,
         )
@@ -118,10 +118,10 @@ async def test_number_entities_v2(
 
     await hass.services.async_call(
         number.DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: state.entity_id,
-            ATTR_VALUE: 50,
+            TargetKey.ENTITY_ID: state.entity_id,
+            NumberServiceArgument.VALUE: 50,
         },
         blocking=True,
     )

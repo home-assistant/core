@@ -7,7 +7,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.gree.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 
 async def test_setup_simple(hass: HomeAssistant) -> None:
@@ -25,7 +24,7 @@ async def test_setup_simple(hass: HomeAssistant) -> None:
             return_value=None,
         ) as switch_setup,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
         assert len(climate_setup.mock_calls) == 1
@@ -42,7 +41,7 @@ async def test_unload_config_entry(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     await hass.config_entries.async_unload(entry.entry_id)
