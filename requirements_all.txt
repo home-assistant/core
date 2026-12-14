@@ -733,7 +733,7 @@ bleak-retry-connector==4.7.1
 bleak-smlight==1.1.0
 
 # homeassistant.components.bluetooth
-bleak==3.0.2
+bleak==3.1.0
 
 # homeassistant.components.blebox
 blebox-uniapi==2.5.10
@@ -754,7 +754,7 @@ bluemaestro-ble==0.4.1
 bluetooth-adapters==2.4.0
 
 # homeassistant.components.bluetooth
-bluetooth-auto-recovery==1.7.0
+bluetooth-auto-recovery==1.7.2
 
 # homeassistant.components.bluetooth
 # homeassistant.components.ld2410_ble
@@ -1305,7 +1305,7 @@ ha-xthings-cloud==1.0.5
 habiticalib==0.4.8
 
 # homeassistant.components.bluetooth
-habluetooth==8.0.0
+habluetooth==8.1.0
 
 # homeassistant.components.hanna
 hanna-cloud==0.0.7
