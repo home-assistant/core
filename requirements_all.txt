@@ -16,7 +16,7 @@ Adax-local==0.3.0
 DoorBirdPy==3.1.0
 
 # homeassistant.components.homekit
-HAP-python==6.0.0
+HAP-python==6.0.1
 
 # homeassistant.components.tasmota
 HATasmota==0.11.0
