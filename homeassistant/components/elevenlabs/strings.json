@@ -40,6 +40,10 @@
     }
   },
   "options": {
+    "error": {
+      "invalid_keyterm": "Each keyterm must be shorter than 50 characters, have at most 5 words, and contain no angle brackets, curly brackets, square brackets or backslashes.",
+      "too_many_keyterms": "You can add at most 1000 keyterms."
+    },
     "step": {
       "init": {
         "data": {
@@ -73,10 +77,6 @@
           "use_speaker_boost": "Use speaker boost to increase the similarity of the generated audio to the original voice."
         }
       }
-    },
-    "error": {
-      "invalid_keyterm": "Each keyterm must be shorter than 50 characters, have at most 5 words, and contain no angle brackets, curly brackets, square brackets or backslashes.",
-      "too_many_keyterms": "You can add at most 1000 keyterms."
     }
   }
 }
