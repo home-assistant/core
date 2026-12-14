@@ -430,15 +430,31 @@ async def async_record_webrtc(camera: Camera, video_path: str, duration: float) 
             handle_async_webrtc_offer_threadsafe=_handle_async_webrtc_offer_threadsafe,
             close_webrtc_session_threadsafe=_close_webrtc_session_threadsafe,
         )
+        record_result: concurrent.futures.Future[None] = concurrent.futures.Future()
+
+        def _run_recorder() -> None:
+            if not record_result.set_running_or_notify_cancel():
+                return
+            try:
+                runner.run()
+            except BaseException as err:  # noqa: BLE001
+                record_result.set_exception(err)
+            else:
+                record_result.set_result(None)
+
+        thread = threading.Thread(
+            target=_run_recorder, name=f"webrtc_recorder_{entity_id}"
+        )
+        thread.start()
+        record_future = asyncio.wrap_future(record_result)
         try:
-            record_future = camera.hass.async_add_executor_job(runner.run)
-            # Shield the future from cancellation so we can explicitly forward the cancellation to
-            # the recorder and join its thread.
             await asyncio.shield(record_future)
         except asyncio.CancelledError:
             runner.cancel_threadsafe()
             await record_future
             raise
+        finally:
+            await camera.hass.async_add_executor_job(thread.join)
     finally:
         active_recording_entities.discard(entity_id)
         if not active_recording_entities:
