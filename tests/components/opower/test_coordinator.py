@@ -39,6 +39,7 @@ RETURN_ID = "opower:pge_elec_111111_energy_return"
 COST_ID = "opower:pge_elec_111111_energy_cost"
 COMPENSATION_ID = "opower:pge_elec_111111_energy_compensation"
 CNED_CONSUMPTION_ID = "opower:cned_elec_111111_energy_consumption"
+CNED_RETURN_ID = "opower:cned_elec_111111_energy_return"
 CNED_COST_ID = "opower:cned_elec_111111_energy_cost"
 
 
@@ -2604,13 +2605,26 @@ async def test_coordinator_realtime_skipped_for_day_resolution(
     ("historical_reads", "expected_consumption", "expected_cost"),
     [
         pytest.param(
-            [],
-            [(1.0, 1.0), (2.0, 3.0)],
-            [],
-            id="realtime_only",
+            [
+                CostRead(
+                    start_time=datetime(2026, 11, 1, 4, 0, tzinfo=UTC),
+                    end_time=datetime(2026, 11, 1, 5, 0, tzinfo=UTC),
+                    consumption=0.5,
+                    provided_cost=0.05,
+                )
+            ],
+            [(0.5, 0.5), (1.0, 1.5), (2.0, 3.5)],
+            [(datetime(2026, 11, 1, 4, 0, tzinfo=UTC).timestamp(), 0.05, 0.05)],
+            id="both_fallback_hours_from_realtime",
         ),
         pytest.param(
             [
+                CostRead(
+                    start_time=datetime(2026, 11, 1, 4, 0, tzinfo=UTC),
+                    end_time=datetime(2026, 11, 1, 5, 0, tzinfo=UTC),
+                    consumption=0.5,
+                    provided_cost=0.05,
+                ),
                 CostRead(
                     start_time=datetime(2026, 11, 1, 5, 0, tzinfo=UTC).astimezone(
                         ZoneInfo("America/New_York")
@@ -2620,10 +2634,13 @@ async def test_coordinator_realtime_skipped_for_day_resolution(
                     ),
                     consumption=1.2,
                     provided_cost=0.12,
-                )
+                ),
             ],
-            [(1.2, 1.2), (2.0, 3.2)],
-            [(0.12, 0.12)],
+            [(0.5, 0.5), (1.2, 1.7), (2.0, 3.7)],
+            [
+                (datetime(2026, 11, 1, 4, 0, tzinfo=UTC).timestamp(), 0.05, 0.05),
+                (datetime(2026, 11, 1, 5, 0, tzinfo=UTC).timestamp(), 0.12, 0.17),
+            ],
             id="first_hour_from_zoneinfo_cost_read",
         ),
     ],
@@ -2634,7 +2651,7 @@ async def test_coordinator_realtime_usage_dst_fallback(
     mock_opower_api: AsyncMock,
     historical_reads: list[CostRead],
     expected_consumption: list[tuple[float, float]],
-    expected_cost: list[tuple[float, float]],
+    expected_cost: list[tuple[float, float, float]],
 ) -> None:
     """Test both DST fall-back 01:00 hours persist without collapsing or suppressing each other."""
     mock_opower_api.utility = ConEd()
@@ -2642,6 +2659,7 @@ async def test_coordinator_realtime_usage_dst_fallback(
     mock_opower_api.async_get_accounts.return_value = [account]
 
     # 2026-11-01 05:00 UTC = 01:00 EDT (fold=0), 06:00 UTC = 01:00 EST (fold=1)
+    hour_0 = datetime(2026, 11, 1, 4, 0, tzinfo=UTC)
     hour_1 = datetime(2026, 11, 1, 5, 0, tzinfo=UTC)
     hour_2 = datetime(2026, 11, 1, 6, 0, tzinfo=UTC)
     mock_opower_api.async_get_cost_reads.return_value = historical_reads
@@ -2675,7 +2693,7 @@ async def test_coordinator_realtime_usage_dst_fallback(
             pytest.approx(total),
         )
         for ts, (state, total) in zip(
-            (hour_1.timestamp(), hour_2.timestamp()),
+            (hour_0.timestamp(), hour_1.timestamp(), hour_2.timestamp()),
             expected_consumption,
             strict=True,
         )
@@ -2683,8 +2701,8 @@ async def test_coordinator_realtime_usage_dst_fallback(
     assert [
         (s["start"], s["state"], s["sum"]) for s in stats.get(CNED_COST_ID, [])
     ] == [
-        (hour_1.timestamp(), pytest.approx(state), pytest.approx(total))
-        for state, total in expected_cost
+        (ts, pytest.approx(state), pytest.approx(total))
+        for ts, state, total in expected_cost
     ]
 
 
@@ -2749,3 +2767,82 @@ async def test_coordinator_realtime_excludes_reads_inside_daily_interval(
     assert [(s["start"], s["state"], s["sum"]) for s in stats[CNED_COST_ID]] == [
         (day_start.timestamp(), pytest.approx(2.0), pytest.approx(2.0)),
     ]
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_preserves_mixed_import_export(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test positive and negative sub-hourly realtime intervals keep import and export separate."""
+    mock_opower_api.utility = ConEd()
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 0.5, 0.05)]
+    hour_9 = dt_util.as_utc(datetime(2023, 1, 1, 9))
+    mock_opower_api.async_get_realtime_usage_reads.return_value = [
+        UsageRead(hour_9, hour_9 + timedelta(minutes=15), 1.0),
+        UsageRead(hour_9 + timedelta(minutes=15), hour_9 + timedelta(minutes=30), 1.0),
+        UsageRead(hour_9 + timedelta(minutes=30), hour_9 + timedelta(minutes=45), -1.0),
+        UsageRead(hour_9 + timedelta(minutes=45), hour_9 + timedelta(minutes=60), -1.0),
+    ]
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_RETURN_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([0.5, 2.0])
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([0.5, 2.5])
+    assert [s["state"] for s in stats[CNED_RETURN_ID]] == pytest.approx([0.0, 2.0])
+    assert [s["sum"] for s in stats[CNED_RETURN_ID]] == pytest.approx([0.0, 2.0])
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_skips_empty_initial_import_and_retries_history(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+) -> None:
+    """Test an empty initial historical response does not let realtime suppress future backfill."""
+    mock_opower_api.utility = ConEd()
+    account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+
+    # First run: historical queries return empty, realtime has data -> skipped
+    mock_opower_api.async_get_cost_reads.return_value = []
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        10, 0.5
+    )
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator._async_update_data()
+
+    assert await _get_stats(hass, {CNED_CONSUMPTION_ID}) == {}
+
+    # Second run: full historical import (BILL/DAY/HOUR) runs and realtime appends after it
+    agg_types_seen: list[AggregateType] = []
+
+    async def reads_by_agg(
+        acc: Account,
+        aggregate_type: AggregateType,
+        start: datetime | None,
+        end: datetime | None,
+    ) -> list[CostRead]:
+        agg_types_seen.append(aggregate_type)
+        if aggregate_type is AggregateType.HOUR:
+            return [_hour_read(8, 1.0, 0.1)]
+        return []
+
+    mock_opower_api.async_get_cost_reads.side_effect = reads_by_agg
+    await coordinator._async_update_data()
+
+    assert agg_types_seen == [
+        AggregateType.BILL,
+        AggregateType.DAY,
+        AggregateType.HOUR,
+    ]
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([1.0, 2.0])
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([1.0, 3.0])

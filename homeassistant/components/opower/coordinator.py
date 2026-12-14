@@ -171,10 +171,14 @@ def _aggregate_realtime_usage_reads(
         hour_end = hour_start + one_hour
         expected = hour_start
         total = 0.0
+        imported = 0.0
+        exported = 0.0
         for (r_start, r_end), consumption in sorted(buckets[hour_start].items()):
             if r_start != expected:
                 break
             total += consumption
+            imported += max(0.0, consumption)
+            exported += max(0.0, -consumption)
             expected = r_end
         else:
             if expected == hour_end:
@@ -184,6 +188,8 @@ def _aggregate_realtime_usage_reads(
                         end_time=hour_end,
                         consumption=total,
                         provided_cost=None,
+                        imported=imported,
+                        exported=exported,
                     )
                 )
     return hourly_reads
@@ -977,7 +983,9 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
         _LOGGER.debug("Got %s hourly cost reads", len(hourly_cost_reads))
         _update_with_finer_cost_reads(cost_reads, hourly_cost_reads)
         fine_reads += hourly_cost_reads
-        if self.api.utility.supports_realtime_usage():
+        if self.api.utility.supports_realtime_usage() and (
+            start_time is not None or cost_reads
+        ):
             try:
                 realtime_usage_reads = await self.api.async_get_realtime_usage_reads(
                     account
