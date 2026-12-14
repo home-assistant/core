@@ -2393,3 +2393,99 @@ async def test_a_manual_temperature_kept_across_a_reload_is_held_to_the_new_rang
     assert landed[1].data[LightServiceArgument.COLOR_TEMP_KELVIN] == (
         color_temperature_mired_to_kelvin(370)
     )
+
+
+async def _curve_tick(hass: HomeAssistant, acc: Light) -> None:
+    """Let the running schedule write its next point, as its timer would."""
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.discard_applied()
+    acc.adaptive_lighting.update_now()
+
+
+async def _start_a_schedule_with_a_slow_write(
+    hass: HomeAssistant, acc: Light, gates: list[asyncio.Event]
+) -> list[ServiceCall]:
+    """Start a schedule and leave the first write of the curve in flight."""
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await gates.pop(0).wait()
+        landed.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    await _curve_tick(hass, acc)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    return landed
+
+
+async def test_a_curve_point_waiting_is_not_sent_once_the_transition_is_disabled(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Switching adaptive lighting off must not be followed by one more point."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_schedule_with_a_slow_write(
+        hass, acc, [curve_gate, next_gate]
+    )
+    await _curve_tick(hass, acc)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.disable("test")
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+
+
+async def test_a_curve_point_in_the_coalescing_window_is_not_sent_once_disabled(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A point written just before the transition ends does not go out."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    turn_ons_before = len(call_turn_on)
+
+    await _curve_tick(hass, acc)
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.disable("test")
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == turn_ons_before
+
+
+async def test_the_brightness_of_the_person_still_goes_out_when_the_transition_ends(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the curve's temperature leaves a command that mixes both."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_schedule_with_a_slow_write(
+        hass, acc, [curve_gate, next_gate]
+    )
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _curve_tick(hass, acc)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    assert acc.adaptive_lighting is not None
+    acc.adaptive_lighting.disable("test")
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 2
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data

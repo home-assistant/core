@@ -557,20 +557,27 @@ class Light(HomeAccessory):
     @callback
     def async_stop(self) -> None:
         """Cancel subscriptions and the writes that come from the curve."""
+        # The replacement accessory writes its own point, and this one may lie
+        # outside its range.
+        self.async_forget_curve()
+        super().async_stop()
+        if self.adaptive_lighting:
+            self.adaptive_lighting.stop()
+
+    @callback
+    def async_forget_curve(self) -> None:
+        """Drop the curve's temperature that has not been sent yet.
+
+        What a person asked for in the same batch stays scheduled and still
+        reaches the light.
+        """
         if self._curve_temperature_pending:
-            # The replacement accessory writes its own point, and this one may
-            # lie outside its range, so the curve's temperature goes. What a
-            # person asked for in the same batch stays scheduled and still
-            # reaches the light.
             self._pending_events.pop(CHAR_COLOR_TEMPERATURE, None)
             self._curve_temperature_pending = False
             if not self._pending_events and self._event_timer:
                 self._event_timer()
                 self._event_timer = None
         self._light_commands.drop_curve()
-        super().async_stop()
-        if self.adaptive_lighting:
-            self.adaptive_lighting.stop()
 
     @override
     @callback

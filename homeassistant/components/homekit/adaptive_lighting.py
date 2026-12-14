@@ -10,7 +10,7 @@ helpers the callers already use. Schedules persist inside
 
 from collections.abc import Callable
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, override
 
 from pyhap.adaptive_lighting import (
     ADAPTIVE_LIGHTING_CHARS,
@@ -44,6 +44,25 @@ __all__ = [
 _LOGGER = logging.getLogger(__name__)
 
 
+class _ReportingController(_PyhapAdaptiveLightingController):  # type: ignore[misc]
+    """The library controller, telling its owner when a transition ends."""
+
+    def __init__(
+        self, *args: Any, on_disable: Callable[[], None], **kwargs: Any
+    ) -> None:
+        """Create the controller with the callback for a transition that ends."""
+        super().__init__(*args, **kwargs)
+        self._on_disable = on_disable
+
+    @override
+    def disable(self, reason: str) -> None:
+        """Drop the transition and let the owner forget what it still holds."""
+        was_active = self.transition is not None
+        super().disable(reason)
+        if was_active:
+            self._on_disable()
+
+
 class AdaptiveLightingController:
     """Drive one Lightbulb service from the schedule the Home app sends.
 
@@ -59,10 +78,11 @@ class AdaptiveLightingController:
         self.accessory = accessory
         self.hass = accessory.hass
         self.entity_id = entity_id
-        self._lib = _PyhapAdaptiveLightingController(
+        self._lib = _ReportingController(
             service,
             loop=accessory.driver.loop,
             on_apply_temperature=self._apply_temperature,
+            on_disable=accessory.async_forget_curve,
         )
         self._cancel_state: Callable[[], None] | None = None
 
