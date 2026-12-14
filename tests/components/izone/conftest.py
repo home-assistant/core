@@ -1,7 +1,6 @@
 """Fixtures for iZone integration tests."""
 
-from collections.abc import AsyncGenerator, Callable, Generator, Iterable
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable, Generator
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientSession
@@ -18,7 +17,6 @@ from pizone import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.izone import discovery as izone_discovery
 from homeassistant.components.izone.const import DOMAIN
 from homeassistant.const import CONF_EXCLUDE, CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
@@ -212,69 +210,6 @@ def create_mock_zone(
 
     zone.dump_state = dump_state
     return zone
-
-
-@contextmanager
-def patch_discovered_controllers(
-    controllers: Mock | dict[str, Mock] | Iterable[Mock],
-) -> Generator[tuple[AsyncMock, AsyncMock, AsyncMock]]:
-    """Patch discovery helpers using mock controllers' uid/ip.
-
-    User Search notes each controller onto the Discovered shelf.
-    """
-    if isinstance(controllers, dict):
-        ctrl_list = list(controllers.values())
-    elif isinstance(controllers, Mock):
-        ctrl_list = [controllers]
-    else:
-        ctrl_list = list(controllers)
-    endpoints = {
-        controller.device_uid: endpoint_from_controller(controller)
-        for controller in ctrl_list
-    }
-
-    async def _discover_all(
-        hass: HomeAssistant,
-    ) -> dict[str, ControllerEndpoint]:
-        return dict(endpoints)
-
-    async def _search(hass: HomeAssistant) -> None:
-        for endpoint in endpoints.values():
-            izone_discovery.async_note_integration_discovery(hass, endpoint)
-
-    async def _discover_one(hass: HomeAssistant, uid: str) -> ControllerEndpoint | None:
-        return endpoints.get(uid)
-
-    async def _discover_by_host(hass: HomeAssistant, host: str) -> ControllerEndpoint:
-        if (
-            endpoint := next((ep for ep in endpoints.values() if ep.host == host), None)
-        ) is None:
-            raise EndpointVerifyError(host, VerifyFailure.NO_REPLY)
-        return endpoint
-
-    mock_discover_all = AsyncMock(side_effect=_discover_all)
-    mock_search = AsyncMock(side_effect=_search)
-    mock_discover_one = AsyncMock(side_effect=_discover_one)
-    mock_discover_by_host = AsyncMock(side_effect=_discover_by_host)
-    with (
-        patch(
-            "homeassistant.components.izone.discovery.async_discover_all_endpoints",
-            new=mock_discover_all,
-        ),
-        patch(
-            "homeassistant.components.izone.discovery.async_search",
-            new=mock_search,
-        ),
-        patch(
-            "homeassistant.components.izone.discovery.async_discover_endpoint",
-            new=mock_discover_one,
-        ),
-        patch(
-            "homeassistant.components.izone.discovery.async_discover_by_host",
-            new=mock_discover_by_host,
-        ),
-    ):
-        yield mock_discover_all, mock_discover_one, mock_search
 
 
 class MockDiscovery:
