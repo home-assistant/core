@@ -101,8 +101,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_HOSTNAME: "hostname",
         },
         unique_id="test-mac",
-        version=1,
-        minor_version=2,
+        version=2,
     )
 
 
