@@ -12,6 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.sofar.config_flow import (
     STEP_RECONFIGURE_SERIAL,
     STEP_RECONFIGURE_TCP,
@@ -35,7 +36,6 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
 
 from . import (
     MOCK_ENTRY_DATA,
@@ -255,7 +255,7 @@ async def test_user_step_link_settings_conflict(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
     """Test a shared-connection link-settings clash surfaces its own message."""
-    error = HomeAssistantError(
+    error = ModbusDeviceInUseError(
         "Modbus device ('192.168.1.100', 502) is already in use with different "
         "link settings"
     )
