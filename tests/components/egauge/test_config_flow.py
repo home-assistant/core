@@ -355,29 +355,49 @@ async def test_options_flow_does_not_reuse_the_coordinator_client(
     assert select.config["options"] == ["Grid"]
 
 
-async def test_options_flow_does_not_offer_a_register_without_a_sensor(
+async def test_options_flow_offers_a_register_added_since_setup(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_egauge_client: MagicMock,
     init_integration: MockConfigEntry,
 ) -> None:
-    """Test a register added after setup is not offered.
+    """Test a register added after setup is offered and inverted after the reload.
 
-    Sensors are built once from the setup snapshot, so inverting a register
-    that arrived later would change nothing until the entry reloads.
+    Saving the options reloads the entry, which builds the new register's
+    sensors from a fresh register list.
     """
+    assert hass.states.get("sensor.egauge_home_main_power") is None
+
     mock_egauge_client.get_register_info.return_value = {
         "Grid": RegisterInfo(name="Grid", type=RegisterType.POWER, idx=0, did=None),
         "Solar": RegisterInfo(name="Solar", type=RegisterType.POWER, idx=1, did=None),
         "Main": RegisterInfo(name="Main", type=RegisterType.POWER, idx=9, did=None),
+    }
+    mock_egauge_client.get_current_measurements.return_value = {
+        "Grid": 1500.0,
+        "Solar": -2500.0,
+        "Main": -800.0,
+    }
+    mock_egauge_client.get_current_counters.return_value = {
+        "Grid": 450000000.0,
+        "Solar": 315000000.0,
+        "Main": -36000000.0,  # -10 kWh in Ws
     }
 
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
     assert result["type"] is FlowResultType.FORM
     select = result["data_schema"].schema[CONF_INVERT_REGISTERS]
-    # Main is on the device but setup built no sensor for it.
-    assert select.config["options"] == ["Grid", "Solar"]
+    assert select.config["options"] == ["Grid", "Main", "Solar"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_INVERT_REGISTERS: ["Main"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.egauge_home_main_power").state == "800.0"
+    assert hass.states.get("sensor.egauge_home_main_energy").state == "10.0"
 
 
 @pytest.mark.parametrize(

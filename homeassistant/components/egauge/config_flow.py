@@ -159,24 +159,16 @@ class EgaugeOptionsFlowHandler(OptionsFlowWithReload):
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="not_loaded")
 
-        coordinator = self.config_entry.runtime_data
         register_info, abort_reason = await self._async_fetch_register_info()
         if abort_reason is not None:
             return self.async_abort(reason=abort_reason)
 
-        # Offer only what can actually be inverted: a register the device still
-        # reports (so one removed since setup is gone) and one the sensor
-        # platform built an entity for (a register added since setup has no
-        # sensor until the entry reloads, so inverting it would do nothing).
-        built = {
-            name
-            for name, info in coordinator.data.register_info.items()
-            if info.type == RegisterType.POWER
-        }
+        # Read fresh, so a register removed since setup is not offered and one
+        # added since setup is; saving reloads the entry, which builds its sensors.
         registers = sorted(
             name
             for name, info in register_info.items()
-            if info.type == RegisterType.POWER and name in built
+            if info.type == RegisterType.POWER
         )
         current = [
             name
