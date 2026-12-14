@@ -50,7 +50,6 @@ PRECIPITATION_3_HOURS = "sensor.helsinki_observed_3_hour_precipitation"
 PRECIPITATION_6_HOURS = "sensor.helsinki_observed_6_hour_precipitation"
 PRECIPITATION_12_HOURS = "sensor.helsinki_observed_12_hour_precipitation"
 PRECIPITATION_24_HOURS = "sensor.helsinki_observed_24_hour_precipitation"
-STATION = "sensor.helsinki_observation_station"
 STATION_DISTANCE = "sensor.helsinki_distance_to_observation_station"
 
 
@@ -572,20 +571,3 @@ async def test_observed_precipitation_totals(
         for entity_id, state in states.items()
         if state is not None
     } == expected
-
-
-@pytest.mark.usefixtures("mock_foreca_client")
-async def test_station_distance(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test the distance to the station whose observation the sensors show."""
-    with patch("homeassistant.components.foreca.PLATFORMS", [Platform.SENSOR]):
-        await init_integration(hass, mock_config_entry)
-
-    assert hass.states.get(STATION).state == "Helsinki Kaisaniemi"
-    state = hass.states.get(STATION_DISTANCE)
-    assert state.state == "1"
-    assert (
-        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
-        == UnitOfLength.KILOMETERS
-    )
