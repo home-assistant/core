@@ -18,13 +18,13 @@ from homeassistant.core import HomeAssistant
 from .coordinator import ProximityConfigEntry
 
 TO_REDACT = {
-    "gps",
-    ScannerEntityStateAttribute.IP,
     EntityStateAttribute.LATITUDE,
     EntityStateAttribute.LONGITUDE,
-    ScannerEntityStateAttribute.MAC,
     PersonEntityStateAttribute.USER_ID,
+    ScannerEntityStateAttribute.IP,
+    ScannerEntityStateAttribute.MAC,
     "context",
+    "gps",
     "location_name",
 }
 
