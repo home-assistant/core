@@ -255,7 +255,8 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         self._delay: Final[timedelta] = delay
         self._install_coordinator = install_coordinator
         self._beta_firmware_node_ids = beta_firmware_node_ids
-        # Run one check at a time so only one daily check is scheduled
+        # Checks must run one at a time, so only one daily check is scheduled.
+        # Toggling the beta firmware switch quickly starts overlapping checks.
         self._update_lock = asyncio.Lock()
 
         # Entity class attributes
