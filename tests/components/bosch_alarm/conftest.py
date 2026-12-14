@@ -102,9 +102,9 @@ def application_version(model: str) -> str | None:
 def network_modules(model: str) -> list[NetworkModule]:
     """Return the network modules fitted to the panel."""
     if model == "solution_3000":
-        return [NetworkModule(1, 0x3BC45B194AFB, "v3.13.218")]
+        return [NetworkModule(1, 0x3BC45B194AFB, "v2.0.0", "v3.13.218")]
     if model == "amax_3000":
-        return [NetworkModule(1, 0x2D1A5B194C02, "v3.15.232")]
+        return [NetworkModule(1, 0x2D1A5B194C02, "v2.0.0", "v3.15.232")]
     return []
 
 

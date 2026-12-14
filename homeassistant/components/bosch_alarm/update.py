@@ -37,13 +37,13 @@ async def async_setup_entry(
     entities: list[UpdateEntity] = []
     if panel_in_catalog(panel.model):
         entities.append(PanelFirmwareUpdate(panel, unique_id, coordinator))
-    if network_module_in_catalog(panel.model):
-        entities.extend(
-            NetworkModuleFirmwareUpdate(
-                hass, panel, unique_id, config_entry.entry_id, coordinator, module
-            )
-            for module in panel.network_modules
+    entities.extend(
+        NetworkModuleFirmwareUpdate(
+            hass, panel, unique_id, config_entry.entry_id, coordinator, module
         )
+        for module in panel.network_modules
+        if network_module_in_catalog(module)
+    )
     async_add_entities(entities)
 
 
@@ -132,7 +132,7 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
     ) -> None:
         """Set up a network module firmware update entity."""
         super().__init__(panel, unique_id, coordinator)
-        self._index = module.index
+        self._module = module
         module_unique_id = f"{unique_id}_network_module_{module.index}"
         self._attr_unique_id = f"{module_unique_id}_firmware"
         self._attr_device_info = DeviceInfo(
@@ -144,6 +144,7 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
             },
             manufacturer="Bosch Security Systems",
             serial_number=str(module.serial_number),
+            hw_version=module.hardware_version,
             via_device_id=dr.async_get_device_id_by_identifier(
                 hass, (DOMAIN, unique_id), config_entry_id=config_entry_id
             ),
@@ -152,7 +153,7 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
     @property
     @override
     def _release(self) -> FirmwareRelease | None:
-        return self._coordinator.data.network_module_release(self.panel.model)
+        return self._coordinator.data.network_module_release(self._module)
 
     @property
     @override
@@ -163,7 +164,7 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
             (
                 module.application_version
                 for module in self.panel.network_modules
-                if module.index == self._index
+                if module.index == self._module.index
             ),
             None,
         )

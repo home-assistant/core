@@ -29,6 +29,7 @@ async def async_get_config_entry_diagnostics(
             "network_modules": [
                 {
                     "index": module.index,
+                    "hardware_version": module.hardware_version,
                     "application_version": module.application_version,
                 }
                 for module in entry.runtime_data.network_modules

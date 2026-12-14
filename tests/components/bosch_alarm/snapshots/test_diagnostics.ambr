@@ -37,6 +37,7 @@
       'network_modules': list([
         dict({
           'application_version': 'v3.15.232',
+          'hardware_version': 'v2.0.0',
           'index': 1,
         }),
       ]),
@@ -240,6 +241,7 @@
       'network_modules': list([
         dict({
           'application_version': 'v3.13.218',
+          'hardware_version': 'v2.0.0',
           'index': 1,
         }),
       ]),
