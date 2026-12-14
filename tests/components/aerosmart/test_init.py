@@ -6,9 +6,9 @@ from modbus_connection import ModbusConnectionError
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 
 
 async def test_setup_entry_translates_shared_connection_error(
@@ -20,7 +20,7 @@ async def test_setup_entry_translates_shared_connection_error(
 
     with patch(
         "homeassistant.components.aerosmart.async_get_unit",
-        side_effect=HomeAssistantError("incompatible shared connection"),
+        side_effect=ModbusDeviceInUseError("incompatible shared connection"),
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
