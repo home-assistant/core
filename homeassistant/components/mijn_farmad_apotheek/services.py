@@ -185,8 +185,10 @@ async def _async_clear_draft(data: FarmadData, apb: str) -> None:
         _LOGGER.debug("Clearing the draft basket of pharmacy %s failed", apb)
 
 
-async def _async_write_draft(data: FarmadData, apb: str, product: DraftProduct) -> str:
-    """Write the product to the empty draft basket and return its id."""
+async def _async_write_draft(
+    data: FarmadData, apb: str, products: tuple[DraftProduct, ...]
+) -> str:
+    """Write the products to the empty draft basket and return its id."""
     draft = await data.client.async_get_draft_basket(apb)
     if draft is not None and (draft.items or draft.comment):
         raise ServiceValidationError(
@@ -198,13 +200,11 @@ async def _async_write_draft(data: FarmadData, apb: str, product: DraftProduct) 
     try:
         if draft is not None and draft.id is not None:
             await data.client.async_update_draft_basket(
-                apb, draft.id, products=(product,)
+                apb, draft.id, products=products
             )
             draft_id = draft.id
         else:
-            draft_id = await data.client.async_save_draft_basket(
-                apb, products=(product,)
-            )
+            draft_id = await data.client.async_save_draft_basket(apb, products=products)
     except FarmadError:
         await _async_clear_draft(data, apb)
         raise
@@ -221,15 +221,15 @@ async def _async_write_draft(data: FarmadData, apb: str, product: DraftProduct) 
 async def _async_place_order(
     data: FarmadData,
     apb: str,
-    product: DraftProduct,
+    products: tuple[DraftProduct, ...],
     comment: str | None,
 ) -> str:
-    """Submit the product as an order and return the basket id."""
+    """Submit the products as an order and return the basket id."""
     async with data.lock:
-        draft_id = await _async_write_draft(data, apb, product)
+        draft_id = await _async_write_draft(data, apb, products)
         try:
             basket_id = await data.client.async_submit_basket(
-                apb, draft_id, products=(product,), comment=comment
+                apb, draft_id, products=products, comment=comment
             )
         except FarmadPriceLookupError:
             await _async_clear_draft(data, apb)
@@ -242,7 +242,7 @@ async def _async_place_order(
                 translation_key="price_unavailable",
                 translation_placeholders={
                     "apb": apb,
-                    "product": product.product_cnk,
+                    "product": products[0].product_cnk,
                 },
             ) from err
         except FarmadCommunicationError as err:
@@ -291,12 +291,14 @@ async def _async_order_medication(call: ServiceCall) -> ServiceResponse:
     except FarmadError as err:
         _LOGGER.debug("Ordering at pharmacy %s failed: %s", apb, err)
         raise _handle_farmad_error(call, entry, err, "order_failed") from err
-    product = DraftProduct(
-        product_cnk=cnk, quantity=call.data[FarmadServiceArgument.QUANTITY]
+    products = (
+        DraftProduct(
+            product_cnk=cnk, quantity=call.data[FarmadServiceArgument.QUANTITY]
+        ),
     )
     try:
         basket_id = await _async_place_order(
-            data, apb, product, call.data.get(FarmadServiceArgument.COMMENT)
+            data, apb, products, call.data.get(FarmadServiceArgument.COMMENT)
         )
     except FarmadError as err:
         _LOGGER.debug("Ordering at pharmacy %s failed: %s", apb, err)
