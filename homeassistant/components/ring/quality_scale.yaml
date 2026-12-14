@@ -14,9 +14,7 @@ rules:
     comment: This integration does not have any triggers.
   entity-event-setup: done
   dependency-transparency: done
-  action-setup:
-    status: exempt
-    comment: The integration does not register services
+  action-setup: done
   common-modules: done
   docs-conditions:
     status: exempt
@@ -24,9 +22,7 @@ rules:
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
-  docs-actions:
-    status: exempt
-    comment: The integration does not register custom service actions
+  docs-actions: done
   brands: done
 
   # Silver
