@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_all_entities[sensor.google_wifi_current_version-entry]
+# name: test_all_entities[sensor.current_version-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -13,44 +13,44 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.google_wifi_current_version',
-    'has_entity_name': False,
+    'entity_id': 'sensor.current_version',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Google Wifi Current Version',
+    'object_id_base': 'Current version',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': 'mdi:checkbox-marked-circle-outline',
-    'original_name': 'Google Wifi Current Version',
+    'original_name': 'Current version',
     'platform': 'google_wifi',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'current_version',
     'unique_id': '01KC3W9QGZ8H6M2T4V7X5N0B1D_current_version',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_current_version-state]
+# name: test_all_entities[sensor.current_version-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Google Wifi Current Version',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Current version',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:checkbox-marked-circle-outline',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.google_wifi_current_version',
+    'entity_id': 'sensor.current_version',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'softwareVersion',
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_last_restart-entry]
+# name: test_all_entities[sensor.last_restart-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -64,44 +64,44 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.google_wifi_last_restart',
-    'has_entity_name': False,
+    'entity_id': 'sensor.last_restart',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Google Wifi Last Restart',
+    'object_id_base': 'Last restart',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': 'mdi:restart',
-    'original_name': 'Google Wifi Last Restart',
+    'original_name': 'Last restart',
     'platform': 'google_wifi',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'last_restart',
     'unique_id': '01KC3W9QGZ8H6M2T4V7X5N0B1D_last_restart',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_last_restart-state]
+# name: test_all_entities[sensor.last_restart-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Google Wifi Last Restart',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Last restart',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:restart',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.google_wifi_last_restart',
+    'entity_id': 'sensor.last_restart',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '2026-01-01 00:00:00',
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_local_ip-entry]
+# name: test_all_entities[sensor.local_ip-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -115,44 +115,44 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.google_wifi_local_ip',
-    'has_entity_name': False,
+    'entity_id': 'sensor.local_ip',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Google Wifi Local Ip',
+    'object_id_base': 'Local IP',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': 'mdi:access-point-network',
-    'original_name': 'Google Wifi Local Ip',
+    'original_name': 'Local IP',
     'platform': 'google_wifi',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'local_ip',
     'unique_id': '01KC3W9QGZ8H6M2T4V7X5N0B1D_local_ip',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_local_ip-state]
+# name: test_all_entities[sensor.local_ip-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Google Wifi Local Ip',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Local IP',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:access-point-network',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.google_wifi_local_ip',
+    'entity_id': 'sensor.local_ip',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '10.0.0.10',
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_new_version-entry]
+# name: test_all_entities[sensor.new_version-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -166,44 +166,44 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.google_wifi_new_version',
-    'has_entity_name': False,
+    'entity_id': 'sensor.new_version',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Google Wifi New Version',
+    'object_id_base': 'New version',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': 'mdi:update',
-    'original_name': 'Google Wifi New Version',
+    'original_name': 'New version',
     'platform': 'google_wifi',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'new_version',
     'unique_id': '01KC3W9QGZ8H6M2T4V7X5N0B1D_new_version',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_new_version-state]
+# name: test_all_entities[sensor.new_version-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Google Wifi New Version',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'New version',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:update',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.google_wifi_new_version',
+    'entity_id': 'sensor.new_version',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Latest',
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_status-entry]
+# name: test_all_entities[sensor.status-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -217,44 +217,44 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.google_wifi_status',
-    'has_entity_name': False,
+    'entity_id': 'sensor.status',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Google Wifi Status',
+    'object_id_base': 'Status',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': 'mdi:google',
-    'original_name': 'Google Wifi Status',
+    'original_name': 'Status',
     'platform': 'google_wifi',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'status',
     'unique_id': '01KC3W9QGZ8H6M2T4V7X5N0B1D_status',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_status-state]
+# name: test_all_entities[sensor.status-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Google Wifi Status',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Status',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:google',
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.google_wifi_status',
+    'entity_id': 'sensor.status',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Online',
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_uptime-entry]
+# name: test_all_entities[sensor.uptime-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -268,38 +268,38 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.google_wifi_uptime',
-    'has_entity_name': False,
+    'entity_id': 'sensor.uptime',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Google Wifi Uptime',
+    'object_id_base': 'Uptime',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': 'mdi:timelapse',
-    'original_name': 'Google Wifi Uptime',
+    'original_name': 'Uptime',
     'platform': 'google_wifi',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': None,
+    'translation_key': 'uptime',
     'unique_id': '01KC3W9QGZ8H6M2T4V7X5N0B1D_uptime',
     'unit_of_measurement': <UnitOfTime.DAYS: 'd'>,
   })
 # ---
-# name: test_all_entities[sensor.google_wifi_uptime-state]
+# name: test_all_entities[sensor.uptime-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Google Wifi Uptime',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Uptime',
       <EntityStateAttribute.ICON: 'icon'>: 'mdi:timelapse',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.DAYS: 'd'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.google_wifi_uptime',
+    'entity_id': 'sensor.uptime',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
