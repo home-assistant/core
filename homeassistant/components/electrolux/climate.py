@@ -17,7 +17,6 @@ from electrolux_group_developer_sdk.constants import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     FAN_AUTO,
     FAN_FOCUS,
     FAN_HIGH,
@@ -25,6 +24,7 @@ from homeassistant.components.climate import (
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
@@ -406,7 +406,7 @@ class ElectroluxBaseClimate[T: ACAppliance | DAMACAppliance](
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature."""
-        temperature: float | None = kwargs.get(ATTR_TEMPERATURE)
+        temperature: float | None = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         if temperature is None:
             return
 

@@ -9,13 +9,9 @@ from screenlogicpy import ScreenLogicGateway
 from screenlogicpy.device_const.heat import HEAT_MODE
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     HVACAction,
     HVACMode,
 )
@@ -44,23 +40,33 @@ _LOGGER = logging.getLogger(__name__)
                 f"{CLIMATE_DOMAIN}.{slugify(MOCK_ADAPTER_NAME)}_pool_heat": {
                     "state": HVACMode.OFF,
                     "attributes": {
-                        ATTR_CURRENT_TEMPERATURE: 27.2,
-                        ATTR_TEMPERATURE: 28.3,
-                        ATTR_HVAC_ACTION: HVACAction.OFF,
-                        ATTR_HVAC_MODES: [HVACMode.OFF, HVACMode.HEAT],
-                        ATTR_PRESET_MODE: "heater",
-                        ATTR_PRESET_MODES: [HEAT_MODE.HEATER.name.lower()],
+                        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 27.2,
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 28.3,
+                        ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.OFF,
+                        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                            HVACMode.OFF,
+                            HVACMode.HEAT,
+                        ],
+                        ClimateEntityStateAttribute.PRESET_MODE: "heater",
+                        ClimateEntityCapabilityAttribute.PRESET_MODES: [
+                            HEAT_MODE.HEATER.name.lower()
+                        ],
                     },
                 },
                 f"{CLIMATE_DOMAIN}.{slugify(MOCK_ADAPTER_NAME)}_spa_heat": {
                     "state": HVACMode.HEAT,
                     "attributes": {
-                        ATTR_CURRENT_TEMPERATURE: 28.9,
-                        ATTR_TEMPERATURE: 34.4,
-                        ATTR_HVAC_ACTION: HVACAction.IDLE,
-                        ATTR_HVAC_MODES: [HVACMode.OFF, HVACMode.HEAT],
-                        ATTR_PRESET_MODE: "heater",
-                        ATTR_PRESET_MODES: [HEAT_MODE.HEATER.name.lower()],
+                        ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 28.9,
+                        ClimateEntityStateAttribute.TARGET_TEMPERATURE: 34.4,
+                        ClimateEntityStateAttribute.HVAC_ACTION: HVACAction.IDLE,
+                        ClimateEntityCapabilityAttribute.HVAC_MODES: [
+                            HVACMode.OFF,
+                            HVACMode.HEAT,
+                        ],
+                        ClimateEntityStateAttribute.PRESET_MODE: "heater",
+                        ClimateEntityCapabilityAttribute.PRESET_MODES: [
+                            HEAT_MODE.HEATER.name.lower()
+                        ],
                     },
                 },
             },

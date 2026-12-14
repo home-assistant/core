@@ -15,8 +15,12 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.enphase_envoy.const import Platform
 from homeassistant.components.enphase_envoy.coordinator import SCAN_INTERVAL
-from homeassistant.components.time import DOMAIN as TIME_DOMAIN, SERVICE_SET_VALUE
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TIME, STATE_UNAVAILABLE
+from homeassistant.components.time import (
+    DOMAIN as TIME_DOMAIN,
+    TimeService,
+    TimeServiceArgument,
+)
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -94,10 +98,10 @@ async def test_time_operation_generator_exercise_start(
 
     await hass.services.async_call(
         TIME_DOMAIN,
-        SERVICE_SET_VALUE,
+        TimeService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: GENERATOR_EXERCISE_START_ENTITY,
-            ATTR_TIME: test_value,
+            TargetKey.ENTITY_ID: GENERATOR_EXERCISE_START_ENTITY,
+            TimeServiceArgument.TIME: test_value,
         },
         blocking=True,
     )
@@ -142,10 +146,10 @@ async def test_time_operation_generator_exercise_start_with_error(
     ):
         await hass.services.async_call(
             TIME_DOMAIN,
-            SERVICE_SET_VALUE,
+            TimeService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: GENERATOR_EXERCISE_START_ENTITY,
-                ATTR_TIME: time(6, 45),
+                TargetKey.ENTITY_ID: GENERATOR_EXERCISE_START_ENTITY,
+                TimeServiceArgument.TIME: time(6, 45),
             },
             blocking=True,
         )

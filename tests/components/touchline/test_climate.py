@@ -15,13 +15,13 @@ from pytouchline_extended import TouchlineConnectionError, TouchlineResponseErro
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.touchline.coordinator import UPDATE_INTERVAL
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -292,8 +292,8 @@ async def test_thermostat_identity_after_reindexing(
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     state = hass.states.get("climate.zone_2")
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 19.0
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 19.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     await hass.services.async_call(
         "climate",
@@ -321,3 +321,23 @@ async def test_thermostat_identity_after_reindexing(
         2, 1
     )
     mock_touchline_controller.set_room_week_program_async.assert_called_once_with(2, 0)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_new_thermostat_added(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_touchline_controller: MagicMock,
+) -> None:
+    """Test a thermostat paired after setup gets an entity."""
+    assert hass.states.get("climate.zone_2") is None
+
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        ROOM_STATUS, replace(ROOM_STATUS, index=1, device_id=1, name="Zone 2")
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("climate.zone_2").state == HVACMode.HEAT
+    assert len(hass.states.async_entity_ids("climate")) == 2

@@ -8,9 +8,6 @@ from typing import Any, Self, override
 import probatio
 
 from homeassistant.components.device_tracker import (
-    ATTR_BATTERY,
-    ATTR_GPS,
-    ATTR_LOCATION_NAME,
     TrackerEntity,
     TrackerEntityStateAttribute,
 )
@@ -40,6 +37,9 @@ from .helpers import device_info
 
 _LOGGER = logging.getLogger(__name__)
 
+ATTR_BATTERY = "battery"
+ATTR_GPS = "gps"
+ATTR_LOCATION_NAME = "location_name"
 ATTR_SPEED = "speed"
 ATTR_ALTITUDE = "altitude"
 ATTR_COURSE = "course"

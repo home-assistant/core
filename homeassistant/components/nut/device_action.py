@@ -4,10 +4,10 @@ from typing import cast
 
 import probatio
 
-from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_TYPE
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
@@ -103,7 +103,7 @@ def _get_runtime_data_from_device_id_exception_on_failure(
     if (
         device := device_registry.async_get(device_id, include_child_devices=False)
     ) is None:
-        raise InvalidDeviceAutomationConfig(
+        raise HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="device_not_found",
             translation_placeholders={
@@ -114,7 +114,7 @@ def _get_runtime_data_from_device_id_exception_on_failure(
     if runtime_data := _get_runtime_data_for_device(hass, device):
         return runtime_data
 
-    raise InvalidDeviceAutomationConfig(
+    raise HomeAssistantError(
         translation_domain=DOMAIN,
         translation_key="config_invalid",
         translation_placeholders={

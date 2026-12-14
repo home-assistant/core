@@ -206,6 +206,12 @@ USB = [
         "vid": "303A",
     },
     {
+        "description": "*sonoff*max*cc2674p10*",
+        "domain": "zha",
+        "pid": "83F3",
+        "vid": "303A",
+    },
+    {
         "domain": "zwave_js",
         "pid": "0200",
         "vid": "0658",
