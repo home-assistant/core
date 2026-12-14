@@ -36,6 +36,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 
 from . import (
     MOCK_ENTRY_DATA,
@@ -278,6 +279,22 @@ async def test_user_step_link_settings_conflict(
         result = await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_step_unrelated_error_is_not_cannot_connect(
+    hass: HomeAssistant,
+) -> None:
+    """Test only the dedicated error stands for a link-settings clash."""
+    flow_id = await _start_flow(hass, TYPE_TCP)
+
+    with (
+        patch(
+            "homeassistant.components.sofar.config_flow.async_get_temporary_unit",
+            return_value=_RaisingTemporaryUnit(HomeAssistantError("other")),
+        ),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
 
 
 async def test_user_step_already_configured(hass: HomeAssistant) -> None:
