@@ -342,7 +342,6 @@ async def test_import_yaml(
     )
     assert issue is not None
     assert issue.breaks_in_ha_version == "2027.7.0"
-    assert issue_registry.async_get_issue(DOMAIN, "location_idx_ignored")
 
 
 async def test_import_yaml_keeps_registry_entries(
@@ -449,15 +448,13 @@ async def test_import_yaml_location_idx_ignored(
     hass: HomeAssistant,
     config: ConfigType,
     options: ConfigType,
-    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test location_idx is dropped, with an issue even if it is 0 or omitted."""
+    """Test location_idx is accepted, but not imported."""
 
     await _async_setup_yaml(hass, config | options)
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].data == config
-    assert issue_registry.async_get_issue(DOMAIN, "location_idx_ignored")
 
 
 @pytest.mark.parametrize(

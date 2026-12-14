@@ -105,10 +105,6 @@
     "deprecated_yaml_import_issue_unknown": {
       "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, because of an unexpected error. Set up the integration in the UI, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
       "title": "The evohome YAML configuration import failed"
-    },
-    "location_idx_ignored": {
-      "description": "The `location_idx` option of evohome is no longer used, even if it is not in your `configuration.yaml` file. Instead of one location (by default, the first), every location of your account that has a heating system is now set up. If your account has more than one location, check for new entities, and disable any you don't want. If you set up another location some other way, such as with a custom integration, remove that setup, or its entities will be duplicated. Once you have checked, you can ignore this message.",
-      "title": "Every evohome location with a heating system is now set up"
     }
   },
   "services": {

@@ -90,17 +90,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return True
 
     conf = config[DOMAIN]
-
-    # even if location_idx is 0 (or omitted), more locations than before may be set up
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        "location_idx_ignored",
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="location_idx_ignored",
-    )
-
     data = {CONF_USERNAME: conf[CONF_USERNAME], CONF_PASSWORD: conf[CONF_PASSWORD]}
     hass.async_create_task(_async_import_yaml(hass, data))
 
