@@ -896,6 +896,14 @@ class Entity(
             return self.entity_description.unit_of_measurement
         return None
 
+    @property
+    def internal_original_unit_of_measurement(self) -> str | None:
+        """Return the unit of measurement before unit conversion.
+
+        Only for entity components, never to be used by integrations.
+        """
+        return self.unit_of_measurement
+
     @cached_property
     def icon(self) -> str | None:
         """Return the icon to use in the frontend, if any."""
@@ -1261,10 +1269,12 @@ class Entity(
             # registry are up to date. Capabilities include capability
             # attributes, device class and supported features.
             supported_features = supported_features or 0
+            original_unit_of_measurement = self.internal_original_unit_of_measurement
             if (
                 capabilities != entry.capabilities
                 or original_device_class != entry.original_device_class
                 or supported_features != entry.supported_features
+                or original_unit_of_measurement != entry.original_unit_of_measurement
                 or original_name != entry.original_name
             ):
                 if not self.__capabilities_updated_at_reported:
@@ -1299,6 +1309,7 @@ class Entity(
                     capabilities=capabilities,
                     original_device_class=original_device_class,
                     original_name=original_name,
+                    original_unit_of_measurement=original_unit_of_measurement,
                     supported_features=supported_features,
                 )
 
