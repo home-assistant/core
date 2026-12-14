@@ -924,14 +924,17 @@ async def test_pluggable_action(
 
 
 @pytest.mark.parametrize(
-    ("detach", "expected_calls"),
+    ("remove_count", "expected_calls", "expected_attached"),
     [
-        pytest.param("itself", ["1", "2"], id="itself"),
-        pytest.param("all", ["1"], id="all"),
+        pytest.param(1, ["1", "2"], True, id="itself"),
+        pytest.param(2, ["1"], False, id="all"),
     ],
 )
 async def test_pluggable_action_detach_while_running(
-    hass: HomeAssistant, detach: str, expected_calls: list[str]
+    hass: HomeAssistant,
+    remove_count: int,
+    expected_calls: list[str],
+    expected_attached: bool,
 ) -> None:
     """Test an action can detach while the plug runs the actions.
 
@@ -946,7 +949,7 @@ async def test_pluggable_action_detach_while_running(
 
     async def action_1(variables: dict[str, Any], context: Context | None) -> None:
         calls.append("1")
-        for remove in removes if detach == "all" else removes[:1]:
+        for remove in removes[:remove_count]:
             remove()
 
     async def action_2(variables: dict[str, Any], context: Context | None) -> None:
@@ -958,7 +961,7 @@ async def test_pluggable_action_detach_while_running(
     await plug.async_run(hass)
 
     assert calls == expected_calls
-    assert bool(plug) is (detach == "itself")
+    assert bool(plug) is expected_attached
 
 
 class TriggerActionFunctionTypeHelper:
