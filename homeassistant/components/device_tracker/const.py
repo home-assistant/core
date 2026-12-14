@@ -8,6 +8,7 @@ from typing import Final
 
 from homeassistant.helpers.deprecation import (
     DeprecatedConstant,
+    DeprecatedConstantEnum,
     EnumWithDeprecatedMembers,
     all_with_deprecated_constants,
     check_if_deprecated_constant,
@@ -85,12 +86,22 @@ DEFAULT_CONSIDER_HOME: Final = timedelta(seconds=180)
 
 CONF_ASSOCIATED_ZONE: Final = "associated_zone"
 
-ATTR_HOST_NAME: Final = "host_name"
-ATTR_IN_ZONES: Final = "in_zones"
-ATTR_MAC: Final = "mac"
-ATTR_SOURCE_TYPE: Final = "source_type"
-ATTR_TRACKING_TYPE: Final = "tracking_type"
-ATTR_IP: Final = "ip"
+_DEPRECATED_ATTR_HOST_NAME = DeprecatedConstantEnum(
+    ScannerEntityStateAttribute.HOST_NAME, "2028.2.0"
+)
+_DEPRECATED_ATTR_IN_ZONES = DeprecatedConstantEnum(
+    DeviceTrackerEntityStateAttribute.IN_ZONES, "2028.2.0"
+)
+_DEPRECATED_ATTR_IP = DeprecatedConstantEnum(ScannerEntityStateAttribute.IP, "2028.2.0")
+_DEPRECATED_ATTR_MAC = DeprecatedConstantEnum(
+    ScannerEntityStateAttribute.MAC, "2028.2.0"
+)
+_DEPRECATED_ATTR_SOURCE_TYPE = DeprecatedConstantEnum(
+    DeviceTrackerEntityStateAttribute.SOURCE_TYPE, "2028.2.0"
+)
+_DEPRECATED_ATTR_TRACKING_TYPE = DeprecatedConstantEnum(
+    DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE, "2028.2.0"
+)
 
 # Constants of the legacy platform, removed together with it
 _DEPRECATED_ATTR_ATTRIBUTES = DeprecatedConstant("attributes", None, "2027.5.0")

@@ -1,6 +1,7 @@
 """The tests for the device tracker component."""
 
 from datetime import datetime, timedelta
+from enum import StrEnum
 import json
 import logging
 from types import ModuleType
@@ -14,6 +15,7 @@ from pytest_homeassistant.common import (
     assert_setup_component,
     async_fire_time_changed,
     import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     mock_registry,
@@ -24,7 +26,9 @@ from pytest_homeassistant.common import (
 from homeassistant.components import device_tracker, zone
 from homeassistant.components.device_tracker import (
     DOMAIN,
+    DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
+    ScannerEntityStateAttribute,
     SourceType,
     TrackerEntity,
     TrackerEntityStateAttribute,
@@ -960,4 +964,36 @@ def test_deprecated_legacy_const_only_constants(
     """Test the deprecated legacy constants only defined in const.py."""
     import_and_test_deprecated_constant(
         caplog, const, constant_name, None, value, "2027.5.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(device_tracker, id="device_tracker"),
+        pytest.param(const, id="device_tracker.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(ScannerEntityStateAttribute.HOST_NAME, id="ATTR_HOST_NAME"),
+        pytest.param(DeviceTrackerEntityStateAttribute.IN_ZONES, id="ATTR_IN_ZONES"),
+        pytest.param(ScannerEntityStateAttribute.IP, id="ATTR_IP"),
+        pytest.param(ScannerEntityStateAttribute.MAC, id="ATTR_MAC"),
+        pytest.param(
+            DeviceTrackerEntityStateAttribute.SOURCE_TYPE, id="ATTR_SOURCE_TYPE"
+        ),
+        pytest.param(
+            DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE,
+            id="ATTR_TRACKING_TYPE",
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture, module: ModuleType, replacement: StrEnum
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
     )
