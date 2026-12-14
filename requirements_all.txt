@@ -3205,7 +3205,7 @@ skyboxremote==0.0.6
 slack_sdk==3.33.4
 
 # homeassistant.components.xmpp
-slixmpp==1.17.0
+slixmpp==1.18.0
 
 # homeassistant.components.smart_meter_texas
 smart-meter-texas==0.6.0
@@ -3641,7 +3641,7 @@ yt-dlp[default]==2026.07.04
 zabbix-utils==2.0.5
 
 # homeassistant.components.zamg
-zamg==0.5.0
+zamg==0.6.1
 
 # homeassistant.components.zimi
 zcc-helper==3.8
