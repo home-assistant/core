@@ -65,6 +65,11 @@ async def _async_update_listener(
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+@callback
+def _async_keep_discovering() -> None:
+    """Keep the coordinator polling to discover endpoints, stacks and containers."""
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) -> None:
     """Set up Portainer from a config entry."""
 
@@ -104,6 +109,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: PortainerConfigEntry) ->
     entry.runtime_data = coordinator
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    # Container entities remove themselves when their container departs. Keep the
+    # coordinator polling even when no entity listens anymore (for example when
+    # all other entities are disabled), so returning and new containers are
+    # still discovered.
+    entry.async_on_unload(coordinator.async_add_listener(_async_keep_discovering))
 
     # Register the endpoint and stack devices up front so that container, stack and
     # volume entities can deterministically resolve them as their via device when

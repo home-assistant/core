@@ -763,6 +763,50 @@ async def test_container_departs_and_returns(
     )
 
 
+async def test_container_returns_with_only_container_entities(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a returning container is discovered when no other entity listens."""
+    await setup_integration(hass, mock_config_entry)
+    for entity_entry in er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    ):
+        if "focused_einstein" not in entity_entry.entity_id:
+            entity_registry.async_update_entity(
+                entity_entry.entity_id,
+                disabled_by=er.RegistryEntryDisabler.USER,
+            )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    containers = mock_portainer_client.get_containers.return_value
+
+    # The only container with enabled entities is removed
+    mock_portainer_client.get_containers.return_value = [
+        container
+        for container in containers
+        if "/focused_einstein" not in container.names
+    ]
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("sensor.focused_einstein_cpu_usage_total"))
+    assert state.state == STATE_UNAVAILABLE
+
+    # The container comes back and is still discovered by polling
+    mock_portainer_client.get_containers.return_value = containers
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("sensor.focused_einstein_cpu_usage_total"))
+    assert state.state != STATE_UNAVAILABLE
+
+
 async def test_swarm_stacks_fetched_by_swarm_id(
     hass: HomeAssistant,
     mock_portainer_client: AsyncMock,
