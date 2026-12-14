@@ -2533,7 +2533,7 @@ async def test_the_state_the_entity_reports_confirms_the_pending_requests(
     acc = await _setup_light(hass, hk_driver, state=STATE_ON)
     async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
     async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
-    attributes = {
+    attributes: dict[str, Any] = {
         LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
         LightEntityStateAttribute.BRIGHTNESS: 255,
         LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
@@ -2642,9 +2642,34 @@ async def test_a_light_that_loses_adaptive_lighting_on_reload_is_not_held_by_the
     assert started[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 90
     release.set()
     await hass.async_block_till_done()
-    # What the old accessory still had waiting is sent once its call is done.
+    # The brightness the old accessory still had waiting is older than the 90,
+    # so it does not land after it.
     assert [call.data[LightServiceArgument.BRIGHTNESS_PCT] for call in started] == [
         30,
         90,
-        60,
     ]
+
+
+async def test_an_older_turn_on_of_the_old_accessory_does_not_undo_a_newer_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The request that waited in the old queue gives way to the newer Off."""
+    old = await _setup_light(hass, hk_driver)
+    started, release = await _write_two_brightnesses_behind_a_held_call(
+        hass, hk_driver, old
+    )
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    new = await _reload_light(hass, hk_driver, old, {CONF_ADAPTIVE_LIGHTING: False})
+    await _send_chars(hk_driver, new, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    release.set()
+    await hass.async_block_till_done()
+
+    assert len(turned_off) == 1
+    assert len(started) == 1

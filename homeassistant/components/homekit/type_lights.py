@@ -203,6 +203,13 @@ class _LightCommandSlot:
         self._waiting = self._merge(self._waiting, command)
 
     @callback
+    def supersede(self) -> None:
+        """Forget the command that waits, since a newer request replaces it."""
+        waiting, self._waiting = self._waiting, None
+        if waiting is not None and waiting.curve:
+            self._discard_curve()
+
+    @callback
     def drop_curve(self) -> None:
         """Forget the curve's temperature that still waits for its turn."""
         waiting = self._waiting
@@ -788,6 +795,11 @@ class Light(HomeAccessory):
         if self._adaptive_lighting_enabled:
             self._light_commands.submit(command)
             return
+        # The queue of an adaptive accessory that this one replaced may still
+        # hold an older request, which must not land after a newer one.
+        slots = self.hass.data.get(DATA_LIGHT_COMMANDS)
+        if slots and (previous := slots.get((self.driver.entry_id, self.entity_id))):
+            previous.supersede()
         self.hass.async_create_task(
             self._async_run_light_command(command), eager_start=True
         )
