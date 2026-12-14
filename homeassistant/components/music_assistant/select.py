@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Final, override
 from music_assistant_client.client import MusicAssistantClient
 from music_assistant_models.dsp import DSPConfig, DSPConfigPreset
 from music_assistant_models.enums import EventType, PlayerType
+from music_assistant_models.errors import MusicAssistantError
 from music_assistant_models.event import MassEvent
 from music_assistant_models.player import PlayerOption, PlayerOptionType
 
@@ -15,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import MusicAssistantConfigEntry, PlatformHandlers
-from .const import PLAYER_SETTINGS_SCHEMA_VERSION
+from .const import LOGGER, PLAYER_SETTINGS_SCHEMA_VERSION
 from .entity import MusicAssistantEntity, MusicAssistantPlayerOptionEntity
 from .helpers import catch_musicassistant_error
 
@@ -196,21 +197,34 @@ class MusicAssistantDspPresetSelect(MusicAssistantEntity, SelectEntity):
                 self._on_dsp_presets_updated, EventType.DSP_PRESETS_UPDATED
             )
         )
-        # an update that arrived while loading is newer than the response
+        # an update that arrived while loading is newer than the response,
+        # and a failed request leaves the entity unavailable until the next one
         presets_before = self._dsp_presets
-        presets = await self.mass.config.get_dsp_preset()
-        if self._dsp_presets is presets_before:
-            self._dsp_presets = presets
-        config = await self.mass.config.get_player_dsp_config(self.player_id)
-        if self._dsp_config is None:
-            self._dsp_config = config
+        try:
+            presets = await self.mass.config.get_dsp_preset()
+        except MusicAssistantError as err:
+            LOGGER.debug("Loading the DSP presets failed: %s", err)
+        else:
+            if self._dsp_presets is presets_before:
+                self._dsp_presets = presets
+        try:
+            config = await self.mass.config.get_player_dsp_config(self.player_id)
+        except MusicAssistantError as err:
+            LOGGER.debug("Loading the DSP config of %s failed: %s", self.player_id, err)
+        else:
+            if self._dsp_config is None:
+                self._dsp_config = config
         await super().async_added_to_hass()
 
     @property
     @override
     def available(self) -> bool:
-        """Return if there are presets to choose from."""
-        return super().available and bool(self._dsp_presets)
+        """Return if the player's DSP config is known and there are presets."""
+        return (
+            super().available
+            and bool(self._dsp_presets)
+            and self._dsp_config is not None
+        )
 
     @property
     def _preset_ids_by_label(self) -> dict[str, str | None]:
