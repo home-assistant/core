@@ -796,6 +796,12 @@ async def test_migrate_property_unique_ids_preserves_entity_id(
         )
         == "sensor.legacy_light_value"
     )
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, "a1b2c3d4e5f6-LightValue")
+        is None
+    )
+    assert hass.states.get("sensor.legacy_light_value") is not None
+    assert hass.states.get("sensor.legacy_light_value").state == "250.0"
 
 
 async def test_scan_complete_removes_stale_devices(

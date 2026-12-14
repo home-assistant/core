@@ -169,6 +169,58 @@ async def test_led_actions(
     assert mock_button.set_led_state.call_count == 5
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_edge_lit_ambient_light_service(
+    hass: HomeAssistant,
+    mock_edge_ambient: MagicMock,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Edge-lit ambient lights are discovered and accept RGB light service calls."""
+    with patch("homeassistant.components.velbus.PLATFORMS", [Platform.LIGHT]):
+        await init_integration(hass, config_entry)
+    entity_id = get_entity_id(
+        entity_registry, LIGHT_DOMAIN, "a1b2c3d4e5f6-EdgeLitAmbient_left"
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGB_COLOR: (1, 2, 3),
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
+        blocking=True,
+    )
+    mock_edge_ambient.apply_rgb.assert_awaited_with(1, 2, 3, 128, turn_off=False)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_led_pwm_rgbw_light_service(
+    hass: HomeAssistant,
+    mock_led_pwm_rgbw: MagicMock,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """LED PWM RGBW lights are discovered and accept rgbw_color service calls."""
+    with patch("homeassistant.components.velbus.PLATFORMS", [Platform.LIGHT]):
+        await init_integration(hass, config_entry)
+    entity_id = get_entity_id(entity_registry, LIGHT_DOMAIN, "a1b2c3d4e5f6g7-6")
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.RGBW_COLOR: (1, 2, 3, 4),
+        },
+        blocking=True,
+    )
+    mock_led_pwm_rgbw.set_color.assert_awaited()
+    args, kwargs = mock_led_pwm_rgbw.set_color.await_args
+    assert args == (1, 2, 3)
+    assert kwargs["white"] == 4
+
+
 def _mock_dimmer_channel() -> MagicMock:
     """Return a dimmer channel for unit tests."""
     channel = MagicMock()
@@ -376,7 +428,12 @@ def test_led_pwm_read_brightness_falls_back_to_max_rgb() -> None:
 
 def test_scale_rgb_components_handles_zero_old_brightness() -> None:
     """Scaling from zero brightness uses a safe divisor of 1."""
-    assert _scale_rgb_components((0, 10, 20), 0, 2) == (2, 20, 40)
+    assert _scale_rgb_components((0, 10, 20), 0, 2) == (0, 20, 40)
+
+
+def test_scale_rgb_components_preserves_zero_channels() -> None:
+    """Zero RGB components stay zero when increasing brightness."""
+    assert _scale_rgb_components((50, 0, 0), 50, 100) == (100, 0, 0)
 
 
 def test_led_pwm_light_rgbw_mode(mock_led_pwm_rgbw: MagicMock) -> None:
@@ -493,12 +550,27 @@ async def test_led_pwm_turn_on_rgb_color(mock_led_pwm_rgb: MagicMock) -> None:
 
 
 @pytest.mark.asyncio
-async def test_led_pwm_turn_on_default_white(mock_led_pwm_rgbw: MagicMock) -> None:
-    """Turn on without color sets a default near-full white."""
+async def test_led_pwm_turn_on_default_white_when_off(
+    mock_led_pwm_rgbw: MagicMock,
+) -> None:
+    """Turn on without color uses a default white when the light was off."""
+    mock_led_pwm_rgbw.is_on.return_value = False
     entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
     await entity.async_turn_on()
     mock_led_pwm_rgbw.set_color.assert_awaited_once_with(
         254, 254, 254, brightness=254, white=0
+    )
+
+
+@pytest.mark.asyncio
+async def test_led_pwm_turn_on_when_on_preserves_color(
+    mock_led_pwm_rgbw: MagicMock,
+) -> None:
+    """Parameterless turn on reapplies the current RGBW when already on."""
+    entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
+    await entity.async_turn_on()
+    mock_led_pwm_rgbw.set_color.assert_awaited_once_with(
+        10, 20, 30, brightness=30, white=40
     )
 
 

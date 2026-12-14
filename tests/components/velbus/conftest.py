@@ -57,6 +57,8 @@ def mock_controller(
     mock_module_subdevices: AsyncMock,
     mock_cover: AsyncMock,
     mock_cover_no_position: AsyncMock,
+    mock_edge_ambient: MagicMock,
+    mock_led_pwm_rgbw: MagicMock,
 ) -> Generator[AsyncMock]:
     """Mock a successful velbus controller."""
     with (
@@ -86,8 +88,8 @@ def mock_controller(
             mock_psu_load,
         ]
         cont.get_all_light.return_value = [mock_dimmer]
-        cont.get_all_led_pwm_light.return_value = []
-        cont.get_all_edge_lit.return_value = []
+        cont.get_all_led_pwm_light.return_value = [mock_led_pwm_rgbw]
+        cont.get_all_edge_lit.return_value = [mock_edge_ambient]
         cont.get_all_led.return_value = [mock_button]
         cont.get_all_cover.return_value = [mock_cover, mock_cover_no_position]
         cont.get_modules.return_value = {
@@ -145,6 +147,8 @@ def mock_controller(
                 cont.get_all_select,
                 cont.get_all_sensor,
                 cont.get_all_light,
+                cont.get_all_led_pwm_light,
+                cont.get_all_edge_lit,
                 cont.get_all_led,
                 cont.get_all_cover,
             ):
@@ -472,7 +476,7 @@ def mock_lightsensor() -> AsyncMock:
     channel = AsyncMock(spec=LightValue)
     channel.get_categories.return_value = ["sensor"]
     channel.get_name.return_value = "LightSensor"
-    channel.get_property_key.return_value = "LightValue"
+    channel.get_property_key.return_value = "light_value"
     channel.get_module_address.return_value = 2
     # Properties always report channel number 0 (Property.get_channel_number)
     channel.get_channel_number.return_value = 0
@@ -533,8 +537,12 @@ def mock_dimmer() -> AsyncMock:
 def mock_edge_ambient() -> MagicMock:
     """Mock an ambient edge-lit property."""
     item = MagicMock(spec=EdgeLitAmbient)
-    item.get_module_serial.return_value = "999"
-    item.get_module_address.return_value = 10
+    item.get_module_serial.return_value = "a1b2c3d4e5f6"
+    item.get_module_address.return_value = 2
+    item.get_module_type_name.return_value = "VMB7IN"
+    item.get_module_type.return_value = 8
+    item.get_full_name.return_value = "Input"
+    item.get_module_sw_version.return_value = "1.0.0"
     item.get_property_key.return_value = "EdgeLitAmbient_left"
     item._edge_lit = "left"
     item.is_sub_device.return_value = False
@@ -543,6 +551,7 @@ def mock_edge_ambient() -> MagicMock:
     item.get_rgb.return_value = (10, 20, 30)
     item.get_name.return_value = "Ambient edge left"
     item.apply_rgb = AsyncMock()
+    item.is_connected.return_value = True
     return item
 
 
@@ -570,13 +579,18 @@ def mock_edge_feedback() -> MagicMock:
 def _mock_led_pwm_channel(*, spec: object | None = None) -> MagicMock:
     """Return an LED PWM channel mock with VelbusEntity accessors."""
     channel = MagicMock(spec=spec) if spec is not None else MagicMock()
-    channel.get_module_serial.return_value = "999"
-    channel.get_module_address.return_value = 10
+    channel.get_module_serial.return_value = "a1b2c3d4e5f6g7"
+    channel.get_module_address.return_value = 88
     channel.get_channel_number.return_value = 6
+    channel.get_module_type_name.return_value = "VMBDN1"
+    channel.get_module_type.return_value = 9
+    channel.get_full_name.return_value = "Dimmer full name"
+    channel.get_module_sw_version.return_value = "1.0.0"
     channel.is_sub_device.return_value = True
     channel.is_on.return_value = True
-    channel.get_name.return_value = "LED PWM"
+    channel.get_name.return_value = "RGBW"
     channel.set_color = AsyncMock()
+    channel.is_connected.return_value = True
     return channel
 
 

@@ -211,8 +211,11 @@ def _scale_rgb_components(
     factor = new_brightness / safe_old
 
     def _scale(component: int) -> int:
-        base = component if component > 0 else 1
-        return max(0, min(255, int(base * factor)))
+        if component == 0:
+            return 0
+        if old_brightness <= 0:
+            return max(0, min(255, int(max(component, 1) * factor)))
+        return max(0, min(255, int(component * factor)))
 
     return (_scale(rgb[0]), _scale(rgb[1]), _scale(rgb[2]))
 
@@ -225,7 +228,6 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
     """
 
     _channel: LedPwmColorBase
-    _attr_supported_features = LightEntityFeature.TRANSITION
     _serve_rgb_as_rgbw = True
 
     def __init__(self, channel: LedPwmColorBase) -> None:
@@ -281,7 +283,6 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
         *,
         brightness: int,
         white: int = 0,
-        _transition: int = 0,
     ) -> None:
         await self._channel.set_color(
             red,
@@ -295,8 +296,6 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Set LED PWM color and/or brightness."""
-        transition = int(kwargs.get(LightServiceArgument.TRANSITION, 0))
-
         if LightServiceArgument.BRIGHTNESS in kwargs:
             brightness = int(kwargs[LightServiceArgument.BRIGHTNESS])
             red, green, blue, white = _led_pwm_read_rgbw(self._channel)
@@ -329,7 +328,6 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
                 blue,
                 brightness=brightness,
                 white=white,
-                _transition=transition,
             )
             return
 
@@ -347,7 +345,6 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
                 int(rgbw[2]),
                 brightness=brightness or color_brightness,
                 white=int(rgbw[3]),
-                _transition=transition,
             )
             return
 
@@ -362,27 +359,24 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
                 int(rgb[1]),
                 int(rgb[2]),
                 brightness=brightness,
-                _transition=transition,
             )
             return
 
-        await self._async_set_color(
-            254,
-            254,
-            254,
-            brightness=254,
-            white=0,
-            _transition=transition,
-        )
+        if self.is_on:
+            red, green, blue, white = _led_pwm_read_rgbw(self._channel)
+            brightness = _led_pwm_read_brightness(self._channel)
+            await self._async_set_color(
+                red, green, blue, brightness=brightness, white=white
+            )
+            return
+
+        await self._async_set_color(254, 254, 254, brightness=254, white=0)
 
     @api_call
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the LED PWM light off."""
-        transition = int(kwargs.get(LightServiceArgument.TRANSITION, 0))
-        await self._async_set_color(
-            0, 0, 0, brightness=0, white=0, _transition=transition
-        )
+        await self._async_set_color(0, 0, 0, brightness=0, white=0)
 
 
 class VelbusButtonLight(VelbusEntity, LightEntity):
