@@ -92,6 +92,11 @@ class ForecaCoordinator[DataT](DataUpdateCoordinator[DataT]):
             entry_type=DeviceEntryType.SERVICE,
         )
 
+    async def async_refresh_if_used(self) -> None:
+        """Refresh the data if an entity uses it."""
+        if self._listeners:
+            await self.async_refresh()
+
 
 class ForecaUpdateCoordinator(ForecaCoordinator[ForecaWeatherData]):
     """Class to manage fetching the Foreca forecast for one location."""
@@ -109,13 +114,14 @@ class ForecaUpdateCoordinator(ForecaCoordinator[ForecaWeatherData]):
     @override
     async def _async_update_data(self) -> ForecaWeatherData:
         """Fetch data from the Foreca API."""
+        location = self.location
         try:
-            current = await self.client.current(self.location)
+            current = await self.client.current(location)
             hourly = await self.client.forecast_hourly(
-                self.location, periods=HOURLY_PERIODS, dataset="full"
+                location, periods=HOURLY_PERIODS, dataset="full"
             )
             daily = await self.client.forecast_daily(
-                self.location, periods=DAILY_PERIODS, dataset="full", ensemble=True
+                location, periods=DAILY_PERIODS, dataset="full", ensemble=True
             )
         except (ForecaAuthError, ForecaProductUnavailableError) as err:
             raise ConfigEntryAuthFailed(
@@ -250,13 +256,13 @@ class ForecaLocationCoordinators:
             nonlocal cancel_refresh
             cancel_refresh = None
             for coordinator in coordinators:
-                await coordinator.async_refresh()
+                await coordinator.async_refresh_if_used()
 
         @callback
         def home_changed(_event: Event | None = None) -> None:
             nonlocal cancel_refresh
             location = home_location(hass)
-            if location == self.weather.location:
+            if all(coordinator.location == location for coordinator in coordinators):
                 return
             for coordinator in coordinators:
                 coordinator.location = location

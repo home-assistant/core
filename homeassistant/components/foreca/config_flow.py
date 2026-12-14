@@ -190,6 +190,7 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
     """Handle adding a location to an existing Foreca entry, and changing one."""
 
     _stations: dict[str, str | None] | None = None
+    _coordinates: tuple[float, float] | None = None
 
     async def async_step_location(
         self, user_input: dict[str, Any] | None = None
@@ -242,12 +243,20 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
         entry = self._get_entry()
         subentry = self._get_reconfigure_subentry()
         follows_home = subentry.data.get(CONF_TRACK_HOME, False)
-        if follows_home:
-            latitude = self.hass.config.latitude
-            longitude = self.hass.config.longitude
-        else:
-            latitude = subentry.data[CONF_LATITUDE]
-            longitude = subentry.data[CONF_LONGITUDE]
+        # A home can move while the form is open. The place stays where the
+        # stations were listed, so a chosen station is one near it.
+        if self._coordinates is None:
+            if follows_home:
+                self._coordinates = (
+                    self.hass.config.latitude,
+                    self.hass.config.longitude,
+                )
+            else:
+                self._coordinates = (
+                    subentry.data[CONF_LATITUDE],
+                    subentry.data[CONF_LONGITUDE],
+                )
+        latitude, longitude = self._coordinates
 
         if self._stations is None:
             client = ForecaApiClient(

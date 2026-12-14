@@ -1,7 +1,7 @@
 """Test the Foreca integration setup."""
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyforeca import (
@@ -21,7 +21,7 @@ from homeassistant.components.foreca.const import (
     UPDATE_INTERVAL,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState, ConfigSubentry
-from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -256,6 +256,83 @@ async def test_home_moving_during_setup(
 
     await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
     assert _requested_locations(mock_foreca_client) == {"23.76,61.5"}
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_home_moving_away_and_back_during_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test no data stays at a place the home only passed through during setup."""
+    home = {"latitude": hass.config.latitude, "longitude": hass.config.longitude}
+    current = mock_foreca_client.current.return_value
+    fetch_observation = mock_foreca_client.observation_latest.side_effect
+
+    async def move_away(location: str, **kwargs: Any) -> Any:
+        await hass.config.async_update(latitude=61.5, longitude=23.76)
+        return current
+
+    async def move_back(location: str, **kwargs: Any) -> Any:
+        await hass.config.async_update(**home)
+        return await fetch_observation(location, **kwargs)
+
+    mock_foreca_client.current.side_effect = move_away
+    mock_foreca_client.observation_latest.side_effect = move_back
+    await init_integration(hass, mock_config_entry)
+    mock_foreca_client.current.side_effect = None
+    mock_foreca_client.observation_latest.side_effect = fetch_observation
+    _reset_requests(mock_foreca_client)
+
+    await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+    assert _requested_locations(mock_foreca_client) == {
+        f"{home['longitude']},{home['latitude']}"
+    }
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_home_moving_during_an_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test one update asks for the current weather and forecasts of one place."""
+    home = f"{hass.config.longitude},{hass.config.latitude}"
+    current = mock_foreca_client.current.return_value
+
+    async def move_home(location: str, **kwargs: Any) -> Any:
+        await hass.config.async_update(latitude=61.5, longitude=23.76)
+        return current
+
+    await init_integration(hass, mock_config_entry)
+    mock_foreca_client.current.side_effect = move_home
+    await _wait(hass, freezer, UPDATE_INTERVAL.total_seconds())
+
+    assert mock_foreca_client.current.await_args.args[0] == home
+    assert mock_foreca_client.forecast_hourly.await_args.args[0] == home
+    assert mock_foreca_client.forecast_daily.await_args.args[0] == home
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_moving_home_skips_data_no_entity_uses(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a settled home costs no requests for data without entities."""
+    with patch("homeassistant.components.foreca.PLATFORMS", [Platform.WEATHER]):
+        await init_integration(hass, mock_config_entry)
+    _reset_requests(mock_foreca_client)
+
+    await hass.config.async_update(latitude=61.5, longitude=23.76)
+    await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.5"}
+    assert mock_foreca_client.observation_latest.await_count == 0
+    assert mock_foreca_client.air_quality_hourly.await_count == 0
 
 
 @pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
