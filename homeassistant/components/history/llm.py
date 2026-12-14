@@ -178,9 +178,9 @@ class GetHistoryTool(Tool):
         "about past values or how a value evolved over time. Each row aggregates "
         "one period, such as the mean, min and max of a temperature or the change "
         "of an energy meter. Statistics are only available for entities with "
-        "numeric statistics (sensors with a state class) and are based on completed "
-        "recording intervals, but daily, weekly, and monthly aggregates may be "
-        "partial. Values are converted to the unit of the entity when possible. "
+        "numeric statistics (sensors with a state class). The current period may be "
+        "partial, and the change of a meter includes the hour in progress. Values "
+        "are converted to the unit of the entity when possible. "
         "'unit' gives the unit of the values. A 'period' on an entity replaces "
         "the period of the result for that entity."
     )
