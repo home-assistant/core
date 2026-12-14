@@ -602,14 +602,26 @@ async def test_token_auth_existing_plant_configured(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(
+            requests.exceptions.ConnectionError("Connection failed"),
+            ERROR_CANNOT_CONNECT,
+            id="connection_error",
+        ),
+        pytest.param(
+            growattServer.GrowattRateLimitError(error_code="507"),
+            "rate_limited",
+            id="rate_limited",
+        ),
+    ],
+)
 async def test_password_auth_connection_error(
-    hass: HomeAssistant, mock_growatt_classic_api
+    hass: HomeAssistant, mock_growatt_classic_api, exception: Exception, error: str
 ) -> None:
     """Test password authentication with connection error, then recovery."""
-    # Simulate connection error on first attempt
-    mock_growatt_classic_api.login.side_effect = requests.exceptions.ConnectionError(
-        "Connection failed"
-    )
+    mock_growatt_classic_api.login.side_effect = exception
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -626,7 +638,7 @@ async def test_password_auth_connection_error(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "password_auth"
-    assert result["errors"] == {"base": ERROR_CANNOT_CONNECT}
+    assert result["errors"] == {"base": error}
 
     # Test recovery - reset side_effect and set normal return values
     mock_growatt_classic_api.login.side_effect = None
@@ -686,8 +698,23 @@ async def test_password_auth_invalid_response(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(
+            requests.exceptions.ConnectionError("Connection failed"),
+            ERROR_CANNOT_CONNECT,
+            id="connection_error",
+        ),
+        pytest.param(
+            growattServer.GrowattRateLimitError(error_code="507"),
+            "rate_limited",
+            id="rate_limited",
+        ),
+    ],
+)
 async def test_password_auth_plant_list_error(
-    hass: HomeAssistant, mock_growatt_classic_api
+    hass: HomeAssistant, mock_growatt_classic_api, exception: Exception, error: str
 ) -> None:
     """Test password authentication with plant list connection error."""
     result = await hass.config_entries.flow.async_init(
@@ -701,16 +728,14 @@ async def test_password_auth_plant_list_error(
 
     # Login succeeds but plant_list fails
     mock_growatt_classic_api.login.return_value = GROWATT_LOGIN_RESPONSE
-    mock_growatt_classic_api.plant_list.side_effect = (
-        requests.exceptions.ConnectionError("Connection failed")
-    )
+    mock_growatt_classic_api.plant_list.side_effect = exception
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], FIXTURE_USER_INPUT_PASSWORD
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == ERROR_CANNOT_CONNECT
+    assert result["reason"] == error
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -1043,23 +1068,38 @@ async def test_reauth_password_non_auth_login_failure(
     }
 
 
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(
+            ValueError("Unexpected error"), ERROR_CANNOT_CONNECT, id="value_error"
+        ),
+        pytest.param(
+            growattServer.GrowattRateLimitError(error_code="507"),
+            "rate_limited",
+            id="rate_limited",
+        ),
+    ],
+)
 async def test_reauth_password_exception(
     hass: HomeAssistant,
     mock_growatt_classic_api: MagicMock,
     mock_config_entry_classic: MockConfigEntry,
+    exception: Exception,
+    error: str,
 ) -> None:
-    """Test reauth password flow with unexpected exception from login, then recovery."""
+    """Test reauth password flow with an exception from login, then recovery."""
     mock_config_entry_classic.add_to_hass(hass)
     result = await mock_config_entry_classic.start_reauth_flow(hass)
 
-    mock_growatt_classic_api.login.side_effect = ValueError("Unexpected error")
+    mock_growatt_classic_api.login.side_effect = exception
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], FIXTURE_USER_INPUT_PASSWORD
     )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
-    assert result["errors"] == {"base": ERROR_CANNOT_CONNECT}
+    assert result["errors"] == {"base": error}
 
     # Recover with correct credentials
     mock_growatt_classic_api.login.side_effect = None
