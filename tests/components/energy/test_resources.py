@@ -1,26 +1,26 @@
 """Test the resources of the energy integration."""
 
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from homeassistant.components.energy import validate
-from homeassistant.components.energy.data import LEGACY_SOURCE_TYPES, EnergyManager
+from homeassistant.components.energy import DOMAIN, data, sensor, validate
+from homeassistant.components.energy.data import LEGACY_SOURCE_TYPES
 from homeassistant.components.energy.resources import (
     ENERGY_RESOURCES,
-    VOLUME_FLOW_RATE_UNITS,
     EnergyResource,
-    SourceAdapter,
     UnitClassSpec,
 )
-from homeassistant.components.energy.sensor import (
-    EnergyCostSensor,
-    EnergyRateSensor,
-    PriceUnitMismatchError,
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.const import (
+    EntityStateAttribute,
+    UnitOfMass,
+    UnitOfVolume,
+    UnitOfVolumeFlowRate,
 )
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import UnitOfMass, UnitOfVolume, UnitOfVolumeFlowRate
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_conversion import MassConverter, VolumeConverter
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 
@@ -68,40 +68,110 @@ def test_custom_resource_units() -> None:
     assert WOOD.default_price_unit(US_CUSTOMARY_SYSTEM) == UnitOfMass.POUNDS
 
 
-@pytest.mark.usefixtures("hass")
-async def test_cost_sensor_converts_mass_price() -> None:
-    """Test the cost sensor converts a price per mass unit to the meter unit."""
-    with patch.dict(ENERGY_RESOURCES, {"pellets": PELLETS}):
-        sensor = EnergyCostSensor(
-            SourceAdapter(
-                resource="pellets",
-                source_type="meter",
-                id_prefix="pellets",
-                flow_type=None,
-                stat_energy_key="stat_energy_from",
-                total_money_key="stat_cost",
-                translation_key="cost",
-                entity_id_suffix="cost",
-            ),
-            {"stat_energy_from": "sensor.pellets", "stat_cost": None},
-        )
-
-    assert (
-        sensor._convert_energy_price(0.5, UnitOfMass.GRAMS, UnitOfMass.KILOGRAMS) == 500
+@pytest.mark.usefixtures("recorder_mock")
+async def test_cost_sensor_converts_mass_price(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the cost sensor converts a price per mass unit through Home Assistant."""
+    hass.states.async_set(
+        "sensor.pellets",
+        "10",
+        {
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.WEIGHT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfMass.KILOGRAMS,
+            "state_class": SensorStateClass.TOTAL_INCREASING,
+        },
     )
-    with pytest.raises(PriceUnitMismatchError):
-        sensor._convert_energy_price(0.5, UnitOfVolume.LITERS, UnitOfMass.KILOGRAMS)
+    hass.states.async_set(
+        "sensor.pellets_price",
+        "0.5",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: f"EUR/{UnitOfMass.GRAMS}"},
+    )
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+        "data": {
+            **data.EnergyManager.default_preferences(),
+            "sources": [
+                {
+                    "resource": "pellets",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.pellets",
+                    "stat_cost": None,
+                    "entity_energy_price": "sensor.pellets_price",
+                    "number_energy_price": None,
+                }
+            ],
+        },
+    }
+
+    with (
+        patch.dict(ENERGY_RESOURCES, {"pellets": PELLETS}),
+        patch.object(
+            sensor,
+            "SOURCE_ADAPTERS",
+            (*sensor.SOURCE_ADAPTERS, *PELLETS.cost_adapters()),
+        ),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+
+        cost_state = hass.states.get("sensor.pellets_cost")
+        assert cost_state is not None
+        assert cost_state.state == "0.0"
+
+        hass.states.async_set(
+            "sensor.pellets",
+            "12",
+            {
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.WEIGHT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfMass.KILOGRAMS,
+                "state_class": SensorStateClass.TOTAL_INCREASING,
+            },
+        )
+        await hass.async_block_till_done()
+
+        cost_state = hass.states.get("sensor.pellets_cost")
+        assert cost_state is not None
+        assert float(cost_state.state) == pytest.approx(1000.0)
+
+        hass.states.async_set(
+            "sensor.pellets_price",
+            "0.5",
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: f"EUR/{UnitOfVolume.LITERS}"},
+        )
+        hass.states.async_set(
+            "sensor.pellets",
+            "15",
+            {
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.WEIGHT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfMass.KILOGRAMS,
+                "state_class": SensorStateClass.TOTAL_INCREASING,
+            },
+        )
+        await hass.async_block_till_done()
+
+        cost_state = hass.states.get("sensor.pellets_cost")
+        assert cost_state is not None
+        assert float(cost_state.state) == pytest.approx(1000.0)
+        assert "does not match price unit" in caplog.text
 
 
+@pytest.mark.usefixtures("mock_energy_manager", "mock_get_metadata")
 @pytest.mark.parametrize(
-    ("price_unit", "mismatch"), [("EUR/L", True), ("EUR/g", False), ("EUR", False)]
+    ("price_unit", "expected_entities"),
+    [
+        pytest.param("EUR/L", {("sensor.pellets_price", "EUR/L")}, id="mismatch"),
+        pytest.param("EUR/g", set(), id="same_unit_class"),
+        pytest.param("EUR", set(), id="no_usage_unit"),
+    ],
 )
 async def test_validate_custom_resource_price_unit_mismatch(
-    mock_energy_manager: EnergyManager,
-    mock_get_metadata: dict,
     hass: HomeAssistant,
     price_unit: str,
-    mismatch: bool,
+    expected_entities: set[tuple[str, str]],
 ) -> None:
     """Test a resource with several unit classes reports a price of another class."""
     hass.states.async_set(
@@ -135,31 +205,35 @@ async def test_validate_custom_resource_price_unit_mismatch(
     await ctx.async_run()
 
     mismatch_issue = issues.issues.get("entity_pellets_price_unit_mismatch")
-    if mismatch:
-        assert mismatch_issue is not None
-        assert mismatch_issue.affected_entities == {
-            ("sensor.pellets_price", price_unit)
-        }
-    else:
-        assert mismatch_issue is None
+    affected = mismatch_issue.affected_entities if mismatch_issue else set()
+    assert affected == expected_entities
 
 
+@pytest.mark.usefixtures("mock_energy_manager", "mock_get_metadata")
 @pytest.mark.parametrize(
-    ("resource", "rate_unit", "expected_issue"),
+    ("resource", "rate_unit", "expected_issues"),
     [
-        ("electricity", "W", None),
-        ("electricity", "L/min", "entity_unexpected_unit_power"),
-        ("water", "L/min", None),
-        ("water", "W", "entity_unexpected_unit_volume_flow_rate"),
+        pytest.param("electricity", "W", set(), id="electricity_valid"),
+        pytest.param(
+            "electricity",
+            "L/min",
+            {"entity_unexpected_unit_power"},
+            id="electricity_invalid",
+        ),
+        pytest.param("water", "L/min", set(), id="water_valid"),
+        pytest.param(
+            "water",
+            "W",
+            {"entity_unexpected_unit_volume_flow_rate"},
+            id="water_invalid",
+        ),
     ],
 )
 async def test_validate_device_rate(
-    mock_energy_manager: EnergyManager,
-    mock_get_metadata: dict,
     hass: HomeAssistant,
     resource: str,
     rate_unit: str,
-    expected_issue: str | None,
+    expected_issues: set[str],
 ) -> None:
     """Test the rate of a device is validated against the rate of its resource."""
     hass.states.async_set(
@@ -188,58 +262,129 @@ async def test_validate_device_rate(
         for issue_type, issue in issues.issues.items()
         if ("sensor.device_rate", rate_unit) in issue.affected_entities
     }
-    assert rate_issues == ({expected_issue} if expected_issue else set())
+    assert rate_issues == expected_issues
 
 
 @pytest.mark.usefixtures("recorder_mock")
-async def test_rate_sensor_combines_flow_rates(hass: HomeAssistant) -> None:
+async def test_rate_sensor_combines_flow_rates(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
     """Test a rate sensor of a flow rate combines the sensors in L/min."""
-    sensor = EnergyRateSensor(
-        "water",
-        VOLUME_FLOW_RATE_UNITS,
-        {"stat_rate_from": "sensor.flow_in", "stat_rate_to": "sensor.flow_out"},
-        "unique_id",
-        "sensor.water_net_flow",
-    )
-    sensor.hass = hass
     hass.states.async_set(
         "sensor.flow_in",
         "1.2",
-        {"unit_of_measurement": UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: (
+                UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
+            )
+        },
     )
     hass.states.async_set(
         "sensor.flow_out",
         "5",
-        {"unit_of_measurement": UnitOfVolumeFlowRate.LITERS_PER_MINUTE},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: (
+                UnitOfVolumeFlowRate.LITERS_PER_MINUTE
+            )
+        },
     )
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+        "data": {
+            **data.EnergyManager.default_preferences(),
+            "sources": [
+                {
+                    "resource": "water",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.water",
+                    "stat_cost": None,
+                    "entity_energy_price": None,
+                    "number_energy_price": None,
+                    "rate_config": {
+                        "stat_rate_from": "sensor.flow_in",
+                        "stat_rate_to": "sensor.flow_out",
+                    },
+                }
+            ],
+        },
+    }
 
-    sensor._update_state()
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
 
-    assert sensor.device_class is SensorDeviceClass.VOLUME_FLOW_RATE
-    assert sensor.native_unit_of_measurement == UnitOfVolumeFlowRate.LITERS_PER_MINUTE
-    assert sensor.native_value == pytest.approx(15)
+    state = hass.states.get("sensor.energy_water_flow_in_flow_out_net_power")
+    assert state is not None
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.VOLUME_FLOW_RATE
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfVolumeFlowRate.LITERS_PER_MINUTE
+    )
+    assert float(state.state) == pytest.approx(15.0)
+
+    hass.states.async_set(
+        "sensor.flow_out",
+        "10",
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: (
+                UnitOfVolumeFlowRate.LITERS_PER_MINUTE
+            )
+        },
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.energy_water_flow_in_flow_out_net_power")
+    assert state is not None
+    assert float(state.state) == pytest.approx(10.0)
 
 
 @pytest.mark.usefixtures("recorder_mock")
-async def test_rate_sensor_inverts_flow_rate(hass: HomeAssistant) -> None:
+async def test_rate_sensor_inverts_flow_rate(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
     """Test a rate sensor of a flow rate inverts the sensor in its own unit."""
-    sensor = EnergyRateSensor(
-        "water",
-        VOLUME_FLOW_RATE_UNITS,
-        {"stat_rate_inverted": "sensor.flow"},
-        "unique_id",
-        "sensor.flow_inverted",
-    )
-    sensor.hass = hass
     hass.states.async_set(
         "sensor.flow",
         "3",
-        {"unit_of_measurement": UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR},
+        {
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: (
+                UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
+            )
+        },
     )
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+        "data": {
+            **data.EnergyManager.default_preferences(),
+            "sources": [
+                {
+                    "resource": "water",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.water",
+                    "stat_cost": None,
+                    "entity_energy_price": None,
+                    "number_energy_price": None,
+                    "rate_config": {"stat_rate_inverted": "sensor.flow"},
+                }
+            ],
+        },
+    }
 
-    sensor._update_state()
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
 
-    assert sensor.native_unit_of_measurement == (
-        UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
+    state = hass.states.get("sensor.flow_inverted")
+    assert state is not None
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.VOLUME_FLOW_RATE
     )
-    assert sensor.native_value == -3
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
+    )
+    assert float(state.state) == pytest.approx(-3.0)
