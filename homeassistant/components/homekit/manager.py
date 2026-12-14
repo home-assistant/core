@@ -6,10 +6,11 @@ from collections.abc import (
     Callable,
     Collection,
     Coroutine,
+    Generator,
     Iterable,
     Mapping,
 )
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from enum import StrEnum
 import logging
@@ -237,7 +238,7 @@ class AppleHomeManager:
         self._aid_renames: dict[str, list[tuple[str, str]]] = {}
         # Legacy bridges that failed to convert, which do not start
         self._not_converted: set[str] = set()
-        # Bridges whose entities were lost with the store, found again at start
+        # Bridges that may have lost their entities with the store
         self._lost: set[str] = set()
         # Entities removed from the registry since the last reconcile
         self._removed_entities: set[str] = set()
@@ -273,17 +274,11 @@ class AppleHomeManager:
         bridges = sorted(self._bridge_entries(), key=lambda entry: entry.created_at)
         new_bridges = [entry for entry in bridges if entry.entry_id not in data.bridges]
         self._async_take_bridges(bridges)
-        if not self._store.loaded_from_disk and (
-            lost := [entry.entry_id for entry in bridges if CONF_RULES in entry.options]
-        ):
-            _LOGGER.warning(
-                "The Apple Home data is missing, so the HomeKit bridges keep"
-                " what they paired, are managed by you, and use the default"
-                " options for every entity"
-            )
-            # Each bridge keeps its own rules, which manage_manually would replace
-            data.management = MANAGEMENT_MANUAL
-            self._lost = set(lost)
+        if not self._store.loaded_from_disk:
+            # Without the data, bridges with rules lost it, unless they are new
+            self._lost = {
+                entry.entry_id for entry in bridges if CONF_RULES in entry.options
+            }
         # Existing setups keep their bridges as they are, also ones that come
         # back next to Apple Home, like from a backup; one Home Assistant
         # took over already, and could not convert yet, does not undo that
@@ -724,17 +719,11 @@ class AppleHomeManager:
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
         try:
+            if self._lost:
+                await self._async_recover()
             for entry in self._bridge_entries():
-                try:
-                    if entry.entry_id in self._lost:
-                        await self._async_recover(entry)
-                    else:
-                        await self._async_convert(entry)
-                except asyncio.CancelledError:
-                    # Removing an entry cancels loading its accessory IDs; the
-                    # other bridges still convert
-                    if (task := asyncio.current_task()) and task.cancelling():
-                        raise
+                with self._skip_removed():
+                    await self._async_convert(entry)
         finally:
             # Bridges wait for this, also when a conversion was cut short
             self._converted.set()
@@ -825,26 +814,69 @@ class AppleHomeManager:
             self._not_converted.discard(entry.entry_id)
             async_delete_not_converted_issue(self.hass, entry.entry_id)
 
-    async def _async_recover(self, entry: HomeKitConfigEntry) -> None:
-        """Give a bridge back what it paired that its rules pick."""
+    @contextmanager
+    def _skip_removed(self) -> Generator[None]:
+        """Go on with the next bridge when one is removed while it loads."""
+        try:
+            yield
+        except asyncio.CancelledError:
+            # Removing an entry cancels loading its accessory IDs
+            if (task := asyncio.current_task()) and task.cancelling():
+                raise
+
+    async def _async_recover(self) -> None:
+        """Give bridges back what they paired, as the Apple Home data is lost.
+
+        The user manages them then, as which ones Home Assistant managed is
+        lost too. What they paired that no rules pick is from before.
+        """
+        data = self.data
         async with self._lock:
-            try:
-                allocated = await self._async_allocated(entry.entry_id)
-            except Exception:
-                _LOGGER.exception(
-                    "Could not find what HomeKit bridge %s paired", entry.title
-                )
+            allocated: dict[str, list[str]] = {}
+            for entry in self._bridge_entries():
+                if entry.entry_id not in self._lost:
+                    continue
+                with self._skip_removed():
+                    try:
+                        allocated[entry.entry_id] = await self._async_allocated(
+                            entry.entry_id
+                        )
+                    except Exception:
+                        _LOGGER.exception(
+                            "Could not find what HomeKit bridge %s paired",
+                            entry.title,
+                        )
+            # New bridges paired nothing yet
+            if not any(allocated.values()):
                 return
-            rules = self.bridge_rules(entry.entry_id)
+            _LOGGER.warning(
+                "The Apple Home data is missing, so the HomeKit bridges keep what"
+                " they paired, are managed by you, and use the default options"
+                " for every entity"
+            )
             lookup = LocationLookup(self.hass)
-            # One without a state yet is judged once it has one
-            self.data.bridges[entry.entry_id] = [
-                entity_id
-                for entity_id in allocated
-                if (state := self.hass.states.get(entity_id)) is None
-                or async_match_state(rules, state, lookup)
-            ]
-            self._store.async_schedule_save()
+            rules = {entry_id: self.bridge_rules(entry_id) for entry_id in data.bridges}
+            for entry_id, entity_ids in allocated.items():
+                kept: list[str] = []
+                not_picked: list[str] = []
+                for entity_id in entity_ids:
+                    # One without a state yet is judged once it has one
+                    if (state := self.hass.states.get(entity_id)) is None:
+                        kept.append(entity_id)
+                    elif any(
+                        async_match_state(bridge_rules, state, lookup)
+                        for bridge_rules in rules.values()
+                    ):
+                        kept.append(entity_id)
+                        if not async_match_state(rules[entry_id], state, lookup):
+                            not_picked.append(entity_id)
+                data.bridges[entry_id] = kept
+                if not_picked:
+                    self._async_write_bridge_rules(
+                        entry_id, rules[entry_id].with_always(not_picked)
+                    )
+            data.management = MANAGEMENT_MANUAL
+            await self._store.async_save()
 
     async def _async_paired(self, entry: HomeKitConfigEntry) -> list[str]:
         """Return the entities a legacy bridge had accessories for."""
