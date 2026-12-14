@@ -80,10 +80,7 @@ class ScannerEntityStateAttribute(StrEnum):
     HOST_NAME = "host_name"
 
 
-CONF_SCAN_INTERVAL: Final = "interval_seconds"
 SCAN_INTERVAL: Final = timedelta(seconds=12)
-
-CONF_TRACK_NEW: Final = "track_new_devices"
 
 CONF_CONSIDER_HOME: Final = "consider_home"
 DEFAULT_CONSIDER_HOME: Final = timedelta(seconds=180)
@@ -106,6 +103,10 @@ _DEPRECATED_ATTR_LOCATION_NAME = DeprecatedConstant("location_name", None, "2027
 _DEPRECATED_CONF_NEW_DEVICE_DEFAULTS = DeprecatedConstant(
     "new_device_defaults", None, "2027.5.0"
 )
+_DEPRECATED_CONF_SCAN_INTERVAL = DeprecatedConstant(
+    "interval_seconds", None, "2027.5.0"
+)
+_DEPRECATED_CONF_TRACK_NEW = DeprecatedConstant("track_new_devices", None, "2027.5.0")
 _DEPRECATED_DEFAULT_TRACK_NEW = DeprecatedConstant(True, None, "2027.5.0")
 _DEPRECATED_PLATFORM_TYPE_LEGACY = DeprecatedConstant("legacy", None, "2027.5.0")
 

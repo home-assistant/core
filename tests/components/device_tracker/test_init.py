@@ -925,6 +925,8 @@ async def test_unsupported_legacy_config_creates_issue(
             "new_device_defaults",
             id="CONF_NEW_DEVICE_DEFAULTS",
         ),
+        pytest.param("CONF_SCAN_INTERVAL", "interval_seconds", id="CONF_SCAN_INTERVAL"),
+        pytest.param("CONF_TRACK_NEW", "track_new_devices", id="CONF_TRACK_NEW"),
         pytest.param("DEFAULT_TRACK_NEW", True, id="DEFAULT_TRACK_NEW"),
     ],
 )
