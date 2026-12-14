@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, override
 
 from fumis import FumisInfo, StoveAlert, StoveError, StoveState, StoveStatus
@@ -25,7 +25,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utcnow
-from homeassistant.util.variance import ignore_variance
 
 from .coordinator import FumisConfigEntry, FumisDataUpdateCoordinator
 from .entity import FumisEntity
@@ -260,13 +259,10 @@ SENSORS: tuple[FumisSensorEntityDescription, ...] = (
     FumisSensorEntityDescription(
         key="uptime",
         translation_key="uptime",
-        device_class=SensorDeviceClass.TIMESTAMP,
+        device_class=SensorDeviceClass.UPTIME,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=ignore_variance(
-            lambda data: (
-                utcnow().replace(microsecond=0) - data.controller.statistic.uptime
-            ),
-            timedelta(minutes=5),
+        value_fn=lambda data: (
+            utcnow().replace(microsecond=0) - data.controller.statistic.uptime
         ),
     ),
     FumisSensorEntityDescription(
@@ -308,6 +304,7 @@ class FumisSensorEntity(FumisEntity, SensorEntity):
     """Defines a Fumis sensor entity."""
 
     entity_description: FumisSensorEntityDescription
+    _attr_uptime_drift_tolerance = 300
 
     def __init__(
         self,
