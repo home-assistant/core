@@ -13,11 +13,11 @@ from homeassistant.components.flexit.const import (
     DOMAIN,
     TYPE_TCP,
 )
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
-from homeassistant.exceptions import HomeAssistantError
 
 TCP_USER_INPUT = {CONF_HOST: "1.1.1.1", CONF_PORT: 502, CONF_UNIT: 1}
 TCP_ENTRY_DATA = {CONF_TYPE: TYPE_TCP, **TCP_USER_INPUT}
@@ -211,7 +211,7 @@ async def test_form_shared_link_conflict(
 ) -> None:
     """Test an incompatible shared connection is a connection error."""
     temporary_unit = mock_get_temporary_modbus_unit.side_effect
-    mock_get_temporary_modbus_unit.side_effect = HomeAssistantError
+    mock_get_temporary_modbus_unit.side_effect = ModbusDeviceInUseError
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}

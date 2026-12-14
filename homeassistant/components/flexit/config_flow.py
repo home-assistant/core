@@ -7,11 +7,13 @@ from flexit_modbus import Flexit
 from modbus_connection import ModbusError
 import probatio
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -70,7 +72,7 @@ async def check_connection(hass: HomeAssistant, data: dict[str, Any]) -> str | N
             hass, create_modbus_params(data), data[CONF_UNIT]
         ) as unit:
             await Flexit(unit).async_update()
-    except HomeAssistantError, ModbusError:
+    except ModbusDeviceInUseError, ModbusError:
         _LOGGER.debug("Cannot connect to Flexit device", exc_info=True)
         return "cannot_connect"
     except Exception:
