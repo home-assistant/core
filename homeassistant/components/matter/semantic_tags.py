@@ -40,7 +40,7 @@ VENDOR_LABELING_LIST: dict[int, dict[int, list[str] | None]] = {
     4961: {
         1: ["inovelliname", "label", "name", "button"],  # Inovelli VTM31
         2: ["label", "devicetype", "button"],  # Inovelli VTM35
-        4: None,  # Inovelli VTM36
+        4: ["label"],  # Inovelli VTM36
         16: ["label", "name", "button"],  # Inovelli VTM30
         65: ["label", "name", "button"],  # Inovelli VTM32
     },
@@ -235,6 +235,16 @@ def _vendor_label(endpoint: MatterEndpoint) -> str | None:
     return None
 
 
+def _endpoint_number_name(
+    endpoints: Sequence[MatterEndpoint],
+) -> dict[int, ChildDeviceName] | None:
+    """Return names of a group from their endpoint numbers."""
+    names: dict[int, ChildDeviceName] = {}
+    for endpoint in endpoints:
+        names[endpoint.endpoint_id] = ChildDeviceName(name=str(endpoint.endpoint_id))
+    return names
+
+
 def _vendor_label_names(
     endpoints: Sequence[MatterEndpoint],
 ) -> dict[int, ChildDeviceName] | None:
@@ -242,13 +252,10 @@ def _vendor_label_names(
 
     All labels being numbers, or all being position words, gives translated
     names; otherwise every label is used as a literal name. So all endpoints of
-    a group get the same kind of name. Only used for devices built for a Matter
-    version before 1.3; from 1.3 devices must use tags instead.
+    a group get the same kind of name. Use of vendor FixedLabels for the product is
+    permitted only if product is identified in VENDOR_LABELING_LIST, otherwise the labels are ignored.
     """
-    if (device_info := endpoints[0].node.device_info) is not None and (
-        device_info.specificationVersion or 0
-    ) >= SPECIFICATION_VERSION_1_3:
-        return None
+
     labels: dict[int, str] = {}
     for endpoint in endpoints:
         if (label := _vendor_label(endpoint)) is None:
@@ -290,8 +297,8 @@ def _per_endpoint(
 
 # Name sources in order of preference. Semantic tags are the standard source,
 # but a Common Number tag only tells which output comes first, so the curated
-# vendor labels of devices before Matter 1.3 come before it. Free text
-# manufacturer tag labels come last.
+# vendor labels of devices bcome before it. Free text
+# manufacturer tag labels come next. If no other label source found, then use endpoint number.
 NAME_SOURCES: tuple[
     Callable[[Sequence[MatterEndpoint]], dict[int, ChildDeviceName] | None], ...
 ] = (
@@ -300,6 +307,7 @@ NAME_SOURCES: tuple[
     _vendor_label_names,
     _per_endpoint(_number_name),
     _per_endpoint(_manufacturer_tag_label_name),
+    _endpoint_number_name,
 )
 
 
