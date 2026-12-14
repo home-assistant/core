@@ -355,7 +355,6 @@ def test_device_uses_name(
     }[sensor_type]
     sensor = sensor_class(
         hass,
-        MagicMock(),
         mock_config_entry.entry_id,
         mock_config_entry.data["device"],
         f"{object_id}_{sensor_type}",
@@ -372,14 +371,12 @@ async def test_temperature_and_humidity_sensor_values(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test temperature and humidity sensor values update from the receiver."""
-    receiver = MagicMock()
     sensor_data = MagicMock(
         temperature=21.5, humidity=54, low_battery=False, new_battery=True
     )
     config = dict(mock_config_entry.subentries["sensor_1"].data)
     temperature = LaCrosseTemperature(
         hass,
-        receiver,
         mock_config_entry.entry_id,
         mock_config_entry.data["device"],
         "outdoor_temperature",
@@ -389,7 +386,6 @@ async def test_temperature_and_humidity_sensor_values(
     )
     humidity = LaCrosseHumidity(
         hass,
-        receiver,
         mock_config_entry.entry_id,
         mock_config_entry.data["device"],
         "outdoor_humidity",
@@ -398,8 +394,8 @@ async def test_temperature_and_humidity_sensor_values(
         config,
     )
 
-    temperature._callback_lacrosse(sensor_data, None)
-    humidity._callback_lacrosse(sensor_data, None)
+    temperature._callback_lacrosse(sensor_data)
+    humidity._callback_lacrosse(sensor_data)
 
     assert temperature.native_value == 21.5
     assert humidity.native_value == 54
@@ -409,35 +405,12 @@ async def test_temperature_and_humidity_sensor_values(
     }
 
 
-def test_sensor_registers_callback_when_created(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test receiver callbacks are registered when the entity is created."""
-    receiver = MagicMock()
-    sensor = LaCrosseSensor(
-        hass,
-        receiver,
-        mock_config_entry.entry_id,
-        mock_config_entry.data["device"],
-        "outdoor_temperature",
-        "Outdoor temperature",
-        None,
-        dict(mock_config_entry.subentries["sensor_1"].data),
-    )
-
-    assert sensor.should_poll is True
-    receiver.register_callback.assert_called_once_with(
-        1, sensor._callback_lacrosse, None
-    )
-
-
 async def test_sensor_cancels_expiration_when_removed(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test the expiration trigger is cancelled when the entity is removed."""
     sensor = LaCrosseSensor(
         hass,
-        MagicMock(),
         mock_config_entry.entry_id,
         mock_config_entry.data["device"],
         "outdoor_temperature",
@@ -471,10 +444,8 @@ async def test_battery_sensor_updates_and_expires(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test battery values, icons, and expiration scheduling."""
-    receiver = MagicMock()
     sensor = LaCrosseBattery(
         hass,
-        receiver,
         mock_config_entry.entry_id,
         mock_config_entry.data["device"],
         "outdoor_battery",
@@ -499,8 +470,8 @@ async def test_battery_sensor_updates_and_expires(
             return_value=expiration_trigger,
         ) as mock_track_expiration,
     ):
-        sensor._callback_lacrosse(sensor_data, None)
-        sensor._callback_lacrosse(sensor_data, None)
+        sensor._callback_lacrosse(sensor_data)
+        sensor._callback_lacrosse(sensor_data)
 
     assert mock_track_expiration.call_count == 2
     expiration_trigger.assert_called_once()

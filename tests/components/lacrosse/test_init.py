@@ -17,10 +17,11 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigSubentryDataWithId,
 )
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceRegistry
+from homeassistant.setup import async_setup_component
 
 from .conftest import ENTRY_DATA
 
@@ -64,6 +65,74 @@ async def test_receivers_with_same_sensor_key(
     assert len(entity_registry.entities) == 12
 
 
+async def test_readings_are_isolated_by_receiver_and_sensor(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    mock_subentries: list[ConfigSubentryDataWithId],
+) -> None:
+    """Test readings only update matching sensors on the receiving device."""
+    second_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**ENTRY_DATA, "device": "/dev/ttyUSB1"},
+        subentries_data=mock_subentries,
+    )
+    receivers = [MagicMock(), MagicMock()]
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    with patch(
+        "homeassistant.components.lacrosse.pylacrosse.LaCrosse",
+        side_effect=receivers,
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        second_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(second_entry.entry_id)
+        await hass.async_block_till_done()
+
+        first_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{config_entry.entry_id}_sensor_1_temperature"
+        )
+        second_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{second_entry.entry_id}_sensor_1_temperature"
+        )
+        other_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{config_entry.entry_id}_sensor_2_temperature"
+        )
+        assert first_id and second_id and other_id
+
+        reading = MagicMock(
+            sensorid=1,
+            temperature=21.5,
+            humidity=54,
+            low_battery=False,
+            new_battery=False,
+        )
+        receivers[0].register_all.call_args.args[0](reading, None)
+        await hass.async_block_till_done()
+        await hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {ATTR_ENTITY_ID: [first_id, second_id, other_id]},
+            blocking=True,
+        )
+        assert hass.states.get(first_id).state == "21.5"
+        assert hass.states.get(second_id).state == "unknown"
+        assert hass.states.get(other_id).state == "unknown"
+
+        reading.temperature = 18.0
+        receivers[1].register_all.call_args.args[0](reading, None)
+        await hass.async_block_till_done()
+        await hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {ATTR_ENTITY_ID: [first_id, second_id]},
+            blocking=True,
+        )
+        assert hass.states.get(first_id).state == "21.5"
+        assert hass.states.get(second_id).state == "18.0"
+
+
 async def test_setup_and_unload(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -91,7 +160,8 @@ async def test_setup_and_unload(
         receiver.set_toggle_interval.assert_called_once_with(5)
         receiver.set_toggle_mask.assert_called_once_with(255)
         receiver.start_scan.assert_called_once()
-        assert receiver.register_callback.call_count == 6
+        receiver.register_all.assert_called_once()
+        receiver.register_callback.assert_not_called()
 
         entity_id = entity_registry.async_get_entity_id(
             "sensor",
