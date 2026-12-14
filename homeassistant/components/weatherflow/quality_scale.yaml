@@ -23,11 +23,7 @@ rules:
     comment: This integration does not have any conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
-  docs-removal-instructions:
-    status: todo
-    comment: |
-      The external documentation page does not include removal/uninstall
-      instructions for this integration.
+  docs-removal-instructions: done
   docs-triggers:
     status: exempt
     comment: This integration does not have any triggers.
