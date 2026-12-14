@@ -13,6 +13,7 @@ from aioairzone.const import (
     API_AIR_DEMAND,
     API_ANTI_FREEZE,
     API_BATTERY,
+    API_CLOUD_CONNECTED,
     API_COLD_ANGLE,
     API_COLD_DEMAND,
     API_COLD_STAGE,
@@ -24,6 +25,7 @@ from aioairzone.const import (
     API_DATA,
     API_ECO_ADAPT,
     API_ERRORS,
+    API_EXT_TEMP,
     API_FLOOR_DEMAND,
     API_HEAT_ANGLE,
     API_HEAT_DEMAND,
@@ -33,6 +35,7 @@ from aioairzone.const import (
     API_HEAT_STAGE,
     API_HEAT_STAGES,
     API_HUMIDITY,
+    API_INTERFACE,
     API_MAC,
     API_MASTER_ZONE_ID,
     API_MAX_TEMP,
@@ -52,6 +55,7 @@ from aioairzone.const import (
     API_SYSTEM_ID,
     API_SYSTEM_TYPE,
     API_SYSTEMS,
+    API_TEMP_RETURN,
     API_TEMP_STEP,
     API_THERMOS_FIRMWARE,
     API_THERMOS_RADIO,
@@ -314,6 +318,8 @@ HVAC_MOCK = {
                     API_HEAT_DEMAND: 0,
                     API_ANTI_FREEZE: 0,
                     API_ECO_ADAPT: "off",
+                    API_EXT_TEMP: 70,
+                    API_TEMP_RETURN: 71,
                 },
             ]
         },
@@ -394,6 +400,8 @@ HVAC_VERSION_MOCK = {
 }
 
 HVAC_WEBSERVER_MOCK = {
+    API_CLOUD_CONNECTED: 0,
+    API_INTERFACE: "ethernet",
     API_MAC: "11:22:33:44:55:66",
     API_WS_TYPE: API_WS_AZ,
     API_WIFI_CHANNEL: 6,

@@ -1,0 +1,101 @@
+# serializer version: 1
+# name: test_ventilator_20min_attributes[switch.ecobee2_auxiliary_heat_only-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('ecobee', 8675308)]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.ecobee2_auxiliary_heat_only',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Auxiliary heat only',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Auxiliary heat only',
+    'platform': 'ecobee',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'aux_heat_only',
+    'unique_id': '8675308_aux_heat_only',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_ventilator_20min_attributes[switch.ecobee2_auxiliary_heat_only-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ecobee2 Auxiliary heat only',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.ecobee2_auxiliary_heat_only',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_ventilator_20min_attributes[switch.ecobee_ventilator_20m_timer-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('ecobee', '8675309')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.ecobee_ventilator_20m_timer',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Ventilator 20m Timer',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Ventilator 20m Timer',
+    'platform': 'ecobee',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '8675309_ventilator_20m_timer',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_ventilator_20min_attributes[switch.ecobee_ventilator_20m_timer-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ecobee Ventilator 20m Timer',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.ecobee_ventilator_20m_timer',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---

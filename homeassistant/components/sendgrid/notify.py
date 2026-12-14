@@ -8,10 +8,10 @@ import probatio
 from sendgrid import SendGridAPIClient
 
 from homeassistant.components.notify import (
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_API_KEY,
@@ -63,7 +63,7 @@ class SendgridNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send an email to a user via SendGrid."""
-        subject = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        subject = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
 
         data = {
             "personalizations": [

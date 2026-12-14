@@ -12,14 +12,13 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.water_heater import (
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_OPERATION_MODE,
-    ATTR_TARGET_TEMP_STEP,
     STATE_ECO,
     STATE_PERFORMANCE,
+    WaterHeaterCapabilityAttribute,
+    WaterHeaterServiceArgument,
+    WaterHeaterStateAttribute,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, STATE_ON, Platform
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -92,7 +91,7 @@ async def test_target_temperature_uses_water_target_state(
 
     state = hass.states.get(DHW_CE_FLAT_C2.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == 60.0
+    assert state.attributes[WaterHeaterStateAttribute.TARGET_TEMPERATURE] == 60.0
 
 
 # --- CE_FLAT_C2 (io:AtlanticDomesticHotWaterProductionV2_CE_FLAT_C2_IOComponent) ---
@@ -186,7 +185,10 @@ async def test_set_temperature(
     await hass.services.async_call(
         "water_heater",
         "set_temperature",
-        {"entity_id": DHW_CE_FLAT_C2.entity_id, ATTR_TEMPERATURE: 55.0},
+        {
+            "entity_id": DHW_CE_FLAT_C2.entity_id,
+            WaterHeaterServiceArgument.TEMPERATURE: 55.0,
+        },
         blocking=True,
     )
 
@@ -211,7 +213,10 @@ async def test_set_operation_mode_auto(
     await hass.services.async_call(
         "water_heater",
         "set_operation_mode",
-        {"entity_id": DHW_CE_FLAT_C2.entity_id, ATTR_OPERATION_MODE: "auto"},
+        {
+            "entity_id": DHW_CE_FLAT_C2.entity_id,
+            WaterHeaterServiceArgument.OPERATION_MODE: "auto",
+        },
         blocking=True,
     )
 
@@ -234,7 +239,10 @@ async def test_set_operation_mode_performance_turns_boost_on(
     await hass.services.async_call(
         "water_heater",
         "set_operation_mode",
-        {"entity_id": DHW_CE_FLAT_C2.entity_id, ATTR_OPERATION_MODE: STATE_PERFORMANCE},
+        {
+            "entity_id": DHW_CE_FLAT_C2.entity_id,
+            WaterHeaterServiceArgument.OPERATION_MODE: STATE_PERFORMANCE,
+        },
         blocking=True,
     )
 
@@ -278,7 +286,9 @@ async def test_current_operation_reports_performance_when_boost_on(
 
     state = hass.states.get(DHW_CE_FLAT_C2.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_OPERATION_MODE] == STATE_PERFORMANCE
+    assert (
+        state.attributes[WaterHeaterStateAttribute.OPERATION_MODE] == STATE_PERFORMANCE
+    )
 
 
 @pytest.mark.parametrize(
@@ -358,7 +368,10 @@ async def test_set_operation_mode_sends_one_execution(
     await hass.services.async_call(
         "water_heater",
         "set_operation_mode",
-        {"entity_id": device.entity_id, ATTR_OPERATION_MODE: operation_mode},
+        {
+            "entity_id": device.entity_id,
+            WaterHeaterServiceArgument.OPERATION_MODE: operation_mode,
+        },
         blocking=True,
     )
 
@@ -379,7 +392,10 @@ async def test_hitachi_turn_on_uses_run(
     await hass.services.async_call(
         "water_heater",
         "set_operation_mode",
-        {"entity_id": DHW_HITACHI_YUTAKI.entity_id, ATTR_OPERATION_MODE: STATE_ON},
+        {
+            "entity_id": DHW_HITACHI_YUTAKI.entity_id,
+            WaterHeaterServiceArgument.OPERATION_MODE: STATE_ON,
+        },
         blocking=True,
     )
 
@@ -404,7 +420,10 @@ async def test_hitachi_turn_off_uses_stop(
     await hass.services.async_call(
         "water_heater",
         "set_operation_mode",
-        {"entity_id": DHW_HITACHI_YUTAKI.entity_id, ATTR_OPERATION_MODE: STATE_OFF},
+        {
+            "entity_id": DHW_HITACHI_YUTAKI.entity_id,
+            WaterHeaterServiceArgument.OPERATION_MODE: STATE_OFF,
+        },
         blocking=True,
     )
 
@@ -429,9 +448,9 @@ async def test_atlantic_io_temperature_range(
 
     state = hass.states.get(DHW_ATLANTIC_IO.entity_id)
     assert state is not None
-    assert state.attributes[ATTR_MIN_TEMP] == 50.0
-    assert state.attributes[ATTR_MAX_TEMP] == 62.0
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 4.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP] == 50.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP] == 62.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.TARGET_TEMP_STEP] == 4.0
 
 
 @pytest.mark.parametrize(
@@ -455,7 +474,10 @@ async def test_atlantic_io_set_operation_mode(
     await hass.services.async_call(
         "water_heater",
         "set_operation_mode",
-        {"entity_id": DHW_ATLANTIC_IO.entity_id, ATTR_OPERATION_MODE: operation_mode},
+        {
+            "entity_id": DHW_ATLANTIC_IO.entity_id,
+            WaterHeaterServiceArgument.OPERATION_MODE: operation_mode,
+        },
         blocking=True,
     )
 
@@ -482,7 +504,10 @@ async def test_atlantic_io_set_temperature(
     await hass.services.async_call(
         "water_heater",
         "set_temperature",
-        {"entity_id": DHW_ATLANTIC_IO.entity_id, ATTR_TEMPERATURE: 54.0},
+        {
+            "entity_id": DHW_ATLANTIC_IO.entity_id,
+            WaterHeaterServiceArgument.TEMPERATURE: 54.0,
+        },
         blocking=True,
     )
 
@@ -509,7 +534,7 @@ async def test_atlantic_io_set_operation_mode_performance(
         "set_operation_mode",
         {
             "entity_id": DHW_ATLANTIC_IO.entity_id,
-            ATTR_OPERATION_MODE: STATE_PERFORMANCE,
+            WaterHeaterServiceArgument.OPERATION_MODE: STATE_PERFORMANCE,
         },
         blocking=True,
     )

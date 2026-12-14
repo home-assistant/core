@@ -1,0 +1,971 @@
+# serializer version: 1
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_1_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_1_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C LACP Port 1 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C LACP Port 1 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_lacp_port_1_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_1_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C LACP Port 1 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_1_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_2_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_2_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C LACP Port 2 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C LACP Port 2 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_lacp_port_2_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_2_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C LACP Port 2 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_2_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_3_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_3_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C LACP Port 3 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C LACP Port 3 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_lacp_port_3_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_3_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C LACP Port 3 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_3_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_4_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_4_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C LACP Port 4 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C LACP Port 4 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_lacp_port_4_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_4_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C LACP Port 4 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_4_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_5_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_5_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C LACP Port 5 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C LACP Port 5 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_lacp_port_5_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_5_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C LACP Port 5 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_5_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_6_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_6_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C LACP Port 6 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C LACP Port 6 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_lacp_port_6_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_lacp_port_6_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C LACP Port 6 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_lacp_port_6_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_10_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_10_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 10 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 10 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_10_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_10_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 10 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_10_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_11_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_11_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 11 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 11 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_11_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_11_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 11 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_11_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_12_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_12_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 12 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 12 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_12_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_12_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 12 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_12_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_1_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_1_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 1 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 1 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_1_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_1_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 1 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_1_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_2_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_2_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 2 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 2 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_2_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_2_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 2 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_2_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_3_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_3_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 3 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 3 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_3_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_3_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 3 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_3_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_4_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_4_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 4 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 4 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_4_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_4_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 4 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_4_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_5_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_5_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 5 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 5 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_5_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_5_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 5 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_5_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_6_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_6_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 6 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 6 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_6_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_6_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 6 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_6_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_7_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_7_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 7 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 7 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_7_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_7_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 7 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_7_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_8_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_8_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 8 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 8 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_8_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_8_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 8 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_8_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_9_link-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'binary_sensor',
+    'entity_category': None,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_9_link',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'QSW-M408-4C Port 9 Link',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.CONNECTIVITY: 'connectivity'>,
+    'original_icon': None,
+    'original_name': 'QSW-M408-4C Port 9 Link',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_ports-status_port_9_link',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_port_9_link-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'connectivity',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Port 9 Link',
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_port_9_link',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_problem-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'MAC')]>,
+    'disabled_by': None,
+    'domain': 'binary_sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_problem',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Problem',
+    'options': dict({
+    }),
+    'original_device_class': <BinarySensorDeviceClass.PROBLEM: 'problem'>,
+    'original_icon': None,
+    'original_name': 'Problem',
+    'platform': 'qnap_qsw',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': 'qsw_unique_id_firmware-condition_anomaly',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_qnap_qsw_create_binary_sensors[binary_sensor.qsw_m408_4c_problem-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'problem',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'QSW-M408-4C Problem',
+      'message': None,
+    }),
+    'context': <ANY>,
+    'entity_id': 'binary_sensor.qsw_m408_4c_problem',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---

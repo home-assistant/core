@@ -3,7 +3,11 @@
 import logging
 from typing import Any, override
 
-from homeassistant.components.cover import ATTR_POSITION, CoverDeviceClass, CoverEntity
+from homeassistant.components.cover import (
+    CoverDeviceClass,
+    CoverEntity,
+    CoverServiceArgument,
+)
 from homeassistant.const import ATTR_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -112,7 +116,7 @@ class SlideCover(CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        position = kwargs[ATTR_POSITION] / 100
+        position = kwargs[CoverServiceArgument.POSITION] / 100
         if not self._invert:
             position = 1 - position
 

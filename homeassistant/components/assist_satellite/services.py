@@ -16,12 +16,7 @@ import probatio
 
 from homeassistant.auth.permissions.const import CAT_ENTITIES, POLICY_CONTROL
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import (
-    HomeAssistantError,
-    ServiceValidationError,
-    Unauthorized,
-    UnknownUser,
-)
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
@@ -204,12 +199,6 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ask_question_args["preannounce_media_id"] = preannounce_media_id
 
         answer = await satellite_entity.async_internal_ask_question(**ask_question_args)
-
-        if answer is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="no_answer",
-            )
 
         return asdict(answer)
 

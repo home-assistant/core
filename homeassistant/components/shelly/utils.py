@@ -8,6 +8,7 @@ from aiohttp.web import Request, WebSocketResponse
 from aioshelly.ble import get_device_from_model_id
 from aioshelly.ble.manufacturer_data import parse_shelly_manufacturer_data
 from aioshelly.block_device import COAP, Block, BlockDevice
+from aioshelly.common import use_ssl
 from aioshelly.const import (
     BLOCK_GENERATIONS,
     BLU_TRV_IDENTIFIER,
@@ -32,9 +33,15 @@ from awesomeversion import AwesomeVersion
 from yarl import URL
 
 from homeassistant.components import network
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.network import async_get_source_ip
-from homeassistant.const import CONF_MODEL, CONF_PORT, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_MODEL,
+    CONF_PORT,
+    EVENT_HOMEASSISTANT_STOP,
+)
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import (
     device_registry as dr,
@@ -523,21 +530,41 @@ def is_rpc_momentary_input(
     return cast(bool, config[key]["type"] == "button")
 
 
-def is_block_channel_type_light(settings: dict[str, Any], block: Block) -> bool:
-    """Return true if block channel appliance type is set to light."""
+def get_block_channel_type(settings: dict[str, Any], block: Block) -> str:
+    """Return the lowercase appliance type of a block channel."""
     if TYPE_CHECKING:
         assert block.channel is not None
 
     app_type = settings["relays"][int(block.channel)].get("appliance_type")
-    return app_type is not None and app_type.lower().startswith("light")
+    return cast(str, app_type or "").lower()
+
+
+def get_rpc_channel_type(config: dict[str, Any], channel: int) -> str:
+    """Return the lowercase consumption type of an rpc channel."""
+    con_types = config["sys"].get("ui_data", {}).get("consumption_types")
+    if con_types is None or len(con_types) <= channel:
+        return ""
+    return cast(str, con_types[channel]).lower()
+
+
+def is_block_channel_type_light(settings: dict[str, Any], block: Block) -> bool:
+    """Return true if block channel appliance type is set to light."""
+    return get_block_channel_type(settings, block).startswith("light")
 
 
 def is_rpc_channel_type_light(config: dict[str, Any], channel: int) -> bool:
     """Return true if rpc channel consumption type is set to light."""
-    con_types = config["sys"].get("ui_data", {}).get("consumption_types")
-    if con_types is None or len(con_types) <= channel:
-        return False
-    return cast(str, con_types[channel]).lower().startswith("light")
+    return get_rpc_channel_type(config, channel).startswith("light")
+
+
+def is_block_channel_type_socket(settings: dict[str, Any], block: Block) -> bool:
+    """Return true if block channel appliance type is set to socket or outlet."""
+    return get_block_channel_type(settings, block).startswith(("socket", "outlet"))
+
+
+def is_rpc_channel_type_socket(config: dict[str, Any], channel: int) -> bool:
+    """Return true if rpc channel consumption type is set to socket or outlet."""
+    return get_rpc_channel_type(config, channel).startswith(("socket", "outlet"))
 
 
 def is_rpc_thermostat_internal_actuator(status: dict[str, Any]) -> bool:
@@ -673,6 +700,18 @@ def get_host(host: str) -> str:
     return host
 
 
+def get_device_url(data: Mapping[str, Any]) -> str:
+    """Get the base URL of the device from config entry data."""
+    port = get_http_port(data)
+    return str(
+        URL.build(
+            scheme="https" if use_ssl(port) else "http",
+            host=data[CONF_HOST],
+            port=port,
+        )
+    )
+
+
 @callback
 def async_remove_shelly_rpc_entities(
     hass: HomeAssistant, domain: str, mac: str, keys: list[str]
@@ -770,14 +809,6 @@ def _get_homeassistant_url(hass: HomeAssistant) -> URL | None:
         LOGGER.debug("URL not available, skipping setup")
         return None
     return URL(raw_url)
-
-
-async def get_coiot_address(hass: HomeAssistant) -> str | None:
-    """Return the CoIoT ip address."""
-    url = _get_homeassistant_url(hass)
-    if url is None or url.host is None:
-        return None
-    return await async_get_source_ip(hass, url.host)
 
 
 def get_rpc_ws_url(hass: HomeAssistant) -> str | None:
@@ -1092,6 +1123,53 @@ def async_migrate_rpc_virtual_components_unique_ids(
     return None
 
 
+@callback
+def async_migrate_rpc_ircode_unique_ids(
+    status: dict[str, Any], entity_entry: er.RegistryEntry
+) -> dict[str, Any] | None:
+    """Migrate RPC IR code button unique_ids to include the uid.
+
+    The old unique_id format is: {mac}-{key}-ircode
+    The new unique_id format is: {mac}-{key}-ircode-{uid}
+    """
+    if (
+        entity_entry.domain == BUTTON_DOMAIN
+        and entity_entry.unique_id.endswith("-ircode")
+        and (key := entity_entry.unique_id.split("-")[-2]) in status
+        and (uid := status[key]["uid"]) is not None
+    ):
+        new_unique_id = f"{entity_entry.unique_id}-{uid}"
+        LOGGER.debug(
+            "Migrating unique_id for %s entity from [%s] to [%s]",
+            entity_entry.entity_id,
+            entity_entry.unique_id,
+            new_unique_id,
+        )
+        return {"new_unique_id": new_unique_id}
+
+    return None
+
+
+@callback
+def async_get_stale_rpc_ircode_entries(
+    hass: HomeAssistant, entry_id: str, mac: str, status: dict[str, Any]
+) -> list[er.RegistryEntry]:
+    """Return IR code button entries whose unique_id is not on the device."""
+    current_unique_ids = {
+        f"{mac}-{key}-ircode-{status[key]['uid']}"
+        if status[key]["uid"] is not None
+        else f"{mac}-{key}-ircode"
+        for key in get_rpc_key_instances(status, "ircode")
+    }
+    return [
+        entry
+        for entry in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+        if entry.domain == BUTTON_DOMAIN
+        and entry.unique_id.startswith(f"{mac}-ircode:")
+        and entry.unique_id not in current_unique_ids
+    ]
+
+
 def is_rpc_ble_scanner_supported(entry: ShellyConfigEntry) -> bool:
     """Return true if BLE scanner is supported."""
     return bool(
@@ -1112,14 +1190,7 @@ async def check_coiot_config(device: BlockDevice, hass: HomeAssistant) -> bool:
     if not coiot_config.get("enabled"):
         return False
 
-    coiot_address = await get_coiot_address(hass)
-    if coiot_address is None:
-        LOGGER.debug(
-            "Skipping CoIoT peer check for device %s as no local address is available",
-            device.name,
-        )
-        return True
-
+    coiot_address = await async_get_source_ip(hass, device.ip_address)
     coiot_peer = f"{coiot_address}:{get_coiot_port(hass)}"
     # Check if CoIoT address is not correctly set
     if (peer_config := coiot_config.get("peer")) and peer_config != coiot_peer:

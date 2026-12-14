@@ -6,6 +6,7 @@ import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -46,7 +47,7 @@ async def test_if_fires_on_hass_start(
     assert len(calls) == 1
 
     await hass.services.async_call(
-        automation.DOMAIN, automation.SERVICE_RELOAD, blocking=True
+        automation.DOMAIN, AutomationService.RELOAD, blocking=True
     )
 
     assert automation.is_on(hass, "automation.hello")

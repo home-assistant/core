@@ -409,15 +409,8 @@ async def test_options_flow_multipan_uninstall(
         ),
     ):
         result = await hass.config_entries.options.async_init(config_entry.entry_id)
-        assert result["type"] is FlowResultType.MENU
-        assert result["step_id"] == "addon_menu"
-        assert "uninstall_addon" in result["menu_options"]
-
-        # Pick the uninstall option
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={"next_step_id": "uninstall_addon"},
-        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "uninstall_addon"
 
         # Check the box
         result = await hass.config_entries.options.async_configure(

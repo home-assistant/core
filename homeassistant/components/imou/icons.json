@@ -61,6 +61,9 @@
       "ab_alarm_sound": {
         "default": "mdi:home-sound-in"
       },
+      "alarm_pir": {
+        "default": "mdi:radar"
+      },
       "audio_encode_control": {
         "default": "mdi:audio-input-rca"
       },

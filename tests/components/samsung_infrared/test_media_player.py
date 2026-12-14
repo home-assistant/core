@@ -7,22 +7,12 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -62,16 +52,16 @@ async def test_entities(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_code"),
     [
-        (SERVICE_TURN_ON, {}, SamsungTVCode.POWER_ON),
-        (SERVICE_TURN_OFF, {}, SamsungTVCode.POWER_OFF),
-        (SERVICE_VOLUME_UP, {}, SamsungTVCode.VOLUME_UP),
-        (SERVICE_VOLUME_DOWN, {}, SamsungTVCode.VOLUME_DOWN),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, SamsungTVCode.MUTE),
-        (SERVICE_MEDIA_NEXT_TRACK, {}, SamsungTVCode.CHANNEL_UP),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, {}, SamsungTVCode.CHANNEL_DOWN),
-        (SERVICE_MEDIA_PLAY, {}, SamsungTVCode.PLAY),
-        (SERVICE_MEDIA_PAUSE, {}, SamsungTVCode.PAUSE),
-        (SERVICE_MEDIA_STOP, {}, SamsungTVCode.STOP),
+        (MediaPlayerService.TURN_ON, {}, SamsungTVCode.POWER_ON),
+        (MediaPlayerService.TURN_OFF, {}, SamsungTVCode.POWER_OFF),
+        (MediaPlayerService.VOLUME_UP, {}, SamsungTVCode.VOLUME_UP),
+        (MediaPlayerService.VOLUME_DOWN, {}, SamsungTVCode.VOLUME_DOWN),
+        (MediaPlayerService.VOLUME_MUTE, {"is_volume_muted": True}, SamsungTVCode.MUTE),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, {}, SamsungTVCode.CHANNEL_UP),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, SamsungTVCode.CHANNEL_DOWN),
+        (MediaPlayerService.MEDIA_PLAY, {}, SamsungTVCode.PLAY),
+        (MediaPlayerService.MEDIA_PAUSE, {}, SamsungTVCode.PAUSE),
+        (MediaPlayerService.MEDIA_STOP, {}, SamsungTVCode.STOP),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -86,7 +76,7 @@ async def test_media_player_action_sends_correct_code(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -127,7 +117,7 @@ async def test_media_player_select_source_sends_correct_code(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
 
 
 @pytest.mark.usefixtures("init_integration")

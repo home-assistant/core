@@ -55,7 +55,7 @@
         },
         "data_description": {
           "account": "Your Midea cloud account username or email address",
-          "password": "Your Midea cloud account password",
+          "password": "Your Midea cloud account password. The Midea cloud supports passwords of up to 20 characters.",
           "server": "The Midea cloud server for your region"
         },
         "title": "Cloud login"
@@ -602,6 +602,9 @@
       },
       "energy_consumption_24h": {
         "name": "24h window energy consumption"
+      },
+      "error_code": {
+        "name": "Error code"
       },
       "evaporator_temperature": {
         "name": "Evaporator temperature"

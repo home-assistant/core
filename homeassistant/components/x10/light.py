@@ -7,10 +7,10 @@ from typing import Any, override
 import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_DEVICES, CONF_ID, CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -90,7 +90,7 @@ class X10Light(LightEntity):
             # Dim down from max if applicable, also avoids
             # a "dim" command if an "on" is more appropriate
             old_brightness = 255
-        self._attr_brightness = kwargs.get(ATTR_BRIGHTNESS, 255)
+        self._attr_brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
         brightness_diff = self.normalize_x10_brightness(
             self._attr_brightness
         ) - self.normalize_x10_brightness(old_brightness)

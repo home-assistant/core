@@ -4,12 +4,7 @@ from typing import Any, cast, override
 
 from hotspring import LightColor, LightZone, Spa
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.color import brightness_to_value, value_to_brightness
@@ -92,10 +87,10 @@ class HotSpringLightEntity(HotSpringEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if (rgb_color := kwargs.get(ATTR_RGB_COLOR)) is not None:
+        if (rgb_color := kwargs.get(LightServiceArgument.RGB_COLOR)) is not None:
             await self.coordinator.hotspring.set_light_rgb(self._zone_id, *rgb_color)
 
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             intensity = max(1, round(brightness_to_value((1, 5), brightness)))
             await self.coordinator.hotspring.set_light_brightness(
                 self._zone_id, intensity

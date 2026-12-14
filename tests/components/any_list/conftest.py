@@ -1,5 +1,6 @@
 """Common fixtures for AnyList tests."""
 
+import asyncio
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -81,7 +82,16 @@ def mock_anylist_client_fixture() -> Generator[MagicMock]:
             user_locale=USER_LOCALE,
         )
     )
-    client.load = AsyncMock(return_value=client.state)
+    client.ready = asyncio.Event()
+    client.realtime.connected = asyncio.Event()
+
+    async def load(*, realtime: bool, load_tag_data: bool) -> AnyListState:
+        client.ready.set()
+        if realtime:
+            client.realtime.connected.set()
+        return client.state
+
+    client.load = AsyncMock(side_effect=load)
     client.refresh = AsyncMock(return_value=client.state)
     client.flush = AsyncMock()
     client.close = AsyncMock()
@@ -89,6 +99,9 @@ def mock_anylist_client_fixture() -> Generator[MagicMock]:
     client.sync = MagicMock()
     client.sync_listener = None
     client.sync_status_listener = None
+    client.realtime_error_listener = None
+    client.realtime.connected = asyncio.Event()
+    client.realtime.connected.set()
 
     def add_sync_listener(listener) -> None:
         client.sync_listener = listener
@@ -96,10 +109,16 @@ def mock_anylist_client_fixture() -> Generator[MagicMock]:
     def add_sync_status_listener(listener) -> None:
         client.sync_status_listener = listener
 
+    def add_realtime_error_listener(listener) -> None:
+        client.realtime_error_listener = listener
+
+    client.realtime.add_error_listener.side_effect = add_realtime_error_listener
     client.sync.add_listener.side_effect = add_sync_listener
     client.sync.add_status_listener.side_effect = add_sync_status_listener
 
     lists = MagicMock()
+    lists.queue.pending_count = 0
+    lists.legacy_queue.pending_count = 0
     lists.item.side_effect = client.state.get_item
     lists.add_item = AsyncMock()
     lists.rename_item = AsyncMock()
