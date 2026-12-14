@@ -2050,11 +2050,9 @@ class MqttEntity(
             # Cancel the update, the entity keeps its current config and device
             _log_device_info_error(err)
             return
-        # The debug info shares the discovery data that holds the current payload,
-        # so it is only updated when the update is accepted
-        debug_info.update_entity_discovery_data(
-            self.hass, discovery_payload, self.entity_id
-        )
+        if TYPE_CHECKING:
+            assert self._discovery_data is not None
+        self._discovery_data[ATTR_DISCOVERY_PAYLOAD] = discovery_payload
         self._config = config
         self._setup_from_config(self._config)
         self._setup_common_attributes_from_config(self._config)

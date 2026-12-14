@@ -2372,6 +2372,47 @@ async def test_device_discovery_replace_all_components(
     mqtt_mock.async_publish.assert_not_called()
 
 
+async def test_device_discovery_omitted_tag(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    tag_mock: AsyncMock,
+) -> None:
+    """Test omitting a tag stops its scanner and keeps the device."""
+    await mqtt_mock_entry()
+    tag = {"p": "tag", "topic": "foobar/tag_scanned"}
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"tag": tag, "sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    async_fire_mqtt_message(hass, "foobar/tag_scanned", DEFAULT_TAG_SCAN)
+    await hass.async_block_till_done()
+    tag_mock.assert_called_once_with(ANY, DEFAULT_TAG_ID, device_id)
+    tag_mock.reset_mock()
+
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "foobar/tag_scanned", DEFAULT_TAG_SCAN)
+    await hass.async_block_till_done()
+    tag_mock.assert_not_called()
+    assert _desired_state_device_id(hass, device_registry) == device_id
+    assert entity_registry.async_is_registered("switch.parent_switch_1")
+    assert (
+        "Removing tag 'parent tag', omitted from the MQTT device discovery payload "
+        f"on topic {DESIRED_STATE_DEVICE_TOPIC}" in caplog.text
+    )
+
+
 async def test_device_discovery_omitted_pending_component(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,

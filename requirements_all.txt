@@ -639,7 +639,7 @@ asusrouter==1.21.4
 # homeassistant.components.upnp
 # homeassistant.components.wiim
 # homeassistant.components.yeelight
-async-upnp-client==0.49.1
+async-upnp-client==0.49.2
 
 # homeassistant.components.arve
 asyncarve==0.1.1
@@ -1275,7 +1275,7 @@ greenplanet-energy-api==0.1.10
 gridnet==5.0.1
 
 # homeassistant.components.growatt_server
-growattServer==2.2.0
+growattServer==2.3.2
 
 # homeassistant.components.google_sheets
 gspread==6.2.1
