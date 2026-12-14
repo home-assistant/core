@@ -8,7 +8,7 @@ import probatio
 from volvocarsapi.api import VolvoCarsApi
 from volvocarsapi.auth import get_volvoid_server
 from volvocarsapi.models import VolvoApiException, VolvoCarsVehicle
-from volvocarsapi.scopes import ALL_SCOPES
+from volvocarsapi.scopes import ALL_SCOPES, VEHICLE_APIS, get_scopes
 from yarl import URL
 
 from homeassistant.config_entries import (
@@ -64,7 +64,12 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         # Read client ID from the URL so we can support both
         # local credentials and Home Assistant's account linking.
         if client_id := url.query.get("client_id"):
-            scopes = get_volvoid_server(client_id).all_scopes
+            server = get_volvoid_server(client_id)
+            scopes = (
+                ALL_SCOPES
+                if server.legacy
+                else get_scopes(VEHICLE_APIS, restricted=True)
+            )
 
         return str(url.update_query(scope=" ".join(scopes)))
 

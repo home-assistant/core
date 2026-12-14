@@ -2,7 +2,7 @@
   "domain": "enocean",
   "name": "EnOcean",
   "categories": ["hubs_protocols.wireless_protocols"],
-  "codeowners": [],
+  "codeowners": ["@henningkerstan"],
   "config_flow": true,
   "connectivity": ["enocean"],
   "dependencies": ["usb"],

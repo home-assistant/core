@@ -95,7 +95,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, yaml as yaml_util
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 @pytest.fixture
@@ -864,6 +864,58 @@ async def test_reload_from_changed_automation(
     hass.bus.async_fire("bystander")
     await hass.async_block_till_done()
     assert len(calls) == 2
+
+
+async def test_reload_when_an_automation_fails_to_unload(
+    hass: HomeAssistant,
+    calls: list[ServiceCall],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An automation failing to unload does not stop the others from reloading."""
+    config = {
+        automation.DOMAIN: [
+            {
+                "id": automation_id,
+                "alias": automation_id,
+                "triggers": [{"trigger": "event", "event_type": automation_id}],
+                "actions": [
+                    {
+                        "action": "test.automation",
+                        "data": {"event": "{{ trigger.event.event_type }}"},
+                    }
+                ],
+            }
+            for automation_id in ("failing", "bystander")
+        ]
+    }
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+    failing = hass.data[automation.DATA_COMPONENT].get_entity("automation.failing")
+    new_config = {
+        automation.DOMAIN: [
+            {**automation_config, "description": "changed"}
+            for automation_config in config[automation.DOMAIN]
+        ]
+    }
+
+    with (
+        patch("homeassistant.config.load_yaml_config_file", return_value=new_config),
+        patch.object(
+            failing.action_script, "async_unload", side_effect=RuntimeError("boom")
+        ),
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+
+    assert hass.states.get("automation.failing").state == STATE_ON
+    assert hass.states.get("automation.bystander").state == STATE_ON
+    assert "Error unloading automation.failing" in caplog.text
+    assert "boom" in caplog.text
+
+    hass.bus.async_fire("failing")
+    hass.bus.async_fire("bystander")
+    await hass.async_block_till_done()
+    assert [call.data["event"] for call in calls] == ["failing", "bystander"]
 
 
 async def test_reload_cancellation_preserves_serialization(hass: HomeAssistant) -> None:
@@ -2386,6 +2438,19 @@ automation:
         a_delay: -1
         an_action:
           dict: not allowed
+
+  - alias: blueprint_key_conflict
+    use_blueprint:
+      path: input_blueprint.yaml
+      input:
+        a_delay: 1
+        an_action: test.automation
+    trigger:
+      - trigger: event
+        event_type: test_event
+    triggers:
+      - trigger: event
+        event_type: test_event
 """,
     "included_automation.yaml": """\
 alias: included
@@ -4085,7 +4150,7 @@ async def test_extraction_functions_with_condition_targets(
 
 async def test_logbook_humanify_automation_triggered_event(hass: HomeAssistant) -> None:
     """Test humanifying Automation Trigger event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     await async_setup_component(hass, automation.DOMAIN, {})
     await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
@@ -4552,6 +4617,87 @@ async def test_blueprint_automation_bad_config(
     # The automation is broken, but still listed under its blueprint
     assert automation.automations_with_blueprint(hass, "test_event_service.yaml") == [
         "automation.automation_0"
+    ]
+
+
+@pytest.mark.parametrize(
+    "conflicting_config",
+    [
+        pytest.param(
+            {
+                "trigger": {"trigger": "event", "event_type": "test_event"},
+                "triggers": {"trigger": "event", "event_type": "test_event"},
+            },
+            id="trigger_and_triggers",
+        ),
+        pytest.param(
+            {
+                "condition": {"condition": "template", "value_template": "1"},
+                "conditions": {"condition": "template", "value_template": "1"},
+            },
+            id="condition_and_conditions",
+        ),
+        pytest.param(
+            {
+                "action": {"action": "test.automation"},
+                "actions": {"action": "test.automation"},
+            },
+            id="action_and_actions",
+        ),
+    ],
+)
+async def test_blueprint_automation_key_conflict(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+    snapshot: SnapshotAssertion,
+    conflicting_config: dict[str, Any],
+) -> None:
+    """Test blueprint automation with both a key and the key it is renamed to."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            "automation": [
+                {
+                    "alias": "bad_automation",
+                    "use_blueprint": {
+                        "path": "test_event_service.yaml",
+                        "input": {
+                            "trigger_event": "blueprint_event",
+                            "service_to_call": "test.automation",
+                            "a_number": 5,
+                        },
+                    },
+                    **conflicting_config,
+                },
+                {
+                    "alias": "good_automation",
+                    "triggers": {"trigger": "event", "event_type": "test_event"},
+                    "actions": {"action": "test.automation"},
+                },
+            ]
+        },
+    )
+    assert _error_messages(caplog) == snapshot(name="log")
+
+    issues = await get_repairs(hass, hass_ws_client)
+    assert len(issues) == 1
+    issue = "validation_failed_blueprint"
+    assert issues[0]["issue_id"] == f"automation.bad_automation_{issue}"
+    assert issues[0]["translation_key"] == issue
+    assert issues[0]["translation_placeholders"] == snapshot(name="issue")
+
+    assert set(hass.states.async_entity_ids(DOMAIN)) == {
+        "automation.bad_automation",
+        "automation.good_automation",
+    }
+    assert hass.states.get("automation.bad_automation").state == STATE_UNAVAILABLE
+    assert hass.states.get("automation.good_automation").state == STATE_ON
+
+    # The automation is broken, but still listed under its blueprint
+    assert automation.automations_with_blueprint(hass, "test_event_service.yaml") == [
+        "automation.bad_automation"
     ]
 
 

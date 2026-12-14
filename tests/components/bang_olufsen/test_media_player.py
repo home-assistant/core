@@ -3,7 +3,7 @@
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from unittest.mock import AsyncMock, patch
 
-from mozart_api.exceptions import NotFoundException
+from mozart_api.exceptions import BadRequestException, NotFoundException
 from mozart_api.models import (
     BeolinkLeader,
     BeolinkSelf,
@@ -55,6 +55,7 @@ from .const import (
     TEST_DEEZER_PLAYLIST,
     TEST_DEEZER_TRACK,
     TEST_FALLBACK_SOURCES,
+    TEST_FRIENDLY_NAME,
     TEST_FRIENDLY_NAME_2,
     TEST_JID_1,
     TEST_JID_2,
@@ -581,6 +582,32 @@ async def test_async_update_beolink_line_in(
     # Called twice during _initialize and once during WebSocket connection
     assert mock_mozart_client.get_beolink_listeners.call_count == 3
     assert mock_mozart_client.get_beolink_peers.call_count == 3
+
+
+async def test_async_update_beolink_not_enabled(
+    hass: HomeAssistant,
+    mock_mozart_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test _async_update_beolink on a device with Beolink disabled.
+
+    The device then rejects the requests for its Beolink peers and listeners.
+    """
+    mock_mozart_client.get_beolink_peers.side_effect = BadRequestException(status=400)
+    mock_mozart_client.get_beolink_listeners.side_effect = BadRequestException(
+        status=400
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await mock_websocket_connection(hass, mock_mozart_client)
+
+    beolink_callback = mock_mozart_client.get_notification_notifications.call_args[0][0]
+    await beolink_callback(WebsocketNotificationTag(value="beolinkListeners"))
+
+    assert (states := hass.states.get(TEST_MEDIA_PLAYER_ENTITY_ID))
+    assert states.attributes["group_members"] == []
+    assert states.attributes["beolink"] == {"self": {TEST_FRIENDLY_NAME: TEST_JID_1}}
 
 
 async def test_async_update_beolink_listener(

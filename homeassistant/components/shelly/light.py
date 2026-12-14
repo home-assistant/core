@@ -406,7 +406,7 @@ class RpcShellyLightBase(ShellyRpcAttributeEntity, LightEntity):
         coordinator: ShellyRpcCoordinator,
         key: str,
         attribute: str,
-        description: RpcEntityDescription,
+        description: RpcLightDescription,
     ) -> None:
         """Initialize light."""
         super().__init__(coordinator, key, attribute, description)
@@ -530,7 +530,7 @@ class RpcShellyCctLight(RpcShellyLightBase):
         coordinator: ShellyRpcCoordinator,
         key: str,
         attribute: str,
-        description: RpcEntityDescription,
+        description: RpcLightDescription,
     ) -> None:
         """Initialize light."""
         super().__init__(coordinator, key, attribute, description)
@@ -742,7 +742,7 @@ class RpcShellyRgbwLight(RpcShellyLightBase):
 
 
 LIGHTS: Final = (
-    RpcEntityDescription(
+    RpcLightDescription(
         key="switch",
         components=("switch",),
         sub_key="output",
@@ -751,37 +751,37 @@ LIGHTS: Final = (
         ),
         entity_class=RpcShellySwitchAsLight,
     ),
-    RpcEntityDescription(
+    RpcLightDescription(
         key="light",
         components=("light",),
         sub_key="output",
         entity_class=RpcShellyLight,
     ),
-    RpcEntityDescription(
+    RpcLightDescription(
         key="cct",
         components=("cct",),
         sub_key="output",
         entity_class=RpcShellyCctLight,
     ),
-    RpcEntityDescription(
+    RpcLightDescription(
         key="rgb",
         components=("rgb",),
         sub_key="output",
         entity_class=RpcShellyRgbLight,
     ),
-    RpcEntityDescription(
+    RpcLightDescription(
         key="rgbcct",
         components=("rgbcct",),
         sub_key="output",
         entity_class=RpcShellyRgbCctLight,
     ),
-    RpcEntityDescription(
+    RpcLightDescription(
         key="rgbw",
         components=("rgbw",),
         sub_key="output",
         entity_class=RpcShellyRgbwLight,
     ),
-    RpcEntityDescription(
+    RpcLightDescription(
         key="ledstrip",
         components=("ledstrip",),
         sub_key="on",
