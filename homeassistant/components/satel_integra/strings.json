@@ -22,11 +22,7 @@
       "scanning_zones": "Scanning zones"
     },
     "step": {
-      "finish_scan": {
-        "description": "Continue to set up the panel without adding discovered resources. You can add them manually later.",
-        "title": "Continue without discovery results"
-      },
-      "reconfigure": {
+      "connection": {
         "data": {
           "encryption_key": "[%key:component::satel_integra::common::encryption_key%]",
           "host": "[%key:common::config_flow::data::host%]",
@@ -36,6 +32,20 @@
           "encryption_key": "[%key:component::satel_integra::common::encryption_key_description%]",
           "host": "[%key:component::satel_integra::config::step::user::data_description::host%]",
           "port": "[%key:component::satel_integra::config::step::user::data_description::port%]"
+        },
+        "title": "Change connection settings"
+      },
+      "discover_resources": {
+        "title": "Discover resources"
+      },
+      "finish_scan": {
+        "description": "Continue to set up the panel without adding discovered resources. You can add them manually later.",
+        "title": "Continue without discovery results"
+      },
+      "reconfigure": {
+        "menu_options": {
+          "connection": "Change connection settings",
+          "discover_resources": "Discover resources"
         }
       },
       "user": {

@@ -371,7 +371,24 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle reconfiguration."""
+        """Choose what to reconfigure."""
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=["connection", "discover_resources"],
+        )
+
+    async def async_step_discover_resources(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the placeholder for resource discovery."""
+        return self.async_show_form(
+            step_id="discover_resources", data_schema=probatio.Schema({})
+        )
+
+    async def async_step_connection(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Reconfigure connection settings."""
         errors: dict[str, str] = {}
         reconfigure_entry = self._get_reconfigure_entry()
 
@@ -415,7 +432,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         }
 
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="connection",
             data_schema=self.add_suggested_values_to_schema(
                 CONNECTION_SCHEMA, suggested_values
             ),
