@@ -23,7 +23,6 @@ from mozart_api.mozart_client import MozartClient
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.util.enum import try_parse_enum
 
 from .const import (
     BEO_WEBSOCKET_EVENT,
@@ -155,9 +154,7 @@ class BeoWebsocket(BeoBase):
         self, notification: WebsocketNotificationTag
     ) -> None:
         """Send notification dispatch."""
-        # Try to match the notification type with available
-        # WebsocketSubNotification members
-        notification_type = try_parse_enum(WebsocketSubNotification, notification.value)
+        notification_type = notification.value
 
         if notification_type in (
             WebsocketSubNotification.BEOLINK_PEERS,
@@ -168,12 +165,12 @@ class BeoWebsocket(BeoBase):
                 self.hass,
                 f"{DOMAIN}_{self._unique_id}_{WebsocketSubNotification.BEOLINK}",
             )
-        elif notification_type is WebsocketSubNotification.CONFIGURATION:
+        elif notification_type == WebsocketSubNotification.CONFIGURATION:
             async_dispatcher_send(
                 self.hass,
                 f"{DOMAIN}_{self._unique_id}_{WebsocketSubNotification.CONFIGURATION}",
             )
-        elif notification_type is WebsocketSubNotification.REMOTE_MENU_CHANGED:
+        elif notification_type == WebsocketSubNotification.REMOTE_MENU_CHANGED:
             async_dispatcher_send(
                 self.hass,
                 f"{DOMAIN}_{self._unique_id}_{WebsocketSubNotification.REMOTE_MENU_CHANGED}",
@@ -183,7 +180,7 @@ class BeoWebsocket(BeoBase):
         # unpairing and connecting to a device.
         # So the current remote devices have to be compared
         # to available remotes to determine action
-        elif notification_type is WebsocketSubNotification.REMOTE_CONTROL_DEVICES:
+        elif notification_type == WebsocketSubNotification.REMOTE_CONTROL_DEVICES:
             device_registry = dr.async_get(self.hass)
             # Get remote devices connected to the device from Home Assistant
             device_serial_numbers = [
