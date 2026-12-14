@@ -96,39 +96,41 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up LaCrosse sensors from a config entry."""
-    for subentry in entry.get_subentries_of_type("sensor"):
-        legacy_entity_keys = subentry.data.get(CONF_LEGACY_ENTITY_KEYS, {})
-        legacy_configured_types = subentry.data.get(CONF_LEGACY_CONFIGURED_TYPES)
-        sensors = {
-            entity_key: {
-                CONF_ID: subentry.data[CONF_ID],
-                CONF_TYPE: sensor_type.key,
-                **(
-                    {CONF_DISABLED_BY_DEFAULT: True}
-                    if legacy_configured_types is not None
-                    and sensor_type.key not in legacy_configured_types
-                    else {}
-                ),
-                **(
-                    {CONF_NAME: subentry.data[CONF_NAME]}
-                    if CONF_NAME in subentry.data
-                    else {}
-                ),
+    for legacy in (True, False):
+        for subentry in entry.get_subentries_of_type("sensor"):
+            legacy_entity_keys = subentry.data.get(CONF_LEGACY_ENTITY_KEYS, {})
+            legacy_configured_types = subentry.data.get(CONF_LEGACY_CONFIGURED_TYPES)
+            sensors = {
+                entity_key: {
+                    CONF_ID: subentry.data[CONF_ID],
+                    CONF_TYPE: sensor_type.key,
+                    **(
+                        {CONF_DISABLED_BY_DEFAULT: True}
+                        if legacy_configured_types is not None
+                        and sensor_type.key not in legacy_configured_types
+                        else {}
+                    ),
+                    **(
+                        {CONF_NAME: subentry.data[CONF_NAME]}
+                        if CONF_NAME in subentry.data
+                        else {}
+                    ),
+                }
+                for sensor_type in LaCrosseSensorType
+                if bool(legacy_entity_keys.get(sensor_type.key)) == legacy
+                for entity_key in legacy_entity_keys.get(
+                    sensor_type.key,
+                    [sensor_entity_key(subentry.subentry_id, sensor_type.key)],
+                )
             }
-            for sensor_type in LaCrosseSensorType
-            for entity_key in legacy_entity_keys.get(
-                sensor_type.key,
-                [sensor_entity_key(subentry.subentry_id, sensor_type.key)],
+            _add_sensors(
+                hass,
+                entry.entry_id,
+                {**entry.data, **subentry.data, CONF_SENSORS: sensors},
+                lambda entities, subentry_id=subentry.subentry_id: async_add_entities(
+                    entities, config_subentry_id=subentry_id
+                ),
             )
-        }
-        _add_sensors(
-            hass,
-            entry.entry_id,
-            {**entry.data, **subentry.data, CONF_SENSORS: sensors},
-            lambda entities, subentry_id=subentry.subentry_id: async_add_entities(
-                entities, config_subentry_id=subentry_id
-            ),
-        )
 
 
 async def async_setup_platform(

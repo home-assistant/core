@@ -89,6 +89,59 @@ async def test_import_creates_all_entities(
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
+async def test_import_reserves_legacy_entity_ids(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test generated measurements do not claim another sensor's legacy ID."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={
+            "device": "/dev/ttyUSB0",
+            "baud": 57600,
+            "sensors": {
+                "garden_temperature": {
+                    "id": 1,
+                    "type": "temperature",
+                    "name": "Garden",
+                },
+                "garden_humidity": {
+                    "id": 2,
+                    "type": "humidity",
+                    "name": "Garden",
+                },
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    entry = result["result"]
+    for sensor_type in ("temperature", "humidity"):
+        entity_id = f"sensor.garden_{sensor_type}"
+        entity = entity_registry.async_get(entity_id)
+        assert entity is not None
+        assert entity.unique_id == f"{entry.entry_id}_garden_{sensor_type}"
+        assert entity.disabled_by is None
+        assert hass.states.get(entity_id) is not None
+
+    first_subentry = next(
+        subentry for subentry in entry.subentries.values() if subentry.data["id"] == 1
+    )
+    generated_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{entry.entry_id}_{sensor_entity_key(first_subentry.subentry_id, 'humidity')}",
+    )
+    assert generated_id is not None
+    assert generated_id != "sensor.garden_humidity"
+    assert (
+        entity_registry.async_get(generated_id).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+
+
+@pytest.mark.usefixtures("mock_lacrosse")
 async def test_yaml_import(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
