@@ -690,6 +690,71 @@ async def test_reconfigure_conversation_agent(
 
 
 @pytest.mark.usefixtures("mock_models")
+async def test_create_conversation_agent_web_search(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating a conversation agent with web search enabled."""
+    await setup_integration(hass, mock_config_entry)
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "conversation"),
+        context={"source": SOURCE_USER},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_MODEL: "gpt-3.5-turbo",
+            CONF_PROMPT: "you are an assistant",
+            CONF_LLM_HASS_API: ["assist"],
+            CONF_WEB_SEARCH: True,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_WEB_SEARCH] is True
+
+
+@pytest.mark.usefixtures("mock_models")
+async def test_reconfigure_conversation_agent_web_search_default(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test web search defaults when reconfiguring legacy and enabled subentries."""
+    await setup_integration(hass, mock_config_entry)
+
+    subentry_id = get_subentry_id(mock_config_entry, "conversation")
+    subentry = mock_config_entry.subentries[subentry_id]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={
+            key: value for key, value in subentry.data.items() if key != CONF_WEB_SEARCH
+        },
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    schema = result["data_schema"].schema
+    key = next(k for k in schema if k == CONF_WEB_SEARCH)
+    assert key.default() is False
+
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_WEB_SEARCH: True},
+    )
+    await hass.async_block_till_done()
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, subentry_id)
+    schema = result["data_schema"].schema
+    key = next(k for k in schema if k == CONF_WEB_SEARCH)
+    assert key.default() is True
+
+
+@pytest.mark.usefixtures("mock_models")
 async def test_reconfigure_conversation_agent_disable_llm_api(
     hass: HomeAssistant,
     mock_openai_client: AsyncMock,

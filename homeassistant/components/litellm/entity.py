@@ -32,12 +32,6 @@ from .coordinator import LiteLLMConfigEntry, LiteLLMDataUpdateCoordinator
 
 MAX_TOOL_ITERATIONS = 10
 
-# LiteLLM runs a tool named `web_search` server-side through its
-# `websearch_interception` callback, so the proxy needs no client-side handler
-# for it. The tool has no `function` key, which is why it is not a
-# `ChatCompletionFunctionToolParam`.
-WEB_SEARCH_TOOL: dict[str, Any] = {"type": "web_search"}
-
 
 def _format_tool(
     tool: llm.Tool,
@@ -167,7 +161,10 @@ class LiteLLMEntity(CoordinatorEntity[LiteLLMDataUpdateCoordinator]):
             ]
 
         if self.subentry.data.get(CONF_WEB_SEARCH):
-            tools = [*(tools or []), WEB_SEARCH_TOOL]
+            tools = tools or []
+            # LiteLLM runs this tool server-side through `websearch_interception`.
+            # It has no `function` key, so it is not a `ChatCompletionFunctionToolParam`.
+            tools.append({"type": "web_search"})
 
         if tools:
             model_args["tools"] = tools

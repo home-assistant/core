@@ -369,9 +369,10 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
                     ),
                     probatio.Optional(
                         CONF_WEB_SEARCH,
-                        default=self.options.get(
-                            CONF_WEB_SEARCH,
-                            RECOMMENDED_CONVERSATION_OPTIONS[CONF_WEB_SEARCH],
+                        default=(
+                            self.options[CONF_WEB_SEARCH]
+                            if self.options.get(CONF_WEB_SEARCH) is not None
+                            else RECOMMENDED_CONVERSATION_OPTIONS[CONF_WEB_SEARCH]
                         ),
                     ): BooleanSelector(),
                 }
