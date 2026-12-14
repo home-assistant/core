@@ -9,6 +9,7 @@ from neopool_modbus.exceptions import NeoPoolModbusError, NeoPoolTimeoutError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.neopool.config_flow import SECTION_MORE_OPTIONS
 from homeassistant.components.neopool.const import (
     CONF_BAUDRATE,
@@ -31,7 +32,6 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
-from homeassistant.exceptions import HomeAssistantError
 
 from . import setup_integration
 from .conftest import MOCK_HOST, MOCK_PORT, MOCK_SERIAL
@@ -208,7 +208,7 @@ async def test_user_flow_device_in_use(
     """A device held on different link settings surfaces as cannot_connect."""
     result = await _advance_to_step(hass, TYPE_TCP)
 
-    with _raising_temporary_unit(HomeAssistantError("in use")):
+    with _raising_temporary_unit(ModbusDeviceInUseError("in use")):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], USER_INPUT
         )

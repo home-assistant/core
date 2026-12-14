@@ -9,11 +9,11 @@ from neopool_modbus.registers import MAX_RELAY_GPIO
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.neopool.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from . import setup_integration
@@ -98,7 +98,7 @@ async def test_setup_link_conflict_fails_setup(
     """A link conflict on the shared connection fails setup without retrying."""
     with patch(
         "homeassistant.components.neopool.async_get_unit",
-        side_effect=HomeAssistantError("already in use over different settings"),
+        side_effect=ModbusDeviceInUseError("already in use over different settings"),
     ):
         await setup_integration(hass, mock_config_entry)
 
