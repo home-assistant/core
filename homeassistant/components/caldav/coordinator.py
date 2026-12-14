@@ -199,26 +199,43 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
             if not hasattr(event.vobject_instance, "vevent"):
                 _LOGGER.warning("Skipped event with missing 'vevent' property")
                 continue
+
             vevent = event.vobject_instance.vevent
+            all_day = self.is_all_day(vevent)
+
+            original_start = vevent.dtstart.value
+            original_end = self.get_end_date(vevent)
+            duration = original_end - original_start
+
+            if not all_day:
+                normalized_start = _prefer_iana_timezone(original_start)
+                normalized_end = _prefer_iana_timezone(original_end)
+
+                vevent.dtstart.value = normalized_start
+                if hasattr(vevent, "dtend"):
+                    vevent.dtend.value = normalized_end
+
+                duration = normalized_end - normalized_start
+
             for start_dt in vevent.getrruleset() or []:
-                _start_of_today: date | datetime
-                _start_of_tomorrow: datetime | date
-                if self.is_all_day(vevent):
+                if all_day:
                     start_dt = start_dt.date()
                     _start_of_today = start_of_today.date()
                     _start_of_tomorrow = start_of_tomorrow.date()
                 else:
-                    start_dt = _prefer_iana_timezone(start_dt)
                     _start_of_today = start_of_today
                     _start_of_tomorrow = start_of_tomorrow
+
                 if _start_of_today <= start_dt < _start_of_tomorrow:
                     new_event = event.copy()
                     new_vevent = new_event.vobject_instance.vevent
+
                     if hasattr(new_vevent, "dtend"):
-                        dur = new_vevent.dtend.value - new_vevent.dtstart.value
-                        new_vevent.dtend.value = start_dt + dur
+                        new_vevent.dtend.value = start_dt + duration
+
                     new_vevent.dtstart.value = start_dt
                     new_events.append(new_event)
+
                 elif _start_of_tomorrow <= start_dt:
                     break
         vevents = [
