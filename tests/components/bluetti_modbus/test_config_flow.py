@@ -18,6 +18,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bluetti_modbus.const import CONF_UNIT_ID, DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_USER,
@@ -27,7 +28,6 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from . import setup_integration
@@ -213,7 +213,7 @@ class _ConflictingUnit:
     """An async context manager standing in for a claimed, incompatible link."""
 
     async def __aenter__(self) -> None:
-        raise HomeAssistantError("already in use with different link settings")
+        raise ModbusDeviceInUseError("already in use with different link settings")
 
     async def __aexit__(self, *exc_info: object) -> None:
         return None

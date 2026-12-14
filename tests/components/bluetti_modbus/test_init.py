@@ -14,10 +14,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.bluetti_modbus.const import DOMAIN, SCAN_INTERVAL
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
@@ -175,7 +175,9 @@ async def test_setup_error_when_link_settings_are_in_use(
     """Another integration holding the device on other link settings is fatal."""
     with patch(
         "homeassistant.components.bluetti_modbus.async_get_unit",
-        side_effect=HomeAssistantError("already in use with different link settings"),
+        side_effect=ModbusDeviceInUseError(
+            "already in use with different link settings"
+        ),
     ):
         await setup_integration(hass, mock_config_entry)
 
