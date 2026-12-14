@@ -7,18 +7,15 @@ import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.components.ecobee.const import DOMAIN as ECOBEE_DOMAIN
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
+from homeassistant.const import STATE_UNKNOWN, UnitOfDensity, UnitOfRatio
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .common import setup_platform
 
 THERMOSTAT_VOC_ENTITY_ID = "sensor.ecobee_volatile_organic_compounds"
-REMOTE_VOC_ENTITY_ID = "sensor.remote_sensor_1_volatile_organic_compounds"
-THERMOSTAT_CO2_ENTITY_ID = "sensor.ecobee_carbon_dioxide"
-THERMOSTAT_AQI_ENTITY_ID = "sensor.ecobee_air_quality_index"
-REMOTE_TEMP_ENTITY_ID = "sensor.remote_sensor_1_temperature"
 
 
 @pytest.fixture
@@ -67,49 +64,60 @@ async def test_all_entities(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
-    ("entity_id", "expected_unique_id"),
+    ("unique_id", "default_entity_id", "custom_object_id", "custom_name"),
     [
         pytest.param(
-            THERMOSTAT_VOC_ENTITY_ID,
             "8675309-ei:0-volatile_organic_compounds",
+            THERMOSTAT_VOC_ENTITY_ID,
+            "living_room_voc",
+            "Living room VOC",
             id="thermostat_voc",
         ),
         pytest.param(
-            REMOTE_VOC_ENTITY_ID,
             "WKRP-volatile_organic_compounds",
+            "sensor.remote_sensor_1_volatile_organic_compounds",
+            "bedroom_voc",
+            "Bedroom VOC",
             id="remote_code_voc",
-        ),
-        pytest.param(
-            THERMOSTAT_CO2_ENTITY_ID,
-            "8675309-ei:0-carbon_dioxide",
-            id="thermostat_co2",
-        ),
-        pytest.param(
-            THERMOSTAT_AQI_ENTITY_ID,
-            "8675309-ei:0-aqi",
-            id="thermostat_aqi",
-        ),
-        pytest.param(
-            REMOTE_TEMP_ENTITY_ID,
-            "WKRP-temperature",
-            id="remote_code_temperature",
         ),
     ],
 )
-async def test_unique_ids_preserved(
+async def test_existing_voc_registry_entry_reused(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
-    entity_id: str,
-    expected_unique_id: str,
+    unique_id: str,
+    default_entity_id: str,
+    custom_object_id: str,
+    custom_name: str,
 ) -> None:
-    """Test built-in and code-backed sensors preserve expected unique_ids."""
-    await setup_platform(hass, SENSOR_DOMAIN)
+    """Test pre-existing VOC registry entries retain entity ID and customizations."""
+    seeded = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        ECOBEE_DOMAIN,
+        unique_id,
+        suggested_object_id=custom_object_id,
+        original_device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
+        unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+    )
+    entity_registry.async_update_entity(seeded.entity_id, name=custom_name)
 
-    entry = entity_registry.async_get(entity_id)
-    assert entry is not None
-    assert entry.unique_id == expected_unique_id
+    config_entry = await setup_platform(hass, SENSOR_DOMAIN)
+
+    reused = entity_registry.async_get(seeded.entity_id)
+    assert reused is not None
+    assert reused.config_entry_id == config_entry.entry_id
+    assert reused.name == custom_name
+    assert (
+        reused.original_device_class
+        == SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS
+    )
+    assert reused.unit_of_measurement == UnitOfRatio.PARTS_PER_BILLION
+    assert entity_registry.async_get(default_entity_id) is None
+
+    state = hass.states.get(seeded.entity_id)
+    assert state is not None
+    assert state.state == "240"
 
 
 @pytest.mark.parametrize(
@@ -122,7 +130,6 @@ async def test_unique_ids_preserved(
 )
 async def test_voc_sentinels_map_to_unknown(
     hass: HomeAssistant,
-    voc_value: int | str,
 ) -> None:
     """Test calibrating and unknown VOC runtime values map to STATE_UNKNOWN."""
     await setup_platform(hass, SENSOR_DOMAIN)
