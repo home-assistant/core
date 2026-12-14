@@ -2,7 +2,12 @@
 
 from typing import TYPE_CHECKING, Any, override
 
-from boschshcpy import SHCMicromoduleDimmer, SHCMotionDetector2
+from boschshcpy import (
+    PowerSwitchService,
+    SHCLightSwitch,
+    SHCMicromoduleDimmer,
+    SHCMotionDetector2,
+)
 
 from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
@@ -46,6 +51,15 @@ async def async_setup_entry(
             entry_id=config_entry.entry_id,
         )
         for device in session.device_helper.motion_detectors2
+    )
+    entities.extend(
+        SHCLightControlLight(
+            hass=hass,
+            device=device,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+        )
+        for device in session.device_helper.micromodule_light_attached
     )
     async_add_entities(entities)
 
@@ -134,3 +148,43 @@ class SHCMotionDetectorLight(SHCEntity, LightEntity):
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         self._device.binaryswitch = False
+
+
+class SHCLightControlLight(SHCEntity, LightEntity):
+    """Representation of a Light/shutter control II light channel."""
+
+    _attr_name = None
+    _attr_color_mode = ColorMode.ONOFF
+    _attr_supported_color_modes = {ColorMode.ONOFF}
+    _device: SHCLightSwitch
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        device: SHCLightSwitch,
+        parent_id: str,
+        entry_id: str,
+    ) -> None:
+        """Initialize the light channel."""
+        super().__init__(
+            hass=hass, device=device, parent_id=parent_id, entry_id=entry_id
+        )
+        # The channels of one module share the module serial, so use the
+        # channel's own device ID.
+        self._attr_unique_id = f"{device.root_device_id}_{device.id}"
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return true if the light is on."""
+        return self._device.switchstate is PowerSwitchService.State.ON
+
+    @override
+    def turn_on(self, **kwargs: Any) -> None:
+        """Turn the light on."""
+        self._device.switchstate = True
+
+    @override
+    def turn_off(self, **kwargs: Any) -> None:
+        """Turn the light off."""
+        self._device.switchstate = False
