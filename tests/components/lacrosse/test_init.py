@@ -1,5 +1,8 @@
 """Tests for the LaCrosse integration setup."""
 
+import asyncio
+import logging
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -480,6 +483,99 @@ async def test_close_receiver_on_home_assistant_stop(
         hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
         await hass.async_block_till_done()
 
+    receiver.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("scan_error", "expected_warnings"),
+    [
+        pytest.param(None, [], id="creation-succeeds"),
+        pytest.param(
+            SerialException("unavailable"),
+            ["Unable to create LaCrosse receiver after setup was cancelled"],
+            id="creation-fails",
+        ),
+    ],
+)
+async def test_cancel_setup_during_receiver_creation(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    scan_error: SerialException | None,
+    expected_warnings: list[str],
+) -> None:
+    """Test cancellation during receiver creation closes the receiver."""
+    receiver = MagicMock()
+    receiver.start_scan.side_effect = scan_error
+    open_started = threading.Event()
+    finish_open = threading.Event()
+
+    def open_receiver() -> None:
+        open_started.set()
+        assert finish_open.wait(5)
+
+    receiver.open.side_effect = open_receiver
+    with patch(
+        "homeassistant.components.lacrosse.pylacrosse.LaCrosse",
+        return_value=receiver,
+    ):
+        setup = asyncio.create_task(
+            hass.config_entries.async_setup(config_entry.entry_id)
+        )
+        try:
+            assert await hass.async_add_executor_job(open_started.wait, 5)
+            setup.cancel()
+            await asyncio.sleep(0)
+            receiver.close.assert_not_called()
+        finally:
+            finish_open.set()
+        with pytest.raises(asyncio.CancelledError):
+            await setup
+        await hass.async_block_till_done()
+
+    receiver.start_scan.assert_called_once()
+    receiver.close.assert_called_once()
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "homeassistant.components.lacrosse"
+        and record.levelno >= logging.WARNING
+    ] == expected_warnings
+
+
+async def test_cancel_setup_again_during_cleanup(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test repeated cancellation does not interrupt receiver cleanup."""
+    receiver = MagicMock()
+    open_started = threading.Event()
+    finish_open = threading.Event()
+
+    def open_receiver() -> None:
+        open_started.set()
+        assert finish_open.wait(5)
+
+    receiver.open.side_effect = open_receiver
+    with patch(
+        "homeassistant.components.lacrosse.pylacrosse.LaCrosse",
+        return_value=receiver,
+    ):
+        setup = asyncio.create_task(
+            hass.config_entries.async_setup(config_entry.entry_id)
+        )
+        try:
+            assert await hass.async_add_executor_job(open_started.wait, 5)
+            setup.cancel()
+            await asyncio.sleep(0)
+            setup.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await setup
+            receiver.close.assert_not_called()
+        finally:
+            finish_open.set()
+        await hass.async_block_till_done()
+
+    receiver.start_scan.assert_called_once()
     receiver.close.assert_called_once()
 
 
