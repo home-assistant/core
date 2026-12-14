@@ -3,7 +3,7 @@
 from copy import deepcopy
 from datetime import timedelta
 import re
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from xml.etree.ElementTree import ParseError
 
 from freezegun.api import FrozenDateTimeFactory
@@ -166,7 +166,7 @@ async def test_setup_retry_after_timeout_loading_descriptions(
 
 @pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
 async def test_setup_retry_after_timeout_upnp_check(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, fc_class_mock
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, fc_class_mock: MagicMock
 ) -> None:
     """Test a timeout in the UPnP service call is retried and recovers."""
 
