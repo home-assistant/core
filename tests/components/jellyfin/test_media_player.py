@@ -24,6 +24,7 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.const import (
+    STATE_UNAVAILABLE,
     CommonServiceArgument,
     EntityStateAttribute,
     Platform,
@@ -1086,3 +1087,38 @@ async def test_controllable_session_added_without_reload(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get("media_player.jellyfin_device_two")
+
+
+async def test_controllable_session_unavailable_after_permission_revoked(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_jellyfin: MagicMock,
+    mock_api: MagicMock,
+) -> None:
+    """Test a session the user may no longer control is unavailable on the next poll."""
+    sessions = mock_api.sessions.return_value
+    _sessions_by_request(
+        mock_api,
+        sessions,
+        own_session_ids=["SESSION-UUID-THREE"],
+        controllable_session_ids=["SESSION-UUID-TWO"],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get("media_player.jellyfin_device_two")
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+    _sessions_by_request(
+        mock_api,
+        sessions,
+        own_session_ids=["SESSION-UUID-THREE"],
+        controllable_session_ids=[],
+    )
+    async_fire_time_changed(hass, utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("media_player.jellyfin_device_two")
+    assert state
+    assert state.state == STATE_UNAVAILABLE
