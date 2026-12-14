@@ -107,15 +107,21 @@ def async_setup_services(hass: HomeAssistant) -> None:
     )
 
 
-def _translate_error(
-    err: FarmadError, apb: str, translation_key: str
+def _handle_farmad_error(
+    call: ServiceCall,
+    entry: FarmadConfigEntry,
+    err: FarmadError,
+    translation_key: str,
 ) -> HomeAssistantError:
     """Return the Home Assistant error for a library error.
 
-    The translation key applies to every error that is not an
+    An authentication failure also starts reauthentication. The
+    translation key applies to every error that is not an
     authentication or authorization failure.
     """
+    apb = call.data[FarmadServiceArgument.APB]
     if isinstance(err, FarmadAuthenticationError):
+        entry.async_start_reauth(call.hass)
         return HomeAssistantError(
             translation_domain=DOMAIN, translation_key="authentication_failed"
         )
@@ -268,10 +274,8 @@ async def _async_search_medication(call: ServiceCall) -> ServiceResponse:
             apb, call.data[FarmadServiceArgument.QUERY], limit=SEARCH_RESULT_LIMIT
         )
     except FarmadError as err:
-        if isinstance(err, FarmadAuthenticationError):
-            entry.async_start_reauth(call.hass)
         _LOGGER.debug("Searching pharmacy %s failed: %s", apb, err)
-        raise _translate_error(err, apb, "search_failed") from err
+        raise _handle_farmad_error(call, entry, err, "search_failed") from err
     return {ATTR_PRODUCTS: [_serialize_product(product) for product in products]}
 
 
@@ -284,19 +288,19 @@ async def _async_order_medication(call: ServiceCall) -> ServiceResponse:
         cnk, description = await _async_get_product(
             data, apb, call.data[FarmadServiceArgument.PRODUCT]
         )
+    except FarmadError as err:
+        _LOGGER.debug("Ordering at pharmacy %s failed: %s", apb, err)
+        raise _handle_farmad_error(call, entry, err, "order_failed") from err
+    products = (
+        DraftProduct(
+            product_cnk=cnk, quantity=call.data[FarmadServiceArgument.QUANTITY]
+        ),
+    )
+    try:
         basket_id = await _async_place_order(
-            data,
-            apb,
-            (
-                DraftProduct(
-                    product_cnk=cnk, quantity=call.data[FarmadServiceArgument.QUANTITY]
-                ),
-            ),
-            call.data.get(FarmadServiceArgument.COMMENT),
+            data, apb, products, call.data.get(FarmadServiceArgument.COMMENT)
         )
     except FarmadError as err:
-        if isinstance(err, FarmadAuthenticationError):
-            entry.async_start_reauth(call.hass)
         _LOGGER.debug("Ordering at pharmacy %s failed: %s", apb, err)
-        raise _translate_error(err, apb, "order_failed") from err
+        raise _handle_farmad_error(call, entry, err, "order_failed") from err
     return {ATTR_BASKET_ID: basket_id, ATTR_DESCRIPTION: description}
