@@ -108,8 +108,10 @@ def _tou_slot_codes(direction: TouDirectionSchedule | None) -> list[str] | None:
     )
 
 
-def _tou_schedule_diagnostics(schedule: TouSchedule) -> dict[str, Any]:
-    """Return the diagnostics of one supplier time-of-use schedule."""
+def _tou_schedule_diagnostics(schedule: TouSchedule | None) -> dict[str, Any] | None:
+    """Return the diagnostics of one time-of-use schedule, or None without one."""
+    if schedule is None:
+        return None
     return {
         "active_configuration_id": schedule.active_configuration_id,
         "offtake_slot_codes": _tou_slot_codes(schedule.offtake),
@@ -120,16 +122,8 @@ def _tou_schedule_diagnostics(schedule: TouSchedule) -> dict[str, Any]:
 def _tou_meter_diagnostics(meter: TouGridMeterSchedule) -> dict[str, Any]:
     """Return the diagnostics of one grid meter's supplier and network schedules."""
     return {
-        "supplier": (
-            _tou_schedule_diagnostics(meter.supplier)
-            if meter.supplier is not None
-            else None
-        ),
-        "dgo_tgo": (
-            _tou_schedule_diagnostics(meter.dgo_tgo)
-            if meter.dgo_tgo is not None
-            else None
-        ),
+        "supplier": _tou_schedule_diagnostics(meter.supplier),
+        "dgo_tgo": _tou_schedule_diagnostics(meter.dgo_tgo),
     }
 
 

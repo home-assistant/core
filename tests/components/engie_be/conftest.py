@@ -64,6 +64,7 @@ EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
 OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{bare_ean(OFFTAKE_INJECTION_EAN)}_supplier_offtake"
 INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{bare_ean(OFFTAKE_INJECTION_EAN)}_supplier_injection"
+GAS_OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{bare_ean(OFFTAKE_ONLY_EAN)}_supplier_offtake"
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
@@ -246,8 +247,14 @@ def build_single_rate_tou_schedule(
     )
 
 
-def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesResponse:
-    """Build a ToU schedules response: the given supplier schedule on the electricity EAN, single-rate on the gas EAN."""
+def build_tou_schedules(
+    *,
+    supplier: TouSchedule | None = None,
+    gas_offtake: TouDirectionSchedule | None = None,
+) -> TouSchedulesResponse:
+    """Build a ToU schedules response: the given supplier schedule on the electricity EAN, the given offtake schedule on the gas EAN."""
+    if gas_offtake is None:
+        gas_offtake = build_single_rate_tou_schedule()
     if supplier is None:
         supplier = TouSchedule(
             active_configuration_id="supplier-config-1",
@@ -272,7 +279,7 @@ def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesR
                         grid_meter_number="meter-2",
                         supplier=TouSchedule(
                             active_configuration_id="supplier-config-2",
-                            offtake=build_single_rate_tou_schedule(),
+                            offtake=gas_offtake,
                         ),
                     ),
                 ),

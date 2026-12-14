@@ -59,6 +59,7 @@ from .conftest import (
     EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
     GAS_CONVERSION_COEFFICIENT,
+    GAS_OFFTAKE_SLOT_UNIQUE_ID,
     INJECTION_SLOT_UNIQUE_ID,
     OFFTAKE_INJECTION_EAN,
     OFFTAKE_ONLY_EAN,
@@ -1449,6 +1450,70 @@ async def test_no_tou_slot_sensors_for_single_code_household(
         )
         is None
     )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_tou_slot_sensor_for_gas_meter(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a gas meter with a multi-rate supplier schedule gets no slot sensor."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_tou_schedules(gas_offtake=build_bi_horaire_tou_schedule())
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, GAS_OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is not None
+    )
+
+
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [
+        pytest.param(
+            datetime(2026, 10, 5, 14, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "peak",
+            id="weekday-afternoon",
+        ),
+        pytest.param(
+            datetime(2026, 10, 6, 2, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "offpeak",
+            id="after-midnight",
+        ),
+        pytest.param(
+            datetime(2026, 10, 3, 14, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "offpeak",
+            id="weekend",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_engie_client")
+async def test_tou_slot_state_at_frozen_time(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    moment: datetime,
+    expected: str,
+) -> None:
+    """Test the slot state at a frozen time, including a slot that crosses midnight."""
+    freezer.move_to(moment)
+    await setup_entry(hass, mock_config_entry)
+
+    offtake_id = get_entity_id(entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert hass.states.get(offtake_id).state == expected
 
 
 async def test_tou_unknown_slot_code_reports_unknown(

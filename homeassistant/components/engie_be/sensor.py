@@ -1,10 +1,11 @@
 """Sensor platform for the ENGIE Belgium integration."""
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import product
+from operator import attrgetter
 from typing import TYPE_CHECKING, NamedTuple, override
 
 from aioengiebelgium import (
@@ -60,7 +61,12 @@ _SLOT_CODE_SUFFIXES = {
 }
 _FALLBACK_SLOT_SUFFIX = "_slot"
 _SLOT_CODE_OPTIONS = frozenset(code.value for code in TouSlotCode)
-_DIRECTIONS = ("offtake", "injection")
+_TOU_DIRECTION_SCHEDULES: dict[
+    str, Callable[[TouSchedule], TouDirectionSchedule | None]
+] = {
+    "offtake": attrgetter("offtake"),
+    "injection": attrgetter("injection"),
+}
 _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
@@ -81,13 +87,6 @@ def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> st
     return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
 
 
-def _direction_schedule(
-    schedule: TouSchedule, direction: str
-) -> TouDirectionSchedule | None:
-    """Return the direction schedule of a time-of-use schedule."""
-    return schedule.offtake if direction == "offtake" else schedule.injection
-
-
 def _duplicate_type_eans(
     eans: Iterable[str], ean_energy_types: Mapping[str, str | None]
 ) -> set[str]:
@@ -97,55 +96,64 @@ def _duplicate_type_eans(
     return {ean for ean, type_key in type_keys.items() if counts[type_key] > 1}
 
 
+def _electricity_supplier_schedules(
+    tou_data: EngieBeTouData, ean_energy_types: Mapping[str, str | None]
+) -> Iterator[tuple[str, TouSchedule]]:
+    """Yield the supplier schedule of each electricity meter, keyed by bare EAN."""
+    for ean, meter in tou_data.meters.items():
+        if (
+            meter.supplier is not None
+            and _energy_type_key(ean, ean_energy_types) == "electricity"
+        ):
+            yield ean, meter.supplier
+
+
+def _new_household_tou_sensors(
+    household: EngieBeHouseholdCoordinators, known_sensors: set[tuple[str, str]]
+) -> list[EngieBeTouSlotSensor]:
+    """Build the slot sensors of one household's EAN/direction combinations not yet known."""
+    tou = household.tou
+    prices = household.prices
+    if tou is None or tou.data is None or prices.data is None:
+        return []
+    duplicate_bare_eans = {
+        bare_ean(ean)
+        for ean in _duplicate_type_eans(prices.data.eans, prices.ean_energy_types)
+    }
+    new_entities: list[EngieBeTouSlotSensor] = []
+    for ean, schedule in _electricity_supplier_schedules(
+        tou.data, prices.ean_energy_types
+    ):
+        for direction, direction_schedule in _TOU_DIRECTION_SCHEDULES.items():
+            if (ean, direction) in known_sensors or not (
+                (slots := direction_schedule(schedule)) is not None
+                and slots.has_multiple_slot_codes()
+            ):
+                continue
+            known_sensors.add((ean, direction))
+            new_entities.append(
+                EngieBeTouSlotSensor(
+                    tou,
+                    device_info=prices.device_info,
+                    meter_ean=ean,
+                    direction=direction,
+                    ean_suffix=ean[-4:] if ean in duplicate_bare_eans else "",
+                )
+            )
+    return new_entities
+
+
 def _new_tou_sensors(
     households: Mapping[str, EngieBeHouseholdCoordinators],
     known_sensors: dict[str, set[tuple[str, str]]],
 ) -> list[EngieBeTouSlotSensor]:
     """Build the slot sensors of any household/EAN/direction combination not yet known."""
-    new_entities: list[EngieBeTouSlotSensor] = []
-    for ban, household in households.items():
-        tou = household.tou
-        household_sensors = known_sensors.get(ban)
-        if tou is None or household_sensors is None:
-            continue
-        tou_data: EngieBeTouData | None = tou.data
-        if tou_data is None:
-            continue
-        prices = household.prices
-        prices_data: EngieBePricesData | None = prices.data
-        if prices_data is None:
-            continue
-        duplicate_bare_eans = {
-            bare_ean(ean)
-            for ean in _duplicate_type_eans(prices_data.eans, prices.ean_energy_types)
-        }
-        for ean, meter in tou_data.meters.items():
-            if _energy_type_key(ean, prices.ean_energy_types) != "electricity":
-                continue
-            schedule = meter.supplier
-            if schedule is None:
-                continue
-            ean_suffix = ean[-4:] if ean in duplicate_bare_eans else ""
-            for direction in _DIRECTIONS:
-                direction_schedule = _direction_schedule(schedule, direction)
-                if (
-                    direction_schedule is None
-                    or not direction_schedule.has_multiple_slot_codes()
-                ):
-                    continue
-                if (ean, direction) in household_sensors:
-                    continue
-                household_sensors.add((ean, direction))
-                new_entities.append(
-                    EngieBeTouSlotSensor(
-                        tou,
-                        device_info=prices.device_info,
-                        meter_ean=ean,
-                        direction=direction,
-                        ean_suffix=ean_suffix,
-                    )
-                )
-    return new_entities
+    return [
+        sensor
+        for ban, household_sensors in known_sensors.items()
+        if (household := households.get(ban)) is not None
+        for sensor in _new_household_tou_sensors(household, household_sensors)
+    ]
 
 
 async def async_setup_entry(
@@ -496,7 +504,7 @@ class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntit
             self._attr_translation_key = f"{self._attr_translation_key}_with_ean"
             self._attr_translation_placeholders = {"ean_suffix": ean_suffix}
         self._meter_ean = meter_ean
-        self._direction = direction
+        self._direction_schedule = _TOU_DIRECTION_SCHEDULES[direction]
         self._warned_codes: set[str] = set()
 
     @property
@@ -504,10 +512,11 @@ class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntit
     def native_value(self) -> str | None:
         """Return the supplier slot code covering now, or None in a schedule gap."""
         meter = self.coordinator.data.meters.get(self._meter_ean)
-        if meter is None or (schedule := meter.supplier) is None:
-            return None
-        direction_schedule = _direction_schedule(schedule, self._direction)
-        if direction_schedule is None:
+        if (
+            meter is None
+            or meter.supplier is None
+            or (direction_schedule := self._direction_schedule(meter.supplier)) is None
+        ):
             return None
         code, _ = direction_schedule.current_slot(
             dt_util.now(BRUSSELS_TIME_ZONE), BRUSSELS_TIME_ZONE

@@ -32,7 +32,7 @@ from homeassistant.components.engie_be.const import (
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.setup import async_setup_component
@@ -1831,19 +1831,21 @@ async def test_removal_during_tou_refresh_arms_no_boundary(
     client.async_get_customer_account_relations.return_value = build_relations(BAN)
 
     release_tou = asyncio.Event()
-    tou_refresh_started = asyncio.Event()
+    tou_refreshes_started = asyncio.Barrier(3)
     household_removed = asyncio.Event()
-    runtime_data = mock_config_entry.runtime_data
-    runtime_data.households_changed_listeners.append(
-        lambda: (
-            household_removed.set() if BAN_2 not in runtime_data.households else None
-        )
+
+    @callback
+    def _device_removed(_event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        household_removed.set()
+
+    hass.bus.async_listen(
+        dr.EVENT_DEVICE_REGISTRY_UPDATED,
+        _device_removed,
+        event_filter=callback(lambda data: data["action"] == "remove"),
     )
 
-    async def _slow_tou(ban: str) -> TouSchedulesResponse:
-        if ban != BAN_2:
-            return build_tou_schedules()
-        tou_refresh_started.set()
+    async def _slow_tou(_ban: str) -> TouSchedulesResponse:
+        await tou_refreshes_started.wait()
         await release_tou.wait()
         return build_tou_schedules()
 
@@ -1854,11 +1856,11 @@ async def test_removal_during_tou_refresh_arms_no_boundary(
     ) as mock_track:
         freezer.tick(TOU_SCAN_INTERVAL)
         async_fire_time_changed(hass)
-        await tou_refresh_started.wait()
+        await tou_refreshes_started.wait()
         await household_removed.wait()
         armed_before_release = mock_track.call_count
 
         release_tou.set()
         await hass.async_block_till_done(wait_background_tasks=True)
 
-        assert mock_track.call_count == armed_before_release
+    assert mock_track.call_count == armed_before_release + 1
