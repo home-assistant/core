@@ -8,9 +8,10 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import wave
 
-from google.genai import types
+from google.genai import Client, types
 from google.genai.errors import APIError
 from google.genai.voices import Voice, VoiceListResponse
+import httpx2
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -43,6 +44,7 @@ from tests.components.tts.common import retrieve_media
 
 API_ERROR_500 = APIError("test", response_json={})
 TEST_CHAT_MODEL = "models/some-tts-model"
+_REAL_CLIENT_VOICES = Client.voices
 
 
 @pytest.fixture(autouse=True)
@@ -650,4 +652,42 @@ async def test_tts_default_model(
     await entity.async_get_tts_audio("Hello", "en-US", dict(entity.default_options))
 
     request = mock_genai_transport.call_args.kwargs["http_request"]
-    assert request.url.endswith("/models/gemini-3.8-flash-tts:generateContent")
+    assert request.url.endswith("/v1beta/models/gemini-3.8-flash-tts:generateContent")
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_tts_voices_wire_request(hass: HomeAssistant) -> None:
+    """Verify real Client.voices transport calls /v1beta/voices."""
+    captured: list[httpx2.Request] = []
+
+    def send(
+        self: httpx2.Client, request: httpx2.Request, **kwargs: object
+    ) -> httpx2.Response:
+        captured.append(request)
+        return httpx2.Response(
+            200,
+            json={
+                "voices": [
+                    {
+                        "id": "voice_1",
+                        "display_name": "Voice One",
+                        "language_code": "es-ES",
+                        "gender": "Female",
+                    }
+                ]
+            },
+            request=request,
+        )
+
+    entity = hass.data[tts.DOMAIN].get_entity("tts.google_ai_tts")
+    with (
+        patch.object(Client, "voices", _REAL_CLIENT_VOICES),
+        patch("httpx2.Client.send", send),
+    ):
+        await entity._async_load_voice_library()
+
+    assert len(captured) == 1
+    assert captured[0].url.path == "/v1beta/voices"
+    supported = entity.async_get_supported_voices("es-ES")
+    assert supported is not None
+    assert tts.Voice("voice_1", "Voice One (Female)") in supported

@@ -278,34 +278,14 @@ async def test_function_call(
     )
     mock_tool_response_parts = mock_send_message_stream.mock_calls[1][2]["message"]
     assert len(mock_tool_response_parts) == 1
-    assert mock_tool_response_parts[0].model_dump() == {
-        "code_execution_result": None,
-        "executable_code": None,
-        "file_data": None,
-        "function_call": None,
+    assert mock_tool_response_parts[0].model_dump(exclude_none=True) == {
         "function_response": {
-            "id": None,
             "name": "test_tool",
-            "parts": None,
             "response": {
                 "data": {"result": "Test response"},
                 "error": False,
             },
-            "scheduling": None,
-            "will_continue": None,
         },
-        "inline_data": None,
-        "media_processing": None,
-        "media_resolution": None,
-        "part_metadata": None,
-        "speech_metadata": None,
-        "text": None,
-        "thought": None,
-        "thought_signature": None,
-        "tool_call": None,
-        "tool_response": None,
-        "video_metadata": None,
-        "audio_transcription": None,
     }
 
     # Test history conversion for multi-turn conversation
