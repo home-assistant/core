@@ -1054,7 +1054,7 @@
     'state': 'previous',
   })
 # ---
-# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_power_on_behavior_1-entry]
+# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_1_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1071,11 +1071,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000459-MatterNodeDevice'), ('matter', 'serial_serial_1113')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000459-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.dewenwils_3_zone_transformer_power_on_behavior_1',
+    'entity_id': 'select.dewenwils_3_zone_transformer_1_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1083,12 +1083,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (1)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (1)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1098,10 +1098,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_power_on_behavior_1-state]
+# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_1_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'DEWENWILS 3 -Zone Transformer Power-on behavior (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -1110,14 +1110,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.dewenwils_3_zone_transformer_power_on_behavior_1',
+    'entity_id': 'select.dewenwils_3_zone_transformer_1_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_power_on_behavior_2-entry]
+# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_2_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1134,11 +1134,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000459-MatterNodeDevice'), ('matter', 'serial_serial_1113')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000459-MatterNodeDevice-2')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.dewenwils_3_zone_transformer_power_on_behavior_2',
+    'entity_id': 'select.dewenwils_3_zone_transformer_2_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1146,12 +1146,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (2)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (2)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1161,10 +1161,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_power_on_behavior_2-state]
+# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_2_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'DEWENWILS 3 -Zone Transformer Power-on behavior (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -1173,14 +1173,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.dewenwils_3_zone_transformer_power_on_behavior_2',
+    'entity_id': 'select.dewenwils_3_zone_transformer_2_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_power_on_behavior_3-entry]
+# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_3_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1197,11 +1197,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000459-MatterNodeDevice'), ('matter', 'serial_serial_1113')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000459-MatterNodeDevice-3')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.dewenwils_3_zone_transformer_power_on_behavior_3',
+    'entity_id': 'select.dewenwils_3_zone_transformer_3_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1209,12 +1209,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (3)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (3)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1224,10 +1224,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_power_on_behavior_3-state]
+# name: test_selects[dewenwils_3_zone_transformer][select.dewenwils_3_zone_transformer_3_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'DEWENWILS 3 -Zone Transformer Power-on behavior (3)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '3 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -1236,7 +1236,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.dewenwils_3_zone_transformer_power_on_behavior_3',
+    'entity_id': 'select.dewenwils_3_zone_transformer_3_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2084,87 +2084,6 @@
     'state': 'Instant',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_led_color-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Red',
-        'Orange',
-        'Lemon',
-        'Lime',
-        'Green',
-        'Teal',
-        'Cyan',
-        'Aqua',
-        'Blue',
-        'Violet',
-        'Magenta',
-        'Pink',
-        'White',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
-    'disabled_by': None,
-    'domain': 'select',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_led_color',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'LED Color',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'LED Color',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-MatterModeSelect-80-3',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_led_color-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED Color',
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Red',
-        'Orange',
-        'Lemon',
-        'Lime',
-        'Green',
-        'Teal',
-        'Cyan',
-        'Aqua',
-        'Blue',
-        'Violet',
-        'Magenta',
-        'Pink',
-        'White',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_led_color',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'Green',
-  })
-# ---
 # name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_led_effect-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -2252,6 +2171,132 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Solid',
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_load_control_power_on_behavior-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_onoff_switch_load_control_power_on_behavior',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on behavior',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on behavior',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'startup_on_off',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-1-MatterStartUpOnOff-6-16387',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_load_control_power_on_behavior-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control Power-on behavior',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_onoff_switch_load_control_power_on_behavior',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'previous',
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_load_control_switch_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'On/Off+Single',
+        'On/Off+AUX',
+        'Dimmer+Single',
+        'Dimmer+AUX',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.white_series_onoff_switch_load_control_switch_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Switch Mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Switch Mode',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-1-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_load_control_switch_mode-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control Switch Mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'On/Off+Single',
+        'On/Off+AUX',
+        'Dimmer+Single',
+        'Dimmer+AUX',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.white_series_onoff_switch_load_control_switch_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'On/Off+Single',
   })
 # ---
 # name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_local_protection-entry]
@@ -2372,7 +2417,7 @@
     'state': 'Local Timer Disable',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_load_control-entry]
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_rgb_indicator_led_color-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2380,20 +2425,29 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'on',
-        'off',
-        'toggle',
-        'previous',
+        'Red',
+        'Orange',
+        'Lemon',
+        'Lime',
+        'Green',
+        'Teal',
+        'Cyan',
+        'Aqua',
+        'Blue',
+        'Violet',
+        'Magenta',
+        'Pink',
+        'White',
       ]),
     }),
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_load_control',
+    'entity_id': 'select.white_series_onoff_switch_rgb_indicator_led_color',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2401,41 +2455,50 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (Load Control)',
+    'object_id_base': 'LED Color',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (Load Control)',
+    'original_name': 'LED Color',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'startup_on_off',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-1-MatterStartUpOnOff-6-16387',
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_load_control-state]
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_rgb_indicator_led_color-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on behavior (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator LED Color',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'on',
-        'off',
-        'toggle',
-        'previous',
+        'Red',
+        'Orange',
+        'Lemon',
+        'Lime',
+        'Green',
+        'Teal',
+        'Cyan',
+        'Aqua',
+        'Blue',
+        'Violet',
+        'Magenta',
+        'Pink',
+        'White',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_load_control',
+    'entity_id': 'select.white_series_onoff_switch_rgb_indicator_led_color',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'previous',
+    'state': 'Green',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_rgb_indicator-entry]
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_rgb_indicator_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2452,11 +2515,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_rgb_indicator',
+    'entity_id': 'select.white_series_onoff_switch_rgb_indicator_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2464,12 +2527,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (RGB Indicator)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (RGB Indicator)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2479,10 +2542,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_power_on_behavior_rgb_indicator-state]
+# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_rgb_indicator_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on behavior (RGB Indicator)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -2491,7 +2554,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_power_on_behavior_rgb_indicator',
+    'entity_id': 'select.white_series_onoff_switch_rgb_indicator_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2557,7 +2620,7 @@
     'state': 'Smart Bulb Disable',
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_switch_mode-entry]
+# name: test_selects[inovelli_vtm31][select.inovelli_1_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2565,20 +2628,86 @@
     'area_id': None,
     'capabilities': dict({
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'On/Off+Single',
-        'On/Off+AUX',
-        'Dimmer+Single',
-        'Dimmer+AUX',
+        'on',
+        'off',
+        'toggle',
+        'previous',
       ]),
     }),
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.white_series_onoff_switch_switch_mode',
+    'entity_id': 'select.inovelli_1_power_on_behavior',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on behavior',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on behavior',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'startup_on_off',
+    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-1-MatterStartUpOnOff-6-16387',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm31][select.inovelli_1_power_on_behavior-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 Power-on behavior',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.inovelli_1_power_on_behavior',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'previous',
+  })
+# ---
+# name: test_selects[inovelli_vtm31][select.inovelli_1_switch_mode-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'OnOff+Single',
+        'OnOff+Dumb',
+        'OnOff+AUX',
+        'OnOff+Full Wave',
+        'Dimmer+Single',
+        'Dimmer+Dumb',
+        'Dimmer+Aux',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.inovelli_1_switch_mode',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2597,27 +2726,174 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'mode',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-1-MatterModeSelect-80-3',
+    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-1-MatterModeSelect-80-3',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[inovelli_vtm30][select.white_series_onoff_switch_switch_mode-state]
+# name: test_selects[inovelli_vtm31][select.inovelli_1_switch_mode-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Switch Mode',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 Switch Mode',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'On/Off+Single',
-        'On/Off+AUX',
+        'OnOff+Single',
+        'OnOff+Dumb',
+        'OnOff+AUX',
+        'OnOff+Full Wave',
         'Dimmer+Single',
-        'Dimmer+AUX',
+        'Dimmer+Dumb',
+        'Dimmer+Aux',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.white_series_onoff_switch_switch_mode',
+    'entity_id': 'select.inovelli_1_switch_mode',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'On/Off+Single',
+    'state': 'Dimmer+Single',
+  })
+# ---
+# name: test_selects[inovelli_vtm31][select.inovelli_6_led_color-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Red',
+        'Orange',
+        'Lemon',
+        'Lime',
+        'Green',
+        'Teal',
+        'Cyan',
+        'Aqua',
+        'Blue',
+        'Violet',
+        'Magenta',
+        'Pink',
+        'White',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-6')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.inovelli_6_led_color',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'LED Color',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'LED Color',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'mode',
+    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-6-MatterModeSelect-80-3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm31][select.inovelli_6_led_color-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '6 LED Color',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'Red',
+        'Orange',
+        'Lemon',
+        'Lime',
+        'Green',
+        'Teal',
+        'Cyan',
+        'Aqua',
+        'Blue',
+        'Violet',
+        'Magenta',
+        'Pink',
+        'White',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.inovelli_6_led_color',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Lemon',
+  })
+# ---
+# name: test_selects[inovelli_vtm31][select.inovelli_6_power_on_behavior-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-6')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.inovelli_6_power_on_behavior',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on behavior',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on behavior',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'startup_on_off',
+    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-6-MatterStartUpOnOff-6-16387',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_selects[inovelli_vtm31][select.inovelli_6_power_on_behavior-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '6 Power-on behavior',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'on',
+        'off',
+        'toggle',
+        'previous',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.inovelli_6_power_on_behavior',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
   })
 # ---
 # name: test_selects[inovelli_vtm31][select.inovelli_dimming_edge-entry]
@@ -2764,213 +3040,6 @@
     'state': '2s',
   })
 # ---
-# name: test_selects[inovelli_vtm31][select.inovelli_led_color-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Red',
-        'Orange',
-        'Lemon',
-        'Lime',
-        'Green',
-        'Teal',
-        'Cyan',
-        'Aqua',
-        'Blue',
-        'Violet',
-        'Magenta',
-        'Pink',
-        'White',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
-    'disabled_by': None,
-    'domain': 'select',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.inovelli_led_color',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'LED Color',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'LED Color',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'mode',
-    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-6-MatterModeSelect-80-3',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_selects[inovelli_vtm31][select.inovelli_led_color-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli LED Color',
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'Red',
-        'Orange',
-        'Lemon',
-        'Lime',
-        'Green',
-        'Teal',
-        'Cyan',
-        'Aqua',
-        'Blue',
-        'Violet',
-        'Magenta',
-        'Pink',
-        'White',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'select.inovelli_led_color',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'Lemon',
-  })
-# ---
-# name: test_selects[inovelli_vtm31][select.inovelli_power_on_behavior_1-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'on',
-        'off',
-        'toggle',
-        'previous',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
-    'disabled_by': None,
-    'domain': 'select',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.inovelli_power_on_behavior_1',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Power-on behavior (1)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Power-on behavior (1)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'startup_on_off',
-    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-1-MatterStartUpOnOff-6-16387',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_selects[inovelli_vtm31][select.inovelli_power_on_behavior_1-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Power-on behavior (1)',
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'on',
-        'off',
-        'toggle',
-        'previous',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'select.inovelli_power_on_behavior_1',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'previous',
-  })
-# ---
-# name: test_selects[inovelli_vtm31][select.inovelli_power_on_behavior_6-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'on',
-        'off',
-        'toggle',
-        'previous',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
-    'disabled_by': None,
-    'domain': 'select',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.inovelli_power_on_behavior_6',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Power-on behavior (6)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Power-on behavior (6)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'startup_on_off',
-    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-6-MatterStartUpOnOff-6-16387',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_selects[inovelli_vtm31][select.inovelli_power_on_behavior_6-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Power-on behavior (6)',
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'on',
-        'off',
-        'toggle',
-        'previous',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'select.inovelli_power_on_behavior_6',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'off',
-  })
-# ---
 # name: test_selects[inovelli_vtm31][select.inovelli_relay-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -3087,75 +3156,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Smart Bulb Disable',
-  })
-# ---
-# name: test_selects[inovelli_vtm31][select.inovelli_switch_mode-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'OnOff+Single',
-        'OnOff+Dumb',
-        'OnOff+AUX',
-        'OnOff+Full Wave',
-        'Dimmer+Single',
-        'Dimmer+Dumb',
-        'Dimmer+Aux',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
-    'disabled_by': None,
-    'domain': 'select',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.inovelli_switch_mode',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Switch Mode',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Switch Mode',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'mode',
-    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-1-MatterModeSelect-80-3',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_selects[inovelli_vtm31][select.inovelli_switch_mode-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Switch Mode',
-      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'OnOff+Single',
-        'OnOff+Dumb',
-        'OnOff+AUX',
-        'OnOff+Full Wave',
-        'Dimmer+Single',
-        'Dimmer+Dumb',
-        'Dimmer+Aux',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'select.inovelli_switch_mode',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'Dimmer+Single',
   })
 # ---
 # name: test_selects[lifx_switch_115][select.kitchen_switch_channel_1_power_on_behavior-entry]
@@ -5249,7 +5249,7 @@
     'state': 'Quick',
   })
 # ---
-# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_power_on_behavior_1-entry]
+# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_bottom_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -5266,11 +5266,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.multicolor_ceiling_light_power_on_behavior_1',
+    'entity_id': 'select.multicolor_ceiling_light_bottom_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -5278,12 +5278,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (1)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (1)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -5293,10 +5293,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_power_on_behavior_1-state]
+# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_bottom_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Power-on behavior (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -5305,14 +5305,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.multicolor_ceiling_light_power_on_behavior_1',
+    'entity_id': 'select.multicolor_ceiling_light_bottom_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'previous',
   })
 # ---
-# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_power_on_behavior_2-entry]
+# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_top_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -5329,11 +5329,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-2')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.multicolor_ceiling_light_power_on_behavior_2',
+    'entity_id': 'select.multicolor_ceiling_light_top_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -5341,12 +5341,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (2)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (2)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -5356,10 +5356,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_power_on_behavior_2-state]
+# name: test_selects[nanoleaf_nl77k1][select.multicolor_ceiling_light_top_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Power-on behavior (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Top Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -5368,7 +5368,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.multicolor_ceiling_light_power_on_behavior_2',
+    'entity_id': 'select.multicolor_ceiling_light_top_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -6200,7 +6200,7 @@
     'state': 'previous',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_power_on_behavior_1-entry]
+# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_1_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6217,11 +6217,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000008A-MatterNodeDevice'), ('matter', 'serial_serial_138')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000008A-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.tapo_smart_wi_fi_outlet_power_on_behavior_1',
+    'entity_id': 'select.tapo_smart_wi_fi_outlet_1_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6229,12 +6229,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (1)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (1)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6244,10 +6244,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_power_on_behavior_1-state]
+# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_1_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Tapo Smart Wi-Fi Outlet Power-on behavior (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6256,14 +6256,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.tapo_smart_wi_fi_outlet_power_on_behavior_1',
+    'entity_id': 'select.tapo_smart_wi_fi_outlet_1_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_power_on_behavior_2-entry]
+# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_2_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6280,11 +6280,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000008A-MatterNodeDevice'), ('matter', 'serial_serial_138')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-000000000000008A-MatterNodeDevice-2')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.tapo_smart_wi_fi_outlet_power_on_behavior_2',
+    'entity_id': 'select.tapo_smart_wi_fi_outlet_2_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6292,12 +6292,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (2)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (2)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6307,10 +6307,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_power_on_behavior_2-state]
+# name: test_selects[tapo_smart_wi_fi_outlet][select.tapo_smart_wi_fi_outlet_2_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Tapo Smart Wi-Fi Outlet Power-on behavior (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6319,14 +6319,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.tapo_smart_wi_fi_outlet_power_on_behavior_2',
+    'entity_id': 'select.tapo_smart_wi_fi_outlet_2_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_1-entry]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_1_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6343,11 +6343,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice'), ('matter', 'serial_serial_1079')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_1',
+    'entity_id': 'select.smart_wi_fi_power_strip_1_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6355,12 +6355,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (1)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (1)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6370,10 +6370,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_1-state]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_1_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart Wi-Fi Power Strip Power-on behavior (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6382,14 +6382,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_1',
+    'entity_id': 'select.smart_wi_fi_power_strip_1_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'previous',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_2-entry]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_2_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6406,11 +6406,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice'), ('matter', 'serial_serial_1079')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice-2')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_2',
+    'entity_id': 'select.smart_wi_fi_power_strip_2_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6418,12 +6418,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (2)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (2)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6433,10 +6433,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_2-state]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_2_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart Wi-Fi Power Strip Power-on behavior (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '2 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6445,14 +6445,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_2',
+    'entity_id': 'select.smart_wi_fi_power_strip_2_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'previous',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_3-entry]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_3_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6469,11 +6469,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice'), ('matter', 'serial_serial_1079')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice-3')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_3',
+    'entity_id': 'select.smart_wi_fi_power_strip_3_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6481,12 +6481,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (3)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (3)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6496,10 +6496,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_3-state]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_3_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart Wi-Fi Power Strip Power-on behavior (3)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '3 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6508,14 +6508,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_3',
+    'entity_id': 'select.smart_wi_fi_power_strip_3_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'previous',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_4-entry]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_4_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6532,11 +6532,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice'), ('matter', 'serial_serial_1079')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice-4')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_4',
+    'entity_id': 'select.smart_wi_fi_power_strip_4_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6544,12 +6544,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (4)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (4)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6559,10 +6559,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_4-state]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_4_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart Wi-Fi Power Strip Power-on behavior (4)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '4 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6571,14 +6571,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_4',
+    'entity_id': 'select.smart_wi_fi_power_strip_4_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'previous',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_5-entry]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_5_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6595,11 +6595,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice'), ('matter', 'serial_serial_1079')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice-5')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_5',
+    'entity_id': 'select.smart_wi_fi_power_strip_5_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6607,12 +6607,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (5)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (5)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6622,10 +6622,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_5-state]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_5_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart Wi-Fi Power Strip Power-on behavior (5)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '5 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6634,14 +6634,14 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_5',
+    'entity_id': 'select.smart_wi_fi_power_strip_5_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'previous',
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_6-entry]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_6_power_on_behavior-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6658,11 +6658,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice'), ('matter', 'serial_serial_1079')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000437-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_6',
+    'entity_id': 'select.smart_wi_fi_power_strip_6_power_on_behavior',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6670,12 +6670,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on behavior (6)',
+    'object_id_base': 'Power-on behavior',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on behavior (6)',
+    'original_name': 'Power-on behavior',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6685,10 +6685,10 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_power_on_behavior_6-state]
+# name: test_selects[tapo_smart_wi_fi_power_strip][select.smart_wi_fi_power_strip_6_power_on_behavior-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Smart Wi-Fi Power Strip Power-on behavior (6)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '6 Power-on behavior',
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'on',
         'off',
@@ -6697,7 +6697,7 @@
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'select.smart_wi_fi_power_strip_power_on_behavior_6',
+    'entity_id': 'select.smart_wi_fi_power_strip_6_power_on_behavior',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

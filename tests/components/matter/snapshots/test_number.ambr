@@ -2149,7 +2149,7 @@
     'state': '0.0',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_off_intensity_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_led_off_intensity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2164,11 +2164,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_led_off_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_led_off_intensity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2176,12 +2176,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'LED off intensity (Load Control)',
+    'object_id_base': 'LED off intensity',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'LED off intensity (Load Control)',
+    'original_name': 'LED off intensity',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2191,24 +2191,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_off_intensity_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_led_off_intensity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED off intensity (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control LED off intensity',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 75,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_led_off_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_led_off_intensity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_on_intensity_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_led_on_intensity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2223,11 +2223,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_led_on_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_led_on_intensity',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2235,12 +2235,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'LED on intensity (Load Control)',
+    'object_id_base': 'LED on intensity',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'LED on intensity (Load Control)',
+    'original_name': 'LED on intensity',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2250,24 +2250,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_led_on_intensity_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_led_on_intensity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch LED on intensity (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control LED on intensity',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 75,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_led_on_intensity_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_led_on_intensity',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '33',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_off_transition_time_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_off_transition_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2282,11 +2282,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_off_transition_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2294,12 +2294,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Off transition time (Load Control)',
+    'object_id_base': 'Off transition time',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Off transition time (Load Control)',
+    'original_name': 'Off transition time',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2309,10 +2309,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_off_transition_time_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_off_transition_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Off transition time (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control Off transition time',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -2320,14 +2320,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_off_transition_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2342,11 +2342,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2354,12 +2354,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On level (Load Control)',
+    'object_id_base': 'On level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On level (Load Control)',
+    'original_name': 'On level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2369,83 +2369,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On level (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control On level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '255',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_rgb_indicator-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
-    'disabled_by': None,
-    'domain': 'number',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_level_rgb_indicator',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'On level (RGB Indicator)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'On level (RGB Indicator)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'on_level',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-on_level-8-17',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_level_rgb_indicator-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On level (RGB Indicator)',
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_level_rgb_indicator',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '255',
-  })
-# ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_on_off_transition_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2460,11 +2401,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_on_off_transition_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2472,12 +2413,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On/Off transition time (Load Control)',
+    'object_id_base': 'On/Off transition time',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On/Off transition time (Load Control)',
+    'original_name': 'On/Off transition time',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2487,10 +2428,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_on_off_transition_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On/Off transition time (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control On/Off transition time',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -2498,14 +2439,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_on_off_transition_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.0',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_rgb_indicator-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_on_transition_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2520,11 +2461,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_rgb_indicator',
+    'entity_id': 'number.white_series_onoff_switch_load_control_on_transition_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2532,72 +2473,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On/Off transition time (RGB Indicator)',
+    'object_id_base': 'On transition time',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On/Off transition time (RGB Indicator)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'on_off_transition_time',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-on_off_transition_time-8-16',
-    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
-  })
-# ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_off_transition_time_rgb_indicator-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On/Off transition time (RGB Indicator)',
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 0.1,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_off_transition_time_rgb_indicator',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '0.0',
-  })
-# ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_transition_time_load_control-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 0.1,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
-    'disabled_by': None,
-    'domain': 'number',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_on_transition_time_load_control',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'On transition time (Load Control)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'On transition time (Load Control)',
+    'original_name': 'On transition time',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2607,10 +2488,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_on_transition_time_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_on_transition_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch On transition time (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control On transition time',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -2618,74 +2499,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_on_transition_time_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_on_transition_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_color_temperature_rgb_indicator-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 1000000,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
-    'disabled_by': None,
-    'domain': 'number',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_color_temperature_rgb_indicator',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Power-on color temperature (RGB Indicator)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Power-on color temperature (RGB Indicator)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'power_on_color_temperature',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-power_on_color_temperature-768-16400',
-    'unit_of_measurement': <UnitOfTemperature.KELVIN: 'K'>,
-  })
-# ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_color_temperature_rgb_indicator-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on color temperature (RGB Indicator)',
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 1000000,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.KELVIN: 'K'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_color_temperature_rgb_indicator',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '0',
-  })
-# ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_load_control-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_power_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2700,11 +2521,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_power_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2712,12 +2533,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on level (Load Control)',
+    'object_id_base': 'Power-on level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on level (Load Control)',
+    'original_name': 'Power-on level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2727,24 +2548,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_load_control-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_load_control_power_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on level (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Load Control Power-on level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_level_load_control',
+    'entity_id': 'number.white_series_onoff_switch_load_control_power_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '255',
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_rgb_indicator-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2759,11 +2580,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice'), ('matter', 'serial_serial_256')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_level_rgb_indicator',
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2771,39 +2592,39 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on level (RGB Indicator)',
+    'object_id_base': 'On level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on level (RGB Indicator)',
+    'original_name': 'On level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'power_on_level',
-    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-power_on_level-8-16384',
+    'translation_key': 'on_level',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-on_level-8-17',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_power_on_level_rgb_indicator-state]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Power-on level (RGB Indicator)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator On level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.white_series_onoff_switch_power_on_level_rgb_indicator',
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '255',
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_off_transition_time-entry]
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_on_off_transition_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2818,11 +2639,190 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_off_transition_time',
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_on_off_transition_time',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'On/Off transition time',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'On/Off transition time',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'on_off_transition_time',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-on_off_transition_time-8-16',
+    'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
+  })
+# ---
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_on_off_transition_time-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator On/Off transition time',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 0.1,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_on_off_transition_time',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0.0',
+  })
+# ---
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_power_on_color_temperature-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 1000000,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-6')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_power_on_color_temperature',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on color temperature',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on color temperature',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'power_on_color_temperature',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-power_on_color_temperature-768-16400',
+    'unit_of_measurement': <UnitOfTemperature.KELVIN: 'K'>,
+  })
+# ---
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_power_on_color_temperature-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator Power-on color temperature',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 1000000,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.KELVIN: 'K'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_power_on_color_temperature',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0',
+  })
+# ---
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_power_on_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000100-MatterNodeDevice-6')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_power_on_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on level',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'power_on_level',
+    'unique_id': '00000000000004D2-0000000000000100-MatterNodeDevice-6-power_on_level-8-16384',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_numbers[inovelli_vtm30][number.white_series_onoff_switch_rgb_indicator_power_on_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGB Indicator Power-on level',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.white_series_onoff_switch_rgb_indicator_power_on_level',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '255',
+  })
+# ---
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_off_transition_time-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 0.1,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.inovelli_1_off_transition_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2845,10 +2845,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_off_transition_time-state]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_off_transition_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Off transition time',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 Off transition time',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -2856,14 +2856,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.inovelli_off_transition_time',
+    'entity_id': 'number.inovelli_1_off_transition_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.5',
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_level_1-entry]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2878,11 +2878,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_on_level_1',
+    'entity_id': 'number.inovelli_1_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2890,12 +2890,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On level (1)',
+    'object_id_base': 'On level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On level (1)',
+    'original_name': 'On level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -2905,83 +2905,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_level_1-state]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On level (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 On level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.inovelli_on_level_1',
+    'entity_id': 'number.inovelli_1_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '137',
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_level_6-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
-    'disabled_by': None,
-    'domain': 'number',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_on_level_6',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'On level (6)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'On level (6)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'on_level',
-    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-6-on_level-8-17',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_level_6-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On level (6)',
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'context': <ANY>,
-    'entity_id': 'number.inovelli_on_level_6',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '254',
-  })
-# ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_off_transition_time-entry]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_on_off_transition_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2996,11 +2937,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_on_off_transition_time',
+    'entity_id': 'number.inovelli_1_on_off_transition_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3023,10 +2964,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_off_transition_time-state]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_on_off_transition_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off transition time',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 On/Off transition time',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -3034,14 +2975,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.inovelli_on_off_transition_time',
+    'entity_id': 'number.inovelli_1_on_off_transition_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.5',
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_transition_time-entry]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_on_transition_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3056,11 +2997,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_on_transition_time',
+    'entity_id': 'number.inovelli_1_on_transition_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3083,10 +3024,10 @@
     'unit_of_measurement': <UnitOfTime.SECONDS: 's'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_on_transition_time-state]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_on_transition_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On transition time',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 On transition time',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 65534,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -3094,14 +3035,132 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTime.SECONDS: 's'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.inovelli_on_transition_time',
+    'entity_id': 'number.inovelli_1_on_transition_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1.5',
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_power_on_color_temperature-entry]
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_power_on_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.inovelli_1_power_on_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on level',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'power_on_level',
+    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-1-power_on_level-8-16384',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_numbers[inovelli_vtm31][number.inovelli_1_power_on_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1 Power-on level',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.inovelli_1_power_on_level',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '255',
+  })
+# ---
+# name: test_numbers[inovelli_vtm31][number.inovelli_6_on_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-6')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.inovelli_6_on_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'On level',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'On level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'on_level',
+    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-6-on_level-8-17',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_numbers[inovelli_vtm31][number.inovelli_6_on_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '6 On level',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.inovelli_6_on_level',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '254',
+  })
+# ---
+# name: test_numbers[inovelli_vtm31][number.inovelli_6_power_on_color_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3116,11 +3175,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_power_on_color_temperature',
+    'entity_id': 'number.inovelli_6_power_on_color_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3143,10 +3202,10 @@
     'unit_of_measurement': <UnitOfTemperature.KELVIN: 'K'>,
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_power_on_color_temperature-state]
+# name: test_numbers[inovelli_vtm31][number.inovelli_6_power_on_color_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Power-on color temperature',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '6 Power-on color temperature',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 6535,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -3154,14 +3213,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.KELVIN: 'K'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.inovelli_power_on_color_temperature',
+    'entity_id': 'number.inovelli_6_power_on_color_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_power_on_level_1-entry]
+# name: test_numbers[inovelli_vtm31][number.inovelli_6_power_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3176,11 +3235,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_power_on_level_1',
+    'entity_id': 'number.inovelli_6_power_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3188,71 +3247,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on level (1)',
+    'object_id_base': 'Power-on level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on level (1)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'power_on_level',
-    'unique_id': '00000000000004D2-00000000000000C5-MatterNodeDevice-1-power_on_level-8-16384',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_power_on_level_1-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Power-on level (1)',
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'context': <ANY>,
-    'entity_id': 'number.inovelli_power_on_level_1',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '255',
-  })
-# ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_power_on_level_6-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
-    'disabled_by': None,
-    'domain': 'number',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.inovelli_power_on_level_6',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Power-on level (6)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Power-on level (6)',
+    'original_name': 'Power-on level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3262,17 +3262,17 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[inovelli_vtm31][number.inovelli_power_on_level_6-state]
+# name: test_numbers[inovelli_vtm31][number.inovelli_6_power_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Power-on level (6)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '6 Power-on level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.inovelli_power_on_level_6',
+    'entity_id': 'number.inovelli_6_power_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -6024,7 +6024,7 @@
     'state': '0',
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_on_level_1-entry]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_bottom_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6039,11 +6039,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.multicolor_ceiling_light_on_level_1',
+    'entity_id': 'number.multicolor_ceiling_light_bottom_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6051,12 +6051,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'On level (1)',
+    'object_id_base': 'On level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'On level (1)',
+    'original_name': 'On level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6066,83 +6066,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_on_level_1-state]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_bottom_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light On level (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom On level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.multicolor_ceiling_light_on_level_1',
+    'entity_id': 'number.multicolor_ceiling_light_bottom_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1',
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_on_level_2-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
-    'disabled_by': None,
-    'domain': 'number',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.multicolor_ceiling_light_on_level_2',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'On level (2)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'On level (2)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'on_level',
-    'unique_id': '00000000000004D2-00000000000003F3-MatterNodeDevice-2-on_level-8-17',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_on_level_2-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light On level (2)',
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'context': <ANY>,
-    'entity_id': 'number.multicolor_ceiling_light_on_level_2',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '1',
-  })
-# ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_color_temperature_1-entry]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_bottom_power_on_color_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6157,11 +6098,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_color_temperature_1',
+    'entity_id': 'number.multicolor_ceiling_light_bottom_power_on_color_temperature',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6169,12 +6110,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on color temperature (1)',
+    'object_id_base': 'Power-on color temperature',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on color temperature (1)',
+    'original_name': 'Power-on color temperature',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6184,10 +6125,10 @@
     'unit_of_measurement': <UnitOfTemperature.KELVIN: 'K'>,
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_color_temperature_1-state]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_bottom_power_on_color_temperature-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Power-on color temperature (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom Power-on color temperature',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 6535,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
@@ -6195,74 +6136,14 @@
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.KELVIN: 'K'>,
     }),
     'context': <ANY>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_color_temperature_1',
+    'entity_id': 'number.multicolor_ceiling_light_bottom_power_on_color_temperature',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_color_temperature_2-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 6535,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
-    'disabled_by': None,
-    'domain': 'number',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_color_temperature_2',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Power-on color temperature (2)',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Power-on color temperature (2)',
-    'platform': 'matter',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'power_on_color_temperature',
-    'unique_id': '00000000000004D2-00000000000003F3-MatterNodeDevice-2-power_on_color_temperature-768-16400',
-    'unit_of_measurement': <UnitOfTemperature.KELVIN: 'K'>,
-  })
-# ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_color_temperature_2-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Power-on color temperature (2)',
-      <NumberEntityCapabilityAttribute.MAX: 'max'>: 6535,
-      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
-      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
-      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.KELVIN: 'K'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_color_temperature_2',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '0',
-  })
-# ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_level_1-entry]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_bottom_power_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6277,11 +6158,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-1')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_level_1',
+    'entity_id': 'number.multicolor_ceiling_light_bottom_power_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6289,12 +6170,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on level (1)',
+    'object_id_base': 'Power-on level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on level (1)',
+    'original_name': 'Power-on level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6304,24 +6185,24 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_level_1-state]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_bottom_power_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Power-on level (1)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom Power-on level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_level_1',
+    'entity_id': 'number.multicolor_ceiling_light_bottom_power_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1',
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_level_2-entry]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_top_on_level-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -6336,11 +6217,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice'), ('matter', 'serial_serial_1011')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-2')]>,
     'disabled_by': None,
     'domain': 'number',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_level_2',
+    'entity_id': 'number.multicolor_ceiling_light_top_on_level',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -6348,12 +6229,131 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Power-on level (2)',
+    'object_id_base': 'On level',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Power-on level (2)',
+    'original_name': 'On level',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'on_level',
+    'unique_id': '00000000000004D2-00000000000003F3-MatterNodeDevice-2-on_level-8-17',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_top_on_level-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Top On level',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.multicolor_ceiling_light_top_on_level',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '1',
+  })
+# ---
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_top_power_on_color_temperature-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 6535,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-2')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.multicolor_ceiling_light_top_power_on_color_temperature',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on color temperature',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on color temperature',
+    'platform': 'matter',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'power_on_color_temperature',
+    'unique_id': '00000000000004D2-00000000000003F3-MatterNodeDevice-2-power_on_color_temperature-768-16400',
+    'unit_of_measurement': <UnitOfTemperature.KELVIN: 'K'>,
+  })
+# ---
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_top_power_on_color_temperature-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Top Power-on color temperature',
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 6535,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfTemperature.KELVIN: 'K'>,
+    }),
+    'context': <ANY>,
+    'entity_id': 'number.multicolor_ceiling_light_top_power_on_color_temperature',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '0',
+  })
+# ---
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_top_power_on_level-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
+      <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
+      <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
+      <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000003F3-MatterNodeDevice-2')]>,
+    'disabled_by': None,
+    'domain': 'number',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'number.multicolor_ceiling_light_top_power_on_level',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power-on level',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Power-on level',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -6363,17 +6363,17 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_power_on_level_2-state]
+# name: test_numbers[nanoleaf_nl77k1][number.multicolor_ceiling_light_top_power_on_level-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Multicolor Ceiling Light Power-on level (2)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Top Power-on level',
       <NumberEntityCapabilityAttribute.MAX: 'max'>: 255,
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 0,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.BOX: 'box'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 1,
     }),
     'context': <ANY>,
-    'entity_id': 'number.multicolor_ceiling_light_power_on_level_2',
+    'entity_id': 'number.multicolor_ceiling_light_top_power_on_level',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
