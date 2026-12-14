@@ -102,6 +102,7 @@ from .util import (
     async_setup_homekit,
     bridged_entities,
     mock_device_triggers,
+    store_aids,
     stored_apple_home,
 )
 
@@ -1430,7 +1431,7 @@ async def test_accessories_keep_their_ids(
     }
     for entry in (first, second):
         entry.add_to_hass(hass)
-        _store_aids(hass_storage, entry, aids[entry.entry_id])
+        store_aids(hass_storage, entry, aids[entry.entry_id])
     hass.config.components.add("test")
     mock_device_triggers(hass, {doorbell.id: [{"event_type": "ring"}]})
 
@@ -1717,7 +1718,7 @@ async def test_climate_keeps_its_accessory_type(
     )
     bridge = _legacy_bridge("Bridge", 21063, {CONF_INCLUDE_DOMAINS: ["climate"]})
     bridge.add_to_hass(hass)
-    _store_aids(hass_storage, bridge, {"climate.living_room": 42})
+    store_aids(hass_storage, bridge, {"climate.living_room": 42})
 
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
@@ -1905,19 +1906,6 @@ async def test_entity_options_stay_in_the_entry_when_saving_fails(
     assert entry.options[CONF_ENTITY_CONFIG] == ENTITY_CONFIG
 
 
-def _store_aids(
-    hass_storage: dict[str, Any], entry: MockConfigEntry, allocations: dict[str, int]
-) -> None:
-    """Store the accessory IDs a bridge allocated in legacy HomeKit."""
-    key = f"{DOMAIN}.{entry.entry_id}.aids"
-    hass_storage[key] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": key,
-        "data": {"allocations": allocations},
-    }
-
-
 @pytest.mark.parametrize(
     ("unique_ids", "states", "aid_key"),
     [
@@ -1964,7 +1952,7 @@ async def test_entity_not_ready_at_the_upgrade_stays_on_each_bridge(
     )
     for index, entry in enumerate((first, second)):
         entry.add_to_hass(hass)
-        _store_aids(hass_storage, entry, {aid_key: 100 + index})
+        store_aids(hass_storage, entry, {aid_key: 100 + index})
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
 
@@ -2428,7 +2416,7 @@ async def test_entity_without_unique_id_missing_at_the_upgrade_is_removed(
     )
     for index, entry in enumerate((first, second)):
         entry.add_to_hass(hass)
-        _store_aids(hass_storage, entry, {"media_player.speaker": 100 + index})
+        store_aids(hass_storage, entry, {"media_player.speaker": 100 + index})
     await async_setup_homekit(hass)
     await async_reconcile(hass, freezer)
     bridges = hass.data[DATA_MANAGER].data.bridges
