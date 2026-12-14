@@ -349,26 +349,6 @@ class Light(HomeAccessory):
         # the coalesce timer, which must not outlive the accessory: a reload
         # creates a replacement that writes its own.
         self._curve_temperature_pending = False
-        # The commands of a light outlive the accessory: a reload creates a
-        # replacement while a call of the old one may still be in flight.
-        slots: weakref.WeakValueDictionary[tuple[str, str], _LightCommandSlot] = (
-            self.hass.data.setdefault(
-                DATA_LIGHT_COMMANDS, weakref.WeakValueDictionary()
-            )
-        )
-        slot_key = (self.driver.entry_id, self.entity_id)
-        if (slot := slots.get(slot_key)) is None:
-            slot = slots[slot_key] = _LightCommandSlot(
-                self.hass,
-                self._async_run_light_command,
-                self._async_discard_curve,
-            )
-        else:
-            slot.attach(
-                self._async_run_light_command,
-                self._async_discard_curve,
-            )
-        self._light_commands = slot
 
         state = self.hass.states.get(self.entity_id)
         assert state
@@ -400,6 +380,33 @@ class Light(HomeAccessory):
         # temperature. WHITE and RGBW lights also get the characteristic, but
         # with a single value, so there is no curve to follow.
         self._adaptive_lighting_enabled = self._supports_adaptive_lighting(color_modes)
+        # The commands of an adaptive light outlive the accessory: a reload
+        # creates a replacement while a call of the old one may still be in
+        # flight. The other lights send each command on its own.
+        slot: _LightCommandSlot | None
+        if not self._adaptive_lighting_enabled:
+            slot = _LightCommandSlot(
+                self.hass, self._async_run_light_command, self._async_discard_curve
+            )
+        else:
+            slots: weakref.WeakValueDictionary[tuple[str, str], _LightCommandSlot] = (
+                self.hass.data.setdefault(
+                    DATA_LIGHT_COMMANDS, weakref.WeakValueDictionary()
+                )
+            )
+            slot_key = (self.driver.entry_id, self.entity_id)
+            if (slot := slots.get(slot_key)) is None:
+                slot = slots[slot_key] = _LightCommandSlot(
+                    self.hass,
+                    self._async_run_light_command,
+                    self._async_discard_curve,
+                )
+            else:
+                slot.attach(
+                    self._async_run_light_command,
+                    self._async_discard_curve,
+                )
+        self._light_commands = slot
         if self._adaptive_lighting_enabled:
             self.chars.extend(ADAPTIVE_LIGHTING_CHARS)
 
@@ -755,7 +762,7 @@ class Light(HomeAccessory):
                 state is None or state.state == STATE_ON
             )
             self._light_commands.turn_off_token += 1
-            self._light_commands.submit(
+            self._async_dispatch(
                 _LightCommand(
                     service,
                     description=", ".join(events),
@@ -765,7 +772,7 @@ class Light(HomeAccessory):
             )
             return
 
-        self._light_commands.submit(
+        self._async_dispatch(
             _LightCommand(
                 service,
                 dict(char_values),
@@ -773,6 +780,16 @@ class Light(HomeAccessory):
                 sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
                 turn_on_token=turn_on_token,
             )
+        )
+
+    @callback
+    def _async_dispatch(self, command: _LightCommand) -> None:
+        """Send the command through the queue of an adaptive light, or at once."""
+        if self._adaptive_lighting_enabled:
+            self._light_commands.submit(command)
+            return
+        self.hass.async_create_task(
+            self._async_run_light_command(command), eager_start=True
         )
 
     async def _async_run_light_command(self, command: _LightCommand) -> bool:

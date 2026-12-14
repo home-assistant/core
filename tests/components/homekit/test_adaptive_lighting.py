@@ -2550,3 +2550,101 @@ async def test_the_state_the_entity_reports_confirms_the_pending_requests(
     hass.states.async_set("light.demo", STATE_ON, attributes)
     await hass.async_block_till_done()
     assert not acc.turn_on_pending
+
+
+async def _setup_plain_light(hass: HomeAssistant, hk_driver: HomeDriver) -> Light:
+    """Create a light accessory that did not opt in to adaptive lighting."""
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = Light(hass, hk_driver, "Light", "light.demo", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    return acc
+
+
+async def _write_two_brightnesses_behind_a_held_call(
+    hass: HomeAssistant, hk_driver: HomeDriver, acc: Light
+) -> tuple[list[ServiceCall], asyncio.Event]:
+    """Write two brightnesses while the call of the first is held back."""
+    release = asyncio.Event()
+    started: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        started.append(call)
+        await release.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    for brightness in (30, 60):
+        await _send_chars(hk_driver, acc, {"brightness": brightness})
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+    return started, release
+
+
+async def test_a_light_without_adaptive_lighting_sends_each_command_on_its_own(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A slow call does not hold back the next request of a plain light."""
+    acc = await _setup_plain_light(hass, hk_driver)
+
+    started, release = await _write_two_brightnesses_behind_a_held_call(
+        hass, hk_driver, acc
+    )
+
+    assert len(started) == 2
+    release.set()
+    await hass.async_block_till_done()
+
+
+async def test_a_light_with_adaptive_lighting_still_sends_one_command_at_a_time(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The queue stays for the lights that opted in."""
+    acc = await _setup_light(hass, hk_driver)
+
+    started, release = await _write_two_brightnesses_behind_a_held_call(
+        hass, hk_driver, acc
+    )
+
+    assert len(started) == 1
+    release.set()
+    await hass.async_block_till_done()
+    assert len(started) == 2
+
+
+async def test_a_light_that_loses_adaptive_lighting_on_reload_is_not_held_by_the_queue(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Turning the option off sends new commands at once, whatever still waits."""
+    old = await _setup_light(hass, hk_driver)
+    started, release = await _write_two_brightnesses_behind_a_held_call(
+        hass, hk_driver, old
+    )
+    assert len(started) == 1
+
+    new = await _reload_light(hass, hk_driver, old, {CONF_ADAPTIVE_LIGHTING: False})
+    await _send_chars(hk_driver, new, {"brightness": 90})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    assert len(started) == 2
+    assert started[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 90
+    release.set()
+    await hass.async_block_till_done()
+    # What the old accessory still had waiting is sent once its call is done.
+    assert [call.data[LightServiceArgument.BRIGHTNESS_PCT] for call in started] == [
+        30,
+        90,
+        60,
+    ]
