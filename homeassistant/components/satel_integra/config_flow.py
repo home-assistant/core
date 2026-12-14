@@ -15,6 +15,7 @@ from satel_integra.exceptions import (
 )
 
 from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
@@ -45,7 +46,7 @@ from .const import (
     SUBENTRY_TYPE_SWITCHABLE_OUTPUT,
     SUBENTRY_TYPE_ZONE,
 )
-from .coordinator import SatelConfigEntry
+from .coordinator import SatelConfigEntry, SatelIntegraData
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -219,6 +220,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     _connection_data: dict[str, Any]
     _scan_task: asyncio.Task[ScanResult | None] | None = None
     _scan_action = "connecting"
+    _discovery_data: SatelIntegraData | None = None
 
     @staticmethod
     @callback
@@ -282,7 +284,13 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         """Scan the panel with progress reporting."""
         assert self._scan_task is not None
         if self._scan_task.done():
-            return self.async_show_progress_done(next_step_id="finish_scan")
+            return self.async_show_progress_done(
+                next_step_id=(
+                    "finish_discovery"
+                    if self.source == SOURCE_RECONFIGURE
+                    else "finish_scan"
+                )
+            )
 
         return self.async_show_progress(
             step_id="scan",
@@ -300,6 +308,16 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             await controller.connect(raise_exceptions=True)
             await controller.start(enable_monitoring=False)
+            return await self._async_scan_resources(controller)
+        except SatelIntegraError as err:
+            _LOGGER.debug("Discovery scan failed: %s", err)
+            return None
+        finally:
+            await controller.close()
+
+    async def _async_scan_resources(self, controller: AsyncSatel) -> ScanResult | None:
+        """Scan resources without taking ownership of the controller."""
+        try:
             self._scan_action = "scanning_partitions"
             self.async_notify_flow_changed()
             partitions = await controller.scan_partitions(
@@ -324,8 +342,6 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         except SatelIntegraError as err:
             _LOGGER.debug("Discovery scan failed: %s", err)
             return None
-        finally:
-            await controller.close()
         return partitions, zones, outputs
 
     async def async_step_finish_scan(
@@ -380,10 +396,42 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_discover_resources(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show the placeholder for resource discovery."""
-        return self.async_show_form(
-            step_id="discover_resources", data_schema=probatio.Schema({})
+        """Start discovery using the existing panel connection."""
+        entry = self._get_reconfigure_entry()
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or not entry.runtime_data.client.controller.connected
+        ):
+            return self.async_abort(reason="discovery_unavailable")
+        self._discovery_data = entry.runtime_data
+        self._scan_task = self.hass.async_create_task(
+            self._async_scan_resources(entry.runtime_data.client.controller),
+            eager_start=False,
         )
+        self._scan_action = "scanning_partitions"
+        return await self.async_step_scan()
+
+    async def async_step_finish_discovery(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Report discovery results without changing the existing configuration."""
+        entry = self._get_reconfigure_entry()
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or entry.runtime_data is not self._discovery_data
+        ):
+            return self.async_abort(reason="discovery_unavailable")
+        assert self._scan_task is not None
+        try:
+            result = self._scan_task.result()
+        except Exception:
+            _LOGGER.exception("Unexpected error during discovery scan")
+            return self.async_abort(reason="scan_failed")
+        if result is None:
+            return self.async_abort(reason="scan_failed")
+        if not _scan_result_to_subentries(result):
+            return self.async_abort(reason="nothing_found")
+        return self.async_abort(reason="discovery_complete")
 
     async def async_step_connection(
         self, user_input: dict[str, Any] | None = None
