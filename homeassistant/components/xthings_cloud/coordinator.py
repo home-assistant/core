@@ -21,6 +21,8 @@ from .const import CONF_REFRESH_TOKEN, DEFAULT_SCAN_INTERVAL, DOMAIN, LOGGER
 
 type XthingsCloudConfigEntry = ConfigEntry[XthingsCloudCoordinator]
 
+LOCK_STATE_KEYS = ("locked", "jammed")
+
 
 class XthingsCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Xthings Cloud data update coordinator."""
@@ -80,7 +82,25 @@ class XthingsCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from err
         except XthingsCloudApiError as err:
             raise UpdateFailed(f"Failed to fetch data: {err}") from err
-        return {device["id"]: device for device in devices}
+        data = {device["id"]: device for device in devices}
+        for device_id, device in data.items():
+            if device["type"] == "lock":
+                self._keep_pushed_lock_state(device_id, device)
+        return data
+
+    def _keep_pushed_lock_state(self, device_id: str, device: dict[str, Any]) -> None:
+        """Replace the REST lock state with the last pushed one.
+
+        The REST device list reports the same lock state whatever the lock
+        does, so only WebSocket pushes are trusted for it.
+        """
+        status = device.setdefault("status", {})
+        previous = (self.data or {}).get(device_id, {}).get("status", {})
+        for key in LOCK_STATE_KEYS:
+            if key in previous:
+                status[key] = previous[key]
+            else:
+                status.pop(key, None)
 
     async def async_start_websocket(self) -> None:
         """Start WebSocket connection."""
