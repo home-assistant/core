@@ -835,10 +835,19 @@ async def _async_handle_entity_calls(
     )
 
     response_data: EntityServiceResponse = {}
+    failures: list[tuple[Entity, BaseException]] = []
     for entity, result in zip(entities, results, strict=True):
         if isinstance(result, BaseException):
-            raise result from None
+            failures.append((entity, result))
+            continue
         response_data[entity.entity_id] = result
+
+    if failures:
+        # Only the first error is raised, and it does not tell which entity failed
+        for entity, error in failures:
+            if isinstance(error, Exception):
+                _LOGGER.error("Action failed for %s: %s", entity.entity_id, error)
+        raise failures[0][1] from None
 
     tasks: list[asyncio.Task[None]] = []
     for entity in entities:

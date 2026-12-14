@@ -1743,6 +1743,44 @@ async def test_call_with_sync_func(hass: HomeAssistant, mock_entities) -> None:
     assert test_service_mock.call_count == 1
 
 
+async def test_call_logs_each_failed_entity(
+    hass: HomeAssistant,
+    mock_entities: dict[str, MockEntity],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a call to several entities logs each entity that failed."""
+    mock_entities["light.kitchen"].fail_method = AsyncMock(
+        side_effect=HomeAssistantError("Device did not respond")
+    )
+    mock_entities["light.living_room"].fail_method = AsyncMock(return_value=None)
+    mock_entities["light.bedroom"].fail_method = AsyncMock(
+        side_effect=HomeAssistantError("Request failed")
+    )
+
+    with pytest.raises(HomeAssistantError, match="Device did not respond"):
+        await service.entity_service_call(
+            hass,
+            mock_entities,
+            "fail_method",
+            ServiceCall(
+                hass,
+                "test_domain",
+                "test_service",
+                {
+                    "entity_id": [
+                        "light.kitchen",
+                        "light.living_room",
+                        "light.bedroom",
+                    ]
+                },
+            ),
+        )
+
+    assert "Action failed for light.kitchen: Device did not respond" in caplog.text
+    assert "Action failed for light.bedroom: Request failed" in caplog.text
+    assert "light.living_room" not in caplog.text
+
+
 async def test_call_with_sync_attr(hass: HomeAssistant, mock_entities) -> None:
     """Test invoking sync service calls."""
     mock_method = mock_entities["light.kitchen"].sync_method = Mock(return_value=None)
