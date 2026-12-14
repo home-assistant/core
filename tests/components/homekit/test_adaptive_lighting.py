@@ -124,6 +124,71 @@ def _transition_as_dict(transition: ActiveTransition) -> dict[str, Any]:
     return transition.to_dict()
 
 
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_an_off_after_an_entry_reload_waits_for_the_write_still_coalescing(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A write the reload catches before it is sent keeps its place in the queue."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock bridge", CONF_PORT: 12345},
+        options={},
+    )
+    entry.add_to_hass(hass)
+    hk_driver.entry_id = entry.entry_id
+    turn_on_gate = asyncio.Event()
+    landed: list[ServiceCall] = []
+    landed_before_off: list[int] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        await turn_on_gate.wait()
+        landed.append(call)
+
+    async def turn_off(call: ServiceCall) -> None:
+        landed_before_off.append(len(landed))
+
+    with (
+        patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
+        patch(
+            "homeassistant.components.network.async_get_source_ip",
+            return_value="1.2.3.4",
+        ),
+        patch(
+            "homeassistant.components.homekit.async_port_is_available",
+            return_value=True,
+        ),
+    ):
+        mock_homekit.return_value = homekit = MagicMock()
+        homekit.async_start = AsyncMock()
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        old = await _setup_light(hass, hk_driver)
+        hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+        hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+        homekit.async_stop = AsyncMock(side_effect=old.async_stop)
+
+        await _send_chars(hk_driver, old, {"brightness": 30})
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        new = Light(
+            hass,
+            hk_driver,
+            "Light",
+            old.entity_id,
+            old.aid,
+            {CONF_ADAPTIVE_LIGHTING: True},
+        )
+        hk_driver.add_accessory(new)
+        new.run()
+        await _send_chars(hk_driver, new, {"on": 0})
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+        turn_on_gate.set()
+        await hass.async_block_till_done()
+
+    assert landed_before_off == [1]
+    assert landed[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+
+
 async def _setup_light(
     hass: HomeAssistant,
     hk_driver: HomeDriver,
