@@ -8,6 +8,7 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexPayload,
     MonthlyPeaks,
+    TouSchedule,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -21,9 +22,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .conftest import (
+    build_bi_horaire_tou_schedule,
     build_epex_payload,
     build_monthly_peaks,
     build_peak,
+    build_tou_schedules,
     setup_dynamic_entry,
     setup_entry,
 )
@@ -198,3 +201,30 @@ async def test_diagnostics_epex_truncated_quarter_hour(
     assert await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
     ) == snapshot(exclude=props("entry_id", "created_at", "modified_at"))
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_diagnostics_tou_without_injection_schedule(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the time-of-use diagnostics of a meter with only an offtake schedule."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_tou_schedules(
+            supplier=TouSchedule(
+                active_configuration_id="supplier-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [
+        household["tou"] for household in diagnostics["households"].values()
+    ] == snapshot

@@ -892,3 +892,24 @@
     }),
   })
 # ---
+# name: test_diagnostics_tou_without_injection_schedule
+  list([
+    dict({
+      'last_update_success': True,
+      'meters': dict({
+        '**REDACTED_473550ae0ee79134': dict({
+          'dgo_tgo': None,
+          'supplier': dict({
+            'active_configuration_id': 'supplier-config-1',
+            'injection_slot_codes': None,
+            'offtake_slot_codes': list([
+              'offpeak',
+              'peak',
+            ]),
+          }),
+        }),
+      }),
+      'update_interval': '1:00:00',
+    }),
+  ])
+# ---

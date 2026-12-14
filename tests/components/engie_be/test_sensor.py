@@ -1667,6 +1667,49 @@ async def test_tou_duplicate_ean_suffix(
         assert state.name.endswith(f"({bare_ean(ean)[-4:]})")
 
 
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_tou_ean_suffix_for_meter_without_prices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test slot sensors get the EAN suffix when a second meter only has a schedule."""
+    tou_only_ean = "541448820000000003_ID1"
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(
+            items=tuple(
+                TouScheduleItem(
+                    ean_with_suffix=ean,
+                    grid_meter_schedules=(
+                        TouGridMeterSchedule(
+                            grid_meter_number=f"meter-{index}",
+                            supplier=TouSchedule(
+                                active_configuration_id="supplier-config-1",
+                                offtake=build_bi_horaire_tou_schedule(),
+                            ),
+                        ),
+                    ),
+                )
+                for index, ean in enumerate((OFFTAKE_INJECTION_EAN, tou_only_ean))
+            )
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    priced_state = get_state(
+        hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID
+    )
+    tou_only_state = get_state(
+        hass,
+        entity_registry,
+        Platform.SENSOR,
+        f"{BAN}_{tou_only_ean}_supplier_offtake",
+    )
+    assert priced_state.name.endswith("(0002)")
+    assert tou_only_state.name.endswith("(0003)")
+
+
 async def test_tou_fetch_failure_makes_slot_sensors_unavailable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
