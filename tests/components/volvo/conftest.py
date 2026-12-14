@@ -115,7 +115,9 @@ async def mock_api(
         hass, mock_config_entry
     )
     oauth_session = OAuth2Session(
-        hass, mock_config_entry, VolvoOAuth2RefreshWrapper(implementation)
+        hass,
+        mock_config_entry,
+        VolvoOAuth2RefreshWrapper(hass, mock_config_entry.entry_id, implementation),
     )
     auth = VolvoAuth(aioclient_mock, oauth_session)
     api = VolvoCarsApi(
