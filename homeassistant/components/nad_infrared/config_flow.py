@@ -11,8 +11,10 @@ from homeassistant.core import callback
 from .const import (
     CONF_DEVICE_TYPE,
     CONF_INFRARED_ENTITY_ID,
+    CONF_INFRARED_RECEIVER_ENTITY_ID,
     DEVICE_NAMES,
     DOMAIN,
+    INFRARED_RECEIVER_DEVICE_TYPES,
     NADDeviceType,
 )
 
@@ -22,6 +24,7 @@ class NadIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
 
     VERSION = 1
     INFRARED_EMITTER_KEY = CONF_INFRARED_ENTITY_ID
+    INFRARED_RECEIVER_KEY = CONF_INFRARED_RECEIVER_ENTITY_ID
 
     @override
     async def async_step_user(
@@ -80,7 +83,27 @@ class NadIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id=device_type.value,
-            data_schema=probatio.Schema(self._async_infrared_entity_fields()),
+            data_schema=self._async_device_schema(device_type),
+        )
+
+    @callback
+    def _async_device_schema(self, device_type: NADDeviceType) -> probatio.Schema:
+        """Return the infrared entity fields, with a receiver where it is used."""
+        fields = self._async_infrared_entity_fields()
+        if device_type not in INFRARED_RECEIVER_DEVICE_TYPES:
+            fields = {
+                key: value
+                for key, value in fields.items()
+                if key != CONF_INFRARED_RECEIVER_ENTITY_ID
+            }
+        return probatio.Schema(fields)
+
+    @override
+    @callback
+    def _async_infrared_reconfigure_schema(self) -> probatio.Schema:
+        """Return the schema of the reconfigure step for the entry's device type."""
+        return self._async_device_schema(
+            self._get_reconfigure_entry().data[CONF_DEVICE_TYPE]
         )
 
     @override
