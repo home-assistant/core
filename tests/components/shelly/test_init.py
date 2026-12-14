@@ -1037,12 +1037,16 @@ async def test_blu_trv_handled_by_other_gateway(
     )
 
 
-@pytest.mark.parametrize("own_is_older", [True, False])
+@pytest.mark.parametrize(
+    ("mac_order", "own_is_older"),
+    [((MOCK_MAC, OTHER_MAC), True), ((OTHER_MAC, MOCK_MAC), False)],
+)
 async def test_blu_trv_existing_duplicate(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
     device_registry: DeviceRegistry,
     freezer: FrozenDateTimeFactory,
+    mac_order: tuple[str, str],
     own_is_older: bool,
 ) -> None:
     """Test the older of two duplicated BLU TRV devices is kept."""
@@ -1050,14 +1054,10 @@ async def test_blu_trv_existing_duplicate(
     other_entry = MockConfigEntry(domain=DOMAIN, unique_id=OTHER_MAC)
     other_entry.add_to_hass(hass)
 
-    first, second = (entry, other_entry) if own_is_older else (other_entry, entry)
-    _register_blu_trv_device(
-        device_registry, first, MOCK_MAC if first is entry else OTHER_MAC
-    )
-    freezer.tick(1)
-    _register_blu_trv_device(
-        device_registry, second, MOCK_MAC if second is entry else OTHER_MAC
-    )
+    entries = {MOCK_MAC: entry, OTHER_MAC: other_entry}
+    for mac in mac_order:
+        _register_blu_trv_device(device_registry, entries[mac], mac)
+        freezer.tick(1)
 
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
