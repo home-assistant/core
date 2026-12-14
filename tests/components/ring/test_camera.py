@@ -3,7 +3,7 @@
 import asyncio
 from base64 import b64decode
 import logging
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from aiohttp.test_utils import make_mocked_request
 from freezegun.api import FrozenDateTimeFactory
@@ -475,15 +475,29 @@ async def _advance_recording(
         remove_listener()
 
 
+@pytest.mark.usefixtures("mock_ring_client", "entity_registry_enabled_by_default")
 async def test_recording_changes_during_url_lookup(
     hass: HomeAssistant,
-    recording_camera: str,
     mock_ring_devices: Mock,
     mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Never associate the previous recording URL with a new recording ID."""
+    """Refresh the latest recording even when there is no Live camera."""
+    mock_config_entry.add_to_hass(hass)
     device = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    mock_ring_devices.live_view_devices = [device]
+    entity_registry.async_get_or_create(
+        domain=CAMERA_DOMAIN,
+        platform=DOMAIN,
+        unique_id=f"{FRONT_DEVICE_ID}-live_view",
+        config_entry=mock_config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await setup_platform(hass, Platform.CAMERA)
+    recording_camera = "camera.front_last_recording"
+    assert hass.states.async_entity_ids(CAMERA_DOMAIN) == [recording_camera]
+    device.async_history.side_effect = None
     device.last_history = [
         {"id": 41, "kind": "motion", "recording": {"status": "ready"}}
     ]
@@ -498,6 +512,7 @@ async def test_recording_changes_during_url_lookup(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     state = hass.states.get(recording_camera)
+    assert device.async_recording_url.await_args_list == [call(41), call(42)]
     assert state.attributes["recording_id"] == "42"
     assert state.attributes["video_url"] == "https://example.com/42"
 

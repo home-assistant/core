@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 import logging
 import shlex
-from typing import TYPE_CHECKING, Any, Generic, override
+from typing import Any, Generic, override
 
 from aiohttp import web
 from haffmpeg.camera import CameraMjpeg
@@ -325,27 +325,26 @@ class RingCam(RingEntity[RingDoorBell | RingOther], Camera):
             self._attr_motion_detection_enabled = self._device.motion_detection
             self.async_write_ha_state()
 
-        if TYPE_CHECKING:
-            # _last_event is set before calling update so will never be None
-            assert self._last_event
+        while self._last_event:
+            if (self._last_event.get("recording") or {}).get("status") != "ready":
+                return
 
-        if (self._last_event.get("recording") or {}).get("status") != "ready":
+            event_id = self._last_event["id"]
+            utcnow = dt_util.utcnow()
+            if self._last_video_id == event_id and utcnow <= self._expires_at:
+                return
+
+            video_url = await self._async_get_video(self._device, event_id)
+            # Home Assistant skips overlapping updates, so follow a newer event here.
+            if not self._last_event or self._last_event["id"] != event_id:
+                continue
+
+            if self._last_video_id != event_id:
+                self._images = {}
+            self._video_url = video_url
+            self._last_video_id = event_id
+            self._expires_at = FORCE_REFRESH_INTERVAL + utcnow
             return
-
-        utcnow = dt_util.utcnow()
-        if self._last_video_id == self._last_event["id"] and utcnow <= self._expires_at:
-            return
-
-        event_id = self._last_event["id"]
-        video_url = await self._async_get_video(self._device, event_id)
-        if not self._last_event or self._last_event["id"] != event_id:
-            return
-
-        if self._last_video_id != event_id:
-            self._images = {}
-        self._video_url = video_url
-        self._last_video_id = event_id
-        self._expires_at = FORCE_REFRESH_INTERVAL + utcnow
 
     @exception_wrap
     async def _async_get_video(self, device: RingDoorBell, event_id: int) -> str | None:
