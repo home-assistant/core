@@ -46,7 +46,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -
         ),
     )
     try:
-        await panel.connect()
+        await panel.connect(
+            Panel.LOAD_EXTENDED_INFO | Panel.LOAD_ENTITIES | Panel.LOAD_STATUS
+        )
     except (PermissionError, ValueError) as err:
         await panel.disconnect()
         raise ConfigEntryAuthFailed(
