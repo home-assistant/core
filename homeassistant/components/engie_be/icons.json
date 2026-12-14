@@ -308,6 +308,18 @@
       },
       "gas_price_offtake_with_ean": {
         "default": "mdi:meter-gas"
+      },
+      "supplier_injection_slot": {
+        "default": "mdi:clock-outline"
+      },
+      "supplier_injection_slot_with_ean": {
+        "default": "mdi:clock-outline"
+      },
+      "supplier_offtake_slot": {
+        "default": "mdi:clock-outline"
+      },
+      "supplier_offtake_slot_with_ean": {
+        "default": "mdi:clock-outline"
       }
     }
   }

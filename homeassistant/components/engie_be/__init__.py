@@ -32,6 +32,7 @@ from .coordinator import (
     EngieBePeaksCoordinator,
     EngieBePricesCoordinator,
     EngieBeRelationsCoordinator,
+    EngieBeTouCoordinator,
     invalid_auth_error,
     mask_identifier,
 )
@@ -46,6 +47,7 @@ class EngieBeHouseholdCoordinators:
     prices: EngieBePricesCoordinator
     peaks: EngieBePeaksCoordinator
     is_dynamic: bool | None
+    tou: EngieBeTouCoordinator | None = None
 
 
 @dataclass
@@ -102,6 +104,20 @@ class EngieBeRuntimeData:
             add_entities(self.epex, bans)
 
         self._async_add_entities_for_new_bans(_dynamic_bans, _async_add_epex_entities)
+
+    @callback
+    def async_add_tou_entities(self, add_entities: Callable[[list[str]], None]) -> None:
+        """Add time-of-use entities for the fixed-tariff households now and whenever more are found."""
+
+        def _tou_bans() -> list[str]:
+            """Return the households with a time-of-use coordinator."""
+            return [
+                ban
+                for ban, household in self.households.items()
+                if household.tou is not None
+            ]
+
+        self._async_add_entities_for_new_bans(_tou_bans, add_entities)
 
     @callback
     def _async_add_entities_for_new_bans(
@@ -174,6 +190,11 @@ async def _async_create_households(
             prices=EngieBePricesCoordinator(hass, entry, client, ban, agreement),
             peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
             is_dynamic=is_dynamic,
+            tou=(
+                EngieBeTouCoordinator(hass, entry, client, ban)
+                if is_dynamic is False
+                else None
+            ),
         )
         device_registry.async_get_or_create_from_info(
             config_entry_id=entry.entry_id, device_info=household.prices.device_info
@@ -181,12 +202,10 @@ async def _async_create_households(
         households[ban] = household
     await asyncio.gather(
         *(
-            refresh
+            coordinator.async_refresh()
             for household in households.values()
-            for refresh in (
-                household.prices.async_refresh(),
-                household.peaks.async_refresh(),
-            )
+            for coordinator in (household.prices, household.peaks, household.tou)
+            if coordinator is not None
         )
     )
     return households
@@ -303,7 +322,8 @@ async def _async_remove_households(
         *(
             coordinator.async_shutdown()
             for household in removed
-            for coordinator in (household.prices, household.peaks)
+            for coordinator in (household.prices, household.peaks, household.tou)
+            if coordinator is not None
         )
     )
 
@@ -381,6 +401,23 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
                 households[ban].is_dynamic = is_dynamic
             if any(results):
                 await epex.async_request_refresh()
+                if not _is_loaded(entry):
+                    return
+                runtime_data.async_notify_households_changed()
+            if any(result is False for result in results):
+                tou_coordinators = {
+                    ban: EngieBeTouCoordinator(hass, entry, runtime_data.client, ban)
+                    for ban, result in zip(pending, results, strict=True)
+                    if result is False
+                }
+                for ban, coordinator in tou_coordinators.items():
+                    households[ban].tou = coordinator
+                await asyncio.gather(
+                    *(
+                        coordinator.async_refresh()
+                        for coordinator in tou_coordinators.values()
+                    )
+                )
                 if not _is_loaded(entry):
                     return
                 runtime_data.async_notify_households_changed()

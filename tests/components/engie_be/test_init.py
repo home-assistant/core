@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 import logging
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioengiebelgium import (
     CustomerAccountRelations,
@@ -14,6 +14,7 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexPayload,
     PricesResponse,
+    TouSchedulesResponse,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -27,11 +28,13 @@ from homeassistant.components.engie_be.const import (
     EPEX_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
+    TOU_SCAN_INTERVAL,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
@@ -41,6 +44,7 @@ from .conftest import (
     EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
     OFFTAKE_ONLY_EAN,
+    OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
     BlockedContracts,
     advance_time,
@@ -48,6 +52,7 @@ from .conftest import (
     build_epex_payload,
     build_prices,
     build_relations,
+    build_tou_schedules,
     contracts_failing_for,
     get_state,
     setup_dynamic_entry,
@@ -1690,3 +1695,170 @@ async def test_new_agreement_joins_running_tariff_retry(
     assert BAN_2_EPEX_CURRENT_HOUR_UNIQUE_ID in _unique_ids(
         entity_registry, mock_config_entry, BAN_2
     )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_tou_schedules_fetched_for_fixed_household(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test the ToU schedules are fetched once for a household classified as fixed."""
+    await setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_engie_client.return_value.async_get_tou_schedules.assert_called_once_with(BAN)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_tou_schedules_not_fetched_for_dynamic_household(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test a dynamic-tariff household fetches no ToU schedules."""
+    await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
+
+    mock_engie_client.return_value.async_get_tou_schedules.assert_not_called()
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_tou_schedules_not_fetched_while_tariff_pending(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test a household whose tariff is still unknown fetches no ToU schedules."""
+    mock_engie_client.return_value.async_get_energy_contracts.side_effect = (
+        EngieBeCommunicationError("boom")
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_engie_client.return_value.async_get_tou_schedules.assert_not_called()
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_contracts_retry_adds_tou_coordinator(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a pending household that resolves to fixed gets its ToU coordinator and entities."""
+    client = mock_engie_client.return_value
+    client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
+    await setup_entry(hass, mock_config_entry)
+    assert client.async_get_tou_schedules.call_count == 0
+
+    client.async_get_energy_contracts.side_effect = None
+    client.async_get_energy_contracts.return_value = build_contracts()
+    await advance_time(hass, freezer, CONTRACTS_RETRY_INTERVAL + timedelta(seconds=30))
+
+    assert client.async_get_tou_schedules.call_count == 1
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is not None
+    )
+
+
+async def test_ended_agreement_stops_tou_fetches(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a removed household's ToU coordinator no longer fetches schedules."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    await _change_agreements(hass, freezer, client, build_relations(BAN))
+    client.async_get_tou_schedules.reset_mock()
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL)
+
+    assert [call.args[0] for call in client.async_get_tou_schedules.call_args_list] == [
+        BAN
+    ]
+
+
+async def test_tou_fetch_failure_leaves_setup_healthy(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a ToU fetch failure at setup leaves the entry and the prices healthy."""
+    mock_engie_client.return_value.async_get_tou_schedules.side_effect = (
+        EngieBeCommunicationError("boom")
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Error fetching" in caplog.text
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+        )
+        is not None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+
+async def test_removal_during_tou_refresh_arms_no_boundary(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a ToU refresh that finishes after its household's removal arms no boundary."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    await setup_entry(hass, mock_config_entry)
+    client.async_get_customer_account_relations.return_value = build_relations(BAN)
+
+    release_tou = asyncio.Event()
+    tou_refresh_started = asyncio.Event()
+    household_removed = asyncio.Event()
+    runtime_data = mock_config_entry.runtime_data
+    runtime_data.households_changed_listeners.append(
+        lambda: (
+            household_removed.set() if BAN_2 not in runtime_data.households else None
+        )
+    )
+
+    async def _slow_tou(ban: str) -> TouSchedulesResponse:
+        if ban != BAN_2:
+            return build_tou_schedules()
+        tou_refresh_started.set()
+        await release_tou.wait()
+        return build_tou_schedules()
+
+    client.async_get_tou_schedules.side_effect = _slow_tou
+    with patch(
+        "homeassistant.components.engie_be.coordinator.async_track_point_in_time",
+        wraps=async_track_point_in_time,
+    ) as mock_track:
+        freezer.tick(TOU_SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await tou_refresh_started.wait()
+        await household_removed.wait()
+        armed_before_release = mock_track.call_count
+
+        release_tou.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert mock_track.call_count == armed_before_release

@@ -99,6 +99,7 @@ async def test_diagnostics_setup_retry(
     [
         pytest.param("async_get_prices", id="prices"),
         pytest.param("async_get_monthly_peaks", id="peaks"),
+        pytest.param("async_get_tou_schedules", id="tou"),
     ],
 )
 async def test_diagnostics_fetch_failure(

@@ -7,7 +7,15 @@ from datetime import datetime, timedelta
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
-from aioengiebelgium import EpexGranularity, EpexSlot, Peak, bare_ean
+from aioengiebelgium import (
+    EpexGranularity,
+    EpexSlot,
+    Peak,
+    TouDirectionSchedule,
+    TouSchedule,
+    TouSlotCode,
+    bare_ean,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -22,13 +30,15 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE
+from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER
 from .coordinator import (
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
     EngieBePeaksData,
     EngieBePricesCoordinator,
     EngieBePricesData,
+    EngieBeTouCoordinator,
+    EngieBeTouData,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
@@ -36,7 +46,7 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
-    from . import EngieBeConfigEntry
+    from . import EngieBeConfigEntry, EngieBeHouseholdCoordinators
 
 PARALLEL_UPDATES = 0
 
@@ -49,6 +59,8 @@ _SLOT_CODE_SUFFIXES = {
     "SUPEROFFPEAK": "_superoffpeak",
 }
 _FALLBACK_SLOT_SUFFIX = "_slot"
+_SLOT_CODE_OPTIONS = frozenset(code.value for code in TouSlotCode)
+_DIRECTIONS = ("offtake", "injection")
 _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
@@ -69,6 +81,13 @@ def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> st
     return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
 
 
+def _direction_schedule(
+    schedule: TouSchedule, direction: str
+) -> TouDirectionSchedule | None:
+    """Return the direction schedule of a time-of-use schedule."""
+    return schedule.offtake if direction == "offtake" else schedule.injection
+
+
 def _duplicate_type_eans(
     eans: Iterable[str], ean_energy_types: Mapping[str, str | None]
 ) -> set[str]:
@@ -76,6 +95,57 @@ def _duplicate_type_eans(
     type_keys = {ean: _energy_type_key(ean, ean_energy_types) for ean in eans}
     counts = Counter(type_keys.values())
     return {ean for ean, type_key in type_keys.items() if counts[type_key] > 1}
+
+
+def _new_tou_sensors(
+    households: Mapping[str, EngieBeHouseholdCoordinators],
+    known_sensors: dict[str, set[tuple[str, str]]],
+) -> list[EngieBeTouSlotSensor]:
+    """Build the slot sensors of any household/EAN/direction combination not yet known."""
+    new_entities: list[EngieBeTouSlotSensor] = []
+    for ban, household in households.items():
+        tou = household.tou
+        household_sensors = known_sensors.get(ban)
+        if tou is None or household_sensors is None:
+            continue
+        tou_data: EngieBeTouData | None = tou.data
+        if tou_data is None:
+            continue
+        prices = household.prices
+        prices_data: EngieBePricesData | None = prices.data
+        if prices_data is None:
+            continue
+        duplicate_bare_eans = {
+            bare_ean(ean)
+            for ean in _duplicate_type_eans(prices_data.eans, prices.ean_energy_types)
+        }
+        for ean, meter in tou_data.meters.items():
+            if _energy_type_key(ean, prices.ean_energy_types) != "electricity":
+                continue
+            schedule = meter.supplier
+            if schedule is None:
+                continue
+            ean_suffix = ean[-4:] if ean in duplicate_bare_eans else ""
+            for direction in _DIRECTIONS:
+                direction_schedule = _direction_schedule(schedule, direction)
+                if (
+                    direction_schedule is None
+                    or not direction_schedule.has_multiple_slot_codes()
+                ):
+                    continue
+                if (ean, direction) in household_sensors:
+                    continue
+                household_sensors.add((ean, direction))
+                new_entities.append(
+                    EngieBeTouSlotSensor(
+                        tou,
+                        device_info=prices.device_info,
+                        meter_ean=ean,
+                        direction=direction,
+                        ean_suffix=ean_suffix,
+                    )
+                )
+    return new_entities
 
 
 async def async_setup_entry(
@@ -170,6 +240,33 @@ async def async_setup_entry(
         )
 
     runtime_data.async_add_epex_entities(_async_add_epex_sensors)
+
+    known_tou_sensors: dict[str, set[tuple[str, str]]] = {}
+
+    @callback
+    def _async_add_new_tou_sensors() -> None:
+        """Add slot sensors for any household/EAN/direction combination not yet known."""
+        new_entities = _new_tou_sensors(runtime_data.households, known_tou_sensors)
+        if new_entities:
+            async_add_entities(new_entities)
+
+    @callback
+    def _async_add_tou_sensors(bans: list[str]) -> None:
+        """Follow the time-of-use schedules of new households and add their slot sensors."""
+        for ban in bans:
+            household = runtime_data.households[ban]
+            if TYPE_CHECKING:
+                assert household.tou is not None
+            known_tou_sensors[ban] = set()
+            entry.async_on_unload(
+                household.tou.async_add_listener(_async_add_new_tou_sensors)
+            )
+            entry.async_on_unload(
+                household.prices.async_add_listener(_async_add_new_tou_sensors)
+            )
+        _async_add_new_tou_sensors()
+
+    runtime_data.async_add_tou_entities(_async_add_tou_sensors)
 
 
 class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEntity):
@@ -371,6 +468,58 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
         """Return the EPEX day-ahead price."""
         slot = self.entity_description.slot_fn(self)
         return None if slot is None else slot.value_eur_per_kwh
+
+
+class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntity):
+    """Supplier time-of-use slot sensor on a business-agreement device."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_has_entity_name = True
+    _attr_options = [code.value for code in TouSlotCode]
+
+    def __init__(
+        self,
+        coordinator: EngieBeTouCoordinator,
+        *,
+        device_info: DeviceInfo,
+        meter_ean: str,
+        direction: str,
+        ean_suffix: str,
+    ) -> None:
+        """Initialize the slot sensor."""
+        super().__init__(coordinator)
+        self._attr_device_info = device_info
+        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_supplier_{direction}"
+        self._attr_translation_key = f"supplier_{direction}_slot"
+        if ean_suffix:
+            self._attr_translation_key = f"{self._attr_translation_key}_with_ean"
+            self._attr_translation_placeholders = {"ean_suffix": ean_suffix}
+        self._meter_ean = meter_ean
+        self._direction = direction
+        self._warned_codes: set[str] = set()
+
+    @property
+    @override
+    def native_value(self) -> str | None:
+        """Return the supplier slot code covering now, or None in a schedule gap."""
+        meter = self.coordinator.data.meters.get(self._meter_ean)
+        if meter is None or (schedule := meter.supplier) is None:
+            return None
+        direction_schedule = _direction_schedule(schedule, self._direction)
+        if direction_schedule is None:
+            return None
+        code, _ = direction_schedule.current_slot(
+            dt_util.now(BRUSSELS_TIME_ZONE), BRUSSELS_TIME_ZONE
+        )
+        if code is None:
+            return None
+        if code not in _SLOT_CODE_OPTIONS:
+            if code not in self._warned_codes:
+                self._warned_codes.add(code)
+                LOGGER.warning("Unknown time-of-use slot code: %s", code)
+            return None
+        return code
 
 
 def _monthly_peak_value[_T](

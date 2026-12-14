@@ -372,6 +372,18 @@
       },
       "gas_price_offtake_with_ean": {
         "name": "Gas offtake price ({ean_suffix})"
+      },
+      "supplier_injection_slot": {
+        "name": "Supplier injection slot"
+      },
+      "supplier_injection_slot_with_ean": {
+        "name": "Supplier injection slot ({ean_suffix})"
+      },
+      "supplier_offtake_slot": {
+        "name": "Supplier offtake slot"
+      },
+      "supplier_offtake_slot_with_ean": {
+        "name": "Supplier offtake slot ({ean_suffix})"
       }
     }
   },
