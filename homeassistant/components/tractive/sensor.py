@@ -169,7 +169,7 @@ SENSOR_TYPES: tuple[TractiveSensorEntityDescription, ...] = (
         translation_key="scratch_status",
         health_sensor=True,
         device_class=SensorDeviceClass.ENUM,
-        options=["infrequent", "normal"],
+        options=["infrequent", "normal", "occasional"],
     ),
 )
 
