@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+import time
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -119,7 +120,18 @@ async def test_token_refresh_forbidden_retries_setup(
     setup_integration: Callable[[], Awaitable[bool]],
 ) -> None:
     """Test a forbidden token refresh retries setup until the grace period ends."""
-    # The mocked token expired long ago, like after Home Assistant was stopped
+    # The token expired long ago, like after Home Assistant was stopped
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_TOKEN: {
+                **mock_config_entry.data[CONF_TOKEN],
+                "expires_at": time.time()
+                - 2 * TOKEN_REFRESH_FORBIDDEN_GRACE.total_seconds(),
+            },
+        },
+    )
     aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
 
     assert not await setup_integration()
