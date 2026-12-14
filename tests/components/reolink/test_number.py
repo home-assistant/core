@@ -97,7 +97,7 @@ async def test_sub_channel_number(
 ) -> None:
     """Test PTZ guard return time number entity on a sub channel."""
 
-    def mock_supported(ch, capability, sub_channel=None):
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
         if capability == "ptz_guard":
             return sub_channel == 1
         return sub_channel is None

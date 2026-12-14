@@ -69,7 +69,7 @@ async def test_sub_channel_sensors(
 ) -> None:
     """Test PTZ position sensor entities on a sub channel."""
 
-    def mock_supported(ch, capability, sub_channel=None):
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
         if capability in {"ptz_pan_position", "ptz_tilt_position"}:
             return sub_channel == 1
         return sub_channel is None
