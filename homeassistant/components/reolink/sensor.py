@@ -155,7 +155,7 @@ SENSORS = (
         translation_key="person_type",
         device_class=SensorDeviceClass.ENUM,
         options=YOLO_DETECT_TYPES["people"],
-        value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "person"),
+        value=lambda api, ch, sub: api.baichuan.ai_detect_type(ch, "people"),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_yolo_type", sub)
             and api.supported(ch, "ai_people", sub)
