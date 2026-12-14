@@ -3,7 +3,7 @@
 import asyncio
 from datetime import timedelta
 import math
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 from aiohttp import ClientConnectionError, ClientResponseError, ContentTypeError
 from freezegun.api import FrozenDateTimeFactory
@@ -11,6 +11,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.mill.const import CLOUD
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
@@ -21,6 +22,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+
+from . import setup_integration
 
 ENTITY = "number.mill_heatergen3panel_heating_power_limit"
 CLIMATE = "climate.mill_heatergen3panel"
@@ -38,8 +41,8 @@ async def set_value(hass: HomeAssistant, value: float) -> None:
 
 async def test_disabled_default(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
@@ -48,12 +51,12 @@ async def test_disabled_default(
     assert entity == snapshot
     assert entity.device_id == entity_registry.async_get(CLIMATE).device_id
     assert hass.states.get(ENTITY) is None
-    mock_local_api.fetch_limited_heating_power.assert_awaited_once()
+    mock_mill_local_client.fetch_limited_heating_power.assert_awaited_once()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
     await hass.async_block_till_done()
-    mock_local_api.fetch_limited_heating_power.assert_awaited_once()
-    mock_local_api.set_limited_heating_power.assert_not_awaited()
-    assert await hass.config_entries.async_unload(setup_local.entry_id)
+    mock_mill_local_client.fetch_limited_heating_power.assert_awaited_once()
+    mock_mill_local_client.set_limited_heating_power.assert_not_awaited()
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
 
 
 @pytest.mark.parametrize(
@@ -62,29 +65,27 @@ async def test_disabled_default(
 @pytest.mark.parametrize("error_type", [ClientResponseError, ContentTypeError])
 async def test_unsupported_endpoint(
     hass: HomeAssistant,
-    mock_local_entry: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     entity_registry: er.EntityRegistry,
     error_type: type[ClientResponseError],
 ) -> None:
     """A missing endpoint creates no number and is not polled again."""
-    mock_local_api.fetch_limited_heating_power.side_effect = error_type(
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = error_type(
         MagicMock(), (), status=404
     )
-    mock_local_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_local_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_integration(hass, mock_config_entry)
     assert not [
         e
         for e in er.async_entries_for_config_entry(
-            entity_registry, mock_local_entry.entry_id
+            entity_registry, mock_config_entry.entry_id
         )
         if e.domain == Platform.NUMBER
     ]
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=45))
     await hass.async_block_till_done()
-    mock_local_api.fetch_limited_heating_power.assert_awaited_once()
-    mock_local_api.set_limited_heating_power.assert_not_awaited()
+    mock_mill_local_client.fetch_limited_heating_power.assert_awaited_once()
+    mock_mill_local_client.set_limited_heating_power.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -93,8 +94,8 @@ async def test_unsupported_endpoint(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_supported_endpoint(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Discover support from the endpoint independently of the reported model."""
@@ -103,7 +104,7 @@ async def test_supported_endpoint(
     )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == "65"
-    mock_local_api.set_limited_heating_power.assert_not_awaited()
+    mock_mill_local_client.set_limited_heating_power.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -111,19 +112,17 @@ async def test_supported_endpoint(
 )
 async def test_discover_after_transient_failure(
     hass: HomeAssistant,
-    mock_local_entry: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     entity_registry: er.EntityRegistry,
     error: Exception,
 ) -> None:
     """Retry a failed capability read without blocking the climate entry."""
-    mock_local_api.fetch_limited_heating_power.side_effect = error
-    mock_local_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_local_entry.entry_id)
-    await hass.async_block_till_done()
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = error
+    await setup_integration(hass, mock_config_entry)
     assert entity_registry.async_get(ENTITY) is None
     assert hass.states.get(CLIMATE).state == "heat"
-    mock_local_api.fetch_limited_heating_power.side_effect = None
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = None
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
     await hass.async_block_till_done()
     assert (
@@ -137,32 +136,32 @@ async def test_discover_after_transient_failure(
             [
                 e
                 for e in er.async_entries_for_config_entry(
-                    entity_registry, mock_local_entry.entry_id
+                    entity_registry, mock_config_entry.entry_id
                 )
                 if e.domain == Platform.NUMBER
             ]
         )
         == 1
     )
-    mock_local_api.set_limited_heating_power.assert_not_awaited()
+    mock_mill_local_client.set_limited_heating_power.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_rejection_after_discovery(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """A missing endpoint is retried once support is known."""
-    mock_local_api.fetch_limited_heating_power.side_effect = ClientResponseError(
-        MagicMock(), (), status=404
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = (
+        ClientResponseError(MagicMock(), (), status=404)
     )
     freezer.tick(timedelta(seconds=15))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == STATE_UNAVAILABLE
-    mock_local_api.fetch_limited_heating_power.side_effect = None
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = None
     freezer.tick(timedelta(seconds=15))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -172,8 +171,8 @@ async def test_rejection_after_discovery(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_slow_endpoint(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """A hanging limit read does not hold back the control status."""
@@ -182,9 +181,9 @@ async def test_slow_endpoint(
         await asyncio.Event().wait()
         return 65
 
-    mock_local_api.fetch_limited_heating_power.side_effect = hang
-    mock_local_api.fetch_heater_and_sensor_data.return_value = {
-        **mock_local_api.fetch_heater_and_sensor_data.return_value,
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = hang
+    mock_mill_local_client.fetch_heater_and_sensor_data.return_value = {
+        **mock_mill_local_client.fetch_heater_and_sensor_data.return_value,
         "set_temperature": 18,
     }
     with patch(
@@ -200,38 +199,38 @@ async def test_slow_endpoint(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_enabled_number(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Expose the real setting and poll external changes without startup writes."""
     assert hass.states.get(ENTITY) == snapshot
-    mock_local_api.set_limited_heating_power.assert_not_awaited()
-    mock_local_api.fetch_limited_heating_power.return_value = 37
+    mock_mill_local_client.set_limited_heating_power.assert_not_awaited()
+    mock_mill_local_client.fetch_limited_heating_power.return_value = 37
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=45))
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == "37"
-    assert await hass.config_entries.async_unload(setup_local.entry_id)
-    mock_local_api.fetch_limited_heating_power.reset_mock()
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
+    mock_mill_local_client.fetch_limited_heating_power.reset_mock()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=2))
     await hass.async_block_till_done()
-    mock_local_api.fetch_limited_heating_power.assert_not_awaited()
+    mock_mill_local_client.fetch_limited_heating_power.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("value", [10, 11, 12, 65, 99, 100])
 async def test_set_power(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     value: int,
 ) -> None:
     """Write exact integer percentages and immediately read them back."""
-    mock_local_api.fetch_limited_heating_power.return_value = value
+    mock_mill_local_client.fetch_limited_heating_power.return_value = value
     await set_value(hass, value)
-    mock_local_api.set_limited_heating_power.assert_awaited_once_with(value)
+    mock_mill_local_client.set_limited_heating_power.assert_awaited_once_with(value)
     assert hass.states.get(ENTITY).state == str(value)
-    mock_local_api.fetch_limited_heating_power.return_value = 38
+    mock_mill_local_client.fetch_limited_heating_power.return_value = 38
     await set_value(hass, 38)
     assert hass.states.get(ENTITY).state == "38"
 
@@ -240,14 +239,14 @@ async def test_set_power(
 @pytest.mark.parametrize("value", [0, 9, 101, 11.5, math.nan, math.inf])
 async def test_invalid_value(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     value: float,
 ) -> None:
     """Reject out-of-range or fractional values before any device write."""
     with pytest.raises(ServiceValidationError):
         await set_value(hass, value)
-    mock_local_api.set_limited_heating_power.assert_not_awaited()
+    mock_mill_local_client.set_limited_heating_power.assert_not_awaited()
     assert hass.states.get(ENTITY).state == "65"
 
 
@@ -255,12 +254,12 @@ async def test_invalid_value(
 @pytest.mark.parametrize("value", [None, True, "50", 9, 101])
 async def test_invalid_readback(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     value: int | str | None,
 ) -> None:
     """Invalid limit responses do not disable the climate entity."""
-    mock_local_api.fetch_limited_heating_power.return_value = value
+    mock_mill_local_client.fetch_limited_heating_power.return_value = value
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=45))
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == STATE_UNAVAILABLE
@@ -280,17 +279,17 @@ async def test_invalid_readback(
 )
 async def test_read_failure_and_recovery(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     error: Exception,
 ) -> None:
     """Read failures affect only the optional control and polling recovers."""
-    mock_local_api.fetch_limited_heating_power.side_effect = error
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = error
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=45))
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == STATE_UNAVAILABLE
     assert hass.states.get(CLIMATE).state == "heat"
-    mock_local_api.fetch_limited_heating_power.side_effect = None
+    mock_mill_local_client.fetch_limited_heating_power.side_effect = None
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=90))
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == "65"
@@ -300,12 +299,12 @@ async def test_read_failure_and_recovery(
 @pytest.mark.parametrize("error", [ClientConnectionError(), TimeoutError()])
 async def test_write_failure(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     error: Exception,
 ) -> None:
     """A failed write does not optimistically change the value."""
-    mock_local_api.set_limited_heating_power.side_effect = error
+    mock_mill_local_client.set_limited_heating_power.side_effect = error
     with pytest.raises(HomeAssistantError, match="Could not set"):
         await set_value(hass, 20)
     assert hass.states.get(ENTITY).state == "65"
@@ -315,54 +314,59 @@ async def test_write_failure(
 @pytest.mark.parametrize("value", [65, None])
 async def test_unconfirmed_write(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     value: int | None,
 ) -> None:
     """A mismatched or invalid readback fails the action."""
-    mock_local_api.fetch_limited_heating_power.return_value = value
+    mock_mill_local_client.fetch_limited_heating_power.return_value = value
     with pytest.raises(HomeAssistantError, match="did not confirm"):
         await set_value(hass, 20)
 
 
 async def test_enabled_setting_survives_reload(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Reload an enabled number without resetting its device setting."""
     entity_registry.async_update_entity(ENTITY, disabled_by=None)
-    assert await hass.config_entries.async_reload(setup_local.entry_id)
+    assert await hass.config_entries.async_reload(init_integration.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == "65"
-    mock_local_api.set_limited_heating_power.assert_not_awaited()
+    mock_mill_local_client.set_limited_heating_power.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_control_status_failure(
     hass: HomeAssistant,
-    setup_local: MockConfigEntry,
-    mock_local_api: AsyncMock,
+    init_integration: MockConfigEntry,
+    mock_mill_local_client: MagicMock,
 ) -> None:
     """The number follows a shared coordinator failure and recovery."""
-    mock_local_api.fetch_heater_and_sensor_data.side_effect = ClientConnectionError()
+    mock_mill_local_client.fetch_heater_and_sensor_data.side_effect = (
+        ClientConnectionError()
+    )
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == STATE_UNAVAILABLE
-    mock_local_api.fetch_heater_and_sensor_data.side_effect = None
+    mock_mill_local_client.fetch_heater_and_sensor_data.side_effect = None
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).state == "65"
 
 
 @pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize("connection_type", [CLOUD])
 async def test_no_cloud_local_controls(
-    setup_cloud: MockConfigEntry,
+    init_integration: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Do not add local controls to cloud devices."""
-    entries = er.async_entries_for_config_entry(entity_registry, setup_cloud.entry_id)
+    entries = er.async_entries_for_config_entry(
+        entity_registry, init_integration.entry_id
+    )
     assert not [
         entry for entry in entries if entry.translation_key == "limited_heating_power"
     ]

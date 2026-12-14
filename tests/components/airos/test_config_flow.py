@@ -184,6 +184,7 @@ async def test_form_exception_handling(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -228,6 +229,7 @@ async def test_reauth_flow_scenario(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -311,6 +313,7 @@ async def test_reauth_flow_scenarios(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -352,6 +355,7 @@ async def test_reauth_unique_id_mismatch(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac="FF:23:45:67:89:AB",
         hostname=ap_status_fixture.host.hostname,
     )
@@ -493,6 +497,7 @@ async def test_reconfigure_unique_id_mismatch(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     mismatched_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac="FF:23:45:67:89:AB",
         hostname=ap_status_fixture.host.hostname,
     )

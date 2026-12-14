@@ -17,7 +17,11 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import axis
 from homeassistant.components.axis.const import DOMAIN
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
-from homeassistant.config_entries import SOURCE_ZEROCONF, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_ZEROCONF,
+    ConfigEntryState,
+)
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -190,6 +194,23 @@ async def test_device_trigger_reauth_flow(
         await hass.async_block_till_done()
         mock_flow_init.assert_called_once()
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+@pytest.mark.parametrize("param_properties_status_code", [401])
+@pytest.mark.parametrize("user_groups_status_code", [401, 403])
+@pytest.mark.usefixtures("mock_default_requests")
+async def test_rejected_credentials_trigger_reauth_flow(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Rejected credentials trigger reauthentication when API discovery is public."""
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
 async def test_shutdown(config_entry_data: MappingProxyType[str, Any]) -> None:
