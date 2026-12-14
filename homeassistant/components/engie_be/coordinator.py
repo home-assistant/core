@@ -407,7 +407,7 @@ class EngieBePeaksCoordinator(DataUpdateCoordinator[EngieBePeaksData]):
 
 @dataclass(frozen=True)
 class EngieBeTouData:
-    """Time-of-use schedules of each meter's primary grid meter, keyed by bare EAN."""
+    """Time-of-use schedules of each meter's primary grid meter, keyed by EAN."""
 
     meters: dict[str, TouGridMeterSchedule]
 
@@ -439,12 +439,12 @@ class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
 
     @override
     async def _async_update_data(self) -> EngieBeTouData:
-        """Fetch the schedules of each meter's primary grid meter, keyed by bare EAN."""
+        """Fetch the schedules of each meter's primary grid meter, keyed by EAN."""
         with _raise_update_errors():
             schedules = await self.client.async_get_tou_schedules(self.ban)
         data = EngieBeTouData(
             meters={
-                bare_ean(item.ean_with_suffix): meter
+                item.ean_with_suffix: meter
                 for item in schedules.items
                 if (meter := item.primary_meter()) is not None
             }

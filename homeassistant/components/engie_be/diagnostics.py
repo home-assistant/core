@@ -135,8 +135,8 @@ def _tou_diagnostics(tou: EngieBeTouCoordinator) -> dict[str, Any]:
         "update_interval": str(tou.update_interval),
         "meters": (
             {
-                _hashed_identifier(bare): _tou_meter_diagnostics(meter)
-                for bare, meter in data.meters.items()
+                _hashed_identifier(bare_ean(ean)): _tou_meter_diagnostics(meter)
+                for ean, meter in data.meters.items()
             }
             if data is not None
             else None

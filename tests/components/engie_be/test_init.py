@@ -1712,18 +1712,6 @@ async def test_tou_schedules_fetched_for_fixed_household(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
-async def test_tou_schedules_not_fetched_for_dynamic_household(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-) -> None:
-    """Test a dynamic-tariff household fetches no ToU schedules."""
-    await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
-
-    mock_engie_client.return_value.async_get_tou_schedules.assert_not_called()
-
-
-@pytest.mark.usefixtures("frozen_afternoon")
 async def test_tou_schedules_not_fetched_while_tariff_pending(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1737,33 +1725,6 @@ async def test_tou_schedules_not_fetched_while_tariff_pending(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_engie_client.return_value.async_get_tou_schedules.assert_not_called()
-
-
-@pytest.mark.usefixtures("frozen_afternoon")
-async def test_contracts_retry_adds_tou_coordinator(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-    entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test a pending household that resolves to fixed gets its ToU coordinator and entities."""
-    client = mock_engie_client.return_value
-    client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
-    await setup_entry(hass, mock_config_entry)
-    assert client.async_get_tou_schedules.call_count == 0
-
-    client.async_get_energy_contracts.side_effect = None
-    client.async_get_energy_contracts.return_value = build_contracts()
-    await advance_time(hass, freezer, CONTRACTS_RETRY_INTERVAL + timedelta(seconds=30))
-
-    assert client.async_get_tou_schedules.call_count == 1
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
-        )
-        is not None
-    )
 
 
 async def test_ended_agreement_stops_tou_fetches(
@@ -1865,3 +1826,34 @@ async def test_removal_during_tou_refresh_arms_no_boundary(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert mock_track.call_count == armed_before_release + 1
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_contracts_retry_resolving_fixed_and_dynamic(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test one retry that resolves a household to fixed and another to dynamic."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
+    await setup_entry(hass, mock_config_entry)
+
+    client.async_get_energy_contracts.side_effect = lambda ban: build_contracts(
+        dynamic=ban == BAN_2
+    )
+    await advance_time(hass, freezer, CONTRACTS_RETRY_INTERVAL + timedelta(seconds=30))
+
+    ban_unique_ids = _unique_ids(entity_registry, mock_config_entry, BAN)
+    ban_2_unique_ids = _unique_ids(entity_registry, mock_config_entry, BAN_2)
+    assert OFFTAKE_SLOT_UNIQUE_ID in ban_unique_ids
+    assert EPEX_CURRENT_HOUR_UNIQUE_ID not in ban_unique_ids
+    assert BAN_2_EPEX_CURRENT_HOUR_UNIQUE_ID in ban_2_unique_ids
+    assert not any(
+        unique_id.endswith("_supplier_offtake") for unique_id in ban_2_unique_ids
+    )

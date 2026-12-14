@@ -392,7 +392,7 @@ def _async_start_tariff_retry(hass: HomeAssistant, entry: EngieBeConfigEntry) ->
     households = runtime_data.households
 
     async def _async_retry_classification() -> None:
-        """Classify the pending households and stop once none is left."""
+        """Classify the pending households, start their time-of-use schedules and stop once none is left."""
         async with runtime_data.household_lock:
             if not runtime_data.tariff_retry_active:
                 return
