@@ -22,6 +22,7 @@ from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -98,6 +99,23 @@ async def test_setup_fails_when_not_e3dc(
         mock_config_entry.reason
         == "The device is not an E3/DC power station in E3/DC protocol mode"
     )
+
+
+async def test_setup_fails_without_a_reason_on_an_unrelated_error(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test only the dedicated error is passed on as the reason setup failed."""
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.e3dc.async_get_unit",
+        side_effect=HomeAssistantError(
+            translation_domain="modbus", translation_key="other"
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key is None
 
 
 async def test_setup_fails_when_connection_is_in_use(

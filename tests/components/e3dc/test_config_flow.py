@@ -17,6 +17,7 @@ from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from . import MOCK_ENTRY_DATA, MOCK_MODEL, MOCK_SERIAL, MOCK_TITLE, seed, seed_identity
@@ -131,6 +132,8 @@ async def test_user_step_success(
     ("error", "expected"),
     [
         pytest.param(ModbusDeviceInUseError("in use"), "cannot_connect", id="in_use"),
+        # Only the dedicated error stands for an address in use
+        pytest.param(HomeAssistantError("other"), "unknown", id="unrelated_error"),
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
     ],
 )
