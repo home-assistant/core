@@ -1,7 +1,7 @@
 """Class to hold all light accessories."""
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any, override
@@ -119,6 +119,16 @@ class _LightCommand:
         """Whether the curve's temperature is all the command holds."""
         return self.curve and self.char_values.keys() == {CHAR_COLOR_TEMPERATURE}
 
+    def without_curve(self) -> _LightCommand | None:
+        """Return what a person asked for in this command, if anything."""
+        if not self.curve:
+            return replace(self, char_values=dict(self.char_values))
+        if self.curve_only:
+            return None
+        char_values = dict(self.char_values)
+        del char_values[CHAR_COLOR_TEMPERATURE]
+        return replace(self, char_values=char_values, curve=False, sets_colour=False)
+
 
 class _LightCommandSlot:
     """Send the commands for one light one at a time.
@@ -153,11 +163,20 @@ class _LightCommandSlot:
         self._waiting_value: _LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
+        # The calls the queue stopped waiting for, which may still reach the
+        # light after what was sent since, and what a person asked for since.
+        self._abandoned: set[asyncio.Task[bool]] = set()
+        self._sent_since_abandon: _LightCommand | None = None
 
     @property
     def in_use(self) -> bool:
         """Whether a replacement accessory would miss something without this slot."""
-        return self.busy or self.pending_turn_on or self.pending_turn_off
+        return bool(
+            self.busy
+            or self._abandoned
+            or self.pending_turn_on
+            or self.pending_turn_off
+        )
 
     @property
     def busy(self) -> bool:
@@ -231,7 +250,14 @@ class _LightCommandSlot:
         waiting.curve = False
         waiting.sets_colour = False
 
+    @callback
+    def record(self, command: _LightCommand) -> None:
+        """Remember what is sent while an abandoned call may still land."""
+        if self._abandoned and (intent := command.without_curve()) is not None:
+            self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
+
     def _start(self, command: _LightCommand) -> None:
+        self.record(command)
         task = self._hass.async_create_task(self._run(command), eager_start=True)
         if task.done():
             return
@@ -243,9 +269,10 @@ class _LightCommandSlot:
 
     @callback
     def _async_done(self, task: asyncio.Task[bool]) -> None:
-        if task is not self._active:
-            # A call the queue stopped waiting for: whatever came after it
-            # owns the slot now.
+        if task in self._abandoned:
+            # Whatever came after it owns the slot now.
+            self._abandoned.discard(task)
+            self._send_again()
             return
         if self._abandon_timer:
             self._abandon_timer()
@@ -256,7 +283,26 @@ class _LightCommandSlot:
     def _async_abandon_call(self, _now: datetime) -> None:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
+        if self._active is not None:
+            self._abandoned.add(self._active)
         self._release()
+
+    def _send_again(self) -> None:
+        """Repeat what was asked since a call that has only now landed."""
+        intent = self._sent_since_abandon
+        if not self._abandoned:
+            self._sent_since_abandon = None
+        # The late call may have overwritten the colour of the curve too.
+        self._discard_curve()
+        if intent is None:
+            return
+        intent = replace(intent, char_values=dict(intent.char_values))
+        if self._active is None:
+            self._start(intent)
+            return
+        # What waits is newer than what is repeated.
+        waiting = self._waiting
+        self._waiting = intent if waiting is None else self._merge(intent, waiting)
 
     def _release(self) -> None:
         """Free the slot for the next command, the one waiting first."""
@@ -834,6 +880,7 @@ class Light(HomeAccessory):
         if self._adaptive_lighting_enabled or self._light_commands.busy:
             self._light_commands.submit(command)
             return
+        self._light_commands.record(command)
         self.hass.async_create_task(
             self._async_run_light_command(command), eager_start=True
         )

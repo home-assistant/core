@@ -3149,3 +3149,151 @@ async def test_unloading_keeps_an_unconfirmed_off_until_the_entry_is_removed(
     await hass.async_block_till_done()
 
     assert (entry.entry_id, "light.demo") not in hass.data[DATA_LIGHT_COMMANDS]
+
+
+async def _abandon_a_hung_turn_on(
+    hass: HomeAssistant, acc: Light
+) -> tuple[list[ServiceCall], list[ServiceCall], asyncio.Event]:
+    """Leave a turn-on hanging and collect the turn-offs that are sent."""
+    hung_call = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(
+        hass, acc, [hung_call, next_gate, next_gate, next_gate]
+    )
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    return landed, turned_off, hung_call
+
+
+async def _write_after_the_queue_gave_up(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    acc: Light,
+    writes: dict[str, int],
+) -> None:
+    """Write to the light once the queue stopped waiting for the hung call."""
+    await _send_chars(hk_driver, acc, writes)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+
+
+async def test_an_off_is_sent_again_when_the_abandoned_turn_on_ends_after_it(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The late turn-on does not have the last word."""
+    acc = await _setup_light(hass, hk_driver)
+    _, turned_off, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"on": 0})
+    assert len(turned_off) == 1
+
+    hung_call.set()
+    await hass.async_block_till_done()
+
+    assert len(turned_off) == 2
+
+
+async def test_a_brightness_is_sent_again_when_the_abandoned_call_ends_after_it(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The newest brightness is what the light is left with."""
+    acc = await _setup_light(hass, hk_driver)
+    landed, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"brightness": 50})
+
+    hung_call.set()
+    await hass.async_block_till_done()
+
+    assert landed[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert len(landed) == 3
+
+
+async def test_an_abandoned_call_with_nothing_newer_sends_nothing_again(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The hung call was the latest request, so it is left to land."""
+    acc = await _setup_light(hass, hk_driver)
+    landed, turned_off, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+
+    hung_call.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 1
+    assert not turned_off
+
+
+async def test_the_curve_point_sent_after_giving_up_is_not_repeated_stale(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only what the person asked for is sent again."""
+    acc = await _setup_light(hass, hk_driver)
+    landed, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+    await _send_chars(hk_driver, acc, {"brightness": 50})
+    acc.async_set_adaptive_color_temperature(400)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    assert LightServiceArgument.COLOR_TEMP_KELVIN in landed[-1].data
+
+    hung_call.set()
+    await hass.async_block_till_done()
+
+    assert landed[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[-1].data
+
+
+async def test_a_command_that_waits_stays_newer_than_the_one_sent_again(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """What waits behind a slow Off is not overridden by repeating that Off."""
+    acc = await _setup_light(hass, hk_driver)
+    landed, _, hung_call = await _abandon_a_hung_turn_on(hass, acc)
+    off_gate = asyncio.Event()
+    turned_off: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        turned_off.append(call)
+        await off_gate.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _write_after_the_queue_gave_up(hass, hk_driver, acc, {"on": 0})
+    await _send_chars(hk_driver, acc, {"brightness": 70})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    hung_call.set()
+    await asyncio.sleep(0)
+    off_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(turned_off) == 1
+    assert landed[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 70
+
+
+async def test_a_plain_replacement_keeps_track_of_what_it_sent_after_giving_up(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Turning the option off does not lose the request to send again."""
+    old = await _setup_light(hass, hk_driver)
+    _, turned_off, hung_call = await _abandon_a_hung_turn_on(hass, old)
+    _let_time_pass(hass, LIGHT_CALL_ABANDON_TIMEOUT)
+    await asyncio.sleep(0)
+    new = await _reload_light(hass, hk_driver, old, {CONF_ADAPTIVE_LIGHTING: False})
+    await _send_chars(hk_driver, new, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    assert len(turned_off) == 1
+
+    hung_call.set()
+    await hass.async_block_till_done()
+
+    assert len(turned_off) == 2
