@@ -984,6 +984,15 @@ class IcloudAccount:
             self._schedule_next_fetch()
             return
 
+        if not self.api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN"):
+            # The cached Apple ID token can outlive the iCloud web session.
+            # authenticate() still reuses it, but every webservice request is
+            # then rejected with 421 (missing X-APPLE-WEBAUTH-TOKEN).
+            self._handle_auth_required(two_factor=False, keep_session=False)
+            self._fetch_interval = self._max_interval
+            self._schedule_next_fetch()
+            return
+
         try:
             self._poll_devices()
         except PyiCloudAPIResponseException as err:
