@@ -1,6 +1,7 @@
 """The tests for the water heater component."""
 
 from collections.abc import Callable
+from types import ModuleType
 from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, call
@@ -13,11 +14,14 @@ from pytest_homeassistant.common import (
     MockModule,
     MockPlatform,
     async_mock_service,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     mock_platform,
     setup_test_component_platform,
 )
 
+from homeassistant.components import water_heater
 from homeassistant.components.water_heater import (
     DOMAIN,
     WaterHeaterCapabilityAttribute,
@@ -1454,4 +1458,134 @@ async def test_temperature_unit_when_unavailable(
     assert (
         entry.capabilities[WaterHeaterCapabilityAttribute.TEMPERATURE_UNIT]
         == UnitOfTemperature.CELSIUS
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(water_heater, id="water_heater"),
+        pytest.param(water_heater.const, id="water_heater.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(WaterHeaterService.SET_AWAY_MODE, id="SERVICE_SET_AWAY_MODE"),
+        pytest.param(
+            WaterHeaterService.SET_OPERATION_MODE, id="SERVICE_SET_OPERATION_MODE"
+        ),
+        pytest.param(WaterHeaterService.SET_TEMPERATURE, id="SERVICE_SET_TEMPERATURE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: WaterHeaterService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(water_heater, id="water_heater"),
+        pytest.param(water_heater.const, id="water_heater.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_AWAY_MODE",
+            "WaterHeaterStateAttribute.AWAY_MODE or WaterHeaterServiceArgument.AWAY_MODE",
+            WaterHeaterStateAttribute.AWAY_MODE,
+            id="ATTR_AWAY_MODE",
+        ),
+        pytest.param(
+            "ATTR_OPERATION_MODE",
+            "WaterHeaterServiceArgument.OPERATION_MODE or WaterHeaterStateAttribute.OPERATION_MODE",
+            WaterHeaterServiceArgument.OPERATION_MODE,
+            id="ATTR_OPERATION_MODE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: WaterHeaterServiceArgument | WaterHeaterStateAttribute,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(
+            WaterHeaterStateAttribute.CURRENT_TEMPERATURE,
+            "ATTR_",
+            id="ATTR_CURRENT_TEMPERATURE",
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.MAX_TEMP, "ATTR_", id="ATTR_MAX_TEMP"
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.MIN_TEMP, "ATTR_", id="ATTR_MIN_TEMP"
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.OPERATION_LIST,
+            "ATTR_",
+            id="ATTR_OPERATION_LIST",
+        ),
+        pytest.param(
+            WaterHeaterStateAttribute.TARGET_TEMP_HIGH,
+            "ATTR_",
+            id="ATTR_TARGET_TEMP_HIGH",
+        ),
+        pytest.param(
+            WaterHeaterStateAttribute.TARGET_TEMP_LOW,
+            "ATTR_",
+            id="ATTR_TARGET_TEMP_LOW",
+        ),
+        pytest.param(
+            WaterHeaterCapabilityAttribute.TARGET_TEMP_STEP,
+            "ATTR_",
+            id="ATTR_TARGET_TEMP_STEP",
+        ),
+        pytest.param(WaterHeaterService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(WaterHeaterService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_root_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: WaterHeaterCapabilityAttribute
+    | WaterHeaterService
+    | WaterHeaterStateAttribute,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants defined in the package root."""
+    import_and_test_deprecated_constant_enum(
+        caplog, water_heater, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_root_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test deprecated root constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog,
+        water_heater,
+        "ATTR_TEMPERATURE",
+        "WaterHeaterServiceArgument.TEMPERATURE or WaterHeaterStateAttribute.TARGET_TEMPERATURE",
+        WaterHeaterServiceArgument.TEMPERATURE,
+        "2028.2.0",
     )

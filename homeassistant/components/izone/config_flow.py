@@ -8,7 +8,6 @@ import logging
 from typing import Any, Self, override
 
 import pizone
-from pizone.discovery import SCAN_TIMEOUT
 import probatio
 
 from homeassistant import config_entries
@@ -38,9 +37,6 @@ from .coordinator import IZoneConfigEntry
 _LOGGER = logging.getLogger(__name__)
 
 SELECTED_CONTROLLER_UID = "selected_controller_uid"
-
-# Wait after IASD for ASPort replies (matches pizone discover_all wait).
-USER_SCAN_WAIT_SECONDS = SCAN_TIMEOUT
 
 STEP_MANUAL_HOST_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
@@ -134,17 +130,13 @@ class IZoneConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_run_user_discovery(self) -> None:
-        """Scan and wait for the progress step (no unique_id work here)."""
+        """Search for the progress step (no unique_id work here)."""
         self._user_discovery_failed = False
         try:
-            await izone_discovery.async_scan(self.hass)
+            await izone_discovery.async_search(self.hass)
         except OSError:
             _LOGGER.debug("Unable to start iZone discovery service", exc_info=True)
             self._user_discovery_failed = True
-            return
-        # Sleep is the ASPort reply window; the event loop processes datagrams
-        # and eager discovery-flow inits during it (no post-sleep drain).
-        await asyncio.sleep(USER_SCAN_WAIT_SECONDS)
 
     async def async_step_discover(
         self, _user_input: dict[str, Any] | None = None

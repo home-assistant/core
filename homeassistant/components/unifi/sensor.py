@@ -631,9 +631,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiSensorEntityDescription, ...] = (
         available_fn=async_device_available_fn,
         device_info_fn=async_port_device_info_fn,
         object_fn=lambda api, obj_id: api.ports[obj_id],
-        discovery_fn=lambda hub, obj_id: (
-            (hub.api.ports[obj_id].raw.get("speed") or 0) > 0
-        ),
+        discovery_fn=lambda hub, obj_id: "speed" in hub.api.ports[obj_id].raw,
         supported_fn=async_device_supported_fn,
         unique_id_fn=lambda hub, obj_id: f"port_link_speed-{obj_id}",
         value_fn=lambda hub, port: port.raw.get("speed"),
