@@ -127,7 +127,7 @@ class RingEvent(RingBaseEntity[RingListenCoordinator, RingDeviceT], EventEntity)
     @override
     def available(self) -> bool:
         """Return if entity is available."""
-        return self.coordinator.event_listener.started
+        return self.coordinator.event_listener.connected
 
     @override
     async def async_update(self) -> None:

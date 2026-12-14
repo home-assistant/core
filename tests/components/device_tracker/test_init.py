@@ -650,7 +650,7 @@ async def test_async_added_to_hass(hass: HomeAssistant) -> None:
         EntityStateAttribute.LATITUDE: -33,
         DeviceTrackerEntityStateAttribute.SOURCE_TYPE: "gps",
         TrackerEntityStateAttribute.GPS_ACCURACY: 2,
-        const.ATTR_BATTERY: 100,
+        legacy.ATTR_BATTERY: 100,
     }
     mock_restore_cache(hass, [State("device_tracker.jk", "home", attr)])
 
@@ -718,7 +718,7 @@ async def test_backward_compatibility_for_track_new(
 ) -> None:
     """Test backward compatibility for track new."""
     tracker = legacy.DeviceTracker(
-        hass, timedelta(seconds=60), False, {device_tracker.CONF_TRACK_NEW: True}, []
+        hass, timedelta(seconds=60), False, {legacy.CONF_TRACK_NEW: True}, []
     )
     await tracker.async_see(dev_id=13)
     await hass.async_block_till_done()
@@ -731,7 +731,7 @@ async def test_old_style_track_new_is_skipped(
 ) -> None:
     """Test old style config is skipped."""
     tracker = legacy.DeviceTracker(
-        hass, timedelta(seconds=60), None, {device_tracker.CONF_TRACK_NEW: False}, []
+        hass, timedelta(seconds=60), None, {legacy.CONF_TRACK_NEW: False}, []
     )
     await tracker.async_see(dev_id=14)
     await hass.async_block_till_done()

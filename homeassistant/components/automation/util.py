@@ -275,9 +275,15 @@ async def _async_replace_automations(
         DOMAIN,
         issue_ids=[automation.repair_issue_id for automation in broken_automations],
     ):
-        await asyncio.gather(
-            *(automation.async_remove() for automation in old_automations)
+        results = await asyncio.gather(
+            *(automation.async_remove() for automation in old_automations),
+            return_exceptions=True,
         )
+        for automation, result in zip(old_automations, results, strict=True):
+            if isinstance(result, Exception):
+                LOGGER.error(
+                    "Error unloading %s", automation.entity_id, exc_info=result
+                )
         entities = await _create_automation_entities(hass, automation_configs)
         await component.async_add_entities(entities)
 
