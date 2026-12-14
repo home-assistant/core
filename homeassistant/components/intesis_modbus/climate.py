@@ -33,12 +33,13 @@ MODE_TO_HVAC: Final = {
 }
 HVAC_TO_MODE: Final = {hvac: mode for mode, hvac in MODE_TO_HVAC.items()}
 
-FAN_TO_HA: Final = {
+# The speeds every brand has go by the names Home Assistant has for them; a
+# speed only some brands have keeps the library's name, translated in strings
+FAN_TO_HA: Final = {speed: speed.value for speed in FanSpeed} | {
     FanSpeed.AUTO: FAN_AUTO,
     FanSpeed.LOW: FAN_LOW,
     FanSpeed.MEDIUM: FAN_MEDIUM,
     FanSpeed.HIGH: FAN_HIGH,
-    FanSpeed.POWERFUL: "powerful",
 }
 HA_TO_FAN: Final = {name: speed for speed, name in FAN_TO_HA.items()}
 
