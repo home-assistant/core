@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, override
 from iperf3 import Client
 import probatio
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import (
     CONF_HOST,
     CONF_PARALLEL,
@@ -14,6 +14,7 @@ from homeassistant.const import (
     CONF_PROTOCOL,
     UnitOfTime,
 )
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -24,6 +25,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
+from . import Iperf3ConfigEntry
 from .const import (
     CONF_DURATION,
     DEFAULT_DURATION,
@@ -40,6 +42,10 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_HOST): probatio.Hostname(),
         probatio.Required(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
+    }
+)
+OPTIONS_SCHEMA = probatio.Schema(
+    {
         probatio.Required(CONF_DURATION, default=DEFAULT_DURATION): probatio.All(
             NumberSelector(
                 NumberSelectorConfig(
@@ -84,7 +90,7 @@ def validate_input(data: dict[str, Any]) -> dict[str, str]:
     client.server_hostname = data[CONF_HOST]
     client.port = data[CONF_PORT]
     client.duration = 1  # Use the minimum duration for the connection test.
-    client.protocol = data[CONF_PROTOCOL]
+    client.protocol = DEFAULT_PROTOCOL
 
     try:
         result = client.run()
@@ -113,12 +119,7 @@ class Iperf3ConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._async_abort_entries_match(
-                {
-                    CONF_HOST: user_input[CONF_HOST],
-                    CONF_PORT: user_input[CONF_PORT],
-                }
-            )
+            self._async_abort_entries_match(user_input)
             errors = await self.hass.async_add_executor_job(validate_input, user_input)
             if not errors:
                 return self.async_create_entry(
@@ -136,14 +137,46 @@ class Iperf3ConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import config from yaml."""
 
-        self._async_abort_entries_match(
-            {
-                CONF_HOST: import_data[CONF_HOST],
-                CONF_PORT: import_data.get(CONF_PORT, DEFAULT_PORT),
-            }
-        )
+        data = {
+            CONF_HOST: import_data[CONF_HOST],
+            CONF_PORT: import_data.get(CONF_PORT, DEFAULT_PORT),
+        }
+        options = {
+            CONF_DURATION: import_data.get(CONF_DURATION, DEFAULT_DURATION),
+            CONF_PARALLEL: import_data.get(CONF_PARALLEL, DEFAULT_PARALLEL),
+            CONF_PROTOCOL: import_data.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
+        }
+        self._async_abort_entries_match(data)
 
-        return self.async_create_entry(
-            title=import_data[CONF_HOST],
-            data=import_data,
+        errors = await self.hass.async_add_executor_job(validate_input, data)
+
+        if not errors or errors["base"] == "server_busy":
+            return self.async_create_entry(
+                title=data[CONF_HOST], data=data, options=options
+            )
+        return self.async_abort(reason=errors["base"])
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(config_entry: Iperf3ConfigEntry) -> OptionsFlowHandler:
+        """Get the options flow for this handler."""
+        return OptionsFlowHandler()
+
+
+class OptionsFlowHandler(OptionsFlow):
+    """Handle options flow."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                OPTIONS_SCHEMA, self.config_entry.options
+            ),
         )

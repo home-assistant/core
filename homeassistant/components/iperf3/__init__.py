@@ -16,11 +16,11 @@ from homeassistant.const import (
     CONF_SCAN_INTERVAL,
     Platform,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -38,6 +38,7 @@ from .const import (
     DOMAIN,
     PROTOCOLS,
 )
+from .issue import async_deprecate_yaml_issue
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -93,36 +94,31 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if DOMAIN not in config:
         return True
 
-    for conf in config[DOMAIN][CONF_HOSTS]:
-        hass.async_create_task(
-            hass.config_entries.flow.async_init(
-                DOMAIN,
-                context={"source": SOURCE_IMPORT},
-                data=conf,
-            )
-        )
-    async_create_issue(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        breaks_in_ha_version="2027.7.0",
-        severity=IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={
-            "domain": DOMAIN,
-            "integration_title": "Iperf3",
-        },
-    )
+    hass.async_create_task(_yaml_import(hass, config))
 
     return True
+
+
+async def _yaml_import(hass: HomeAssistant, config: ConfigType) -> None:
+    """Import YAML."""
+    for conf in config[DOMAIN][CONF_HOSTS]:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=conf
+        )
+
+        if result.get("type") is FlowResultType.CREATE_ENTRY or (
+            result.get("type") is FlowResultType.ABORT
+            and result.get("reason") == "already_configured"
+        ):
+            async_deprecate_yaml_issue(hass, conf)
+        else:
+            async_deprecate_yaml_issue(hass, conf, import_success=False)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: Iperf3ConfigEntry) -> None:
     """Set up Iperf3 from a config entry."""
 
-    client = Iperf3Data(hass, entry.data)
+    client = Iperf3Data(hass, entry)
 
     if not entry.pref_disable_polling:
         entry.async_on_unload(
@@ -142,37 +138,38 @@ async def async_unload_entry(hass: HomeAssistant, entry: Iperf3ConfigEntry) -> N
 class Iperf3Data:
     """Get the latest data from iperf3."""
 
-    def __init__(self, hass, host):
+    def __init__(self, hass: HomeAssistant, entry: Iperf3ConfigEntry) -> None:
         """Initialize the data object."""
         self._hass = hass
-        self._host = host
+        self._entry = entry
+
         self.data = {ATTR_DOWNLOAD: None, ATTR_UPLOAD: None, ATTR_VERSION: None}
 
     def create_client(self):
         """Create a new iperf3 client to use for measurement."""
         client = iperf3.Client()
-        client.duration = self._host[CONF_DURATION]
-        client.server_hostname = self._host[CONF_HOST]
-        client.port = self._host[CONF_PORT]
-        client.num_streams = self._host[CONF_PARALLEL]
-        client.protocol = self._host[CONF_PROTOCOL]
+        client.duration = self._entry.options.get(CONF_DURATION, DEFAULT_DURATION)
+        client.server_hostname = self._entry.data[CONF_HOST]
+        client.port = self._entry.data[CONF_PORT]
+        client.num_streams = self._entry.options.get(CONF_PARALLEL, DEFAULT_PARALLEL)
+        client.protocol = self._entry.options.get(CONF_PROTOCOL, DEFAULT_PROTOCOL)
         client.verbose = False
         return client
 
     @property
     def protocol(self):
         """Return the protocol used for this connection."""
-        return self._host[CONF_PROTOCOL]
+        return self._entry.options.get(CONF_PROTOCOL, DEFAULT_PROTOCOL)
 
     @property
     def host(self):
         """Return the host connected to."""
-        return self._host[CONF_HOST]
+        return self._entry.data[CONF_HOST]
 
     @property
     def port(self):
         """Return the port on the host connected to."""
-        return self._host[CONF_PORT]
+        return self._entry.data[CONF_PORT]
 
     def update(self, now=None):
         """Get the latest data from iperf3."""
