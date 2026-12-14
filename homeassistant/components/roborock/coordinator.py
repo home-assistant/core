@@ -227,6 +227,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
                 translation_domain=DOMAIN,
                 translation_key="map_failure",
             ) from err
+        else:
+            self.map_coordinator.data = dt_util.utcnow() - IMAGE_CACHE_INTERVAL
 
         self._unsubs.append(
             self.properties_api.status.add_update_listener(self._handle_trait_update)
