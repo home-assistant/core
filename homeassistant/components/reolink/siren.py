@@ -42,7 +42,7 @@ SIREN_ENTITIES = (
         key="siren",
         cmd_id=547,
         translation_key="siren",
-        supported=lambda api, ch: api.supported(ch, "siren_play"),
+        supported=lambda api, ch, sub: api.supported(ch, "siren_play", sub),
     ),
 )
 
@@ -64,10 +64,11 @@ async def async_setup_entry(
     reolink_data: ReolinkData = config_entry.runtime_data
 
     entities: list[SirenEntity] = [
-        ReolinkSirenEntity(reolink_data, channel, entity_description)
+        ReolinkSirenEntity(reolink_data, channel, sub_channel, entity_description)
         for entity_description in SIREN_ENTITIES
         for channel in reolink_data.host.api.channels
-        if entity_description.supported(reolink_data.host.api, channel)
+        for sub_channel in reolink_data.host.api.sub_channels(channel)
+        if entity_description.supported(reolink_data.host.api, channel, sub_channel)
     ]
     entities.extend(
         ReolinkHostSirenEntity(reolink_data, entity_description)
@@ -92,11 +93,12 @@ class ReolinkSirenEntity(ReolinkChannelCoordinatorEntity, SirenEntity):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None,
         entity_description: ReolinkSirenEntityDescription,
     ) -> None:
         """Initialize Reolink siren entity."""
         self.entity_description = entity_description
-        super().__init__(reolink_data, channel)
+        super().__init__(reolink_data, channel, sub_channel)
 
     @property
     @override
