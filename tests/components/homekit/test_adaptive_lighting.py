@@ -2627,40 +2627,51 @@ async def test_a_light_with_adaptive_lighting_still_sends_one_command_at_a_time(
     assert len(started) == 2
 
 
-async def test_a_light_that_loses_adaptive_lighting_on_reload_is_not_held_by_the_queue(
-    hass: HomeAssistant, hk_driver: HomeDriver
-) -> None:
-    """Turning the option off sends new commands at once, whatever still waits."""
+async def _leave_adaptive_lighting_behind_a_held_call(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    config: dict[str, Any] | None = None,
+) -> tuple[Light, list[ServiceCall], asyncio.Event]:
+    """Turn the option off while one call is in flight and another one waits."""
     old = await _setup_light(hass, hk_driver)
     started, release = await _write_two_brightnesses_behind_a_held_call(
         hass, hk_driver, old
     )
-    assert len(started) == 1
+    new = await _reload_light(
+        hass, hk_driver, old, {CONF_ADAPTIVE_LIGHTING: False, **(config or {})}
+    )
+    return new, started, release
 
-    new = await _reload_light(hass, hk_driver, old, {CONF_ADAPTIVE_LIGHTING: False})
+
+def _brightnesses(calls: list[ServiceCall]) -> list[int]:
+    """Return the brightness of each light.turn_on call."""
+    return [call.data[LightServiceArgument.BRIGHTNESS_PCT] for call in calls]
+
+
+async def test_a_replacement_without_adaptive_lighting_waits_for_the_old_queue(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The newer brightness lands after the call in flight, not ahead of it."""
+    new, started, release = await _leave_adaptive_lighting_behind_a_held_call(
+        hass, hk_driver
+    )
+
     await _send_chars(hk_driver, new, {"brightness": 90})
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
+    assert _brightnesses(started) == [30]
 
-    assert len(started) == 2
-    assert started[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 90
     release.set()
     await hass.async_block_till_done()
-    # The brightness the old accessory still had waiting is older than the 90,
-    # so it does not land after it.
-    assert [call.data[LightServiceArgument.BRIGHTNESS_PCT] for call in started] == [
-        30,
-        90,
-    ]
+    assert _brightnesses(started) == [30, 90]
 
 
-async def test_an_older_turn_on_of_the_old_accessory_does_not_undo_a_newer_off(
+async def test_an_off_of_the_replacement_does_not_overtake_the_call_in_flight(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """The request that waited in the old queue gives way to the newer Off."""
-    old = await _setup_light(hass, hk_driver)
-    started, release = await _write_two_brightnesses_behind_a_held_call(
-        hass, hk_driver, old
+    """An older turn-on of the old accessory cannot land after the Off."""
+    new, started, release = await _leave_adaptive_lighting_behind_a_held_call(
+        hass, hk_driver
     )
     turned_off: list[ServiceCall] = []
 
@@ -2668,15 +2679,113 @@ async def test_an_older_turn_on_of_the_old_accessory_does_not_undo_a_newer_off(
         turned_off.append(call)
 
     hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
-    new = await _reload_light(hass, hk_driver, old, {CONF_ADAPTIVE_LIGHTING: False})
     await _send_chars(hk_driver, new, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    assert not turned_off
+
+    release.set()
+    await hass.async_block_till_done()
+    assert len(turned_off) == 1
+    assert _brightnesses(started) == [30]
+
+
+async def test_the_replacement_sends_what_waited_with_its_own_settings(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A queued colour is held to the range of the accessory that sends it."""
+    old = await _setup_light(hass, hk_driver)
+    started, release = await _write_two_brightnesses_behind_a_held_call(
+        hass, hk_driver, old
+    )
+    await _send_chars(hk_driver, old, {"color_temp": 500})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    await _reload_light(
+        hass,
+        hk_driver,
+        old,
+        {CONF_ADAPTIVE_LIGHTING: False, CONF_MIN_COLOR_TEMP_KELVIN: 3000},
+    )
+    release.set()
+    await hass.async_block_till_done()
+
+    assert started[1].data[LightServiceArgument.COLOR_TEMP_KELVIN] >= 3000
+
+
+async def test_a_new_colour_keeps_the_brightness_that_waited(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A colour does not replace the brightness asked for before the reload."""
+    new, started, release = await _leave_adaptive_lighting_behind_a_held_call(
+        hass, hk_driver
+    )
+
+    await _send_chars(hk_driver, new, {"color_temp": 250})
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
     release.set()
     await hass.async_block_till_done()
 
-    assert len(turned_off) == 1
-    assert len(started) == 1
+    assert _brightnesses(started) == [30, 60]
+    assert started[1].data[LightServiceArgument.COLOR_TEMP_KELVIN] == 4000
+
+
+async def test_the_replacement_sends_at_once_after_the_old_queue_drained(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The queue is only kept until what it inherited is gone."""
+    new, started, release = await _leave_adaptive_lighting_behind_a_held_call(
+        hass, hk_driver
+    )
+    release.set()
+    await hass.async_block_till_done()
+    started.clear()
+    release.clear()
+
+    for brightness in (70, 80):
+        await _send_chars(hk_driver, new, {"brightness": brightness})
+        _fire_light_coalesce(hass)
+        await asyncio.sleep(0)
+
+    assert _brightnesses(started) == [70, 80]
+    release.set()
+    await hass.async_block_till_done()
+
+
+async def test_a_curve_point_left_waiting_is_not_sent_by_a_plain_replacement(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A bridge reload may not stop the old accessory, so the new one drops it."""
+    old = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, old, [curve_gate, next_gate])
+    await _send_chars(hk_driver, old, {"brightness": 30})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    old.async_set_adaptive_color_temperature(400)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    new = Light(
+        hass,
+        hk_driver,
+        "Light",
+        "light.demo",
+        old.aid,
+        {CONF_ADAPTIVE_LIGHTING: False},
+    )
+    hk_driver.add_accessory(new)
+    new.run()
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
+    old.async_stop()
 
 
 async def test_a_brightness_update_of_a_light_already_on_does_not_confirm_a_turn_on(

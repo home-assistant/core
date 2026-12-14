@@ -157,12 +157,12 @@ class _LightCommandSlot:
     @property
     def in_use(self) -> bool:
         """Whether a replacement accessory would miss something without this slot."""
-        return (
-            self._active is not None
-            or self._waiting is not None
-            or self.pending_turn_on
-            or self.pending_turn_off
-        )
+        return self.busy or self.pending_turn_on or self.pending_turn_off
+
+    @property
+    def busy(self) -> bool:
+        """Whether a command is in flight or waits for its turn."""
+        return self._active is not None or self._waiting is not None
 
     @property
     def _waiting(self) -> _LightCommand | None:
@@ -216,13 +216,6 @@ class _LightCommandSlot:
             self._start(command)
             return
         self._waiting = self._merge(self._waiting, command)
-
-    @callback
-    def supersede(self) -> None:
-        """Forget the command that waits, since a newer request replaces it."""
-        waiting, self._waiting = self._waiting, None
-        if waiting is not None and waiting.curve:
-            self._discard_curve()
 
     @callback
     def drop_curve(self) -> None:
@@ -424,28 +417,28 @@ class Light(HomeAccessory):
         self._adaptive_lighting_enabled = self._supports_adaptive_lighting(color_modes)
         # The commands of an adaptive light outlive the accessory: a reload
         # creates a replacement while a call of the old one may still be in
-        # flight. The other lights send each command on its own.
-        slot: _LightCommandSlot | None
-        if not self._adaptive_lighting_enabled:
+        # flight. The other lights send each command on its own, unless they
+        # replace an adaptive one, whose queue has to drain first.
+        slots: dict[tuple[str, str], _LightCommandSlot] = self.hass.data.setdefault(
+            DATA_LIGHT_COMMANDS, {}
+        )
+        slot_key = (self.driver.entry_id, self.entity_id)
+        if (slot := slots.get(slot_key)) is None:
             slot = _LightCommandSlot(
-                self.hass, self._async_run_light_command, self._async_discard_curve
+                self.hass,
+                self._async_run_light_command,
+                self._async_discard_curve,
             )
+            if self._adaptive_lighting_enabled:
+                slots[slot_key] = slot
         else:
-            slots: dict[tuple[str, str], _LightCommandSlot] = self.hass.data.setdefault(
-                DATA_LIGHT_COMMANDS, {}
+            if not self._adaptive_lighting_enabled:
+                # No curve runs here, so its point left behind is not sent.
+                slot.drop_curve()
+            slot.attach(
+                self._async_run_light_command,
+                self._async_discard_curve,
             )
-            slot_key = (self.driver.entry_id, self.entity_id)
-            if (slot := slots.get(slot_key)) is None:
-                slot = slots[slot_key] = _LightCommandSlot(
-                    self.hass,
-                    self._async_run_light_command,
-                    self._async_discard_curve,
-                )
-            else:
-                slot.attach(
-                    self._async_run_light_command,
-                    self._async_discard_curve,
-                )
         self._light_commands = slot
         if self._adaptive_lighting_enabled:
             self.chars.extend(ADAPTIVE_LIGHTING_CHARS)
@@ -837,14 +830,10 @@ class Light(HomeAccessory):
     @callback
     def _async_dispatch(self, command: _LightCommand) -> None:
         """Send the command through the queue of an adaptive light, or at once."""
-        if self._adaptive_lighting_enabled:
+        # A plain accessory only queues behind what an adaptive one left.
+        if self._adaptive_lighting_enabled or self._light_commands.busy:
             self._light_commands.submit(command)
             return
-        # The queue of an adaptive accessory that this one replaced may still
-        # hold an older request, which must not land after a newer one.
-        slots = self.hass.data.get(DATA_LIGHT_COMMANDS)
-        if slots and (previous := slots.get((self.driver.entry_id, self.entity_id))):
-            previous.supersede()
         self.hass.async_create_task(
             self._async_run_light_command(command), eager_start=True
         )
