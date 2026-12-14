@@ -613,8 +613,8 @@ async def test_setup_retried_when_radio_connected_again(
         startup_calls = len(mock_startup.mock_calls)
 
         for old_ports, new_ports in (
-            ([other, radio], [radio]),
-            ([radio], [other, radio]),
+            ([other, radio], [other]),
+            ([other], [other, radio]),
         ):
             # Let the USB scan debouncer cool off
             with patch_scanned_serial_ports(return_value=old_ports):
@@ -627,6 +627,71 @@ async def test_setup_retried_when_radio_connected_again(
 
         assert config_entry.state is ConfigEntryState.LOADED
         assert len(mock_startup.mock_calls) == startup_calls
+
+
+@pytest.mark.usefixtures("force_usb_polling_watcher")
+async def test_setup_retried_when_radio_connected_at_new_path(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_zigpy_connect: ControllerApplication,
+) -> None:
+    """Setup is retried when the radio is connected again at another path."""
+    config_entry.add_to_hass(hass)
+
+    old_path = (
+        "/dev/serial/by-id/"
+        "usb-ITEAD_SONOFF_Zigbee_3.0_USB_Dongle_Plus_V2_20231214135603-if00"
+    )
+    new_path = (
+        "esphome-hass://esphome/01M0EP649N48N88Z52ZG2B21VT?port_udev_id="
+        "usb-ITEAD_SONOFF_Zigbee_3.0_USB_Dongle_Plus_V2_20231214135603-if00"
+    )
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            CONF_DEVICE: {**config_entry.data[CONF_DEVICE], CONF_DEVICE_PATH: old_path},
+        },
+    )
+
+    with (
+        patch("homeassistant.components.usb.async_get_usb", return_value=[]),
+        patch_scanned_serial_ports(return_value=[]),
+    ):
+        assert await async_setup_component(hass, "usb", {"usb": {}})
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    radio_connected = False
+
+    async def startup(*args: typing.Any, **kwargs: typing.Any) -> None:
+        if not radio_connected:
+            raise TransientConnectionError
+
+    with patch.object(mock_zigpy_connect, "startup", side_effect=startup):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+        radio_connected = True
+
+        with patch_scanned_serial_ports(
+            return_value=[
+                USBDevice(
+                    device=new_path,
+                    vid="1A86",
+                    pid="55D4",
+                    serial_number="20231214135603",
+                    manufacturer="ITEAD",
+                    description="SONOFF Zigbee 3.0 USB Dongle Plus V2",
+                )
+            ]
+        ):
+            await async_request_scan(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert config_entry.state is ConfigEntryState.LOADED
+        assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == new_path
 
 
 async def test_device_path_not_changed_when_already_unique(
