@@ -83,7 +83,6 @@ from .utils import (
     get_coap_context,
     get_device_entry_gen,
     get_http_port,
-    get_rpc_key_ids,
     get_rpc_key_instances,
     get_rpc_scripts_event_types,
     get_ws_context,
@@ -416,9 +415,9 @@ async def _async_setup_rpc_entry(hass: HomeAssistant, entry: ShellyConfigEntry) 
                 )
 
         runtime_data.rpc_poll = ShellyRpcPollingCoordinator(hass, entry, device)
-        if any(
-            f"{BLU_TRV_IDENTIFIER}:{id_}" not in runtime_data.rpc_blu_trv_skipped_keys
-            for id_ in get_rpc_key_ids(device.status, BLU_TRV_IDENTIFIER)
+        if (
+            set(get_rpc_key_instances(device.status, BLU_TRV_IDENTIFIER))
+            - runtime_data.rpc_blu_trv_skipped_keys
         ):
             runtime_data.rpc_blu_trv_update = ShellyBluTrvUpdateCoordinator(
                 hass, entry, device
