@@ -155,7 +155,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             device_path = entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
 
             if (
-                any(device.device == device_path for device in added)
+                any(
+                    device_path in (device.device, device.resolved_device)
+                    for device in added
+                )
                 or async_find_moved_serial_port(hass, device_path) is not None
             ):
                 _LOGGER.debug("Radio at %s is connected again, retrying", device_path)

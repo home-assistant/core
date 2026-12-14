@@ -526,18 +526,32 @@ async def test_device_path_follows_moved_radio(
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize(
+    ("radio_device", "radio_resolved_device"),
+    [
+        pytest.param("/dev/ttyUSB0", None, id="configured_path"),
+        pytest.param(
+            "/dev/serial/by-id/usb-Nabu_Casa_ZBT-2_80B54EF10CA0-if00",
+            "/dev/ttyUSB0",
+            id="resolved_path",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("force_usb_polling_watcher")
 async def test_setup_retried_when_radio_connected_again(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     mock_zigpy_connect: ControllerApplication,
+    radio_device: str,
+    radio_resolved_device: str | None,
 ) -> None:
     """Setup is retried when the radio is connected again, without the retry wait."""
     config_entry.add_to_hass(hass)
-    device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
+    assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == "/dev/ttyUSB0"
 
     radio = USBDevice(
-        device=device_path,
+        device=radio_device,
+        resolved_device=radio_resolved_device,
         vid="303A",
         pid="831A",
         serial_number="80B54EF10CA0",
