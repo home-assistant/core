@@ -873,14 +873,24 @@ def _normalize_local_datetime(value: datetime) -> datetime:
     spec's Local{Start,End}Time semantics, and is returned unchanged. A
     timezone-aware value (e.g. from an automation rendering
     `now() + timedelta(...)`) is converted to the local timezone first, so
-    it can be compared and encoded the same way as a naive one.
+    it can be compared and encoded the same way as a naive one. Microseconds
+    are dropped, as Local{Start,End}Time only has whole seconds.
+    Raises ScheduleDateOutOfRangeError if the conversion overflows.
     """
+    value = value.replace(microsecond=0)
     if value.tzinfo is None:
         return value
-    return dt_util.as_local(value).replace(tzinfo=None)
+    try:
+        local = dt_util.as_local(value)
+    except OverflowError as err:
+        raise ScheduleDateOutOfRangeError(
+            translation_domain="matter",
+            translation_key=ERR_SCHEDULE_DATE_OUT_OF_RANGE,
+        ) from err
+    return local.replace(tzinfo=None)
 
 
-def _validate_schedule_date_range(value: datetime, *, field: str) -> None:
+def _validate_schedule_date_range(value: datetime) -> None:
     """Validate that a local datetime fits in a Local{Start,End}Time uint32.
 
     Raises ScheduleDateOutOfRangeError on failure.
@@ -890,7 +900,6 @@ def _validate_schedule_date_range(value: datetime, *, field: str) -> None:
         raise ScheduleDateOutOfRangeError(
             translation_domain="matter",
             translation_key=ERR_SCHEDULE_DATE_OUT_OF_RANGE,
-            translation_placeholders={"field": field},
         )
 
 
@@ -906,8 +915,8 @@ def _validate_schedule_datetimes(
     """
     start = _normalize_local_datetime(start)
     end = _normalize_local_datetime(end)
-    _validate_schedule_date_range(start, field="start")
-    _validate_schedule_date_range(end, field="end")
+    _validate_schedule_date_range(start)
+    _validate_schedule_date_range(end)
     if end <= start:
         raise ScheduleTimeInvalidError(
             translation_domain="matter",
@@ -1206,8 +1215,7 @@ async def clear_week_day_schedule(
 ) -> None:
     """Clear a week day schedule for a user.
 
-    Use week_day_index 0xFE to clear all schedules for the user, and/or
-    user_index 0xFFFE (CLEAR_ALL_INDEX) to clear schedules for all users.
+    Use week_day_index 0xFE to clear all schedules for the user.
     Raises HomeAssistantError on failure.
     """
     lock_endpoint = _get_lock_endpoint_or_raise(node)
@@ -1318,8 +1326,7 @@ async def clear_year_day_schedule(
 ) -> None:
     """Clear a year day schedule for a user.
 
-    Use year_day_index 0xFE to clear all schedules for the user, and/or
-    user_index 0xFFFE (CLEAR_ALL_INDEX) to clear schedules for all users.
+    Use year_day_index 0xFE to clear all schedules for the user.
     Raises HomeAssistantError on failure.
     """
     lock_endpoint = _get_lock_endpoint_or_raise(node)

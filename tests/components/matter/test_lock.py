@@ -3579,6 +3579,61 @@ async def test_set_year_day_schedule_date_out_of_range(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
+async def test_set_year_day_schedule_aware_date_overflow(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test set_year_day_schedule rejects an aware date that overflows on conversion."""
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    with pytest.raises(ServiceValidationError, match="must be between"):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_year_day_schedule",
+            {
+                ATTR_ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "9999-12-31T23:59:59-12:00",
+            },
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
+async def test_set_year_day_schedule_same_second(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test set_year_day_schedule rejects start and end within the same second."""
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    # Local{Start,End}Time only has whole seconds, so both encode to the same value.
+    with pytest.raises(ServiceValidationError, match="end time must be after"):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_year_day_schedule",
+            {
+                ATTR_ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 00:00:00.1",
+                MatterServiceArgument.END_DATE_TIME: "2024-01-01 00:00:00.9",
+            },
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR}])
 async def test_year_day_schedule_services_on_lock_without_ydsch_feature(
     hass: HomeAssistant,
@@ -4117,3 +4172,60 @@ async def test_clear_holiday_schedule_all_indices(
         ),
         timed_request_timeout_ms=10000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock_with_schedules"])
+@pytest.mark.parametrize(
+    ("service", "service_data"),
+    [
+        pytest.param(
+            "set_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "08:00:00",
+                MatterServiceArgument.END_TIME: "17:30:00",
+            },
+            id="week_day",
+        ),
+        pytest.param(
+            "set_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+            },
+            id="year_day",
+        ),
+        pytest.param(
+            "set_holiday_schedule",
+            {
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.OPERATING_MODE: "vacation",
+            },
+            id="holiday",
+        ),
+    ],
+)
+async def test_schedule_services_on_lock_with_schedules_fixture(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+    service_data: dict[str, Any],
+) -> None:
+    """Test the schedule actions on a lock whose fixture advertises all schedule features."""
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    await hass.services.async_call(
+        DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: "lock.mock_door_lock_with_schedules", **service_data},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1

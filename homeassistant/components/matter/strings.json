@@ -918,7 +918,7 @@
       "message": "Invalid schedule time: end time must be after start time."
     },
     "schedule_date_out_of_range": {
-      "message": "Invalid schedule date: {field} time must be between 2000-01-01 00:00:00 and 2136-02-07 06:28:15."
+      "message": "Invalid schedule date: start and end time must be between 2000-01-01 00:00:00 and 2136-02-07 06:28:15."
     },
     "schedule_time_has_seconds": {
       "message": "Invalid schedule time: seconds are not supported, start and end time must be on a whole minute."
@@ -977,10 +977,10 @@
       "name": "Clear lock user"
     },
     "clear_week_day_schedule": {
-      "description": "Deletes a week day schedule from a lock user. Use week day index 254 to clear all schedules for the user, and/or user index 65534 to clear schedules for all users.",
+      "description": "Deletes a week day schedule from a lock user. Use week day index 254 to clear all schedules for the user.",
       "fields": {
         "user_index": {
-          "description": "The user slot index (1-based), or 65534 to clear all users.",
+          "description": "The user slot index (1-based).",
           "name": "User index"
         },
         "week_day_index": {
@@ -991,10 +991,10 @@
       "name": "Clear week day schedule"
     },
     "clear_year_day_schedule": {
-      "description": "Deletes a year day schedule from a lock user. Use year day index 254 to clear all schedules for the user, and/or user index 65534 to clear schedules for all users.",
+      "description": "Deletes a year day schedule from a lock user. Use year day index 254 to clear all schedules for the user.",
       "fields": {
         "user_index": {
-          "description": "The user slot index (1-based), or 65534 to clear all users.",
+          "description": "The user slot index (1-based).",
           "name": "User index"
         },
         "year_day_index": {
