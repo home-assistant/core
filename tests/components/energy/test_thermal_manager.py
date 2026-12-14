@@ -1,7 +1,8 @@
 """Test thermal attachments through the Energy manager."""
 
 import asyncio
-from collections.abc import AsyncIterator, Coroutine, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 from datetime import timedelta
 import json
@@ -221,9 +222,15 @@ async def test_native_output_update_reconciles_after_interruption(
     linked = (await manager.async_get_thermal_systems())[OUTPUT]
     updated_sources = data.ENERGY_SOURCE_SCHEMA(sources)
     original_thermal = thermal_file.read_bytes()
+
+    def write(path: str, *args: Any, **kwargs: Any) -> None:
+        if path == str(thermal_file):
+            raise error("Interrupted")
+        write_utf8_file_atomic(path, *args, **kwargs)
+
     with (
-        patch.object(
-            manager._thermal_store, "async_save", side_effect=error("Interrupted")
+        patch(
+            "homeassistant.helpers.storage.write_utf8_file_atomic", side_effect=write
         ),
         pytest.raises(data.ThermalSystemError) as err,
     ):
@@ -757,6 +764,44 @@ async def test_failed_heat_edit_retries_accepted_snapshot_at_shutdown(
     assert load_json(native_file)["data"] == accepted
 
 
+async def test_publication_error_after_thermal_save_keeps_pending_native_save(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+) -> None:
+    """Do not requeue accepted preferences for a non-storage publication error."""
+    hass, manager = disk_linked_manager
+    directory = tmp_path / ".storage"
+    native_file = directory / data.STORAGE_KEY
+    thermal_file = directory / data.THERMAL_STORAGE_KEY
+    await manager.async_update(
+        {
+            "device_consumption": [
+                {"stat_consumption": INPUT},
+                {"stat_consumption": OTHER_INPUT},
+            ]
+        }
+    )
+    accepted = manager.data
+    assert json_loads(native_file.read_bytes())["data"] != accepted
+    added = {**HEAT_SOURCE, "stat_energy_from": REMOVED_OUTPUT}
+    sources = [*accepted["energy_sources"], *data.ENERGY_SOURCE_SCHEMA([added])]
+    failure = RuntimeError("Publication failed")
+
+    with (
+        patch.object(manager, "_async_save", side_effect=failure) as publish,
+        pytest.raises(RuntimeError) as err,
+    ):
+        await manager.async_update({"energy_sources": sources})
+
+    assert err.value is failure
+    assert load_json(str(thermal_file))["data"].keys() == {OUTPUT, REMOVED_OUTPUT}
+    assert manager.data is accepted
+    publish.assert_called_once()
+    assert publish.call_args.args[0] is not accepted
+    await hass.async_stop(force=True)
+    assert json_loads(native_file.read_bytes())["data"] == accepted
+
+
 async def _cancel_blocked_thermal_write(
     hass: HomeAssistant,
     manager: data.EnergyManager,
@@ -1197,15 +1242,20 @@ async def test_link_survives_restart_before_delayed_native_save(tmp_path: Path) 
 
 @pytest.mark.usefixtures("thermal_metadata")
 @pytest.mark.parametrize(
-    ("fail", "cancel"),
+    ("control", "outcome"),
     [
-        pytest.param(False, False, id="stop-between-writes"),
-        pytest.param(False, True, id="cancel-and-stop-between-writes"),
-        pytest.param(True, False, id="native-write-failure"),
+        pytest.param(lambda link: None, nullcontext(), id="stop-between-writes"),
+        pytest.param(
+            asyncio.Task.cancel,
+            pytest.raises(asyncio.CancelledError),
+            id="cancel-and-stop-between-writes",
+        ),
     ],
 )
 async def test_link_waits_for_native_disk(
-    tmp_path: Path, fail: bool, cancel: bool
+    tmp_path: Path,
+    control: Callable[[asyncio.Task[data.ThermalSystemStatus]], object],
+    outcome: AbstractContextManager[Any],
 ) -> None:
     """Publish only after both writes, including when STOP starts during native I/O."""
     directory = tmp_path / ".storage"
@@ -1229,8 +1279,6 @@ async def test_link_waits_for_native_disk(
             if path == str(native) and not release.is_set():
                 hass.loop.call_soon_threadsafe(writing.set)
                 assert release.wait(5)
-                if fail:
-                    raise WriteError("Native write failed")
             elif path == str(thermal):
                 assert load_json(str(native))["data"] == manager.data
                 assert not final_write.is_set()
@@ -1265,38 +1313,83 @@ async def test_link_waits_for_native_disk(
                 assert not link.done()
                 assert await manager.async_get_thermal_systems() == {OUTPUT: initial}
                 assert thermal.read_bytes() == original_thermal
-                if cancel:
-                    link.cancel()
-                    await asyncio.sleep(0)
-                    assert not link.done()
-                if not fail:
-                    stop = asyncio.create_task(hass.async_stop(force=True))
-                    await asyncio.wait_for(stopped.wait(), 5)
-                    assert not final_write.is_set()
+                control(link)
+                await asyncio.sleep(0)
+                assert not link.done()
+                stop = asyncio.create_task(hass.async_stop(force=True))
+                await asyncio.wait_for(stopped.wait(), 5)
+                assert not final_write.is_set()
             finally:
                 release.set()
                 started.cancel()
-                await asyncio.gather(started, return_exceptions=True)
-                result = (await asyncio.gather(link, return_exceptions=True))[0]
-                if stop is not None:
-                    await stop
-                else:
+                await asyncio.gather(started, link, return_exceptions=True)
+                if stop is None:
                     await hass.async_stop(force=True)
+                else:
+                    await stop
 
-        if fail:
-            assert isinstance(result, WriteError)
-            assert thermal.read_bytes() == original_thermal
-            assert await manager.async_get_thermal_systems() == {OUTPUT: initial}
-            assert load_json(str(native))["data"] == manager.data
-        else:
-            persisted = load_json(str(thermal))["data"][OUTPUT]
-            current = (await manager.async_get_thermal_systems())[OUTPUT]
-            assert persisted["revision"] == current["revision"]
-            assert persisted["heating"]["input"] == THERMAL_INPUT
-            if cancel:
-                assert isinstance(result, asyncio.CancelledError)
-            else:
-                assert result == current
+        persisted = load_json(str(thermal))["data"][OUTPUT]
+        current = (await manager.async_get_thermal_systems())[OUTPUT]
+        assert persisted["revision"] == current["revision"]
+        assert persisted["heating"]["input"] == THERMAL_INPUT
+        with outcome:
+            assert await link == current
+
+
+@pytest.mark.usefixtures("thermal_metadata")
+async def test_link_native_write_failure(tmp_path: Path) -> None:
+    """Keep the link unpublished and retry the old native snapshot after a failure."""
+    directory = tmp_path / ".storage"
+    native = directory / data.STORAGE_KEY
+    thermal = directory / data.THERMAL_STORAGE_KEY
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        manager = await data.async_get_manager(hass)
+        await manager.async_update(
+            {
+                "energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE]),
+                "device_consumption": [{"stat_consumption": INPUT}],
+            }
+        )
+        original_thermal = thermal.read_bytes()
+        writing = asyncio.Event()
+        release = threading.Event()
+
+        def write(path: str, *args: Any, **kwargs: Any) -> None:
+            if path == str(native) and not release.is_set():
+                hass.loop.call_soon_threadsafe(writing.set)
+                assert release.wait(5)
+                raise WriteError("Native write failed")
+            write_utf8_file_atomic(path, *args, **kwargs)
+
+        with patch(
+            "homeassistant.helpers.storage.write_utf8_file_atomic", side_effect=write
+        ):
+            initial = (await manager.async_get_thermal_systems())[OUTPUT]
+            link = asyncio.create_task(
+                manager.async_mutate_thermal_system(
+                    OUTPUT, initial["revision"], THERMAL_INPUT
+                )
+            )
+            started = asyncio.create_task(writing.wait())
+            try:
+                await asyncio.wait(
+                    (link, started), timeout=5, return_when=asyncio.FIRST_COMPLETED
+                )
+                assert writing.is_set(), "Link attempted thermal I/O before native I/O"
+                assert not link.done()
+                assert await manager.async_get_thermal_systems() == {OUTPUT: initial}
+                assert thermal.read_bytes() == original_thermal
+            finally:
+                release.set()
+                started.cancel()
+                await asyncio.gather(started, link, return_exceptions=True)
+                await hass.async_stop(force=True)
+            with pytest.raises(WriteError, match="Native write failed"):
+                await link
+
+        assert thermal.read_bytes() == original_thermal
+        assert await manager.async_get_thermal_systems() == {OUTPUT: initial}
+        assert load_json(str(native))["data"] == manager.data
 
 
 @pytest.mark.usefixtures("thermal_metadata")

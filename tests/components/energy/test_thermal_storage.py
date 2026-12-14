@@ -1,6 +1,8 @@
 """Test Energy when thermal storage cannot be loaded."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 import json
 import logging
@@ -254,9 +256,44 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
     assert backup.read_text(encoding="utf-8") == raw
 
 
-@pytest.mark.parametrize("restore_during_write", [False, True])
+def _write_restored_store(thermal_file: Path, restored: str) -> None:
+    thermal_file.write_text(restored, encoding="utf-8")
+    thermal_file.chmod(0o600)
+
+
+def _restore_before_submit(
+    thermal_file: Path, restored: str
+) -> AbstractContextManager[Any]:
+    """Restore the store before the open repair is submitted."""
+    _write_restored_store(thermal_file, restored)
+    return nullcontext()
+
+
+def _restore_during_write(
+    thermal_file: Path, restored: str
+) -> AbstractContextManager[Any]:
+    """Restore the store once the submitted repair opens its reset write."""
+    real_open = AtomicWriter.open
+
+    def restore_before_commit(writer: AtomicWriter) -> Any:
+        _write_restored_store(thermal_file, restored)
+        return real_open(writer)
+
+    return patch.object(
+        AtomicWriter, "open", autospec=True, side_effect=restore_before_commit
+    )
+
+
+@pytest.mark.parametrize(
+    "restore",
+    [
+        pytest.param(_restore_before_submit, id="before-submit"),
+        pytest.param(_restore_during_write, id="during-write"),
+    ],
+)
 async def test_repair_after_thermal_store_restored(
-    tmp_path: Path, restore_during_write: bool
+    tmp_path: Path,
+    restore: Callable[[Path, str], AbstractContextManager[Any]],
 ) -> None:
     """Keep the replacement store when an already opened repair is submitted."""
     directory = tmp_path / ".storage"
@@ -275,25 +312,9 @@ async def test_repair_after_thermal_store_restored(
         flows = repairs.repairs_flow_manager(hass)
         form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
         stale_form = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
-        real_open = AtomicWriter.open
-
-        def restore_before_commit(writer: AtomicWriter) -> Any:
-            thermal_file.write_text(restored, encoding="utf-8")
-            thermal_file.chmod(0o600)
-            return real_open(writer)
 
         try:
-            if restore_during_write:
-                with patch.object(
-                    AtomicWriter,
-                    "open",
-                    autospec=True,
-                    side_effect=restore_before_commit,
-                ):
-                    result = await flows.async_configure(form["flow_id"], {})
-            else:
-                thermal_file.write_text(restored, encoding="utf-8")
-                thermal_file.chmod(0o600)
+            with restore(thermal_file, restored):
                 result = await flows.async_configure(form["flow_id"], {})
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "no_longer_quarantined"
@@ -955,22 +976,31 @@ async def test_interrupted_quarantine_does_not_offer_reset(
             await hass.async_stop(force=True)
 
 
+def _keep_in_place_restore(_directory: Path, _thermal_file: Path) -> None:
+    """Leave the in-place restore as the active store."""
+
+
+def _atomic_restore_latest(directory: Path, thermal_file: Path) -> None:
+    """Replace the in-place restore with a newer atomic restore."""
+    (directory / "latest").replace(thermal_file)
+
+
 @pytest.mark.parametrize(
     "raw",
     [b'{"version":1,"data":[]}', b'{"data":'],
     ids=["invalid-payload", "invalid-json"],
 )
 @pytest.mark.parametrize(
-    ("atomic_restores", "active_revision"),
+    ("after_in_place", "active_revision"),
     [
-        pytest.param((), "restored", id="in-place"),
-        pytest.param(("latest",), "latest", id="then-atomic"),
+        pytest.param(_keep_in_place_restore, "restored", id="in-place"),
+        pytest.param(_atomic_restore_latest, "latest", id="then-atomic"),
     ],
 )
 async def test_in_place_restore_at_quarantine_promotion(
     tmp_path: Path,
     raw: bytes,
-    atomic_restores: tuple[str, ...],
+    after_in_place: Callable[[Path, Path], None],
     active_revision: str,
 ) -> None:
     """Keep a restore an open writer finishes after corruption was confirmed."""
@@ -1011,8 +1041,7 @@ async def test_in_place_restore_at_quarantine_promotion(
             writer.write(restored)
             writer.flush()
             os.utime(src, ns=(before.st_atime_ns, before.st_mtime_ns))
-            for name in atomic_restores:
-                (directory / name).replace(thermal_file)
+            after_in_place(directory, thermal_file)
 
         def rename(src: str, dst: str) -> None:
             finish_restore(src, dst)
@@ -1210,12 +1239,65 @@ async def test_newer_thermal_storage_version(
                 await hass.async_stop(force=True)
 
 
+def _fail_thermal_write(*_args: Any, **_kwargs: Any) -> None:
+    raise WriteError("Write failed")
+
+
+async def _let_commit_finish(_update: asyncio.Task[Any]) -> None:
+    """Leave the admitted commit running."""
+
+
+async def _cancel_commit_twice(update: asyncio.Task[Any]) -> None:
+    """Cancel the admitted commit, then check it still accepts cancellation."""
+    update.cancel("test cancellation")
+    await asyncio.sleep(0)
+    assert update.cancel("second cancellation")
+
+
 @pytest.mark.parametrize(
-    ("cancel", "fail"),
-    [(False, False), (True, False), (False, True), (True, True)],
+    ("interrupt", "thermal_write", "outcome", "thermal_kept", "stored_fields"),
+    [
+        pytest.param(
+            _let_commit_finish,
+            write_utf8_file_atomic,
+            (type(None), "None"),
+            False,
+            {"retired": True},
+            id="committed",
+        ),
+        pytest.param(
+            _cancel_commit_twice,
+            write_utf8_file_atomic,
+            (asyncio.CancelledError, "test cancellation"),
+            False,
+            {"retired": True},
+            id="cancelled",
+        ),
+        pytest.param(
+            _let_commit_finish,
+            _fail_thermal_write,
+            (data.ThermalSystemError, "partial_save"),
+            True,
+            {},
+            id="write-failed",
+        ),
+        pytest.param(
+            _cancel_commit_twice,
+            _fail_thermal_write,
+            (asyncio.CancelledError, "test cancellation"),
+            True,
+            {},
+            id="cancelled-write-failed",
+        ),
+    ],
 )
 async def test_shutdown_drains_thermal_commit(
-    tmp_path: Path, cancel: bool, fail: bool
+    tmp_path: Path,
+    interrupt: Callable[[asyncio.Task[Any]], Awaitable[None]],
+    thermal_write: Callable[..., None],
+    outcome: tuple[type, str],
+    thermal_kept: bool,
+    stored_fields: dict[str, bool],
 ) -> None:
     """The native final write sees the outcome of an already admitted commit."""
     directory = tmp_path / ".storage"
@@ -1253,8 +1335,8 @@ async def test_shutdown_drains_thermal_commit(
                 hass.loop.call_soon_threadsafe(writing.set)
                 if not release.wait(5):
                     raise AssertionError("Test did not release the thermal write")
-                if fail:
-                    raise WriteError("Write failed")
+                thermal_write(path, *args, **kwargs)
+                return
             write_utf8_file_atomic(path, *args, **kwargs)
 
         @callback
@@ -1272,10 +1354,7 @@ async def test_shutdown_drains_thermal_commit(
         ):
             update = asyncio.create_task(manager.async_update({"energy_sources": []}))
             await asyncio.wait_for(writing.wait(), 5)
-            if cancel:
-                update.cancel("test cancellation")
-                await asyncio.sleep(0)
-                assert update.cancel("second cancellation")
+            await interrupt(update)
             stop = asyncio.create_task(hass.async_stop(force=True))
             final = asyncio.create_task(final_write.wait())
             try:
@@ -1300,25 +1379,15 @@ async def test_shutdown_drains_thermal_commit(
 
         assert not advanced, "Final write started before thermal I/O completed"
         assert writes == [str(thermal_file)]
-        if cancel:
-            assert isinstance(result, asyncio.CancelledError)
-            assert str(result) == "test cancellation"
-        elif fail:
-            assert isinstance(result, data.ThermalSystemError)
-            assert result.code == "partial_save"
-        else:
-            assert result is None
+        # Errors expose their code; cancellations and None compare by text.
+        assert (type(result), getattr(result, "code", str(result))) == outcome
 
-        if fail:
-            assert json_loads(native_file.read_bytes())["data"]["energy_sources"] == []
-            assert thermal_file.read_bytes() == thermal
-            assert await manager.async_get_thermal_systems() == {}
-        else:
-            assert json_loads(native_file.read_bytes())["data"]["energy_sources"] == []
-            retired = json_loads(thermal_file.read_bytes())["data"][OUTPUT]
-            assert retired == {"revision": retired["revision"], "retired": True}
-            assert retired["revision"] != original["revision"]
-            assert await manager.async_get_thermal_systems() == {}
+        assert json_loads(native_file.read_bytes())["data"]["energy_sources"] == []
+        assert (thermal_file.read_bytes() == thermal) is thermal_kept
+        stored = json_loads(thermal_file.read_bytes())["data"][OUTPUT]
+        assert stored == {"revision": stored["revision"], **stored_fields}
+        assert (stored["revision"] == original["revision"]) is thermal_kept
+        assert await manager.async_get_thermal_systems() == {}
 
 
 async def test_missing_thermal_storage_version(tmp_path: Path) -> None:

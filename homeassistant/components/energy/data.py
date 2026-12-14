@@ -1828,6 +1828,19 @@ class EnergyManager:
         async def drain(_event: Event) -> None:
             await asyncio.wait((task,))
 
+        @callback
+        def retry_pending_preferences() -> None:
+            # A failed write may have consumed the last accepted delayed save.
+            if self.data is not None and self._store.persisted is not self.data:
+                self._async_save(self.data)
+
+        async def write_with_retry(write: Awaitable[None]) -> None:
+            try:
+                await write
+            except OSError, WriteError, SerializationError, RuntimeError:
+                retry_pending_preferences()
+                raise
+
         async def commit() -> None:
             if self._hass.is_stopping:
                 raise ThermalSystemError(
@@ -1840,17 +1853,25 @@ class EnergyManager:
                     flush_preferences is not None
                     and self._store.persisted is not flush_preferences
                 ):
-                    await self._store.async_save_immediately(flush_preferences)
+                    await write_with_retry(
+                        self._store.async_save_immediately(flush_preferences)
+                    )
                 if preferences is not None and native_first:
                     if self._thermal_prune_pending:
                         # A prior retirement must be durable before its output can
                         # appear in another native snapshot.
-                        await self._thermal_store.async_save(self._thermal_systems)
+                        await write_with_retry(
+                            self._thermal_store.async_save(self._thermal_systems)
+                        )
                         self._thermal_prune_pending = False
-                    await self._store.async_save_immediately(preferences)
+                    await write_with_retry(
+                        self._store.async_save_immediately(preferences)
+                    )
 
                 if recovering:
-                    await self._thermal_store.async_save_recovery(systems)
+                    await write_with_retry(
+                        self._thermal_store.async_save_recovery(systems)
+                    )
                 else:
                     try:
                         await self._thermal_store.async_save(systems)
@@ -1861,6 +1882,7 @@ class EnergyManager:
                         RuntimeError,
                     ) as err:
                         if preferences is None or not native_first:
+                            retry_pending_preferences()
                             raise
                         # Native membership is already durable. Keep removed
                         # links hidden and retry retirement before any re-add.
@@ -1887,16 +1909,13 @@ class EnergyManager:
                     self._async_clear_core_thermal_corruption_issues()
                 if preferences is not None:
                     if reset_orphans:
-                        await self._store.async_save_immediately(preferences)
+                        await write_with_retry(
+                            self._store.async_save_immediately(preferences)
+                        )
                     if native_first or reset_orphans:
                         self.data = preferences
                     else:
                         self._async_save(preferences)
-            except OSError, WriteError, SerializationError, RuntimeError:
-                # The delay callback may have consumed the last accepted save.
-                if self.data is not None and self._store.persisted is not self.data:
-                    self._async_save(self.data)
-                raise
             finally:
                 unsubscribe()
 
