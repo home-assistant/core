@@ -33,6 +33,7 @@ from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN
 from homeassistant.components.xbox.binary_sensor import XboxBinarySensor
 from homeassistant.components.xbox.const import DOMAIN, OAUTH2_TOKEN
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
@@ -293,6 +294,57 @@ async def test_dynamic_devices(
     )
     response = await client.remove_device(account.id)
     assert not response["success"]
+
+
+@pytest.mark.freeze_time
+async def test_console_returns_to_console_list(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    xbox_live_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a console that leaves the console list and returns is not added twice."""
+
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    entity_ids = (
+        "media_player.xone",
+        "remote.xone",
+        "sensor.xone_free_space_internal",
+    )
+    for entity_id in entity_ids:
+        assert (state := hass.states.get(entity_id)) is not None
+        assert state.state != STATE_UNAVAILABLE
+
+    xbox_live_client.smartglass.get_console_list.return_value = SmartglassConsoleList(
+        **await async_load_json_object_fixture(
+            hass, "smartglass_console_list_empty.json", DOMAIN
+        )  # pyright: ignore[reportArgumentType]
+    )
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    xbox_live_client.smartglass.get_console_list.return_value = SmartglassConsoleList(
+        **await async_load_json_object_fixture(
+            hass, "smartglass_console_list.json", DOMAIN
+        )  # pyright: ignore[reportArgumentType]
+    )
+
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert "does not generate unique IDs" not in caplog.text
+    for entity_id in entity_ids:
+        assert (state := hass.states.get(entity_id)) is not None
+        assert state.state != STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("xbox_live_client", "entity_registry_enabled_by_default")

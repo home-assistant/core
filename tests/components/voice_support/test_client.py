@@ -258,6 +258,51 @@ async def test_start_run_unreachable(
             },
             id="endpoint",
         ),
+        pytest.param(
+            AudioRunRequest(
+                satellite_id="assist_satellite.kitchen",
+                wake_word_phrase="okay nabu",
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": "assist_satellite.kitchen",
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 0,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_without_wake_word_audio",
+        ),
+        pytest.param(
+            AudioRunRequest(
+                wake_word_phrase="okay nabu",
+                wake_word_audio_ms=0,
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": None,
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 0,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_with_empty_wake_word_audio",
+        ),
+        pytest.param(
+            AudioRunRequest(
+                wake_word_phrase="hey jarvis",
+                wake_word_audio_ms=500,
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": None,
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 500,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_after_unknown_wake_word",
+        ),
     ],
 )
 @pytest.mark.usefixtures("app_info")

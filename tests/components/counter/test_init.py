@@ -1,12 +1,18 @@
 """The tests for the counter component."""
 
 import logging
+from types import ModuleType
 from typing import Any
 
 import pytest
-from pytest_homeassistant.common import MockUser, mock_restore_cache
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+    mock_restore_cache,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import counter
 from homeassistant.components.counter import (
     CONF_ICON,
     CONF_INITIAL,
@@ -703,3 +709,30 @@ async def test_create(
     assert CounterEntityStateAttribute.MINIMUM not in state.attributes
     assert CounterEntityStateAttribute.MAXIMUM not in state.attributes
     assert state.attributes[CounterEntityStateAttribute.STEP] == 1
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(counter, id="counter"),
+        pytest.param(counter.const, id="counter.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(CounterService.DECREMENT, id="SERVICE_DECREMENT"),
+        pytest.param(CounterService.INCREMENT, id="SERVICE_INCREMENT"),
+        pytest.param(CounterService.RESET, id="SERVICE_RESET"),
+        pytest.param(CounterService.SET_VALUE, id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: CounterService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )

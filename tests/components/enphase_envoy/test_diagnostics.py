@@ -1,6 +1,5 @@
 """Test Enphase Envoy diagnostics."""
 
-from http import HTTPStatus
 from unittest.mock import ANY, AsyncMock
 
 from aiohttp import ClientConnectionError, ClientResponseError
@@ -16,7 +15,7 @@ from pytest_homeassistant.components.diagnostics import get_diagnostics_for_conf
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.diagnostics import DOMAIN as DIAGNOSTICS_DOMAIN, REDACTED
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.components.enphase_envoy.const import (
     DOMAIN,
     OPTION_DIAGNOSTICS_INCLUDE_FIXTURES,
@@ -27,7 +26,6 @@ from homeassistant.components.enphase_envoy.coordinator import (
 )
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 
@@ -319,16 +317,12 @@ async def test_entry_diagnostics_redacts_token_expiry_issue(
         envoy_serial="1234",
     )
     await setup_integration(hass, config_entry)
-    assert await async_setup_component(hass, DIAGNOSTICS_DOMAIN, {})
 
-    client = await hass_client()
-    response = await client.get(
-        f"/api/diagnostics/config_entry/{config_entry.entry_id}"
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, config_entry, include_issues=True
     )
-    assert response.status == HTTPStatus.OK
-    issues = (await response.json())["issues"]
 
-    assert issues == [
+    assert result["issues"] == [
         {
             "breaks_in_ha_version": None,
             "config_entry_id": config_entry.entry_id,
