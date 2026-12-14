@@ -67,6 +67,18 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
 
     @property
     @override
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        """Flag media player features that are supported."""
+        features = self._attr_supported_features
+        if self._state.get_source() is SourceCodes.FM:
+            features |= (
+                MediaPlayerEntityFeature.NEXT_TRACK
+                | MediaPlayerEntityFeature.PREVIOUS_TRACK
+            )
+        return features
+
+    @property
+    @override
     def state(self) -> MediaPlayerState | None:
         """Return the state of the device.
 
@@ -77,7 +89,11 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
         power = self._state.get_power()
         if power is None:
             return None
-        return MediaPlayerState.ON if power else MediaPlayerState.OFF
+        if not power:
+            return MediaPlayerState.OFF
+        if self._state.get_source() in (SourceCodes.DAB, SourceCodes.FM):
+            return MediaPlayerState.PLAYING
+        return MediaPlayerState.ON
 
     @convert_exception
     @override
@@ -154,6 +170,18 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
     async def async_turn_off(self) -> None:
         """Turn the media player off."""
         await self._state.set_power(False)
+
+    @convert_exception
+    @override
+    async def async_media_next_track(self) -> None:
+        """Seek to the next FM station."""
+        await self._state.fm_scan(up=True)
+
+    @convert_exception
+    @override
+    async def async_media_previous_track(self) -> None:
+        """Seek to the previous FM station."""
+        await self._state.fm_scan(up=False)
 
     @override
     async def async_browse_media(
@@ -288,7 +316,13 @@ class ArcamFmj(ArcamFmjEntity, MediaPlayerEntity):
         if source is SourceCodes.DAB:
             value = self._state.get_dab_station()
         elif source is SourceCodes.FM:
-            value = self._state.get_rds_information()
+            rds = self._state.get_rds_information()
+            if (frequency := self._state.get_tuner_frequency_khz()) is None:
+                value = rds
+            else:
+                value = f"{frequency / 1000:.2f} MHz"
+                if rds:
+                    value = f"{value} - {rds}"
         else:
             value = None
         return value

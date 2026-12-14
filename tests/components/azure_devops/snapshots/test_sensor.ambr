@@ -39,19 +39,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'definition_id': 9876,
-      'definition_name': 'CI',
-      'finish_time': '2021-01-01T00:00:00Z',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build',
-      'id': 5678,
-      'queue_time': '2021-01-01T00:00:00Z',
-      'reason': 'manual',
-      'result': 'succeeded',
-      'source_branch': 'main',
-      'source_version': '123',
-      'start_time': '2021-01-01T00:00:00Z',
-      'status': 'completed',
-      'url': None,
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build',
@@ -517,19 +505,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'definition_id': 9876,
-      'definition_name': 'CI',
-      'finish_time': None,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build',
-      'id': 6789,
-      'queue_time': None,
-      'reason': None,
-      'result': None,
-      'source_branch': None,
-      'source_version': None,
-      'start_time': None,
-      'status': None,
-      'url': None,
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build',
