@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 from kaleidescape import const as kaleidescape_const
 import pytest
 
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -25,7 +25,8 @@ async def test_sensors(
     assert entity
     assert entity.state == "none"
     assert (
-        entity.attributes.get(ATTR_FRIENDLY_NAME) == f"{FRIENDLY_NAME} Media location"
+        entity.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == f"{FRIENDLY_NAME} Media location"
     )
     assert entry
     assert entry.unique_id == f"{MOCK_SERIAL}-media_location"
@@ -34,7 +35,10 @@ async def test_sensors(
     entry = entity_registry.async_get(f"{ENTITY_ID}_play_status")
     assert entity
     assert entity.state == "none"
-    assert entity.attributes.get(ATTR_FRIENDLY_NAME) == f"{FRIENDLY_NAME} Play status"
+    assert (
+        entity.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == f"{FRIENDLY_NAME} Play status"
+    )
     assert entry
     assert entry.unique_id == f"{MOCK_SERIAL}-play_status"
 

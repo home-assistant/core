@@ -85,6 +85,9 @@
     }
   },
   "exceptions": {
+    "gateway_not_loaded": {
+      "message": "The gateway is not loaded. Reload the integration and try again"
+    },
     "gateway_setup_failed": {
       "message": "Gateway setup failed"
     }

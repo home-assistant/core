@@ -30,12 +30,19 @@ from homeassistant.components.homekit import (
     TYPE_AIR_PURIFIER,
     HomeKit,
 )
-from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
+from homeassistant.components.homekit.accessories import (
+    HomeBridge,
+    HomeDriver,
+    get_accessory,
+)
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
     BRIDGE_SERIAL_NUMBER,
     CHAR_CONFIGURED_NAME,
     CONF_ADVERTISE_IP,
+    CONF_ENTITY_CONFIG,
+    CONF_FILTER,
+    CONF_LOW_BATTERY_THRESHOLD,
     DEFAULT_PORT,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
@@ -48,9 +55,9 @@ from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_triggers import DeviceTriggerAccessory
 from homeassistant.components.homekit.util import get_persist_fullpath_for_entry_id
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_SUPPORTED_COLOR_MODES,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
@@ -60,14 +67,13 @@ from homeassistant.config_entries import (
     ConfigEntryState,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     CONF_PORT,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_ON,
     CommonServiceArgument,
     EntityCategory,
+    EntityStateAttribute,
     UnitOfDensity,
     UnitOfRatio,
     UnitOfTemperature,
@@ -1049,6 +1055,92 @@ async def test_homekit_attaches_validated_device_triggers(
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_homekit_device_trigger_validator_unexpected_error(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a validator raising an unexpected exception only skips its trigger."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
+    )
+    assert await async_setup_component(hass, "homeassistant", {})
+    await hass.async_block_till_done()
+
+    device_config_entry = MockConfigEntry(
+        domain="test", data={}, state=ConfigEntryState.LOADED
+    )
+    device_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=device_config_entry.entry_id,
+        identifiers={("test", "device")},
+    )
+    hass.config.components.add("test")
+    triggers = [
+        {
+            "platform": "device",
+            "domain": "test",
+            "device_id": device.id,
+            "type": trigger_type,
+        }
+        for trigger_type in ("broken", "pressed")
+    ]
+
+    async def async_validate_trigger_config(
+        hass: HomeAssistant, config: ConfigType
+    ) -> ConfigType:
+        """Validate a trigger, with a bug for one of the types."""
+        return {**config, "subtype": {"pressed": "button"}[config["type"]]}
+
+    mock_platform(
+        hass,
+        "test.device_trigger",
+        Mock(
+            async_validate_trigger_config=async_validate_trigger_config,
+            async_get_triggers=AsyncMock(return_value=triggers),
+            async_attach_trigger=AsyncMock(return_value=Mock()),
+            spec=[
+                "async_validate_trigger_config",
+                "async_get_triggers",
+                "async_attach_trigger",
+            ],
+        ),
+    )
+
+    await async_init_entry(hass, entry)
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE, None, devices=[device.id])
+
+    with (
+        patch(f"{PATH_HOMEKIT}.get_accessory", side_effect=Exception),
+        patch(f"{PATH_HOMEKIT}.async_show_setup_message"),
+    ):
+        await homekit.async_start()
+        await hass.async_block_till_done()
+
+    assert [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ] == [
+        (
+            "homeassistant.components.homekit",
+            f"{BRIDGE_NAME}: Unexpected error validating trigger {triggers[0]}",
+            KeyError,
+        )
+    ]
+    assert homekit.status == STATUS_RUNNING
+    accessory = list(homekit.driver.accessory.accessories.values())[0]
+    assert isinstance(accessory, DeviceTriggerAccessory)
+    assert [
+        service.get_characteristic(CHAR_CONFIGURED_NAME).value
+        for service in accessory.services
+        if service.display_name == SERV_STATELESS_PROGRAMMABLE_SWITCH
+    ] == ["Pressed Button"]
+
+    await homekit.async_stop()
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_homekit_start_with_a_child_device(
     hass: HomeAssistant,
     hk_driver: HomeDriver,
@@ -1195,7 +1287,7 @@ async def test_homekit_reload_accessory_can_change_class(
         domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
     )
     entity_id = "switch.outlet"
-    hass.states.async_set(entity_id, "on", {ATTR_DEVICE_CLASS: None})
+    hass.states.async_set(entity_id, "on", {EntityStateAttribute.DEVICE_CLASS: None})
     homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE)
 
     with patch(f"{PATH_HOMEKIT}.HomeKit", return_value=homekit):
@@ -1208,7 +1300,9 @@ async def test_homekit_reload_accessory_can_change_class(
         assert homekit.status == STATUS_RUNNING
         homekit.driver.aio_stop_event = MagicMock()
         hass.states.async_set(
-            entity_id, "off", {ATTR_DEVICE_CLASS: SwitchDeviceClass.OUTLET}
+            entity_id,
+            "off",
+            {EntityStateAttribute.DEVICE_CLASS: SwitchDeviceClass.OUTLET},
         )
         await hass.async_block_till_done()
         await hass.async_block_till_done()
@@ -1232,7 +1326,7 @@ async def test_homekit_reload_accessory_in_accessory_mode(
         domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
     )
     entity_id = "switch.outlet"
-    hass.states.async_set(entity_id, "on", {ATTR_DEVICE_CLASS: None})
+    hass.states.async_set(entity_id, "on", {EntityStateAttribute.DEVICE_CLASS: None})
     homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_ACCESSORY)
 
     with patch(f"{PATH_HOMEKIT}.HomeKit", return_value=homekit):
@@ -1244,7 +1338,9 @@ async def test_homekit_reload_accessory_in_accessory_mode(
         assert homekit.status == STATUS_RUNNING
         homekit.driver.aio_stop_event = MagicMock()
         hass.states.async_set(
-            entity_id, "off", {ATTR_DEVICE_CLASS: SwitchDeviceClass.OUTLET}
+            entity_id,
+            "off",
+            {EntityStateAttribute.DEVICE_CLASS: SwitchDeviceClass.OUTLET},
         )
         await hass.async_block_till_done()
         await hass.async_block_till_done()
@@ -1270,7 +1366,10 @@ async def test_homekit_reload_accessory_same_class(
     hass.states.async_set(
         entity_id,
         "on",
-        {ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS], ATTR_COLOR_MODE: ColorMode.HS},
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+            LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
+        },
     )
     homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE)
 
@@ -1287,8 +1386,11 @@ async def test_homekit_reload_accessory_same_class(
             entity_id,
             "on",
             {
-                ATTR_SUPPORTED_COLOR_MODES: [ColorMode.HS, ColorMode.COLOR_TEMP],
-                ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.HS,
+                    ColorMode.COLOR_TEMP,
+                ],
+                LightEntityStateAttribute.COLOR_MODE: ColorMode.COLOR_TEMP,
             },
         )
         await hass.async_block_till_done()
@@ -1835,6 +1937,78 @@ async def test_homekit_too_many_accessories(
         assert "would exceed" in caplog.text
 
 
+@pytest.mark.usefixtures("mock_async_zeroconf", "hk_driver")
+async def test_homekit_does_not_store_linked_sensors(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the sensors linked to an entity are not added to the entry options."""
+    config_entry = MockConfigEntry(domain="test", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        model="Powerwall 2",
+        manufacturer="Tesla",
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    battery_sensor = entity_registry.async_get_or_create(
+        "sensor",
+        "powerwall",
+        "battery",
+        device_id=device_entry.id,
+        original_device_class=SensorDeviceClass.BATTERY,
+    )
+    light = entity_registry.async_get_or_create(
+        "light", "powerwall", "demo", device_id=device_entry.id
+    )
+    hass.states.async_set(
+        battery_sensor.entity_id,
+        30,
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.BATTERY},
+    )
+    hass.states.async_set(light.entity_id, STATE_ON)
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            CONF_FILTER: {CONF_INCLUDE_ENTITIES: [light.entity_id]},
+            CONF_ENTITY_CONFIG: {light.entity_id: {CONF_LOW_BATTERY_THRESHOLD: 15}},
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(f"{PATH_HOMEKIT}.get_accessory", wraps=get_accessory) as mock_get_acc:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    mock_get_acc.assert_called_once_with(
+        hass,
+        ANY,
+        ANY,
+        ANY,
+        {
+            "manufacturer": "Tesla",
+            "model": "Powerwall 2",
+            "platform": "test",
+            "low_battery_threshold": 15,
+            "linked_battery_sensor": battery_sensor.entity_id,
+        },
+    )
+    assert entry.options[CONF_ENTITY_CONFIG] == {
+        light.entity_id: {CONF_LOW_BATTERY_THRESHOLD: 15}
+    }
+
+    with (
+        patch("pyhap.accessory_driver.AccessoryDriver.async_start"),
+        patch(f"{PATH_HOMEKIT}.HomeKit.async_stop"),
+        patch(f"{PATH_HOMEKIT}.async_port_is_available"),
+    ):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
 @pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_homekit_finds_linked_batteries(
     hass: HomeAssistant,
@@ -1885,10 +2059,12 @@ async def test_homekit_finds_linked_batteries(
     hass.states.async_set(
         binary_charging_sensor.entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.BATTERY_CHARGING},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.BATTERY_CHARGING},
     )
     hass.states.async_set(
-        battery_sensor.entity_id, 30, {ATTR_DEVICE_CLASS: SensorDeviceClass.BATTERY}
+        battery_sensor.entity_id,
+        30,
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.BATTERY},
     )
     hass.states.async_set(light.entity_id, STATE_ON)
 
@@ -1964,10 +2140,12 @@ async def test_homekit_async_get_integration_fails(
     hass.states.async_set(
         binary_charging_sensor.entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: BinarySensorDeviceClass.BATTERY_CHARGING},
+        {EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.BATTERY_CHARGING},
     )
     hass.states.async_set(
-        battery_sensor.entity_id, 30, {ATTR_DEVICE_CLASS: SensorDeviceClass.BATTERY}
+        battery_sensor.entity_id,
+        30,
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.BATTERY},
     )
     hass.states.async_set(light.entity_id, STATE_ON)
 
@@ -2298,7 +2476,7 @@ async def test_homekit_finds_linked_motion_sensors(
     hass.states.async_set(
         entry.entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: device_class},
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
     )
     hass.states.async_set(camera.entity_id, STATE_ON)
 
@@ -2373,7 +2551,7 @@ async def test_homekit_finds_linked_doorbell_sensors(
     hass.states.async_set(
         entry.entity_id,
         STATE_ON,
-        {ATTR_DEVICE_CLASS: device_class},
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
     )
     hass.states.async_set(camera.entity_id, STATE_ON)
 
@@ -2444,8 +2622,8 @@ async def test_homekit_finds_linked_humidity_sensors(
         humidity_sensor.entity_id,
         "42",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PERCENTAGE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PERCENTAGE,
         },
     )
     hass.states.async_set(humidifier.entity_id, STATE_ON)
@@ -2531,24 +2709,24 @@ async def test_homekit_finds_linked_air_purifier_sensors(
         humidity_sensor.entity_id,
         "42",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PERCENTAGE,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.HUMIDITY,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PERCENTAGE,
         },
     )
     hass.states.async_set(
         pm25_sensor.entity_id,
         8,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.PM25,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.PM25,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         },
     )
     hass.states.async_set(
         temperature_sensor.entity_id,
         22,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     hass.states.async_set(air_purifier.entity_id, STATE_ON)

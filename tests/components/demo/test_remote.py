@@ -5,8 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from homeassistant.components import remote
-from homeassistant.components.remote import ATTR_COMMAND, RemoteService
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.components.remote import RemoteService, RemoteServiceArgument
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -57,8 +57,8 @@ async def test_methods(hass: HomeAssistant) -> None:
     assert state.state == STATE_ON
 
     data = {
-        ATTR_ENTITY_ID: ENTITY_ID,
-        ATTR_COMMAND: ["test"],
+        TargetKey.ENTITY_ID: ENTITY_ID,
+        RemoteServiceArgument.COMMAND: ["test"],
     }
 
     await hass.services.async_call(remote.DOMAIN, RemoteService.SEND_COMMAND, data)

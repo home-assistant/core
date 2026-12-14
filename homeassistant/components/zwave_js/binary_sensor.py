@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, override
 
 from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.lock import DOOR_STATUS_PROPERTY
@@ -79,13 +79,8 @@ NOTIFICATION_HOME_SECURITY = "7"
 NOTIFICATION_POWER_MANAGEMENT = "8"
 NOTIFICATION_SYSTEM = "9"
 NOTIFICATION_EMERGENCY = "10"
-NOTIFICATION_CLOCK = "11"
-NOTIFICATION_APPLIANCE = "12"
-NOTIFICATION_HOME_HEALTH = "13"
 NOTIFICATION_SIREN = "14"
 NOTIFICATION_WATER_VALVE = "15"
-NOTIFICATION_WEATHER = "16"
-NOTIFICATION_IRRIGATION = "17"
 NOTIFICATION_GAS = "18"
 
 # Generic device classes where heat notifications represent primary
@@ -102,9 +97,11 @@ HEAT_PRIMARY_DEVICE_CLASSES: set[str | int] = {
 # Water Valve state keys can't be used to tell the variables apart:
 # zwave-js replaces the state id with the enum values for the operation
 # and current alarm variables.
+WATER_VALVE_VALVE_OPERATION_PROPERTY_KEY = "Valve operation status"
+WATER_VALVE_MASTER_VALVE_OPERATION_PROPERTY_KEY = "Master valve operation status"
 WATER_VALVE_OPERATION_PROPERTY_KEYS: set[str | int | None] = {
-    "Valve operation status",
-    "Master valve operation status",
+    WATER_VALVE_VALVE_OPERATION_PROPERTY_KEY,
+    WATER_VALVE_MASTER_VALVE_OPERATION_PROPERTY_KEY,
 }
 WATER_VALVE_PROBLEM_PROPERTY_KEYS: set[str | int | None] = {
     "Valve short circuit status",
@@ -150,12 +147,40 @@ def _opening_state_is_tilted(opening_state: OpeningState) -> bool:
     return opening_state is OpeningState.TILTED
 
 
+def _notification_is_on(value: ZwaveValue, state_key: str) -> bool | None:
+    """Return if a notification value is in the given state."""
+    if value.value is None:
+        return None
+    return int(value.value) == int(state_key)
+
+
+def _notification_is_on_if_known_state(
+    value: ZwaveValue, state_key: str
+) -> bool | None:
+    """Return if a notification value is in the given state, unknown if invalid."""
+    if value.value is not None and str(int(value.value)) not in value.metadata.states:
+        return None
+    return _notification_is_on(value, state_key)
+
+
 @dataclass(frozen=True, kw_only=True)
 class NotificationZWaveJSEntityDescription(BinarySensorEntityDescription):
     """Represent a Z-Wave JS binary sensor entity description."""
 
     not_states: set[NotificationEvent | int] = field(default_factory=lambda: {0})
     states: set[NotificationEvent | int] | None = None
+    is_on_fn: Callable[[ZwaveValue, str], bool | None] = _notification_is_on
+
+
+@dataclass(frozen=True, kw_only=True)
+class KnownStateNotificationZWaveJSEntityDescription(
+    NotificationZWaveJSEntityDescription
+):
+    """Describe a notification binary sensor that is unknown for invalid values."""
+
+    is_on_fn: Callable[[ZwaveValue, str], bool | None] = (
+        _notification_is_on_if_known_state
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -163,13 +188,6 @@ class PropertyZWaveJSEntityDescription(BinarySensorEntityDescription):
     """Represent the entity description for property name sensors."""
 
     on_states: tuple[str, ...]
-
-
-@dataclass(frozen=True, kw_only=True)
-class NewNotificationZWaveJSEntityDescription(BinarySensorEntityDescription):
-    """Represent a Z-Wave JS binary sensor entity description."""
-
-    state_key: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -231,41 +249,20 @@ DEPRECATED_MAINS_DISCONNECTED_DESCRIPTION = NotificationZWaveJSEntityDescription
 )
 
 
-# Mappings for Notification sensors
-# https://github.com/zwave-js/specs/blob/master/Registries/Notification%20Command%20Class%2C%20list%20of%20assigned%20Notifications.xlsx
-#
-# Mapping rules:
-# The catch all description should not have a device class and be marked as diagnostic.
-
-
-# This set can be removed once all notification sensors have been migrated
-# to use the new discovery schema and we've removed the old discovery code.
-MIGRATED_NOTIFICATION_TYPES = {
-    NotificationType.SMOKE_ALARM,
-    NotificationType.ACCESS_CONTROL,
-    NotificationType.HEAT_ALARM,
-    NotificationType.POWER_MANAGEMENT,
-    NotificationType.WATER_VALVE,
-    NotificationType.CO_ALARM,
-    NotificationType.CO2_ALARM,
-    NotificationType.GAS_ALARM,
-    NotificationType.WATER_ALARM,
-    NotificationType.HOME_SECURITY,
-    NotificationType.SYSTEM,
-    NotificationType.EMERGENCY_ALARM,
-    NotificationType.SIREN,
-}
-
-
-# This can likely be removed once the legacy notification binary sensor
-# discovery path is gone and Opening state is handled only by the dedicated
-# discovery schemas below.
+# Also used by the sensor platform to skip the fallback notification sensor
+# for values that are exposed as binary sensors.
 @callback
 def is_valid_notification_binary_sensor(
     info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
-) -> bool | NotificationZWaveJSEntityDescription:
+) -> bool:
     """Return if the notification CC Value is valid as binary sensor."""
     if not info.primary_value.metadata.states:
+        return False
+    # Defensive: Z-Wave JS doesn't define stateless Notification CC values.
+    # If one shows up, don't create binary sensors for it. Not every
+    # notification schema sets allow_multi, so the event platform may not get
+    # the value either.
+    if info.primary_value.metadata.stateful is False:
         return False
     # Opening state is handled by dedicated discovery schemas
     if is_opening_state_notification_value(info.primary_value):
@@ -520,25 +517,6 @@ async def async_setup_entry(
             entities.append(ZWavePropertyBinarySensor(config_entry, driver, info))
         elif isinstance(info, NewZwaveDiscoveryInfo):
             pass  # other entity classes are not migrated yet
-        elif info.platform_hint == "notification":
-            # ensure the notification CC Value is valid as binary sensor
-            if not is_valid_notification_binary_sensor(info):
-                return
-            if (
-                info.primary_value.metadata.cc_specific[CC_SPECIFIC_NOTIFICATION_TYPE]
-                in MIGRATED_NOTIFICATION_TYPES
-            ):
-                return
-            # Get all sensors from Notification CC states
-            for state_key in info.primary_value.metadata.states:
-                if TYPE_CHECKING:
-                    state_key = cast(str, state_key)
-                # ignore idle key (0)
-                if state_key == "0":
-                    continue
-                entities.append(
-                    ZWaveNotificationBinarySensor(config_entry, driver, info, state_key)
-                )
         elif info.platform_hint == "config_parameter":
             entities.append(
                 ZWaveConfigParameterBinarySensor(config_entry, driver, info)
@@ -585,6 +563,8 @@ class ZWaveBooleanBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
 class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
     """Representation of a Z-Wave binary_sensor from Notification CommandClass."""
 
+    entity_description: NotificationZWaveJSEntityDescription
+
     def __init__(
         self,
         config_entry: ZwaveJSConfigEntry,
@@ -612,9 +592,7 @@ class ZWaveNotificationBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
     @override
     def is_on(self) -> bool | None:
         """Return if the sensor is on or off."""
-        if self.info.primary_value.value is None:
-            return None
-        return int(self.info.primary_value.value) == int(self.state_key)
+        return self.entity_description.is_on_fn(self.info.primary_value, self.state_key)
 
 
 class ZWaveLegacyDoorStateBinarySensor(ZWaveBaseEntity, BinarySensorEntity):
@@ -1440,6 +1418,16 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         ),
         entity_class=ZWavePropertyBinarySensor,
     ),
+    # Notification sensors
+    # https://github.com/zwave-js/specs/blob/master/Registries/Notification%20Command%20Class%2C%20list%20of%20assigned%20Notifications.xlsx
+    #
+    # Rules:
+    # A catch-all schema for the remaining states of a notification type should
+    # not have a device class and should be marked as diagnostic. Exceptions,
+    # commented on the schema, keep existing entities in place: the Home
+    # Security, System, Emergency and Siren catch-alls and the generic catch-all
+    # for notification types without own schemas are not diagnostic.
+    # The Access Control schemas are further up in this list.
     NewZWaveDiscoverySchema(
         platform=Platform.BINARY_SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
@@ -1848,16 +1836,38 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.NOTIFICATION},
             property={"Water Valve"},
-            property_key=WATER_VALVE_OPERATION_PROPERTY_KEYS,
+            property_key={WATER_VALVE_VALVE_OPERATION_PROPERTY_KEY},
             type={ValueType.NUMBER},
             any_available_cc_specific={
                 (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.WATER_VALVE)
             },
         ),
         allow_multi=True,
-        entity_description=NotificationZWaveJSEntityDescription(
-            # NotificationType 15: Water Valve - valve/master valve operation
+        entity_description=KnownStateNotificationZWaveJSEntityDescription(
+            # NotificationType 15: Water Valve - valve operation
             key=NOTIFICATION_WATER_VALVE,
+            name="Valve",
+            device_class=BinarySensorDeviceClass.OPENING,
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            property={"Water Valve"},
+            property_key={WATER_VALVE_MASTER_VALVE_OPERATION_PROPERTY_KEY},
+            type={ValueType.NUMBER},
+            any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, NotificationType.WATER_VALVE)
+            },
+        ),
+        allow_multi=True,
+        entity_description=KnownStateNotificationZWaveJSEntityDescription(
+            # NotificationType 15: Water Valve - master valve operation
+            key=NOTIFICATION_WATER_VALVE,
+            name="Main valve",
+            device_class=BinarySensorDeviceClass.OPENING,
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),
@@ -2509,6 +2519,39 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
                 SirenNotificationEvent.IDLE,
                 SirenNotificationEvent.SIREN_STATUS_SIREN_ACTIVE,
             },
+        ),
+        entity_class=ZWaveNotificationBinarySensor,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.BINARY_SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+            # Every notification type without own schemas.
+            not_any_available_cc_specific={
+                (CC_SPECIFIC_NOTIFICATION_TYPE, notification_type)
+                for notification_type in (
+                    NotificationType.SMOKE_ALARM,
+                    NotificationType.CO_ALARM,
+                    NotificationType.CO2_ALARM,
+                    NotificationType.HEAT_ALARM,
+                    NotificationType.WATER_ALARM,
+                    NotificationType.ACCESS_CONTROL,
+                    NotificationType.HOME_SECURITY,
+                    NotificationType.POWER_MANAGEMENT,
+                    NotificationType.SYSTEM,
+                    NotificationType.EMERGENCY_ALARM,
+                    NotificationType.SIREN,
+                    NotificationType.WATER_VALVE,
+                    NotificationType.GAS_ALARM,
+                )
+            },
+        ),
+        allow_multi=True,
+        entity_description=NotificationZWaveJSEntityDescription(
+            # Notification types without own schemas - All State Id's except idle
+            # Not diagnostic, unlike other catch-alls, to not move existing entities.
+            key="notification",
         ),
         entity_class=ZWaveNotificationBinarySensor,
     ),

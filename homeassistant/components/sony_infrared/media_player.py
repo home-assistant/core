@@ -2,6 +2,7 @@
 
 from typing import override
 
+from infrared_protocols.codes.sony.bluray import SonyBlurayCode
 from infrared_protocols.codes.sony.tv import SonyTVCode
 
 from homeassistant.components.infrared import InfraredEmitterConsumerEntity
@@ -15,14 +16,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_DEVICE_TYPE, CONF_INFRARED_ENTITY_ID, SonyDeviceType
+from .const import (
+    CONF_DEVICE_TYPE,
+    CONF_INFRARED_ENTITY_ID,
+    DEFAULT_SIRC_REPEAT_COUNT,
+    SonyDeviceType,
+)
 from .entity import SonyIrEntity
 
 PARALLEL_UPDATES = 1
-
-# A key press on a Sony remote sends at least three identical frames, and some
-# devices ignore a single frame.
-SIRC_REPEAT_COUNT = 2
 
 
 async def async_setup_entry(
@@ -34,6 +36,10 @@ async def async_setup_entry(
     if entry.data[CONF_DEVICE_TYPE] == SonyDeviceType.TV:
         async_add_entities(
             [SonyIrTvMediaPlayer(entry, entry.data[CONF_INFRARED_ENTITY_ID])]
+        )
+    elif entry.data[CONF_DEVICE_TYPE] == SonyDeviceType.BLURAY:
+        async_add_entities(
+            [SonyIrBlurayMediaPlayer(entry, entry.data[CONF_INFRARED_ENTITY_ID])]
         )
 
 
@@ -63,7 +69,7 @@ class SonyIrTvMediaPlayer(
     async def _send_code(self, code: SonyTVCode) -> None:
         """Send a key press of a Sony TV code."""
         command = code.to_command()
-        command.repeat_count = SIRC_REPEAT_COUNT
+        command.repeat_count = DEFAULT_SIRC_REPEAT_COUNT
         await self._send_command(command)
 
     @override
@@ -100,3 +106,66 @@ class SonyIrTvMediaPlayer(
     async def async_media_previous_track(self) -> None:
         """Send channel down."""
         await self._send_code(SonyTVCode.CHANNEL_DOWN)
+
+
+class SonyIrBlurayMediaPlayer(
+    SonyIrEntity, InfraredEmitterConsumerEntity, MediaPlayerEntity
+):
+    """Sony Bluray controlled over infrared."""
+
+    _attr_name = None
+    _attr_assumed_state = True
+    _attr_supported_features = (
+        MediaPlayerEntityFeature.PLAY
+        | MediaPlayerEntityFeature.PAUSE
+        | MediaPlayerEntityFeature.STOP
+        | MediaPlayerEntityFeature.NEXT_TRACK
+        | MediaPlayerEntityFeature.PREVIOUS_TRACK
+    )
+
+    def __init__(self, entry: ConfigEntry, infrared_entity_id: str) -> None:
+        """Initialize the media player."""
+        super().__init__(
+            entry, unique_id_suffix="media_player", device_name="Sony Blu-ray"
+        )
+        self._infrared_emitter_entity_id = infrared_entity_id
+        self._attr_state = MediaPlayerState.ON
+
+    def _update_state(self, state: MediaPlayerState) -> None:
+        """Update assumed-state of Blu-ray media player."""
+        self._attr_state = state
+        self.async_write_ha_state()
+
+    async def _send_code(self, code: SonyBlurayCode) -> None:
+        """Send a key press of a Sony Bluray code."""
+        command = code.to_command()
+        command.repeat_count = DEFAULT_SIRC_REPEAT_COUNT
+        await self._send_command(command)
+
+    @override
+    async def async_media_play(self) -> None:
+        """Send play command."""
+        await self._send_code(SonyBlurayCode.PLAY)
+        self._update_state(MediaPlayerState.PLAYING)
+
+    @override
+    async def async_media_pause(self) -> None:
+        """Send pause command."""
+        await self._send_code(SonyBlurayCode.PAUSE)
+        self._update_state(MediaPlayerState.PAUSED)
+
+    @override
+    async def async_media_stop(self) -> None:
+        """Send stop command."""
+        await self._send_code(SonyBlurayCode.STOP)
+        self._update_state(MediaPlayerState.IDLE)
+
+    @override
+    async def async_media_next_track(self) -> None:
+        """Send next chapter/track command."""
+        await self._send_code(SonyBlurayCode.NEXT)
+
+    @override
+    async def async_media_previous_track(self) -> None:
+        """Send previous chapter/track command."""
+        await self._send_code(SonyBlurayCode.PREVIOUS)

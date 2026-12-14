@@ -148,27 +148,22 @@ def _serialize_product(product: CatalogProduct) -> dict[str, Any]:
     }
 
 
-async def _async_resolve_product(
-    data: FarmadData, apb: str, product_input: str
-) -> tuple[str, str]:
-    """Resolve a product from the pharmacy's order history or a search by CNK code."""
-    if (description := data.products.get(apb, {}).get(product_input)) is not None:
-        return product_input, description
-    if CNK_PATTERN.fullmatch(product_input) is None:
+async def _async_get_product(data: FarmadData, apb: str, cnk: str) -> tuple[str, str]:
+    """Look up a product by its CNK code in the catalog of the pharmacy."""
+    if CNK_PATTERN.fullmatch(cnk) is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="invalid_product",
-            translation_placeholders={"product": product_input},
+            translation_placeholders={"product": cnk},
         )
-    found = await data.client.async_search_products_in_apb(apb, product_input)
-    match = next((product for product in found if product.cnk == product_input), None)
-    if match is None:
+    product = await data.client.async_get_product_in_apb(apb, cnk)
+    if product is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
-            translation_key="no_search_results",
-            translation_placeholders={"apb": apb, "query": product_input},
+            translation_key="product_not_found",
+            translation_placeholders={"apb": apb, "product": cnk},
         )
-    return match.cnk, _product_description(match)
+    return product.cnk, _product_description(product)
 
 
 async def _async_clear_draft(data: FarmadData, apb: str) -> None:
@@ -286,7 +281,7 @@ async def _async_order_medication(call: ServiceCall) -> ServiceResponse:
     data = entry.runtime_data
     apb = call.data[FarmadServiceArgument.APB]
     try:
-        cnk, description = await _async_resolve_product(
+        cnk, description = await _async_get_product(
             data, apb, call.data[FarmadServiceArgument.PRODUCT]
         )
         basket_id = await _async_place_order(

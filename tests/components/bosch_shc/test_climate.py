@@ -8,19 +8,18 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_PRESET_MODES,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_BOOST,
     PRESET_ECO,
     PRESET_NONE,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -81,9 +80,9 @@ async def test_states(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == hvac_mode
-    assert state.attributes[ATTR_HVAC_ACTION] == hvac_action
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == hvac_action
     assert state.attributes["current_temperature"] == 20.5
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
 
 
 @pytest.mark.parametrize(
@@ -128,8 +127,10 @@ async def test_capabilities(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_HVAC_MODES] == modes
-    assert state.attributes.get(ATTR_PRESET_MODES) == presets
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == modes
+    assert (
+        state.attributes.get(ClimateEntityCapabilityAttribute.PRESET_MODES) == presets
+    )
 
 
 @pytest.mark.parametrize(
@@ -464,8 +465,8 @@ async def test_heating_circuit_states(
     state = hass.states.get(HC_ENTITY_ID)
     assert state is not None
     assert state.state == hvac_mode
-    assert state.attributes[ATTR_HVAC_ACTION] == hvac_action
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == hvac_action
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
     assert state.attributes["current_temperature"] is None
 
 

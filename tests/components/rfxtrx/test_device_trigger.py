@@ -173,6 +173,66 @@ async def test_firing_event(
 
 
 @pytest.mark.parametrize(
+    ("extra", "expected_variable"),
+    [
+        pytest.param({"variables": {"value": "set"}}, "set", id="variables"),
+        pytest.param({"enabled": "{{ true }}"}, "unset", id="templated_enabled"),
+    ],
+)
+async def test_firing_event_base_options(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    rfxtrx: Mock,
+    extra: dict[str, Any],
+    expected_variable: str,
+) -> None:
+    """Test a trigger with options which validation turns into objects fires."""
+    event = EVENT_LIGHTING_1
+
+    mock_entry = await setup_entry(hass, {event.code: {"fire_event": True}})
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        get_device_identifier(mock_entry, event.device_identifier[1]),
+        mock_entry.entry_id,
+    )
+    assert device_entry
+
+    calls = async_mock_service(hass, "test", "automation")
+
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: [
+                {
+                    "trigger": {
+                        "platform": "device",
+                        "domain": DOMAIN,
+                        "device_id": device_entry.id,
+                        "type": event.type,
+                        "subtype": event.subtype,
+                        **extra,
+                    },
+                    "action": {
+                        "service": "test.automation",
+                        "data_template": {
+                            "platform": "{{ trigger.platform }}",
+                            "variable": "{{ value | default('unset') }}",
+                        },
+                    },
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    await rfxtrx.signal(event.code)
+
+    assert len(calls) == 1
+    assert calls[0].data == {"platform": "device", "variable": expected_variable}
+
+
+@pytest.mark.parametrize(
     "event",
     [
         pytest.param(EVENT_LIGHTING_1, id="command"),

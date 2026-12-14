@@ -6,23 +6,25 @@ from homeassistant.components.google_assistant.const import (
     SOURCE_CLOUD,
     SOURCE_LOCAL,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanify_command_received(hass: HomeAssistant) -> None:
     """Test humanifying command event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     hass.config.components.add("frontend")
     hass.config.components.add("google_assistant")
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
     hass.states.async_set(
-        "light.kitchen", "on", {ATTR_FRIENDLY_NAME: "The Kitchen Lights"}
+        "light.kitchen",
+        "on",
+        {EntityStateAttribute.FRIENDLY_NAME: "The Kitchen Lights"},
     )
 
     events = mock_humanify(
