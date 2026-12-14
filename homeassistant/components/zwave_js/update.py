@@ -255,6 +255,8 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         self._delay: Final[timedelta] = delay
         self._install_coordinator = install_coordinator
         self._beta_firmware_node_ids = beta_firmware_node_ids
+        # Run one check at a time so only one daily check is scheduled
+        self._update_lock = asyncio.Lock()
 
         # Entity class attributes
         self._attr_name = "Firmware"
@@ -307,18 +309,25 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
 
     async def _async_update(self, _: HomeAssistant | datetime | None = None) -> None:
         """Update the entity."""
+        async with self._update_lock:
+            await self._async_check_for_updates()
+
+    async def _async_check_for_updates(self) -> None:
+        """Check for firmware updates and schedule the next check."""
         if self._poll_unsub:
             self._poll_unsub()
             self._poll_unsub = None
 
-        # If hass hasn't started yet, push the next update to the next day so that we
-        # can preserve the offsets we've created between each node
-        if self.hass.state is not CoreState.running:
+        # Push the check to the next day while hass is starting, so the offsets
+        # between the nodes stay. Also skip it during an install, because the
+        # offered firmware must not change until the install ends.
+        if self.hass.state is not CoreState.running or self._attr_in_progress:
             self._poll_unsub = async_call_later(
                 self.hass, timedelta(days=1), self._async_update
             )
             return
 
+        include_beta = self.node.node_id in self._beta_firmware_node_ids
         try:
             # Request beta firmware too and drop it unless the beta firmware
             # switch for this node is on
@@ -327,7 +336,6 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                     self.node, API_KEY_FIRMWARE_UPDATE_SERVICE, True
                 )
             )
-            include_beta = self.node.node_id in self._beta_firmware_node_ids
             available_firmware_updates = [
                 update
                 for update in all_updates
@@ -339,6 +347,14 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                 self.node.node_id,
                 err,
             )
+            if (
+                not include_beta
+                and self._latest_version_firmware is not None
+                and self._latest_version_firmware.channel != "stable"
+            ):
+                self._latest_version_firmware = None
+                self._attr_latest_version = self._attr_installed_version
+                self.async_write_ha_state()
         else:
             # If we have an available firmware update that is a higher version than
             # what's on the node, we should advertise it, otherwise the installed
