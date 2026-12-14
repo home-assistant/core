@@ -74,7 +74,7 @@ from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, yaml as yaml_util
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 ENTITY_ID = "script.test"
 
@@ -1857,7 +1857,7 @@ async def test_config_multiple_domains(hass: HomeAssistant) -> None:
 
 async def test_logbook_humanify_script_started_event(hass: HomeAssistant) -> None:
     """Test humanifying script started event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     await async_setup_component(hass, DOMAIN, {})
     await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()

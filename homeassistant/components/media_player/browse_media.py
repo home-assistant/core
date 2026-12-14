@@ -24,6 +24,7 @@ from .const import CONTENT_AUTH_EXPIRY_TIME, DOMAIN, MediaClass, MediaType
 # Paths that we don't need to sign
 PATHS_WITHOUT_AUTH = (
     "/local/",
+    "/api/image/serve/",
     "/api/tts_proxy/",
     "/api/esphome/ffmpeg_proxy/",
     "/api/assist_satellite/static/",
