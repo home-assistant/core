@@ -328,6 +328,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
             return
 
         include_beta = self.node.node_id in self._beta_firmware_node_ids
+        all_updates: list[NodeFirmwareUpdateInfo] | None = None
         try:
             # Request beta firmware too and drop it unless the beta firmware
             # switch for this node is on
@@ -336,17 +337,22 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                     self.node, API_KEY_FIRMWARE_UPDATE_SERVICE, True
                 )
             )
-            available_firmware_updates = [
-                update
-                for update in all_updates
-                if include_beta or update.channel == "stable"
-            ]
         except FailedZWaveCommand as err:
             LOGGER.debug(
                 "Failed to get firmware updates for node %s: %s",
                 self.node.node_id,
                 err,
             )
+        finally:
+            self._poll_unsub = async_call_later(
+                self.hass, timedelta(days=1), self._async_update
+            )
+
+        # Drop the result if an install started during the request
+        if self.in_progress:
+            return
+
+        if all_updates is None:
             if (
                 not include_beta
                 and self._latest_version_firmware is not None
@@ -355,29 +361,30 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                 self._latest_version_firmware = None
                 self._attr_latest_version = self._attr_installed_version
                 self.async_write_ha_state()
-        else:
-            # If we have an available firmware update that is a higher version than
-            # what's on the node, we should advertise it, otherwise the installed
-            # version is the latest.
-            latest_firmware = max(
-                available_firmware_updates,
-                key=lambda x: AwesomeVersion(x.version),
-                default=None,
-            )
-            if latest_firmware is not None and AwesomeVersion(
-                latest_firmware.version
-            ) > AwesomeVersion(self.node.firmware_version):
-                self._latest_version_firmware = latest_firmware
-                self._attr_latest_version = latest_firmware.version
-                self.async_write_ha_state()
-            elif self._attr_latest_version != self._attr_installed_version:
-                self._latest_version_firmware = None
-                self._attr_latest_version = self._attr_installed_version
-                self.async_write_ha_state()
-        finally:
-            self._poll_unsub = async_call_later(
-                self.hass, timedelta(days=1), self._async_update
-            )
+            return
+
+        # If we have an available firmware update that is a higher version than
+        # what's on the node, we should advertise it, otherwise the installed
+        # version is the latest.
+        latest_firmware = max(
+            (
+                update
+                for update in all_updates
+                if include_beta or update.channel == "stable"
+            ),
+            key=lambda x: AwesomeVersion(x.version),
+            default=None,
+        )
+        if latest_firmware is not None and AwesomeVersion(
+            latest_firmware.version
+        ) > AwesomeVersion(self.node.firmware_version):
+            self._latest_version_firmware = latest_firmware
+            self._attr_latest_version = latest_firmware.version
+            self.async_write_ha_state()
+        elif self._attr_latest_version != self._attr_installed_version:
+            self._latest_version_firmware = None
+            self._attr_latest_version = self._attr_installed_version
+            self.async_write_ha_state()
 
     @property
     @override
@@ -419,6 +426,13 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                 await self._async_install_firmware(firmware)
         except HomeAssistantError:
             self._unsub_firmware_events_and_reset_progress()
+            # Check again if the beta firmware switch was turned off during the
+            # install, because the checks were skipped meanwhile
+            if (
+                firmware.channel != "stable"
+                and self.node.node_id not in self._beta_firmware_node_ids
+            ):
+                self.hass.async_create_task(self._async_update())
             raise
 
         # If we get here, all files were installed successfully
