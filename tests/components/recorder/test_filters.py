@@ -1,11 +1,15 @@
 """The tests for recorder filters."""
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
+from homeassistant.components.recorder.db_schema import EventData, Events
 from homeassistant.components.recorder.filters import (
     Filters,
     extract_include_exclude_filter_conf,
     merge_include_exclude_filters,
+    sqlalchemy_filter_from_include_exclude_conf,
 )
 from homeassistant.const import CONF_DOMAINS, CONF_ENTITIES, CONF_EXCLUDE, CONF_INCLUDE
 from homeassistant.helpers.entityfilter import CONF_ENTITY_GLOBS
@@ -152,3 +156,25 @@ async def test_an_empty_filter_raises() -> None:
         ),
     ):
         filters.events_entity_filter()
+
+
+def test_events_entity_filter_casts_json_null_to_text_for_psycopg() -> None:
+    """Test events_entity_filter casts JSONB extraction to Text for psycopg 3."""
+    filters = sqlalchemy_filter_from_include_exclude_conf(SIMPLE_EXCLUDE_FILTER)
+    assert filters is not None
+
+    stmt = (
+        select(Events.event_id)
+        .outerjoin(EventData, Events.data_id == EventData.data_id)
+        .where(filters.events_entity_filter())
+    )
+    compiled = str(stmt.compile(dialect=postgresql.psycopg.dialect()))
+
+    assert (
+        "CAST((CAST(event_data.shared_data AS JSONB) -> %(param_1)s::TEXT) AS TEXT)"
+        " = %(param_2)s::VARCHAR" in compiled
+    )
+    assert (
+        "CAST((CAST(events.event_data AS JSONB) -> %(param_3)s::TEXT) AS TEXT)"
+        " = %(param_4)s::VARCHAR" in compiled
+    )

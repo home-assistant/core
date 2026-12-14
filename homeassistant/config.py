@@ -369,6 +369,27 @@ def _get_annotation(item: Any) -> tuple[str, int | str] | None:
     return (item.__config_file__, getattr(item, "__line__", "?"))
 
 
+def _get_first_key_annotation(item: Any) -> tuple[str, int | str] | None:
+    """Return the annotation of the first key of a dict."""
+    if not isinstance(item, dict):
+        return None
+    return _get_annotation(next(iter(item), None))
+
+
+def _keys_in_one_file(item: dict) -> bool:
+    """Return if the annotated keys of a dict are all in the same file."""
+    return (
+        len(
+            {
+                annotation[0]
+                for key in item
+                if (annotation := _get_annotation(key)) is not None
+            }
+        )
+        == 1
+    )
+
+
 def _get_by_path(data: dict | list, items: list[Hashable]) -> Any:
     """Access a nested object in root by item sequence.
 
@@ -387,6 +408,8 @@ def find_annotation(
 
     If the node pointed to is a dict or list, prefer the annotation for the key in
     the key/value pair defining the dict or list.
+    If the node is a dict which is not annotated, or whose keys are all in one
+    other file, use the annotation for its first key.
     If the node is not annotated, try the parent node.
     """
 
@@ -408,18 +431,25 @@ def find_annotation(
             if tail_annotation := find_annotation_for_key(item, path, tail):
                 return tail_annotation
 
-        if (
-            isinstance(item, (dict, list))
-            and path
-            and (
-                key_annotation := find_annotation_for_key(
-                    _get_by_path(config, path[:-1]), path[:-1], path[-1]
-                )
+        annotation = None
+        if isinstance(item, (dict, list)) and path:
+            annotation = find_annotation_for_key(
+                _get_by_path(config, path[:-1]), path[:-1], path[-1]
             )
-        ):
-            return key_annotation
+        if annotation is None:
+            annotation = _get_annotation(item)
 
-        if annotation := _get_annotation(item):
+        # The root of an included file is annotated with the !include tag, and a
+        # dict rebuilt by blueprint input substitution or validation is not
+        # annotated. Its keys are annotated where the dict is written. A dict
+        # merged from several files is not written in one place.
+        if (first_key_annotation := _get_first_key_annotation(item)) and (
+            annotation is None
+            or (first_key_annotation[0] != annotation[0] and _keys_in_one_file(item))
+        ):
+            return first_key_annotation
+
+        if annotation:
             return annotation
 
         if not path:

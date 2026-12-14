@@ -408,6 +408,11 @@ class SupervisorSupervisorUpdateEntity(HassioSupervisorEntity, UpdateEntity):
             self._attr_in_progress = True
             self._attr_update_percentage = job.progress
         else:
+            if job.errors:
+                # Supervisor does not restart after a failed update, so the
+                # installed version will not change.
+                self._update_ongoing = False
+                self._version_before_update = None
             self._attr_in_progress = False
             self._attr_update_percentage = None
         self.async_write_ha_state()
