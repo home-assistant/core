@@ -2,13 +2,18 @@
 
 from collections.abc import Awaitable, Callable
 from typing import Literal, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
+from velbusaio.config import ConfigParameter
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.velbus.switch import (
+    VelbusChannelActionSwitch,
+    _channel_action_switch_entities,
+)
 from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -218,3 +223,86 @@ async def test_channel_action_switch_services(
 
     setter = getattr(channel, setter_name)
     setter.assert_awaited_once_with(expected_value)
+
+
+def _inhibit_config_param() -> ConfigParameter:
+    async def _getter() -> bool:
+        return False
+
+    async def _setter(_value: bool) -> None:
+        pass
+
+    return ConfigParameter(
+        key="inhibit",
+        label="Inhibit",
+        kind="bool",
+        getter=_getter,
+        setter=_setter,
+    )
+
+
+def test_channel_action_switch_entities_without_get_config_parameters() -> None:
+    """Channels without config discovery produce no action switches."""
+    assert _channel_action_switch_entities(object()) == []  # type: ignore[arg-type]
+
+
+def test_channel_action_switch_entities_filters_parameters() -> None:
+    """Only bool entity parameters with known keys become switches."""
+    channel = MagicMock()
+    included = _inhibit_config_param()
+    channel.get_config_parameters.return_value = [
+        ConfigParameter(
+            key="inhibit",
+            label="Panel only",
+            kind="bool",
+            getter=included.getter,
+            setter=included.setter,
+            entity=False,
+        ),
+        ConfigParameter(
+            key="unrelated_bool",
+            label="Other",
+            kind="bool",
+            getter=included.getter,
+            setter=included.setter,
+        ),
+        ConfigParameter(
+            key="inhibit",
+            label="Inhibit text",
+            kind="text",
+            getter=included.getter,
+            setter=included.setter,
+        ),
+        included,
+    ]
+
+    entities = _channel_action_switch_entities(channel)
+
+    assert len(entities) == 1
+    assert isinstance(entities[0], VelbusChannelActionSwitch)
+    assert entities[0]._param is included
+
+
+@pytest.mark.parametrize(
+    ("module_serial", "expected_unique_id"),
+    [
+        ("serial123", "serial123-10-inhibit"),
+        (None, "88-10-inhibit"),
+        ("", "88-10-inhibit"),
+        ("0", "88-10-inhibit"),
+    ],
+)
+def test_channel_action_switch_unique_id_falls_back_to_module_address(
+    module_serial: str | None, expected_unique_id: str
+) -> None:
+    """Missing or placeholder module serials use the module address in unique_id."""
+    channel = MagicMock()
+    channel.get_module_address.return_value = 88
+    channel.get_channel_number.return_value = 10
+    channel.get_module_serial.return_value = module_serial
+    channel.get_name.return_value = "Dimmer"
+    channel.is_sub_device.return_value = True
+
+    switch = VelbusChannelActionSwitch(channel, _inhibit_config_param())
+
+    assert switch.unique_id == expected_unique_id
