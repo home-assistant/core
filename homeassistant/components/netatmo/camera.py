@@ -431,7 +431,11 @@ class NetatmoCamera(NetatmoBaseCamera):
         # The vpn_url expires, so move a running stream to the new one
         if self.device.vpn_url != self._vpn_url and self._is_power_ok:
             if (stream := self.stream) is not None:
-                self.hass.async_create_task(self._async_update_stream_source(stream))
+                  self.data_handler.config_entry.async_create_background_task(
+                      self.hass,
+                      self._async_update_stream_source(stream),
+                      name=f"netatmo-camera-stream-source-{self.entity_id}",
+                  )
             else:
                 self._vpn_url = self.device.vpn_url
         self.async_write_ha_state()
