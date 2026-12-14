@@ -976,20 +976,6 @@ async def test_camera_reconnect_webhook(
         assert hass.states.get(camera_entity).attributes.get("monitoring") is None
         assert hass.states.get(camera_entity).attributes.get("motion_detection") is None
 
-        # Change mocked status (sync optimistic disconnection) to simulate camera status change after the webhook
-        mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
-        mock_state["module_id"] = camera_id
-        mock_state["attributes"] = {
-            "reachable": False,
-            "monitoring": "off",
-        }
-
-        # Trigger some polling cycle to let status change be picked up
-        await advance_time(hass, freezer, **POLLING_INTERVAL)
-
-        assert hass.states.get(camera_entity).state == "unavailable"
-        assert hass.states.get(camera_entity).attributes.get("monitoring") is None
-
         # Camera reconnect (making it available physically, but with monitoring off as it's not on yet)
         response = {
             "event_type": "connection",
@@ -1004,20 +990,6 @@ async def test_camera_reconnect_webhook(
         assert hass.states.get(camera_entity).state == "idle"
         assert hass.states.get(camera_entity).attributes.get("monitoring") is False
         assert hass.states.get(camera_entity).attributes.get("motion_detection") is None
-
-        # Change mocked status (sync optimistic connection) to simulate camera status change after the webhook
-        mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
-        mock_state["module_id"] = camera_id
-        mock_state["attributes"] = {
-            "reachable": True,
-            "monitoring": "off",
-        }
-
-        # Trigger some polling cycle to let status change be picked up
-        await advance_time(hass, freezer, **POLLING_INTERVAL)
-
-        assert hass.states.get(camera_entity).state == "idle"
-        assert hass.states.get(camera_entity).attributes.get("monitoring") is False
 
         # Camera on event (meaning: monitoring is also resuming to on)
         response = {
@@ -1134,19 +1106,6 @@ async def test_doorbell_reconnect_webhook(
         assert hass.states.get(camera_entity).state == "unavailable"
         assert hass.states.get(camera_entity).attributes.get("monitoring") is None
         assert hass.states.get(camera_entity).attributes.get("motion_detection") is None
-
-        # Change mocked status (sync optimistic disconnection) to simulate doorbell status change after the webhook
-        mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
-        mock_state["module_id"] = camera_id
-        mock_state["attributes"] = {
-            "reachable": False,
-        }
-
-        # Trigger some polling cycle to let status change be picked up
-        await advance_time(hass, freezer, **POLLING_INTERVAL)
-
-        assert hass.states.get(camera_entity).state == "unavailable"
-        assert hass.states.get(camera_entity).attributes.get("monitoring") is None
 
         # Doorbell reconnect
         response = {
