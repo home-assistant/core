@@ -2181,10 +2181,10 @@ async def test_two_bridges_with_the_same_light_do_not_wait_for_each_other(
     assert landed_before_off == [0]
 
 
-async def test_a_command_waiting_behind_a_call_that_does_not_finish_is_dropped(
+async def test_a_command_of_the_person_keeps_waiting_past_the_timeout(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """A turn-off is not sent alongside a call that may still be running."""
+    """A turn-off is not forgotten because the call in flight is slow."""
     acc = await _setup_light(hass, hk_driver)
     curve_gate = asyncio.Event()
     await _start_a_slow_curve_write(hass, acc, [curve_gate])
@@ -2197,7 +2197,32 @@ async def test_a_command_waiting_behind_a_call_that_does_not_finish_is_dropped(
     await _send_chars(hk_driver, acc, {"on": 0})
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
+
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT)
+    )
+    await asyncio.sleep(0)
+    assert turned_off == []
     assert acc.turn_off_pending
+
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(turned_off) == 1
+
+
+async def test_a_curve_point_that_waits_past_the_timeout_expires(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A point of the curve is stale once the call in flight has taken so long."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, next_gate])
+    acc.async_set_adaptive_color_temperature(400)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
 
     async_fire_time_changed(
         hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT)
@@ -2206,24 +2231,19 @@ async def test_a_command_waiting_behind_a_call_that_does_not_finish_is_dropped(
     curve_gate.set()
     await hass.async_block_till_done()
 
-    assert turned_off == []
-    assert not acc.turn_off_pending
+    assert len(landed) == 1
 
 
-async def test_a_command_waiting_less_than_the_timeout_is_still_sent(
+async def test_a_curve_point_that_waits_less_than_the_timeout_is_still_sent(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """The prazo only applies once it has run out."""
+    """The point only expires once the time has run out."""
     acc = await _setup_light(hass, hk_driver)
     curve_gate = asyncio.Event()
-    await _start_a_slow_curve_write(hass, acc, [curve_gate])
-    turned_off: list[ServiceCall] = []
-
-    async def turn_off(call: ServiceCall) -> None:
-        turned_off.append(call)
-
-    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
-    await _send_chars(hk_driver, acc, {"on": 0})
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, next_gate])
+    acc.async_set_adaptive_color_temperature(400)
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
@@ -2234,13 +2254,13 @@ async def test_a_command_waiting_less_than_the_timeout_is_still_sent(
     curve_gate.set()
     await hass.async_block_till_done()
 
-    assert len(turned_off) == 1
+    assert len(landed) == 2
 
 
-async def test_a_light_takes_commands_again_after_one_was_dropped(
+async def test_only_the_curve_leaves_a_batch_that_waits_past_the_timeout(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
-    """Dropping a waiting command leaves the light free once the call ends."""
+    """The brightness of the person goes out; the curve's temperature does not."""
     acc = await _setup_light(hass, hk_driver)
     curve_gate = asyncio.Event()
     next_gate = asyncio.Event()
@@ -2249,19 +2269,20 @@ async def test_a_light_takes_commands_again_after_one_was_dropped(
     await _send_chars(hk_driver, acc, {"brightness": 30})
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
+    acc.async_set_adaptive_color_temperature(400)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
     async_fire_time_changed(
         hass, dt_util.utcnow() + timedelta(seconds=LIGHT_COMMAND_WAIT_TIMEOUT)
     )
     await asyncio.sleep(0)
     curve_gate.set()
     await hass.async_block_till_done()
-    assert len(landed) == 1
-
-    await _send_chars(hk_driver, acc, {"brightness": 60})
-    await _wait_for_light_coalesce(hass)
 
     assert len(landed) == 2
-    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 60
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
 
 
 async def test_an_on_that_supersedes_a_pending_off_keeps_the_colour_write_that_follows(
