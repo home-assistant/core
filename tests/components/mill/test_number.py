@@ -11,8 +11,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberService,
+    NumberServiceArgument,
+)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -20,6 +24,16 @@ from homeassistant.util import dt as dt_util
 
 ENTITY = "number.mill_heatergen3panel_heating_power_limit"
 CLIMATE = "climate.mill_heatergen3panel"
+
+
+async def set_value(hass: HomeAssistant, value: float) -> None:
+    """Set the heating power limit through Home Assistant."""
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: ENTITY, NumberServiceArgument.VALUE: value},
+        blocking=True,
+    )
 
 
 async def test_disabled_default(
@@ -214,21 +228,11 @@ async def test_set_power(
 ) -> None:
     """Write exact integer percentages and immediately read them back."""
     mock_local_api.fetch_limited_heating_power.return_value = value
-    await hass.services.async_call(
-        NUMBER_DOMAIN,
-        "set_value",
-        {ATTR_ENTITY_ID: ENTITY, "value": value},
-        blocking=True,
-    )
+    await set_value(hass, value)
     mock_local_api.set_limited_heating_power.assert_awaited_once_with(value)
     assert hass.states.get(ENTITY).state == str(value)
     mock_local_api.fetch_limited_heating_power.return_value = 38
-    await hass.services.async_call(
-        NUMBER_DOMAIN,
-        "set_value",
-        {ATTR_ENTITY_ID: ENTITY, "value": 38},
-        blocking=True,
-    )
+    await set_value(hass, 38)
     assert hass.states.get(ENTITY).state == "38"
 
 
@@ -242,12 +246,7 @@ async def test_invalid_value(
 ) -> None:
     """Reject out-of-range or fractional values before any device write."""
     with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            NUMBER_DOMAIN,
-            "set_value",
-            {ATTR_ENTITY_ID: ENTITY, "value": value},
-            blocking=True,
-        )
+        await set_value(hass, value)
     mock_local_api.set_limited_heating_power.assert_not_awaited()
     assert hass.states.get(ENTITY).state == "65"
 
@@ -308,12 +307,7 @@ async def test_write_failure(
     """A failed write does not optimistically change the value."""
     mock_local_api.set_limited_heating_power.side_effect = error
     with pytest.raises(HomeAssistantError, match="Could not set"):
-        await hass.services.async_call(
-            NUMBER_DOMAIN,
-            "set_value",
-            {ATTR_ENTITY_ID: ENTITY, "value": 20},
-            blocking=True,
-        )
+        await set_value(hass, 20)
     assert hass.states.get(ENTITY).state == "65"
 
 
@@ -328,12 +322,7 @@ async def test_unconfirmed_write(
     """A mismatched or invalid readback fails the action."""
     mock_local_api.fetch_limited_heating_power.return_value = value
     with pytest.raises(HomeAssistantError, match="did not confirm"):
-        await hass.services.async_call(
-            NUMBER_DOMAIN,
-            "set_value",
-            {ATTR_ENTITY_ID: ENTITY, "value": 20},
-            blocking=True,
-        )
+        await set_value(hass, 20)
 
 
 async def test_enabled_setting_survives_reload(
