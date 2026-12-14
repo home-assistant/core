@@ -5,7 +5,9 @@ An integration which is set up from config entries doesn't need
 ``async_setup`` which only returns ``True`` has no effect and can be removed.
 
 Without ``async_setup_entry``, the integration needs a setup function to load
-at all, so an ``async_setup`` which only returns ``True`` is left alone.
+at all, so an ``async_setup`` which only returns ``True`` is left alone. The
+same goes for a module that also defines a synchronous ``setup``: Core calls
+``async_setup`` when both exist, and ``setup`` once ``async_setup`` is removed.
 
 ``W7472`` (``home-assistant-redundant-async-setup``)
 """
@@ -76,6 +78,8 @@ class RedundantAsyncSetupChecker(BaseChecker):
         if (
             async_setup is not None
             and has_setup_entry
+            # Without ``async_setup``, Core would call ``setup`` instead.
+            and "setup" not in node.locals
             and _only_returns_true(async_setup)
         ):
             self.add_message("home-assistant-redundant-async-setup", node=async_setup)

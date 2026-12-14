@@ -141,6 +141,33 @@ async def async_setup_entry(hass, entry):
 async def async_setup(hass, config):
     return True
 
+def setup(hass, config):
+    return False
+
+async def async_setup_entry(hass, entry):
+    return True
+""",
+            _INIT_MODULE,
+            id="also_defines_setup",
+        ),
+        pytest.param(
+            """
+from .legacy import setup
+
+async def async_setup(hass, config):
+    return True
+
+async def async_setup_entry(hass, entry):
+    return True
+""",
+            _INIT_MODULE,
+            id="imports_setup",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    return True
+
 async def async_setup_entry(hass, entry):
     return True
 """,

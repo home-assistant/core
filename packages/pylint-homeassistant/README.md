@@ -609,7 +609,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyConfigEntry) -> bool:
 ```
 
 An integration without `async_setup_entry` needs a setup function to load, so
-the checker leaves its `async_setup` alone.
+the checker leaves its `async_setup` alone. It also leaves it alone when the
+`__init__.py` has a synchronous `setup`: Core calls `async_setup` when both
+exist, so removing `async_setup` would make Core call `setup` instead.
 
 ## `home_assistant_log_and_raise` checker
 
