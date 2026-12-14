@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 import json
 import logging
+from types import ModuleType
 from unittest.mock import call, patch
 
 import pytest
@@ -12,6 +13,7 @@ from pytest_homeassistant.common import (
     RegistryEntryWithDefaults,
     assert_setup_component,
     async_fire_time_changed,
+    import_and_test_deprecated_constant,
     mock_integration,
     mock_platform,
     mock_registry,
@@ -901,3 +903,56 @@ async def test_unsupported_legacy_config_creates_issue(
         "platform_key": f"platform: {integration_domain}",
         "yaml_example": f"```yaml\n{device_tracker.DOMAIN}:\n  - platform: {integration_domain}\n```",
     }
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(device_tracker, id="device_tracker"),
+        pytest.param(const, id="device_tracker.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "value"),
+    [
+        pytest.param("ATTR_ATTRIBUTES", "attributes", id="ATTR_ATTRIBUTES"),
+        pytest.param("ATTR_BATTERY", "battery", id="ATTR_BATTERY"),
+        pytest.param("ATTR_DEV_ID", "dev_id", id="ATTR_DEV_ID"),
+        pytest.param("ATTR_GPS", "gps", id="ATTR_GPS"),
+        pytest.param("ATTR_LOCATION_NAME", "location_name", id="ATTR_LOCATION_NAME"),
+        pytest.param(
+            "CONF_NEW_DEVICE_DEFAULTS",
+            "new_device_defaults",
+            id="CONF_NEW_DEVICE_DEFAULTS",
+        ),
+        pytest.param("DEFAULT_TRACK_NEW", True, id="DEFAULT_TRACK_NEW"),
+    ],
+)
+def test_deprecated_legacy_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    value: str | bool,
+) -> None:
+    """Test the deprecated legacy constants."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, None, value, "2027.5.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "value"),
+    [
+        pytest.param("ATTR_CONSIDER_HOME", "consider_home", id="ATTR_CONSIDER_HOME"),
+        pytest.param("PLATFORM_TYPE_LEGACY", "legacy", id="PLATFORM_TYPE_LEGACY"),
+    ],
+)
+def test_deprecated_legacy_const_only_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    value: str,
+) -> None:
+    """Test the deprecated legacy constants only defined in const.py."""
+    import_and_test_deprecated_constant(
+        caplog, const, constant_name, None, value, "2027.5.0"
+    )
