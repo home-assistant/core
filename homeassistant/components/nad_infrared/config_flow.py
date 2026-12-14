@@ -14,8 +14,18 @@ from .const import (
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DEVICE_NAMES,
     DOMAIN,
-    INFRARED_RECEIVER_DEVICE_TYPES,
     NADDeviceType,
+)
+
+# Device types whose media player can follow the device's own remote through an
+# infrared receiver. A tuner has no media player, so it has nothing to follow.
+INFRARED_RECEIVER_DEVICE_TYPES: frozenset[NADDeviceType] = frozenset(
+    {
+        NADDeviceType.RECEIVER,
+        NADDeviceType.AMPLIFIER,
+        NADDeviceType.CD_PLAYER,
+        NADDeviceType.CASSETTE_DECK,
+    }
 )
 
 

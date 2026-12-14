@@ -536,9 +536,6 @@ def _assert_receiver_state(hass: HomeAssistant, expected_state: str) -> None:
         pytest.param(
             MediaPlayerState.ON, NADAmplifierCode.POWER_TOGGLE, "off", id="toggle_off"
         ),
-        pytest.param(
-            None, NADAmplifierCode.POWER_TOGGLE, STATE_UNKNOWN, id="toggle_unknown"
-        ),
     ],
 )
 @pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
@@ -548,21 +545,20 @@ async def test_receiver_power_codes_update_state(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
-    initial_state: MediaPlayerState | None,
+    initial_state: MediaPlayerState,
     code: NADAmplifierCode,
     expected_state: str,
 ) -> None:
     """Power codes from the device's own remote update the assumed power state."""
-    if initial_state is not None:
-        mock_restore_cache_with_extra_data(
-            hass,
-            [
-                (
-                    State(MEDIA_PLAYER_ENTITY_ID, initial_state),
-                    {"power_state": initial_state, "source": None, "sound_mode": None},
-                )
-            ],
-        )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(MEDIA_PLAYER_ENTITY_ID, initial_state),
+                {"power_state": initial_state, "source": None, "sound_mode": None},
+            )
+        ],
+    )
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -573,6 +569,23 @@ async def test_receiver_power_codes_update_state(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == expected_state
+    _assert_receiver_state(hass, RECEIVED_AT)
+
+
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
+@pytest.mark.parametrize("has_receiver_entity", [True])
+@pytest.mark.usefixtures("init_integration")
+async def test_receiver_power_toggle_ignored_when_state_unknown(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """The power toggle leaves an unknown power state unknown."""
+    _receive(mock_infrared_receiver_entity, NADAmplifierCode.POWER_TOGGLE)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
     _assert_receiver_state(hass, RECEIVED_AT)
 
 
@@ -725,19 +738,17 @@ async def test_receiver_playback_codes_update_state(
 
 
 @pytest.mark.parametrize(
-    ("timings", "expected_receiver_state"),
+    "timings",
     [
         pytest.param(
             NECCommand(address=0x3000, command=NADAmplifierCode.ON).get_raw_timings(),
-            STATE_UNKNOWN,
             id="other_address",
         ),
         pytest.param(
             NECCommand(address=0x7C87, command=NADCDCode.PLAY).get_raw_timings(),
-            STATE_UNKNOWN,
             id="other_nad_device",
         ),
-        pytest.param([1, 2, 3, 4], STATE_UNKNOWN, id="not_nec"),
+        pytest.param([1, 2, 3, 4], id="not_nec"),
     ],
 )
 @pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
@@ -747,7 +758,6 @@ async def test_receiver_ignores_other_signals(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
     timings: list[int],
-    expected_receiver_state: str,
 ) -> None:
     """Signals for other devices leave the state alone and are not recognized."""
     mock_infrared_receiver_entity._handle_received_signal(
@@ -758,7 +768,7 @@ async def test_receiver_ignores_other_signals(
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    _assert_receiver_state(hass, expected_receiver_state)
+    _assert_receiver_state(hass, STATE_UNKNOWN)
 
 
 @pytest.mark.parametrize(
