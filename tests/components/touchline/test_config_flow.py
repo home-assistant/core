@@ -27,10 +27,11 @@ from .conftest import (
     ROOM_STATUS,
     TEST_HOST,
     TEST_UNIQUE_ID,
+    TEST_URL,
     make_state,
 )
 
-TEST_DATA = {CONF_HOST: TEST_HOST}
+TEST_DATA = {CONF_HOST: TEST_URL}
 
 # Searching the network finds nothing unless a test says otherwise.
 pytestmark = pytest.mark.usefixtures("mock_discover_controllers")
@@ -56,12 +57,12 @@ async def test_form_success(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == TEST_HOST
+    assert result["title"] == TEST_URL
     assert result["data"] == TEST_DATA
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1
     mock_touchline_controller_class.assert_called_once_with(
-        url=TEST_HOST, client=get_async_client(hass, verify_ssl=False)
+        url=TEST_URL, client=get_async_client(hass, verify_ssl=False)
     )
 
 
@@ -102,7 +103,7 @@ async def test_form_errors(
         user_input=TEST_DATA,
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == TEST_HOST
+    assert result["title"] == TEST_URL
     assert result["data"] == TEST_DATA
     assert result["result"].unique_id == TEST_UNIQUE_ID
 
@@ -143,8 +144,46 @@ async def test_form_missing_controller_id(
     assert result["result"].unique_id == TEST_UNIQUE_ID
 
 
+@pytest.mark.parametrize(
+    ("user_host", "expected_url"),
+    [
+        pytest.param(TEST_HOST, TEST_URL, id="ip"),
+        pytest.param("1.2.3.4:8080", "http://1.2.3.4:8080", id="ip_with_port"),
+        pytest.param("roth.local", "http://roth.local", id="hostname"),
+        pytest.param("https://1.2.3.4", "https://1.2.3.4", id="https"),
+    ],
+)
+@pytest.mark.usefixtures("mock_touchline_controller", "mock_setup_entry")
+async def test_manual_entry_adds_scheme(
+    hass: HomeAssistant,
+    mock_touchline_controller_class: MagicMock,
+    user_host: str,
+    expected_url: str,
+) -> None:
+    """Test that http:// is added to an entered address without a scheme."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_HOST: user_host},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == expected_url
+    assert result["data"] == {CONF_HOST: expected_url}
+    assert result["result"].unique_id == TEST_UNIQUE_ID
+    mock_touchline_controller_class.assert_called_once_with(
+        url=expected_url, client=get_async_client(hass, verify_ssl=False)
+    )
+
+
+@pytest.mark.parametrize(
+    "user_host",
+    [pytest.param(TEST_URL, id="url"), pytest.param(TEST_HOST, id="without_scheme")],
+)
 async def test_already_configured_by_host(
-    hass: HomeAssistant, mock_touchline_controller: MagicMock
+    hass: HomeAssistant, mock_touchline_controller: MagicMock, user_host: str
 ) -> None:
     """Test abort when host is already configured."""
     MockConfigEntry(domain=DOMAIN, data=TEST_DATA).add_to_hass(hass)
@@ -156,11 +195,12 @@ async def test_already_configured_by_host(
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        user_input=TEST_DATA,
+        user_input={CONF_HOST: user_host},
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    mock_touchline_controller.fetch_async.assert_not_called()
 
 
 async def test_already_configured_by_unique_id(
@@ -190,7 +230,7 @@ async def test_already_configured_by_unique_id(
 DHCP_DISCOVERY = DhcpServiceInfo(
     ip=TEST_HOST, hostname="roth-008149", macaddress="5cc213008149"
 )
-DISCOVERED_HOST = f"http://{TEST_HOST}"
+DISCOVERED_HOST = TEST_URL
 
 
 async def test_dhcp_discovery(
