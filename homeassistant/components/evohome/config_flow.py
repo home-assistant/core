@@ -105,7 +105,6 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if error is None:
                 await self.async_set_unique_id(user_id)
-                self._abort_if_unique_id_configured()
                 await self._token_manager.save_cache_to_store()
                 return self.async_create_entry(
                     title=user_input[CONF_USERNAME], data=user_input
@@ -132,7 +131,6 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=error)
 
         await self.async_set_unique_id(user_id)
-        self._abort_if_unique_id_configured()
         await self._token_manager.save_cache_to_store()
         return self.async_create_entry(
             title=import_data[CONF_USERNAME], data=import_data
