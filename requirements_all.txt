@@ -38,7 +38,6 @@ PSNAWP==3.1.0
 # homeassistant.components.image_upload
 # homeassistant.components.matrix
 # homeassistant.components.proxy
-# homeassistant.components.qrcode
 # homeassistant.components.seven_segments
 # homeassistant.components.sighthound
 Pillow==13.0.0
@@ -3011,9 +3010,6 @@ pyxeoma==1.4.2
 
 # homeassistant.components.yardian
 pyyardian==1.4.2
-
-# homeassistant.components.qrcode
-pyzbar==0.1.9
 
 # homeassistant.components.zerproc
 pyzerproc==0.4.8
