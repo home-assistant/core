@@ -7,26 +7,17 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import POWER_SAVING_MODE, POWER_SAVING_MODES
 from .coordinator import BraviaTVConfigEntry, BraviaTVCoordinator
 from .entity import BraviaTVEntity
 
 PARALLEL_UPDATES = 1
 
-# State keys must be snake_case, the TV API uses camelCase
-POWER_SAVING_MODES: dict[str, str] = {
-    "off": "off",
-    "low": "low",
-    "high": "high",
-    "picture_off": "pictureOff",
-}
-POWER_SAVING_OPTIONS: dict[str, str] = {
-    mode: option for option, mode in POWER_SAVING_MODES.items()
-}
-
 POWER_SAVING_MODE_DESCRIPTION = SelectEntityDescription(
-    key="power_saving_mode",
-    translation_key="power_saving_mode",
+    key=POWER_SAVING_MODE,
+    translation_key=POWER_SAVING_MODE,
     entity_category=EntityCategory.CONFIG,
+    entity_registry_enabled_default=False,
     options=list(POWER_SAVING_MODES),
 )
 
@@ -39,6 +30,9 @@ async def async_setup_entry(
     """Set up the Bravia TV select entities."""
 
     coordinator = config_entry.runtime_data
+    if not coordinator.power_saving_mode_supported:
+        return
+
     unique_id = config_entry.unique_id
     if TYPE_CHECKING:
         assert unique_id is not None
@@ -53,7 +47,8 @@ class BraviaTVPowerSavingModeSelect(BraviaTVEntity, SelectEntity):
 
     def __init__(self, coordinator: BraviaTVCoordinator, unique_id: str) -> None:
         """Initialize the select."""
-        super().__init__(coordinator, unique_id)
+        # The coordinator polls the mode only while this context is registered
+        super().__init__(coordinator, unique_id, self.entity_description.key)
         self._attr_unique_id = f"{unique_id}_{self.entity_description.key}"
 
     @property
@@ -67,9 +62,9 @@ class BraviaTVPowerSavingModeSelect(BraviaTVEntity, SelectEntity):
     @override
     def current_option(self) -> str | None:
         """Return the current power saving mode."""
-        return POWER_SAVING_OPTIONS.get(self.coordinator.power_saving_mode)
+        return self.coordinator.power_saving_mode
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Set the power saving mode."""
-        await self.coordinator.async_set_power_saving_mode(POWER_SAVING_MODES[option])
+        await self.coordinator.async_set_power_saving_mode(option)

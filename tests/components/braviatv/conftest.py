@@ -89,6 +89,21 @@ BRAVIA_CHANNELS = [
     },
 ]
 
+BRAVIA_API_INFO = [
+    {
+        "service": "system",
+        "protocols": ["xhrpost:jsonizer"],
+        "apis": [
+            {"name": "getPowerSavingMode", "versions": [{"version": "1.0"}]},
+            {"name": "getPowerStatus", "versions": [{"version": "1.0"}]},
+            {
+                "name": "setPowerSavingMode",
+                "versions": [{"version": "1.0", "authLevel": "generic"}],
+            },
+        ],
+    }
+]
+
 BRAVIA_VOLUME_INFO = {"volume": 25, "mute": False, "target": "speaker"}
 
 BRAVIA_PLAYING_INFO = {
@@ -168,6 +183,7 @@ def mock_braviatv_client(mock_braviatv: AsyncMock) -> AsyncMock:
     """Mock a BraviaClient instance."""
     client = mock_braviatv.return_value
     client.mac = "AA:BB:CC:DD:EE:FF"
+    client.get_api_info.return_value = copy.deepcopy(BRAVIA_API_INFO)
     client.get_app_list.return_value = copy.deepcopy(BRAVIA_APPS)
     client.get_command_list.return_value = copy.deepcopy(BRAVIA_COMMAND_LIST)
     client.get_content_list_all.return_value = copy.deepcopy(BRAVIA_CHANNELS)
