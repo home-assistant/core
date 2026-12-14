@@ -6,7 +6,11 @@ from elevenlabs.core import ApiError
 import pytest
 
 from homeassistant.components import stt
-from homeassistant.components.elevenlabs.const import CONF_STT_AUTO_LANGUAGE, CONF_VOICE
+from homeassistant.components.elevenlabs.const import (
+    CONF_STT_AUTO_LANGUAGE,
+    CONF_STT_KEYTERMS,
+    CONF_VOICE,
+)
 from homeassistant.const import CONF_MODEL
 from homeassistant.core import HomeAssistant
 
@@ -121,6 +125,34 @@ async def test_stt_transcription_success(
     assert result.result == stt.SpeechResultState.SUCCESS
     assert result.text == "hello world"
     entity._client.speech_to_text.convert.assert_called_once()
+    # Keyterms are only sent when configured
+    call_kwargs = entity._client.speech_to_text.convert.call_args.kwargs
+    assert "keyterms" not in call_kwargs
+
+
+@pytest.mark.parametrize(
+    "config_options",
+    [
+        {
+            CONF_VOICE: "voice1",
+            CONF_MODEL: "model1",
+            CONF_STT_KEYTERMS: ["Orion", "Wala Kang Katulad"],
+        }
+    ],
+)
+async def test_stt_transcription_passes_keyterms(
+    hass: HomeAssistant,
+    setup: AsyncMock,
+    default_metadata: stt.SpeechMetadata,
+    simple_stream,
+) -> None:
+    """Test configured keyterms are passed to the speech-to-text API."""
+    entity = stt.async_get_speech_to_text_engine(hass, "stt.elevenlabs_speech_to_text")
+    assert entity is not None
+    result = await entity.async_process_audio_stream(default_metadata, simple_stream())
+    assert result.result == stt.SpeechResultState.SUCCESS
+    call_kwargs = entity._client.speech_to_text.convert.call_args.kwargs
+    assert call_kwargs["keyterms"] == ["Orion", "Wala Kang Katulad"]
 
 
 @pytest.mark.parametrize(

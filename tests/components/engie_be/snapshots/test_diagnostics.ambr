@@ -115,6 +115,7 @@
     }),
     'relations': dict({
       'agreement_count': 1,
+      'any_agreements': True,
       'last_update_success': True,
     }),
   })
@@ -235,6 +236,7 @@
     }),
     'relations': dict({
       'agreement_count': 1,
+      'any_agreements': True,
       'last_update_success': True,
     }),
   })
@@ -315,6 +317,7 @@
     }),
     'relations': dict({
       'agreement_count': 1,
+      'any_agreements': True,
       'last_update_success': True,
     }),
   })
@@ -386,6 +389,7 @@
     }),
     'relations': dict({
       'agreement_count': 1,
+      'any_agreements': True,
       'last_update_success': True,
     }),
   })
@@ -485,6 +489,7 @@
     }),
     'relations': dict({
       'agreement_count': 1,
+      'any_agreements': True,
       'last_update_success': True,
     }),
   })
@@ -581,8 +586,96 @@
     }),
     'relations': dict({
       'agreement_count': 1,
+      'any_agreements': True,
       'last_update_success': True,
     }),
+  })
+# ---
+# name: test_diagnostics_peak_with_missing_month_metadata[both-missing]
+  dict({
+    'is_fallback': False,
+    'last_update_success': True,
+    'monthly': dict({
+      'daily_peaks': list([
+        dict({
+          'end': '2026-10-15T18:15:00+02:00',
+          'energy_kwh': 1.05,
+          'power_kw': 4.2,
+          'start': '2026-10-15T18:00:00+02:00',
+        }),
+      ]),
+      'month': None,
+      'peak_of_the_month': dict({
+        'end': '2026-10-15T18:15:00+02:00',
+        'energy_kwh': 1.05,
+        'power_kw': 4.2,
+        'start': '2026-10-15T18:00:00+02:00',
+      }),
+      'previous_peak_of_the_month': None,
+      'skipped_entries': 0,
+      'year': None,
+    }),
+    'peak_month': None,
+    'previous_month': None,
+    'update_interval': '1:00:00',
+  })
+# ---
+# name: test_diagnostics_peak_with_missing_month_metadata[month-missing]
+  dict({
+    'is_fallback': False,
+    'last_update_success': True,
+    'monthly': dict({
+      'daily_peaks': list([
+        dict({
+          'end': '2026-10-15T18:15:00+02:00',
+          'energy_kwh': 1.05,
+          'power_kw': 4.2,
+          'start': '2026-10-15T18:00:00+02:00',
+        }),
+      ]),
+      'month': None,
+      'peak_of_the_month': dict({
+        'end': '2026-10-15T18:15:00+02:00',
+        'energy_kwh': 1.05,
+        'power_kw': 4.2,
+        'start': '2026-10-15T18:00:00+02:00',
+      }),
+      'previous_peak_of_the_month': None,
+      'skipped_entries': 0,
+      'year': 2026,
+    }),
+    'peak_month': None,
+    'previous_month': None,
+    'update_interval': '1:00:00',
+  })
+# ---
+# name: test_diagnostics_peak_with_missing_month_metadata[year-missing]
+  dict({
+    'is_fallback': False,
+    'last_update_success': True,
+    'monthly': dict({
+      'daily_peaks': list([
+        dict({
+          'end': '2026-10-15T18:15:00+02:00',
+          'energy_kwh': 1.05,
+          'power_kw': 4.2,
+          'start': '2026-10-15T18:00:00+02:00',
+        }),
+      ]),
+      'month': 10,
+      'peak_of_the_month': dict({
+        'end': '2026-10-15T18:15:00+02:00',
+        'energy_kwh': 1.05,
+        'power_kw': 4.2,
+        'start': '2026-10-15T18:00:00+02:00',
+      }),
+      'previous_peak_of_the_month': None,
+      'skipped_entries': 0,
+      'year': None,
+    }),
+    'peak_month': None,
+    'previous_month': None,
+    'update_interval': '1:00:00',
   })
 # ---
 # name: test_diagnostics_setup_retry

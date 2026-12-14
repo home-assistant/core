@@ -26,7 +26,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     CONF_DESCRIPTION,
     PERCENTAGE,
     EntityCategory,
@@ -160,7 +159,7 @@ ENTITY_DESCRIPTIONS: tuple[EcovacsSensorEntityDescription, ...] = (
     EcovacsSensorEntityDescription[BatteryEvent](
         capability_fn=lambda caps: caps.battery,
         value_fn=lambda e: e.value,
-        key=ATTR_BATTERY_LEVEL,
+        key="battery_level",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -249,9 +248,9 @@ async def async_setup_entry(
     """Add entities for passed config_entry in HA."""
     controller = config_entry.runtime_data
 
-    entities: list[EcovacsEntity] = get_supported_entities(
-        controller, EcovacsSensor, ENTITY_DESCRIPTIONS
-    )
+    entities: list[EcovacsEntity | EcovacsLegacyEntity] = [
+        *get_supported_entities(controller, EcovacsSensor, ENTITY_DESCRIPTIONS)
+    ]
     entities.extend(
         EcovacsLifespanSensor(device, device.capabilities.life_span, description)
         for device in controller.devices
@@ -262,8 +261,6 @@ async def async_setup_entry(
         EcovacsErrorSensor(device, device.capabilities.error)
         for device in controller.devices
     )
-
-    async_add_entities(entities)
 
     async def _add_legacy_lifespan_entities() -> None:
         entities = []
@@ -284,7 +281,6 @@ async def async_setup_entry(
     def _fire_ecovacs_legacy_lifespan_event(_: Any) -> None:
         hass.create_task(_add_legacy_lifespan_entities())
 
-    legacy_entities = []
     for device in controller.legacy_devices:
         config_entry.async_on_unload(
             device.lifespanEvents.subscribe(
@@ -293,10 +289,9 @@ async def async_setup_entry(
         )
         if not controller.legacy_entity_is_added(device, "battery_status"):
             controller.add_legacy_entity(device, "battery_status")
-            legacy_entities.append(EcovacsLegacyBatterySensor(device))
+            entities.append(EcovacsLegacyBatterySensor(device))
 
-    if legacy_entities:
-        async_add_entities(legacy_entities)
+    async_add_entities(entities)
 
 
 class EcovacsSensor(

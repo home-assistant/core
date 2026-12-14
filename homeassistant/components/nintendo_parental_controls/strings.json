@@ -77,6 +77,9 @@
     }
   },
   "exceptions": {
+    "add_bonus_time_failed": {
+      "message": "Nintendo did not add the bonus time (status: {status})."
+    },
     "auth_expired": {
       "message": "Authentication token expired."
     },
@@ -94,6 +97,9 @@
     },
     "extra_playing_time_active": {
       "message": "Extra playing time is currently active. Please wait until it expires before updating daily restrictions."
+    },
+    "invalid_auth": {
+      "message": "[%key:common::config_flow::error::invalid_auth%]"
     },
     "invalid_device": {
       "message": "The specified device is not a Nintendo device."

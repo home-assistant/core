@@ -8,10 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_get_device_automa
 from pytest_unordered import unordered
 
 from homeassistant.components import automation, device_automation
-from homeassistant.components.device_automation import (
-    DeviceAutomationType,
-    InvalidDeviceAutomationConfig,
-)
+from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.nut import DOMAIN
 from homeassistant.components.nut.const import INTEGRATION_SUPPORTED_COMMANDS
 from homeassistant.const import CONF_DEVICE_ID, CONF_TYPE
@@ -265,13 +262,17 @@ async def test_action_exception_device_not_found(hass: HomeAssistant) -> None:
 
     device_id = "invalid_device_id"
     error_message = f"Unable to find a NUT device with ID {device_id}"
-    with pytest.raises(InvalidDeviceAutomationConfig, match=error_message):
+    with pytest.raises(HomeAssistantError, match=error_message) as exc_info:
         await platform.async_call_action_from_config(
             hass,
             {CONF_TYPE: "beeper.enable", CONF_DEVICE_ID: device_id},
             {},
             None,
         )
+
+    assert type(exc_info.value) is HomeAssistantError
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "device_not_found"
 
 
 async def test_action_exception_invalid_config(
@@ -294,13 +295,17 @@ async def test_action_exception_invalid_config(
         hass, DOMAIN, DeviceAutomationType.ACTION
     )
 
-    with pytest.raises(InvalidDeviceAutomationConfig):
+    with pytest.raises(HomeAssistantError) as exc_info:
         await platform.async_call_action_from_config(
             hass,
             {CONF_TYPE: "beeper.enable", CONF_DEVICE_ID: device_entry.id},
             {},
             None,
         )
+
+    assert type(exc_info.value) is HomeAssistantError
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "config_invalid"
 
 
 async def test_action_exception_device_invalid(
@@ -326,10 +331,14 @@ async def test_action_exception_device_invalid(
     error_message = (
         f"Invalid configuration entries for NUT device with ID {device_entry.id}"
     )
-    with pytest.raises(InvalidDeviceAutomationConfig, match=error_message):
+    with pytest.raises(HomeAssistantError, match=error_message) as exc_info:
         await platform.async_call_action_from_config(
             hass,
             {CONF_TYPE: "beeper.enable", CONF_DEVICE_ID: device_entry.id},
             {},
             None,
         )
+
+    assert type(exc_info.value) is HomeAssistantError
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "config_invalid"

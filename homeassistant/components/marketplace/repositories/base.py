@@ -4,6 +4,7 @@ import asyncio
 from asyncio import Lock, sleep
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from functools import partial
 import io
@@ -23,7 +24,6 @@ from aiogithubapi import (
     GitHubRatelimitException,
 )
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
-import attr
 import probatio
 
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
@@ -87,9 +87,10 @@ README_FILENAMES = (
 )
 
 # A README in another language next to README.md, such as README.de.md or
-# README.pt-BR.md, named with the language tags of the translations
+# README.pt-BR.md or README.pt_BR.md, named with the language tags of the
+# translations
 TRANSLATED_README = re.compile(
-    r"readme\.([a-z]{2,3}(?:-[a-z0-9]+)*)\.md", re.IGNORECASE
+    r"readme\.([a-z]{2,3}(?:[-_][a-z0-9]+)*)\.md", re.IGNORECASE
 )
 
 TOPIC_FILTER = (
@@ -157,6 +158,17 @@ REPOSITORY_KEYS_TO_EXPORT: tuple[tuple[str, Any], ...] = (
 )
 
 REPOSITORY_MANIFEST_KEYS_TO_EXPORT: tuple[tuple[str, Any], ...] = (("name", None),)
+
+
+def _sort_releases(
+    releases: list[GitHubReleaseModel],
+) -> list[GitHubReleaseModel]:
+    """Return releases ordered newest first."""
+    return sorted(
+        releases,
+        key=lambda release: release.published_at or release.created_at or "",
+        reverse=True,
+    )
 
 
 def _path_below(path: str, directory: str | None) -> str | None:
@@ -289,25 +301,26 @@ class RepositoryArchive:
             archive.extractall(local, extractable)
 
 
-def valid_integration_categories(value: Any) -> list[str]:
-    """Return the integration categories, or none when they are not valid.
+def valid_string_list(value: Any) -> list[str]:
+    """Return the list of strings, or an empty list when it is not valid.
 
-    The catalog only lists known categories. A broken value loses just the
-    categories, not the whole repository.
+    The catalog only lists known values. A broken value loses just that
+    field, not the whole repository.
     """
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         return []
     return list(value)
 
 
-@attr.s(auto_attribs=True)
+@dataclass(slots=True)
 class RepositoryData:
     """RepositoryData class."""
 
     archived: bool = False
-    authors: list[str] = attr.field(factory=list)
+    authors: list[str] = field(default_factory=list)
     category: str = ""
     config_flow: bool = False
+    connectivity: list[str] = field(default_factory=list)
     default_branch: str | None = None
     description: str = ""
     domain: str | None = None
@@ -323,7 +336,7 @@ class RepositoryData:
     # "0" until the repository is known on GitHub
     id: str = "0"
     # The categories in the manifest of an integration, like `energy.ev_charging`
-    integration_categories: list[str] = attr.field(factory=list)
+    integration_categories: list[str] = field(default_factory=list)
     installed_commit: str | None = None
     installed_version: str | None = None
     installed: bool = False
@@ -335,12 +348,12 @@ class RepositoryData:
     new: bool = True
     open_issues: int = 0
     prerelease: str | None = None
-    published_tags: list[str] = attr.field(factory=list)
+    published_tags: list[str] = field(default_factory=list)
     releases: bool = False
     selected_tag: str | None = None
     show_beta: bool = False
     stargazers_count: int = 0
-    topics: list[str] = attr.field(factory=list)
+    topics: list[str] = field(default_factory=list)
 
     @property
     def name(self) -> str | None:
@@ -356,7 +369,9 @@ class RepositoryData:
 
     def to_json(self) -> dict[str, Any]:
         """Export to json."""
-        return attr.asdict(self, filter=lambda attr, value: attr.name != "last_fetched")
+        data = asdict(self)
+        del data["last_fetched"]
+        return data
 
     @staticmethod
     def create_from_dict(source: dict[str, Any]) -> RepositoryData:
@@ -368,7 +383,7 @@ class RepositoryData:
     def update_data(self, data: dict[str, Any]) -> None:
         """Update data of the repository."""
         for key, value in data.items():
-            if key not in self.__dict__:
+            if key not in _REPOSITORY_DATA_FIELDS:
                 continue
 
             if key == "last_fetched" and isinstance(value, (int, float)):
@@ -384,7 +399,12 @@ class RepositoryData:
                 setattr(self, key, value)
 
 
-@attr.s(auto_attribs=True)
+_REPOSITORY_DATA_FIELDS = frozenset(
+    data_field.name for data_field in fields(RepositoryData)
+)
+
+
+@dataclass(slots=True)
 class RepositoryManifest:
     """The repository manifest, parsed from hacs.json."""
 
@@ -393,14 +413,14 @@ class RepositoryManifest:
     hacs: str | None = None  # The `hacs` key of hacs.json, not compared
     hide_default_branch: bool = False
     homeassistant: str | None = None  # Minimum Home Assistant version
-    manifest: dict[str, Any] = attr.field(factory=dict)
+    manifest: dict[str, Any] = field(default_factory=dict)
     name: str | None = None
     persistent_directory: str | None = None
     zip_release: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Export to json."""
-        return attr.asdict(self)
+        return asdict(self)
 
     @staticmethod
     def from_dict(
@@ -442,20 +462,25 @@ class RepositoryManifest:
     def update_data(self, data: dict[str, Any]) -> None:
         """Update the manifest data."""
         for key, value in data.items():
-            if key not in self.__dict__:
+            if key not in _REPOSITORY_MANIFEST_FIELDS:
                 continue
 
             setattr(self, key, value)
 
 
-@attr.s(auto_attribs=True)
+_REPOSITORY_MANIFEST_FIELDS = frozenset(
+    manifest_field.name for manifest_field in fields(RepositoryManifest)
+)
+
+
+@dataclass(slots=True)
 class RepositoryReleases:
     """The releases of a repository, newest first."""
 
-    objects: list[GitHubReleaseModel] = attr.field(factory=list)
+    objects: list[GitHubReleaseModel] = field(default_factory=list)
 
 
-@attr.s(auto_attribs=True)
+@dataclass(slots=True)
 class RepositoryPath:
     """Where the content is, in the repository and on disk."""
 
@@ -463,11 +488,11 @@ class RepositoryPath:
     remote: str | None = None
 
 
-@attr.s(auto_attribs=True)
+@dataclass(slots=True)
 class RepositoryContent:
     """The content a repository installs."""
 
-    path: RepositoryPath = attr.field(factory=RepositoryPath)
+    path: RepositoryPath = field(default_factory=RepositoryPath)
     single: bool = False
 
 
@@ -497,6 +522,7 @@ class Repository:
         self.validate = Validate()
         self.releases = RepositoryReleases()
         self.pending_restart = False
+        self.installed_before = False
         # The last request for the repository on GitHub could not reach it
         self.unreachable = False
         self.tree: list[GitHubGitTreeEntryModel] = []
@@ -507,6 +533,9 @@ class Repository:
         self._installed_treefiles: tuple[str, list[str] | None] | None = None
         # Pages asked for at once fetch the installed files only once
         self._installed_treefiles_lock = Lock()
+        # The READMEs in other languages of one version, by filename
+        self._translated_readmes: tuple[str, dict[str, str]] | None = None
+        self._translated_readmes_lock = Lock()
         self.ref: str | None = None
         self.logger = LOGGER
         # Two installs of one repository would write over each other's files
@@ -1014,11 +1043,13 @@ class Repository:
         costs no request. An installed version that is not the one of the tree
         costs one request for its files, once per version. The best match of the
         language wins, as for the languages of conversation agents. It is fetched
-        for every page, like the README after a restart, so it always matches the
-        version to install.
+        once per version and filename, for the default branch once per commit.
         """
         treefiles = self.treefiles
         installed = self.data.installed_version or self.data.installed_commit
+        if installed == self.data.default_branch:
+            # Stored data can name the installed branch instead of its commit
+            installed = self.data.installed_commit or installed
         version = installed if self.data.installed else self.tree_ref
         # An installed repository shows the README of the installed version,
         # which can name its translations differently than the version of the tree
@@ -1039,10 +1070,34 @@ class Repository:
             return ""
 
         filename = readmes[languages[0]]
+        if version is not None and version == self.data.default_branch:
+            # The branch moves with every commit, its commit does not
+            version = self.data.last_commit or version
+        if version is None:
+            return await self._async_download_translated_readme(filename, None) or ""
+
+        async with self._translated_readmes_lock:
+            if (
+                self._translated_readmes is None
+                or self._translated_readmes[0] != version
+            ):
+                self._translated_readmes = (version, {})
+            cached = self._translated_readmes[1]
+            if (content := cached.get(filename)) is None:
+                content = await self._async_download_translated_readme(
+                    filename, version
+                )
+                # A failed download is tried again on the next page
+                if content is not None:
+                    cached[filename] = content
+        return content or ""
+
+    async def _async_download_translated_readme(
+        self, filename: str, version: str | None
+    ) -> str | None:
+        """Download a translated README, None when the download failed."""
         try:
-            return (
-                await self.get_documentation(filename=filename, version=version) or ""
-            )
+            return await self.get_documentation(filename=filename, version=version)
         except UnicodeDecodeError:
             # README.md is still there to show
             self.logger.warning("%s %s is not UTF-8", self.string, filename)
@@ -1232,6 +1287,7 @@ class Repository:
         """Run the install steps around writing the content."""
         self._async_dispatch_install_progress(30)
         self.logger.info("%s Running installation steps", self.string)
+        self.installed_before = self.data.installed
         await install_repository()
         self._async_dispatch_install_progress(90)
         self.logger.info("%s Installation steps completed", self.string)
@@ -1286,13 +1342,21 @@ class Repository:
         self._async_dispatch_install_progress(False)
 
     def _clear_readme_cache(self) -> None:
-        """Clear the cached README, so the next info request fetches it again.
+        """Clear the cached READMEs, so the next info request fetches them again.
 
         The cached README is of the version installed before, whose addresses
         can point at files the version installed now no longer has.
         """
         self.additional_info = ""
         self.updated_info = False
+        self._translated_readmes = None
+
+    @property
+    def restart_issue_translation_key(self) -> str:
+        """Return the translation of the repair asking to restart after the install."""
+        return (
+            "restart_required_update" if self.installed_before else "restart_required"
+        )
 
     async def async_post_installation(self) -> None:
         """Run post install steps."""
@@ -1579,21 +1643,19 @@ class Repository:
     async def get_releases(
         self, prerelease: bool = False, returnlimit: int = RELEASE_LIMIT
     ) -> list[GitHubReleaseModel]:
-        """Return the repository releases."""
+        """Return the repository releases, newest first."""
         response = await self.marketplace.async_github_api_method(
             method=self.marketplace.githubapi.repos.releases.list,
             repository=self.data.full_name,
         )
-        releases: list[GitHubReleaseModel] = []
-        for release in response.data or []:
-            if len(releases) == returnlimit:
-                break
-            if release.draft or (release.prerelease and not prerelease):
-                continue
-            if not is_valid_ref(release.tag_name):
-                continue
-            releases.append(release)
-        return releases
+        releases: list[GitHubReleaseModel] = [
+            release
+            for release in response.data or []
+            if not release.draft
+            and (prerelease or not release.prerelease)
+            and is_valid_ref(release.tag_name)
+        ]
+        return _sort_releases(releases)[:returnlimit]
 
     async def common_update_data(
         self, ignore_issues: bool = False, force: bool = False
@@ -2423,7 +2485,7 @@ class Repository:
             self.data.installed_version = version
 
     async def async_get_releases(self) -> list[GitHubReleaseModel]:
-        """Get the last 30 releases of a repository."""
+        """Get the last 30 releases of a repository, newest first."""
         response = await self.marketplace.async_github_api_method(
             method=self.marketplace.githubapi.repos.releases.list,
             repository=self.data.full_name,
@@ -2431,9 +2493,9 @@ class Repository:
         )
         # A tag ends up in the URLs the version is installed by
         releases: list[GitHubReleaseModel] = [
-            release for release in response.data if is_valid_ref(release.tag_name)
+            release for release in response.data or [] if is_valid_ref(release.tag_name)
         ]
-        return releases
+        return _sort_releases(releases)
 
     async def async_set_last_commits(self) -> None:
         """Set the last commit for the repository."""

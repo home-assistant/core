@@ -13,7 +13,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.components.freebox import SCAN_INTERVAL
 from homeassistant.components.freebox.const import DOMAIN
-from homeassistant.const import ATTR_DEVICE_CLASS
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -60,16 +60,20 @@ async def test_home(
 
     # Device class
     assert (
-        hass.states.get("binary_sensor.detecteur").attributes[ATTR_DEVICE_CLASS]
+        hass.states.get("binary_sensor.detecteur").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
         == BinarySensorDeviceClass.MOTION
     )
     assert (
-        hass.states.get("binary_sensor.ouverture_porte").attributes[ATTR_DEVICE_CLASS]
+        hass.states.get("binary_sensor.ouverture_porte").attributes[
+            EntityStateAttribute.DEVICE_CLASS
+        ]
         == BinarySensorDeviceClass.DOOR
     )
     assert (
         hass.states.get("binary_sensor.ouverture_porte_cover").attributes[
-            ATTR_DEVICE_CLASS
+            EntityStateAttribute.DEVICE_CLASS
         ]
         == BinarySensorDeviceClass.SAFETY
     )
@@ -122,7 +126,10 @@ async def test_lan_port_link(
 
     state = hass.states.get("binary_sensor.freebox_server_r2_ethernet_1_link")
     assert state.state == "on"
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.CONNECTIVITY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.CONNECTIVITY
+    )
     assert (
         hass.states.get("binary_sensor.freebox_server_r2_sfp_lan_link").state == "off"
     )

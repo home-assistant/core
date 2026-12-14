@@ -8,12 +8,9 @@ from typing import Any, override
 from googleapiclient.http import HttpRequest
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_MESSAGE,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -51,11 +48,11 @@ class GMailNotificationService(BaseNotificationService):
     @override
     async def async_send_message(self, message: str, **kwargs: Any) -> None:
         """Send a message."""
-        data: dict[str, Any] = kwargs.get(ATTR_DATA) or {}
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        data: dict[str, Any] = kwargs.get(NotifyServiceArgument.DATA) or {}
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
 
         email = MIMEText(message, "html")
-        if to_addrs := kwargs.get(ATTR_TARGET):
+        if to_addrs := kwargs.get(NotifyServiceArgument.TARGET):
             email["To"] = ", ".join(to_addrs)
 
         email_from = data.get(ATTR_FROM, ATTR_ME)
@@ -77,7 +74,7 @@ class GMailNotificationService(BaseNotificationService):
         msg: HttpRequest
         users = (await self.auth.get_resource()).users()
         if data.get(ATTR_SEND) is False:
-            msg = users.drafts().create(userId=email_from, body={ATTR_MESSAGE: body})
+            msg = users.drafts().create(userId=email_from, body={"message": body})
         else:
             if not to_addrs:
                 raise ValueError("recipient address required")

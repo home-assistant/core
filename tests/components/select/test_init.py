@@ -1,10 +1,16 @@
 """The tests for the Select component."""
 
+from enum import StrEnum
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import setup_test_component_platform
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
+)
 
+from homeassistant.components import select
 from homeassistant.components.select import (
     DOMAIN,
     SelectEntity,
@@ -277,3 +283,57 @@ async def test_navigation_services_without_options(
 
     entity.select_option.assert_not_called()
     assert hass.states.get("select.select_without_options").state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(select, id="select"),
+        pytest.param(select.const, id="select.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(SelectServiceArgument.CYCLE, "ATTR_", id="ATTR_CYCLE"),
+        pytest.param(
+            SelectEntityCapabilityAttribute.OPTIONS, "ATTR_", id="ATTR_OPTIONS"
+        ),
+        pytest.param(SelectService.SELECT_FIRST, "SERVICE_", id="SERVICE_SELECT_FIRST"),
+        pytest.param(SelectService.SELECT_LAST, "SERVICE_", id="SERVICE_SELECT_LAST"),
+        pytest.param(SelectService.SELECT_NEXT, "SERVICE_", id="SERVICE_SELECT_NEXT"),
+        pytest.param(
+            SelectService.SELECT_PREVIOUS, "SERVICE_", id="SERVICE_SELECT_PREVIOUS"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(SelectServiceArgument.OPTION, "ATTR_", id="ATTR_OPTION"),
+        pytest.param(
+            SelectService.SELECT_OPTION, "SERVICE_", id="SERVICE_SELECT_OPTION"
+        ),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, select, replacement, constant_prefix, "2028.2.0"
+    )

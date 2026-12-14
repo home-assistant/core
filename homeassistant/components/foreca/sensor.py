@@ -212,6 +212,12 @@ CURRENT_SENSORS: tuple[ForecaSensorEntityDescription[ForecaWeatherData], ...] = 
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.current.precip_prob,
     ),
+    ForecaSensorEntityDescription(
+        key="symbol",
+        translation_key="symbol",
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: data.current.symbol,
+    ),
 )
 
 OBSERVATION_SENSORS: tuple[ForecaSensorEntityDescription[Observation | None], ...] = (

@@ -95,6 +95,11 @@
         "name": "User code tamper since last RPS connection"
       }
     },
+    "button": {
+      "panic_alarm": {
+        "name": "Panic alarm"
+      }
+    },
     "sensor": {
       "alarms_burglary": {
         "name": "Burglary alarm issues",
@@ -129,6 +134,9 @@
       }
     },
     "switch": {
+      "bypassed": {
+        "name": "Bypassed"
+      },
       "cycling": {
         "name": "Momentarily unlocked"
       },
@@ -141,8 +149,14 @@
     }
   },
   "exceptions": {
+    "arm_failed": {
+      "message": "The panel refused to arm {area}. Ensure the area is ready to arm and the user has authority to arm it."
+    },
     "authentication_failed": {
       "message": "Incorrect credentials for panel."
+    },
+    "bypass_failed": {
+      "message": "The panel refused to bypass the point. Ensure the user has authority to bypass it and its area is disarmed."
     },
     "cannot_connect": {
       "message": "Could not connect to panel."
@@ -150,8 +164,17 @@
     "connection_error": {
       "message": "Could not connect to \"{target}\"."
     },
+    "disarm_failed": {
+      "message": "The panel refused to disarm {area}. Ensure the user has authority to disarm it."
+    },
     "incorrect_door_state": {
       "message": "Door cannot be manipulated while it is momentarily unlocked."
+    },
+    "panic_alarm_failed": {
+      "message": "The panel refused to raise a panic alarm."
+    },
+    "unbypass_failed": {
+      "message": "The panel refused to unbypass the point. Ensure the user has authority to unbypass it and its area is disarmed."
     },
     "unknown_error": {
       "message": "An unknown error occurred while setting the date and time on \"{target}\"."

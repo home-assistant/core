@@ -1,5 +1,6 @@
 """Config flow for Monoprice 6-Zone Amplifier integration."""
 
+import asyncio
 import logging
 from typing import Any, override
 
@@ -9,12 +10,12 @@ from serialx import SerialException
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_PORT
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import SerialPortSelector
 from homeassistant.helpers.typing import VolDictType
 
-from . import MonopriceConfigEntry
+from . import MonopriceConfigEntry, cleanup
 from .const import (
     CONF_SOURCE_1,
     CONF_SOURCE_2,
@@ -41,6 +42,10 @@ OPTIONS_FOR_DATA: VolDictType = {probatio.Optional(source): str for source in SO
 
 DATA_SCHEMA = probatio.Schema(
     {probatio.Required(CONF_PORT): SerialPortSelector(), **OPTIONS_FOR_DATA}
+)
+
+RECONFIGURE_DATA_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_PORT): SerialPortSelector()}
 )
 
 
@@ -74,6 +79,15 @@ async def validate_input(hass: HomeAssistant, data):
     return {CONF_PORT: data[CONF_PORT], CONF_SOURCES: sources}
 
 
+def _probe_port(port: str) -> None:
+    """Open and release a connection to validate the port.
+
+    Done entirely in the executor so opening and releasing the serial
+    connection never blocks the event loop.
+    """
+    cleanup(get_monoprice(port))
+
+
 class MonoPriceConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Monoprice 6-Zone Amplifier."""
 
@@ -98,6 +112,76 @@ class MonoPriceConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user", data_schema=DATA_SCHEMA, errors=errors
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the serial port."""
+        step = self._async_reconfigure(user_input)
+        if user_input is None:
+            return await step
+
+        # Finish unloading, probing, and setting up even if the client disconnects.
+        task = self.hass.async_create_task(step, f"{DOMAIN} reconfigure {self.flow_id}")
+        return await asyncio.shield(task)
+
+    async def _async_reconfigure(
+        self, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        reconfigure_entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            port = user_input[CONF_PORT]
+
+            # A non-recoverable state (e.g. a previous failed unload) makes
+            # async_unload() raise instead of returning False.
+            if not reconfigure_entry.state.recoverable:
+                return self.async_abort(reason="reconfigure_unload_failed")
+
+            # The entry may already hold this exact port open, so free it
+            # before probing, whether or not the port is actually changing.
+            if not await self.hass.config_entries.async_unload(
+                reconfigure_entry.entry_id
+            ):
+                return self.async_abort(reason="reconfigure_unload_failed")
+
+            try:
+                await self.hass.async_add_executor_job(_probe_port, port)
+            except SerialException:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+            else:
+                # Keep the title in sync with the port, unless it was
+                # customized to something other than the previous port.
+                title = (
+                    port
+                    if reconfigure_entry.title == reconfigure_entry.data[CONF_PORT]
+                    else reconfigure_entry.title
+                )
+                self.hass.config_entries.async_update_entry(
+                    reconfigure_entry,
+                    title=title,
+                    data={**reconfigure_entry.data, CONF_PORT: port},
+                )
+
+            await self.hass.config_entries.async_setup(reconfigure_entry.entry_id)
+
+            if not errors:
+                return self.async_abort(
+                    reason="reconfigure_successful",
+                    translation_domain=HOMEASSISTANT_DOMAIN,
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                RECONFIGURE_DATA_SCHEMA, reconfigure_entry.data
+            ),
+            errors=errors,
         )
 
     @staticmethod

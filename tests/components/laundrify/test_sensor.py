@@ -17,9 +17,8 @@ from homeassistant.components.laundrify.const import (
 )
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfPower,
 )
@@ -45,7 +44,9 @@ async def test_laundrify_sensor_init(
     device_slug = slugify(mock_device.name, separator="_")
 
     state = hass.states.get(f"sensor.{device_slug}_power")
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get_device_by_identifier(
@@ -77,7 +78,10 @@ async def test_laundrify_sensor_update(
         await hass.async_block_till_done()
 
         state = hass.states.get(f"sensor.{device_slug}_power")
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+        assert (
+            state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+            == UnitOfPower.WATT
+        )
         assert state.state == "95"
 
 

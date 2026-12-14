@@ -6,13 +6,11 @@ from typing import Any, override
 from jaraco.abode.devices.light import Light
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -46,18 +44,23 @@ class AbodeLight(AbodeDevice, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._device.is_color_capable:
-            self._device.set_color_temp(kwargs[ATTR_COLOR_TEMP_KELVIN])
+        if (
+            LightServiceArgument.COLOR_TEMP_KELVIN in kwargs
+            and self._device.is_color_capable
+        ):
+            self._device.set_color_temp(kwargs[LightServiceArgument.COLOR_TEMP_KELVIN])
             return
 
-        if ATTR_HS_COLOR in kwargs and self._device.is_color_capable:
-            self._device.set_color(kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs and self._device.is_color_capable:
+            self._device.set_color(kwargs[LightServiceArgument.HS_COLOR])
             return
 
-        if ATTR_BRIGHTNESS in kwargs and self._device.is_dimmable:
+        if LightServiceArgument.BRIGHTNESS in kwargs and self._device.is_dimmable:
             # Convert Home Assistant brightness (0-255) to Abode brightness (0-99)
             # If 100 is sent to Abode, response is 99 causing an error
-            self._device.set_level(ceil(kwargs[ATTR_BRIGHTNESS] * 99 / 255.0))
+            self._device.set_level(
+                ceil(kwargs[LightServiceArgument.BRIGHTNESS] * 99 / 255.0)
+            )
             return
 
         self._device.switch_on()

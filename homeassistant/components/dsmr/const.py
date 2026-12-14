@@ -40,6 +40,7 @@ DSMR_VERSIONS = {
     "5S": "DSMR 5S (Sweden)",
     "Q3D": "Q3D (Austria)",
     "5EONHU": "DSMR 5 (E.ON Hungary)",
+    "5ESOLT": "DSMR 5 (Lithuania, ESO)",
     "4": "DSMR 4",
     "2.2": "DSMR 2.2",
 }

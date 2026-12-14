@@ -19,7 +19,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.matter.update import SCAN_INTERVAL
 from homeassistant.components.update import (
@@ -27,7 +27,7 @@ from homeassistant.components.update import (
     UpdateService,
     UpdateServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, CommonServiceArgument, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
@@ -122,9 +122,9 @@ async def test_update_check_service(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
-            ATTR_ENTITY_ID: "update.mock_dimmable_light_firmware",
+            CommonServiceArgument.ENTITY_ID: "update.mock_dimmable_light_firmware",
         },
         blocking=True,
     )
@@ -184,9 +184,9 @@ async def test_update_check_with_same_version_string(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
-            ATTR_ENTITY_ID: "update.mock_dimmable_light_firmware",
+            CommonServiceArgument.ENTITY_ID: "update.mock_dimmable_light_firmware",
         },
         blocking=True,
     )
@@ -205,9 +205,9 @@ async def test_update_check_with_same_version_string(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
-            ATTR_ENTITY_ID: "update.mock_dimmable_light_firmware",
+            CommonServiceArgument.ENTITY_ID: "update.mock_dimmable_light_firmware",
         },
         blocking=True,
     )
@@ -286,8 +286,8 @@ async def test_release_notes(
     await async_setup_component(hass, HA_DOMAIN, {})
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert hass.states.get(entity_id).state == STATE_ON
@@ -350,9 +350,9 @@ async def test_update_check_with_same_numeric_version(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
-            ATTR_ENTITY_ID: "update.mock_dimmable_light_firmware",
+            CommonServiceArgument.ENTITY_ID: "update.mock_dimmable_light_firmware",
         },
         blocking=True,
     )

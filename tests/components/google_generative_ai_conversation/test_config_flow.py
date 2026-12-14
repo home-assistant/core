@@ -26,8 +26,10 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     CONF_TOP_K,
     CONF_TOP_P,
     CONF_USE_GOOGLE_SEARCH_TOOL,
+    CONF_VOICE,
     DEFAULT_AI_TASK_NAME,
     DEFAULT_CONVERSATION_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TTS_NAME,
     DOMAIN,
@@ -35,6 +37,7 @@ from homeassistant.components.google_generative_ai_conversation.const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_HARM_BLOCK_THRESHOLD,
+    RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_STT_MODEL,
     RECOMMENDED_STT_OPTIONS,
@@ -188,6 +191,12 @@ async def test_form(hass: HomeAssistant) -> None:
             "title": DEFAULT_STT_NAME,
             "unique_id": None,
         },
+        {
+            "subentry_type": "live",
+            "data": RECOMMENDED_LIVE_OPTIONS,
+            "title": DEFAULT_LIVE_NAME,
+            "unique_id": None,
+        },
     ]
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -223,6 +232,7 @@ async def test_duplicate_entry(hass: HomeAssistant) -> None:
         ("stt", RECOMMENDED_STT_OPTIONS),
         ("tts", RECOMMENDED_TTS_OPTIONS),
         ("ai_task_data", RECOMMENDED_AI_TASK_OPTIONS),
+        ("live", RECOMMENDED_LIVE_OPTIONS),
     ],
 )
 async def test_creating_subentry(
@@ -857,6 +867,30 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.usefixtures("mock_init_component")
+async def test_reauth_flow_loaded_entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the reauth flow of a loaded entry, which has an update listener."""
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "api"
+
+    with (
+        patch("google.genai.models.AsyncModels.list"),
+        patch.object(hass.config_entries, "async_reload") as mock_reload,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"api_key": "1234"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {"api_key": "1234"}
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
 @pytest.mark.parametrize(
     ("current_llm_apis", "suggested_llm_apis", "expected_options"),
     [
@@ -911,6 +945,40 @@ async def test_reconfigure_conversation_subentry_llm_api_schema(
     assert [
         opt["value"] for opt in field_schema.config.get("options")
     ] == expected_options
+
+
+async def test_creating_live_subentry(
+    hass: HomeAssistant,
+    mock_init_component: None,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a Live agent has a voice, and no model to select."""
+    with patch("google.genai.models.AsyncModels.list") as mock_list_models:
+        result = await hass.config_entries.subentries.async_init(
+            (mock_config_entry.entry_id, "live"),
+            context={"source": config_entries.SOURCE_USER},
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert {key.schema for key in result["data_schema"].schema} == {
+        CONF_NAME,
+        CONF_PROMPT,
+        CONF_LLM_HASS_API,
+        CONF_VOICE,
+    }
+    mock_list_models.assert_not_called()
+
+    options = {
+        CONF_PROMPT: "You are Mario",
+        CONF_LLM_HASS_API: ["assist"],
+        CONF_VOICE: "kore",
+    }
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_NAME: "Mock name", **options}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == options
 
 
 async def test_subentry_chat_model_labels_keep_the_full_model_id(

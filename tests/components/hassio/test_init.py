@@ -81,7 +81,7 @@ from homeassistant.components.hassio.services import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.http.const import DATA_SUPERVISOR_USER
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
@@ -1367,7 +1367,7 @@ async def test_coordinator_updates(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
             "entity_id": [
                 "update.home_assistant_core_update",
@@ -1389,7 +1389,7 @@ async def test_coordinator_updates(
     supervisor_client.reload_updates.side_effect = SupervisorError("Unknown")
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
             "entity_id": [
                 "update.home_assistant_core_update",
@@ -1438,7 +1438,7 @@ async def test_coordinator_updates_stats_entities_enabled(
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
             "entity_id": [
                 "update.home_assistant_core_update",
@@ -1459,7 +1459,7 @@ async def test_coordinator_updates_stats_entities_enabled(
     supervisor_client.reload_updates.side_effect = SupervisorError("Unknown")
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
             "entity_id": [
                 "update.home_assistant_core_update",
@@ -1574,7 +1574,7 @@ async def test_deprecated_installation_issue_os_armv7(
         await hass.async_block_till_done()
         await hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
+            HomeAssistantService.UPDATE_ENTITY,
             {
                 "entity_id": [
                     "update.home_assistant_core_update",
@@ -1637,7 +1637,7 @@ async def test_deprecated_installation_issue_32bit_os(
         await hass.async_block_till_done()
         await hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
+            HomeAssistantService.UPDATE_ENTITY,
             {
                 "entity_id": [
                     "update.home_assistant_core_update",
@@ -1698,7 +1698,7 @@ async def test_deprecated_installation_issue_32bit_supervised(
         await hass.async_block_till_done()
         await hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
+            HomeAssistantService.UPDATE_ENTITY,
             {
                 "entity_id": [
                     "update.home_assistant_core_update",
@@ -1763,7 +1763,7 @@ async def test_deprecated_installation_issue_64bit_supervised(
         await hass.async_block_till_done()
         await hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
+            HomeAssistantService.UPDATE_ENTITY,
             {
                 "entity_id": [
                     "update.home_assistant_core_update",
@@ -1824,7 +1824,7 @@ async def test_deprecated_installation_issue_supported_board(
         await hass.async_block_till_done()
         await hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
+            HomeAssistantService.UPDATE_ENTITY,
             {
                 "entity_id": [
                     "update.home_assistant_core_update",

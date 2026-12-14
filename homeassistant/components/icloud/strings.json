@@ -11,8 +11,10 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "send_verification_code": "Failed to send verification code",
+      "sms_code_not_requested": "Request a new verification code before submitting an SMS code. If no SMS arrives, use a code shown on an Apple device instead.",
       "unknown": "[%key:common::config_flow::error::unknown%]",
-      "validate_verification_code": "Failed to verify your verification code, try again"
+      "validate_verification_code": "Failed to verify your verification code, try again",
+      "verification_code_expired": "That verification code is no longer valid; a new one has been requested"
     },
     "initiate_flow": {
       "user": "[%key:common::config_flow::initiate_flow::account%]"
@@ -49,10 +51,11 @@
       },
       "verification_code": {
         "data": {
+          "code_from_apple_device": "Code was shown on an Apple device",
           "request_new_code": "Request a new verification code",
           "verification_code": "Verification code"
         },
-        "description": "Please enter the verification code you just received from Apple",
+        "description": "Enter your verification code. Keep \"Code was shown on an Apple device\" enabled for a code displayed on an iPhone, iPad, or Mac after selecting Allow. Turn it off for a code received by SMS. Leave \"Request a new verification code\" off when submitting a code.",
         "title": "Apple Account code"
       }
     }
@@ -145,6 +148,36 @@
       },
       "owner": {
         "name": "Owner"
+      },
+      "storage_backup": {
+        "name": "Backup storage"
+      },
+      "storage_docs": {
+        "name": "Documents storage"
+      },
+      "storage_free": {
+        "name": "Available storage"
+      },
+      "storage_mail": {
+        "name": "Mail storage"
+      },
+      "storage_media": {
+        "name": "{name} storage"
+      },
+      "storage_messages": {
+        "name": "Messages storage"
+      },
+      "storage_percentage": {
+        "name": "Storage usage"
+      },
+      "storage_photos": {
+        "name": "Photos storage"
+      },
+      "storage_total": {
+        "name": "Total storage"
+      },
+      "storage_used": {
+        "name": "Used storage"
       }
     }
   },

@@ -15,30 +15,10 @@ from syrupy.filters import props
 
 from homeassistant.components.bluesound.const import ATTR_MASTER, DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_JOIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
     BrowseMedia,
     MediaClass,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -46,11 +26,10 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
     EVENT_STATE_CHANGED,
     EVENT_STATE_REPORTED,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
@@ -63,10 +42,10 @@ from .conftest import PlayerMocks
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_PLAY, "play"),
-        (SERVICE_MEDIA_NEXT_TRACK, "skip"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "back"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_PLAY, "play"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "skip"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "back"),
     ],
 )
 async def test_simple_actions(
@@ -80,7 +59,7 @@ async def test_simple_actions(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.player_name1111"},
+        {TargetKey.ENTITY_ID: "media_player.player_name1111"},
         blocking=True,
     )
 
@@ -233,7 +212,9 @@ async def test_status_updated(
     """Test the media player status updated."""
     pre_state = hass.states.get("media_player.player_name1111")
     assert pre_state.state == "playing"
-    assert pre_state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.1
+    assert (
+        pre_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.1
+    )
 
     status = player_mocks.player_data.status_long_polling_mock.get()
     status = dataclasses.replace(status, state="pause", volume=50, etag="changed")
@@ -246,7 +227,9 @@ async def test_status_updated(
     post_state = hass.states.get("media_player.player_name1111")
 
     assert post_state.state == MediaPlayerState.PAUSED
-    assert post_state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.5
+    assert (
+        post_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.5
+    )
 
 
 async def test_unavailable_when_offline(
@@ -437,7 +420,7 @@ async def test_attr_group_members(
 ) -> None:
     """Test the media player grouping for leader."""
     attr_group_members = hass.states.get("media_player.player_name1111").attributes.get(
-        ATTR_GROUP_MEMBERS
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
     )
     assert attr_group_members is None
 
@@ -452,7 +435,7 @@ async def test_attr_group_members(
     await hass.async_block_till_done()
 
     attr_group_members = hass.states.get("media_player.player_name1111").attributes.get(
-        ATTR_GROUP_MEMBERS
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
     )
 
     assert attr_group_members == [
@@ -516,7 +499,7 @@ async def test_attr_group_members_after_entity_id_change(
     await hass.async_block_till_done()
 
     attr_group_members = hass.states.get(leader_entity_id).attributes.get(
-        ATTR_GROUP_MEMBERS
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
     )
     assert attr_group_members == [leader_entity_id, follower_entity_id]
     # The renamed player's state is written once under the new entity_id; a
@@ -688,51 +671,58 @@ async def test_unjoin_player_error(
 @pytest.mark.parametrize(
     ("service", "service_data", "method"),
     [
-        pytest.param(SERVICE_MEDIA_PLAY, {}, "play", id="play"),
-        pytest.param(SERVICE_MEDIA_PAUSE, {}, "pause", id="pause"),
-        pytest.param(SERVICE_MEDIA_STOP, {}, "stop", id="stop"),
-        pytest.param(SERVICE_MEDIA_NEXT_TRACK, {}, "skip", id="next_track"),
-        pytest.param(SERVICE_MEDIA_PREVIOUS_TRACK, {}, "back", id="previous_track"),
-        pytest.param(SERVICE_CLEAR_PLAYLIST, {}, "clear", id="clear_playlist"),
+        pytest.param(MediaPlayerService.MEDIA_PLAY, {}, "play", id="play"),
+        pytest.param(MediaPlayerService.MEDIA_PAUSE, {}, "pause", id="pause"),
+        pytest.param(MediaPlayerService.MEDIA_STOP, {}, "stop", id="stop"),
+        pytest.param(MediaPlayerService.MEDIA_NEXT_TRACK, {}, "skip", id="next_track"),
         pytest.param(
-            SERVICE_SHUFFLE_SET, {ATTR_MEDIA_SHUFFLE: True}, "shuffle", id="shuffle"
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK, {}, "back", id="previous_track"
         ),
         pytest.param(
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "input1"},
+            MediaPlayerService.CLEAR_PLAYLIST, {}, "clear", id="clear_playlist"
+        ),
+        pytest.param(
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: True},
+            "shuffle",
+            id="shuffle",
+        ),
+        pytest.param(
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "input1"},
             "play_url",
             id="select_input",
         ),
         pytest.param(
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "preset1"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "preset1"},
             "load_preset",
             id="select_preset",
         ),
         pytest.param(
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_MEDIA_CONTENT_TYPE: "music",
-                ATTR_MEDIA_CONTENT_ID: "http://example.com/song.mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "music",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/song.mp3",
             },
             "play_url",
             id="play_media",
         ),
         pytest.param(
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
             "volume",
             id="volume_set",
         ),
         pytest.param(
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             "volume",
             id="volume_mute",
         ),
         pytest.param(
-            SERVICE_JOIN,
-            {ATTR_GROUP_MEMBERS: "media_player.player_name2222"},
+            MediaPlayerService.JOIN,
+            {MediaPlayerServiceArgument.GROUP_MEMBERS: "media_player.player_name2222"},
             "add_followers",
             id="join",
         ),
@@ -756,7 +746,7 @@ async def test_action_error(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "media_player.player_name1111", **service_data},
+            {TargetKey.ENTITY_ID: "media_player.player_name1111", **service_data},
             blocking=True,
         )
 
@@ -779,7 +769,7 @@ async def test_media_image_relative_url(
 
     state = hass.states.get("media_player.player_name1111")
     client = await hass_client()
-    response = await client.get(state.attributes[ATTR_ENTITY_PICTURE])
+    response = await client.get(state.attributes[EntityStateAttribute.ENTITY_PICTURE])
 
     assert await response.read() == b"image"
 
@@ -800,8 +790,8 @@ async def test_media_position_and_duration_unknown(
     await hass.async_block_till_done()
 
     attributes = hass.states.get("media_player.player_name1111").attributes
-    assert ATTR_MEDIA_POSITION not in attributes
-    assert ATTR_MEDIA_DURATION not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_DURATION not in attributes
 
 
 @pytest.mark.parametrize(
@@ -832,7 +822,9 @@ async def test_source(
     await hass.async_block_till_done()
 
     assert (
-        hass.states.get("media_player.player_name1111").attributes[ATTR_INPUT_SOURCE]
+        hass.states.get("media_player.player_name1111").attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
         == source
     )
 

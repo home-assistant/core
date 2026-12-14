@@ -1,5 +1,6 @@
 """Tests for setting up the KEBA charging station integration."""
 
+import logging
 from typing import Any
 from unittest.mock import MagicMock, call
 
@@ -9,6 +10,7 @@ import pytest
 from homeassistant.components.keba.const import DOMAIN, KebaService
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .conftest import HOST, async_advance, async_seconds_until_poll, async_settle
@@ -72,22 +74,23 @@ async def test_setup_failsafe_rejected(
     assert hass.states.get("sensor.keba_p30_charging_power") is not None
 
 
-async def test_setup_unreachable_station_currently_raises(
+async def test_setup_unreachable_station(
     hass: HomeAssistant,
     mock_keba: MagicMock,
     freezer: FrozenDateTimeFactory,
     keba_config: dict[str, Any],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test an unreachable station fails setup with an unhandled error."""
+    """Test an unreachable station fails setup with an error, not a traceback."""
     mock_keba.setup.side_effect = ConnectionError("no reply")
 
     assert not await async_setup_component(hass, DOMAIN, keba_config)
     await hass.async_block_till_done()
 
-    assert "Error during setup of component keba" in caplog.text
-    assert "Could not find a charging station" not in caplog.text
-    mock_keba.request_data.assert_not_awaited()
+    assert f"Could not find a charging station at {HOST}" in caplog.text
+    assert "Error during setup of component keba" not in caplog.text
+    mock_keba.set_failsafe.assert_not_awaited()
+    assert not hass.services.has_service(DOMAIN, KebaService.REQUEST_DATA)
     await async_advance(hass, freezer, 60)
     mock_keba.request_data.assert_not_awaited()
 
@@ -155,3 +158,24 @@ async def test_command_switches_to_fast_polling(
     assert [
         await async_seconds_until_poll(hass, freezer, setup_keba) for _ in range(5)
     ] == [2, 2, 2, 2, 5]
+
+
+async def test_removed_entity_stops_listening(
+    hass: HomeAssistant,
+    setup_keba: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an entity that is removed no longer listens for the station's data."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.keba")
+    await async_seconds_until_poll(hass, freezer, setup_keba)
+    assert "Notifying 10 listeners" in caplog.text
+
+    entity_registry.async_remove("sensor.keba_p30_charging_power")
+    await hass.async_block_till_done()
+    caplog.clear()
+    await async_seconds_until_poll(hass, freezer, setup_keba)
+
+    assert "Notifying 9 listeners" in caplog.text
+    assert hass.states.get("sensor.keba_p30_charging_power") is None
