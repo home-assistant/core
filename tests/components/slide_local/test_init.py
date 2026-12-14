@@ -115,6 +115,37 @@ async def test_remove_stale_device_while_setup_is_retrying(
     assert device_registry.async_get(device.id) is None
 
 
+async def test_remove_child_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a child device without its own MAC cannot be removed."""
+    assert await async_setup_component(hass, CONFIG_DOMAIN, {})
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    parent = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, "1234567890ab"), mock_config_entry.entry_id
+    )
+    assert parent is not None
+    child = device_registry.async_get_or_create_child(
+        config_entry_id=mock_config_entry.entry_id,
+        parent_device_id=parent.id,
+        identifiers={(DOMAIN, "child")},
+    )
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "config/device_registry/remove", "device_id": child.id}
+    )
+    response = await client.receive_json()
+
+    assert not response["success"]
+    assert device_registry.async_get(child.id) is not None
+    assert device_registry.async_get(parent.id) is not None
+
+
 async def test_remove_device_matching_config_entry_unique_id(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

@@ -59,6 +59,8 @@ async def test_pressing_button(
     [
         pytest.param(None, ClientConnectionError, "calibration_error", id="offline"),
         pytest.param(None, None, "calibration_error", id="no-data"),
+        pytest.param(None, AuthenticationFailed, "calibration_error", id="auth"),
+        pytest.param(None, DigestAuthCalcError, "calibration_error", id="digest"),
         pytest.param(
             {**get_data(), "mac": "112233445566"},
             None,

@@ -695,6 +695,83 @@ async def test_discovery_retries_are_bounded(
 
 @DISCOVERY_PARAMS
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_discovery_stops_retrying_when_host_changes(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Test a retry does not overwrite an address updated during the delay."""
+    mock_config_entry.add_to_hass(hass)
+    discovery_info = replace(
+        discovery_info,
+        ip_address=ip_address("127.0.0.3"),
+        ip_addresses=[ip_address("127.0.0.3")],
+    )
+    mock_slide_api.slide_info.side_effect = ClientConnectionError
+
+    async def update_host(delay: float) -> None:
+        hass.config_entries.async_update_entry(
+            mock_config_entry,
+            data={**mock_config_entry.data, CONF_HOST: "127.0.0.4"},
+        )
+
+    with patch(
+        "homeassistant.components.slide_local.config_flow.sleep",
+        side_effect=update_host,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=discovery_info
+        )
+
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "127.0.0.4"
+    mock_slide_api.slide_info.assert_awaited_once_with("127.0.0.3")
+
+
+@DISCOVERY_PARAMS
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_discovery_does_not_overwrite_host_changed_during_probe(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    source: str,
+    discovery_info: ZeroconfServiceInfo,
+) -> None:
+    """Test a successful probe does not overwrite a newer host update."""
+    mock_config_entry.add_to_hass(hass)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slide_info(host: str) -> dict[str, Any]:
+        started.set()
+        await release.wait()
+        return get_data()
+
+    mock_slide_api.slide_info.side_effect = slide_info
+    discovery_info = replace(
+        discovery_info,
+        ip_address=ip_address("127.0.0.3"),
+        ip_addresses=[ip_address("127.0.0.3")],
+    )
+    pending = asyncio.create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=discovery_info
+        )
+    )
+    await started.wait()
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_HOST: "127.0.0.4"}
+    )
+    release.set()
+
+    assert (await pending)["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == "127.0.0.4"
+
+
+@DISCOVERY_PARAMS
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_same_host_discovery_does_not_cancel_new_address_probe(
     hass: HomeAssistant,
     mock_slide_api: AsyncMock,
