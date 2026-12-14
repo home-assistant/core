@@ -18,6 +18,7 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.exceptions import HomeAssistantError
 
 TCP_USER_INPUT = {CONF_HOST: "1.1.1.1", CONF_PORT: 502, CONF_UNIT: 1}
 TCP_ENTRY_DATA = {CONF_TYPE: TYPE_TCP, **TCP_USER_INPUT}
@@ -234,9 +235,18 @@ async def test_form_shared_link_conflict(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [
+        Exception,
+        # Only the dedicated error means an incompatible shared connection
+        HomeAssistantError,
+    ],
+)
 async def test_form_unknown_exception(
     hass: HomeAssistant,
     mock_get_temporary_modbus_unit: MagicMock,
+    exception: type[Exception],
 ) -> None:
     """Test we handle unknown exception."""
     result = await hass.config_entries.flow.async_init(
@@ -247,7 +257,7 @@ async def test_form_unknown_exception(
     )
 
     temporary_unit = mock_get_temporary_modbus_unit.side_effect
-    mock_get_temporary_modbus_unit.side_effect = Exception
+    mock_get_temporary_modbus_unit.side_effect = exception
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
