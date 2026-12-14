@@ -126,6 +126,7 @@ async def async_setup_entry(
             "",
         )
         for sensor_description in BINARY_SENSOR_TYPES
+        if not coordinator.battery_missing
     )
     async_add_entities(entities)
 

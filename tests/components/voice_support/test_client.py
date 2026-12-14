@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
-import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -259,6 +258,51 @@ async def test_start_run_unreachable(
             },
             id="endpoint",
         ),
+        pytest.param(
+            AudioRunRequest(
+                satellite_id="assist_satellite.kitchen",
+                wake_word_phrase="okay nabu",
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": "assist_satellite.kitchen",
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 0,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_without_wake_word_audio",
+        ),
+        pytest.param(
+            AudioRunRequest(
+                wake_word_phrase="okay nabu",
+                wake_word_audio_ms=0,
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": None,
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 0,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_with_empty_wake_word_audio",
+        ),
+        pytest.param(
+            AudioRunRequest(
+                wake_word_phrase="hey jarvis",
+                wake_word_audio_ms=500,
+                silence_seconds=1.0,
+            ),
+            {
+                "type": "run-start",
+                "satellite_id": None,
+                "wake_word_phrase": None,
+                "wake_word_audio_ms": 500,
+                "silence_seconds": 1.0,
+            },
+            id="endpoint_after_unknown_wake_word",
+        ),
     ],
 )
 @pytest.mark.usefixtures("app_info")
@@ -477,7 +521,6 @@ async def test_run_app_breaks_off(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test an app whose answers cannot be read any more is given up on."""
-    caplog.set_level(logging.DEBUG)
     websocket = FakeWebsocket([(0, aiohttp.ClientConnectionError("gone"))])
     run = _run(hass, websocket, _audio(WAKE, COMMAND))
 
@@ -638,7 +681,6 @@ async def test_run_answers(
     logged: str,
 ) -> None:
     """Test what each of the app's messages leaves in the run."""
-    caplog.set_level(logging.DEBUG)
     websocket = FakeWebsocket([(0, answer)])
     run = _run(hass, websocket, _audio())
     await asyncio.sleep(0)

@@ -1,6 +1,6 @@
 {
   "domain": "iammeter",
-  "name": "IAMMETER",
+  "name": "IamMeter",
   "categories": ["energy.meters_monitoring"],
   "codeowners": ["@lewei50", "@IAMMETER", "@miwyf"],
   "config_flow": true,

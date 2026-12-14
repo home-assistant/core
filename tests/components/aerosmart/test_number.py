@@ -9,8 +9,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.aerosmart.number import NUMBER_DESCRIPTIONS
-from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, SERVICE_SET_VALUE
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_UNIT_OF_MEASUREMENT
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -33,7 +33,7 @@ async def test_number_entities_and_writes(
     room = hass.states.get(ROOM_SETPOINT)
     assert room is not None
     assert room.state == "21.0"
-    assert room.attributes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
+    assert room.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
     hot_water = hass.states.get(HOT_WATER_SETPOINT)
     assert hot_water is not None
     assert hot_water.state == "50.0"
@@ -49,8 +49,8 @@ async def test_number_entities_and_writes(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: ROOM_SETPOINT, "value": 21.5},
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: ROOM_SETPOINT, "value": 21.5},
             blocking=True,
         )
 
@@ -58,8 +58,8 @@ async def test_number_entities_and_writes(
     update_listeners.assert_called_once_with()
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: HOT_WATER_SETPOINT, "value": 51.5},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: HOT_WATER_SETPOINT, "value": 51.5},
         blocking=True,
     )
 
@@ -90,8 +90,8 @@ async def test_fahrenheit_write_is_normalized_to_register_precision(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: ROOM_SETPOINT, "value": 70},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: ROOM_SETPOINT, "value": 70},
         blocking=True,
     )
 
@@ -119,8 +119,8 @@ async def test_number_write_error_is_translated(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: ROOM_SETPOINT, "value": 21.5},
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: ROOM_SETPOINT, "value": 21.5},
             blocking=True,
         )
 
@@ -152,8 +152,8 @@ async def test_number_read_back_error_is_translated(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: ROOM_SETPOINT, "value": 21.5},
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: ROOM_SETPOINT, "value": 21.5},
             blocking=True,
         )
 

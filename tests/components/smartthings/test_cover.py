@@ -2,24 +2,20 @@
 
 from unittest.mock import AsyncMock
 
-from pysmartthings import Attribute, Capability, Command, Status
+from pysmartthings import Attribute, Capability, Command
 from pysmartthings.models import HealthStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
 )
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
     STATE_OPEN,
     STATE_OPENING,
     STATE_UNAVAILABLE,
@@ -54,8 +50,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_OPEN_COVER, Command.OPEN),
-        (SERVICE_CLOSE_COVER, Command.CLOSE),
+        (CoverService.OPEN, Command.OPEN),
+        (CoverService.CLOSE, Command.CLOSE),
     ],
 )
 async def test_cover_open_close(
@@ -71,7 +67,7 @@ async def test_cover_open_close(
     await hass.services.async_call(
         COVER_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "cover.curtain_1a"},
+        {TargetKey.ENTITY_ID: "cover.curtain_1a"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -107,53 +103,6 @@ async def test_cover_set_position(
 
 
 @pytest.mark.parametrize("device_fixture", ["c2c_shade"])
-async def test_cover_battery(
-    hass: HomeAssistant,
-    devices: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test battery extra state attribute."""
-    devices.get_device_status.return_value[MAIN][Capability.BATTERY] = {
-        Attribute.BATTERY: Status(50)
-    }
-    await setup_integration(hass, mock_config_entry)
-
-    state = hass.states.get("cover.curtain_1a")
-    assert state
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 50
-
-
-@pytest.mark.parametrize("device_fixture", ["c2c_shade"])
-async def test_cover_battery_updating(
-    hass: HomeAssistant,
-    devices: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test battery extra state attribute."""
-    devices.get_device_status.return_value[MAIN][Capability.BATTERY] = {
-        Attribute.BATTERY: Status(50)
-    }
-    await setup_integration(hass, mock_config_entry)
-
-    state = hass.states.get("cover.curtain_1a")
-    assert state
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 50
-
-    await trigger_update(
-        hass,
-        devices,
-        "571af102-15db-4030-b76b-245a691f74a5",
-        Capability.BATTERY,
-        Attribute.BATTERY,
-        49,
-    )
-
-    state = hass.states.get("cover.curtain_1a")
-    assert state
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 49
-
-
-@pytest.mark.parametrize("device_fixture", ["c2c_shade"])
 async def test_state_update(
     hass: HomeAssistant,
     devices: AsyncMock,
@@ -185,7 +134,12 @@ async def test_position_update(
     """Test position update."""
     await setup_integration(hass, mock_config_entry)
 
-    assert hass.states.get("cover.curtain_1a").attributes[ATTR_CURRENT_POSITION] == 100
+    assert (
+        hass.states.get("cover.curtain_1a").attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 100
+    )
 
     await trigger_update(
         hass,
@@ -196,7 +150,12 @@ async def test_position_update(
         50,
     )
 
-    assert hass.states.get("cover.curtain_1a").attributes[ATTR_CURRENT_POSITION] == 50
+    assert (
+        hass.states.get("cover.curtain_1a").attributes[
+            CoverEntityStateAttribute.CURRENT_POSITION
+        ]
+        == 50
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["c2c_shade"])

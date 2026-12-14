@@ -1,50 +1,77 @@
-"""IAMMETER integration."""
+"""The IamMeter integration."""
 
-from homeassistant.const import Platform
+from asyncio import timeout
+from datetime import timedelta
+import logging
+from typing import Any
+
+from iammeter.client import Client
+from requests import RequestException
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers import config_validation as cv, debounce
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
-from .coordinator import IammeterConfigEntry, IammeterDataUpdateCoordinator
 
+_LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
+type IammeterConfigEntry = ConfigEntry[DataUpdateCoordinator[dict[str, Any]]]
 
 
-def migrate_pf_unit(registry: er.EntityRegistry, entity: er.RegistryEntry) -> None:
-    """Reset the implicit PF unit while preserving an explicit user preference."""
-    if "unit_of_measurement" not in entity.options.get("sensor", {}):
-        registry.async_update_entity_options(
-            entity.entity_id,
-            "sensor.private",
-            {
-                **entity.options.get("sensor.private", {}),
-                "suggested_unit_of_measurement": None,
-            },
-        )
-
-
-async def async_migrate_entry(hass: HomeAssistant, entry: IammeterConfigEntry) -> None:
-    """Migrate the default PF display, preserving explicit unit preferences."""
-    if entry.minor_version < 2:
-        registry = er.async_get(hass)
-        for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
-            if (
-                entity.original_device_class == "power_factor"
-                or entity.unique_id.startswith(f"{entry.unique_id}_PF_")
-            ):
-                migrate_pf_unit(registry, entity)
-        hass.config_entries.async_update_entry(entry, minor_version=2)
+async def async_read_meter(hass: HomeAssistant, client: Client) -> dict[str, Any]:
+    """Read the meter and require an identity for its entities."""
+    try:
+        async with timeout(8):
+            data: dict[str, Any] = await hass.async_add_executor_job(client.get_data)
+    except (
+        RequestException,
+        TimeoutError,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        UnboundLocalError,
+    ) as err:
+        raise UpdateFailed("Unable to read the meter") from err
+    if (
+        not isinstance(data.get("sn"), str)
+        or not data["sn"].strip()
+        or not data.get("Model")
+    ):
+        raise UpdateFailed("Missing meter identity")
+    return data
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IammeterConfigEntry) -> None:
-    """Set up IAMMETER from a config entry."""
-    coordinator = IammeterDataUpdateCoordinator(hass, entry)
+    """Set up the meter from a config entry."""
+    client = Client(entry.data[CONF_HOST], entry.data[CONF_PORT])
+
+    async def async_update_data() -> dict[str, Any]:
+        data = await async_read_meter(hass, client)
+        if data["sn"] != entry.unique_id:
+            raise UpdateFailed("Unexpected meter serial number")
+        return data
+
+    coordinator = DataUpdateCoordinator(
+        hass,
+        _LOGGER,
+        config_entry=entry,
+        name=entry.title,
+        update_method=async_update_data,
+        update_interval=timedelta(seconds=30),
+        request_refresh_debouncer=debounce.Debouncer(
+            hass, _LOGGER, cooldown=0.3, immediate=True
+        ),
+    )
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: IammeterConfigEntry) -> None:
-    """Unload an IAMMETER config entry."""
+    """Unload the meter."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

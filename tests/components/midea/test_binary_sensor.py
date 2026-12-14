@@ -4,6 +4,7 @@ from collections.abc import Callable
 from unittest.mock import patch
 
 from midealocal.const import DeviceType
+from midealocal.devices.a1 import DeviceAttributes as A1Attributes
 from midealocal.devices.ac import DeviceAttributes as ACAttributes
 from midealocal.devices.b0 import DeviceAttributes as B0Attributes
 from midealocal.devices.ca import DeviceAttributes as CAAttributes
@@ -44,6 +45,18 @@ def _ac_device() -> DummyDevice:
             ACAttributes.indoor_humidity: 50,
             ACAttributes.full_dust: True,
             ACAttributes.water_pump_running: True,
+            ACAttributes.error_code: 0,
+        },
+    )
+
+
+def _a1_device() -> DummyDevice:
+    return DummyDevice(
+        DeviceType.A1,
+        attributes={
+            A1Attributes.power: True,
+            A1Attributes.tank_full: False,
+            A1Attributes.error_code: 0x25,
         },
     )
 
@@ -120,6 +133,7 @@ def _dc_device() -> DummyDevice:
 @pytest.mark.parametrize(
     "device",
     [
+        pytest.param(_a1_device(), id="a1"),
         pytest.param(_ac_device(), id="ac"),
         pytest.param(_b0_device(), id="b0"),
         pytest.param(_ca_device(), id="ca"),
@@ -202,3 +216,33 @@ async def test_binary_sensor_unknown_for_non_bool_value(
     state = hass.states.get(entity_entry.entity_id)
     assert state is not None
     assert state.state == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expected_state"),
+    [
+        pytest.param(0, "off", id="no_error"),
+        pytest.param(0x25, "on", id="error"),
+        pytest.param(None, "unknown", id="unset"),
+    ],
+)
+async def test_error_binary_sensor(
+    hass: HomeAssistant,
+    mock_config_entry: Callable[[DummyDevice], MockConfigEntry],
+    set_device_attribute: SetDeviceAttribute,
+    error_code: int | None,
+    expected_state: str,
+) -> None:
+    """Test the problem binary_sensor follows the device error code."""
+    device = _ac_device()
+    config_entry = mock_config_entry(device)
+    with patch("homeassistant.components.midea._PLATFORMS", [Platform.BINARY_SENSOR]):
+        await setup_integration(hass, config_entry, device)
+
+    entity_entry = entity_entries(hass, config_entry)[f"{TEST_DEVICE_ID}_error"]
+
+    await set_device_attribute(device, ACAttributes.error_code, error_code)
+
+    state = hass.states.get(entity_entry.entity_id)
+    assert state is not None
+    assert state.state == expected_state

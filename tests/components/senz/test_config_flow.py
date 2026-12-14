@@ -17,7 +17,6 @@ from homeassistant.components.senz.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_entry_oauth2_flow
-from homeassistant.setup import async_setup_component
 
 from .const import CLIENT_ID, CLIENT_SECRET, ENTRY_UNIQUE_ID
 
@@ -33,9 +32,6 @@ async def test_full_flow(
     access_token: str,
 ) -> None:
     """Check full flow."""
-    await async_setup_component(hass, DOMAIN, {})
-    await hass.async_block_till_done()
-
     await async_import_client_credential(
         hass, DOMAIN, ClientCredential(CLIENT_ID, CLIENT_SECRET), "cred"
     )

@@ -5,11 +5,10 @@ from typing import Any, override
 from pylitejet import LiteJet, LiteJetError
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_TRANSITION,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -104,7 +103,10 @@ class LiteJetLight(LightEntity):
         # If neither attribute is specified then the simple activate load
         # LiteJet API will use the per-light default brightness and
         # transition values programmed in the LiteJet system.
-        if ATTR_BRIGHTNESS not in kwargs and ATTR_TRANSITION not in kwargs:
+        if (
+            LightServiceArgument.BRIGHTNESS not in kwargs
+            and LightServiceArgument.TRANSITION not in kwargs
+        ):
             try:
                 await self._lj.activate_load(self._index)
             except LiteJetError as exc:
@@ -114,8 +116,8 @@ class LiteJetLight(LightEntity):
         # If either attribute is specified then Home Assistant must
         # control both values.
         default_transition = self._config_entry.options.get(CONF_DEFAULT_TRANSITION, 0)
-        transition = kwargs.get(ATTR_TRANSITION, default_transition)
-        brightness = int(kwargs.get(ATTR_BRIGHTNESS, 255) / 255 * 99)
+        transition = kwargs.get(LightServiceArgument.TRANSITION, default_transition)
+        brightness = int(kwargs.get(LightServiceArgument.BRIGHTNESS, 255) / 255 * 99)
 
         try:
             await self._lj.activate_load_at(self._index, brightness, int(transition))
@@ -125,9 +127,11 @@ class LiteJetLight(LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
-        if ATTR_TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs:
             try:
-                await self._lj.activate_load_at(self._index, 0, kwargs[ATTR_TRANSITION])
+                await self._lj.activate_load_at(
+                    self._index, 0, kwargs[LightServiceArgument.TRANSITION]
+                )
             except LiteJetError as exc:
                 raise HomeAssistantError from exc
             return

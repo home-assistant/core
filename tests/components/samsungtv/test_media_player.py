@@ -34,10 +34,9 @@ from samsungtvws.remote import ChannelEmitCommand, SendRemoteKey
 from websockets.exceptions import ConnectionClosedError, WebSocketException
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
     MediaPlayerDeviceClass,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -53,9 +52,6 @@ from homeassistant.components.samsungtv.const import (
 )
 from homeassistant.components.samsungtv.media_player import SUPPORT_SAMSUNGTV
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_SUPPORTED_FEATURES,
     CONF_HOST,
     CONF_MAC,
     CONF_METHOD,
@@ -67,6 +63,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -704,7 +701,7 @@ async def test_name(hass: HomeAssistant) -> None:
     """Test for name property."""
     await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Mock Title"
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Mock Title"
 
 
 async def test_state(
@@ -739,7 +736,9 @@ async def test_supported_features(hass: HomeAssistant) -> None:
     """Test for supported_features property."""
     await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == SUPPORT_SAMSUNGTV
+    )
 
 
 @pytest.mark.usefixtures("remote_legacy")
@@ -747,7 +746,9 @@ async def test_device_class(hass: HomeAssistant) -> None:
     """Test for device_class property."""
     await setup_samsungtv_entry(hass, ENTRYDATA_LEGACY)
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_DEVICE_CLASS] == MediaPlayerDeviceClass.TV
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == MediaPlayerDeviceClass.TV
+    )
 
 
 @pytest.mark.usefixtures("rest_api")
@@ -1320,8 +1321,8 @@ async def test_volume_control_upnp(hass: HomeAssistant, dmr_device: Mock) -> Non
     await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.44
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.44
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
 
     # Upnp action succeeds
     await hass.services.async_call(
@@ -1419,8 +1420,8 @@ async def test_upnp_subscribe_events(hass: HomeAssistant, dmr_device: Mock) -> N
     await setup_samsungtv_entry(hass, MOCK_ENTRY_WS)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.44
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.44
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
 
     # DMR Devices gets updated, and raise event
     dmr_device.volume_level = 0
@@ -1429,8 +1430,8 @@ async def test_upnp_subscribe_events(hass: HomeAssistant, dmr_device: Mock) -> N
 
     # State gets updated without the need to wait for next update
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
 
 
 @pytest.mark.usefixtures("remote_websocket", "rest_api")
