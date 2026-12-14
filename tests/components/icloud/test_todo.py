@@ -862,12 +862,14 @@ async def test_reminders_auth_error_is_an_auth_failure(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     reminders: MagicMock,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test that a rejected session from Reminders is an auth failure.
 
     A 421 is an authentication status, not an outage: turning it into a
     generic update failure means no reauth flow, and therefore no repair,
-    is ever raised for a session that cannot reach any webservice.
+    is ever raised for a session that cannot reach any webservice. It is
+    also not a PCS consent state, so the consent repair must not appear.
     """
     await _setup(hass, config_entry)
     coordinator = config_entry.runtime_data.reminders_coordinator
@@ -877,6 +879,11 @@ async def test_reminders_auth_error_is_an_auth_failure(
 
     with pytest.raises(ConfigEntryAuthFailed):
         await coordinator._async_update_data()
+
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
+        is None
+    )
 
 
 async def test_zone_not_found_is_tolerated(
@@ -1108,32 +1115,6 @@ async def test_pcs_access_error_is_tolerated(
     )
 
 
-async def test_pcs_auth_rejection_asks_the_user(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    reminders: MagicMock,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test that a 421 from the PCS endpoint is a reauth, not a consent state.
-
-    The same endpoint answers a dead session with an authentication status;
-    telling the user to approve access then would be misleading.
-    """
-    await _setup(hass, config_entry)
-    coordinator = config_entry.runtime_data.reminders_coordinator
-    reminders.lists.side_effect = PyiCloudAPIResponseException(
-        "Authentication required for Account.", 421
-    )
-
-    with pytest.raises(ConfigEntryAuthFailed):
-        await coordinator._async_update_data()
-
-    assert (
-        issue_registry.async_get_issue(DOMAIN, f"pcs_access_{config_entry.entry_id}")
-        is None
-    )
-
-
 async def test_pcs_access_error_stops_polling(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -1209,7 +1190,8 @@ async def test_pcs_access_error_recovers(
     reminders.lists.side_effect = None
     config_entry.runtime_data.listeners = []
     await hass.config_entries.async_reload(config_entry.entry_id)
-    await hass.async_block_till_done()
+    # The first Reminders fetch runs as a background task of the entry.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     coordinator = config_entry.runtime_data.reminders_coordinator
     assert coordinator is not None
