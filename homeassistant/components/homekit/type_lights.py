@@ -32,6 +32,7 @@ from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
     EventStateChangedData,
+    HassJob,
     HomeAssistant,
     State,
     callback,
@@ -89,6 +90,15 @@ LIGHT_COMMAND_WAIT_TIMEOUT = 10
 # next command go. The call itself is never cancelled.
 LIGHT_CALL_ABANDON_TIMEOUT = 30
 
+# How long a requested power state counts while the light has not confirmed
+# it. A light that is polled can confirm late or never.
+POWER_CONFIRM_TIMEOUT = 15
+
+# How long the curve waits after a turn-off the light has not confirmed. Twice
+# the polling interval of lights, since a point written too early switches the
+# light back on.
+CURVE_HOLD_AFTER_OFF = 60
+
 # Characteristics that only describe colour, never on/off intent.
 COLOR_ONLY_CHARS = {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
 
@@ -130,6 +140,47 @@ class _LightCommand:
         return replace(self, char_values=char_values, curve=False, sets_colour=False)
 
 
+class _ExpiringFlag:
+    """A flag that drops by itself when its lifetime is over."""
+
+    def __init__(self, hass: HomeAssistant, lifetime: int) -> None:
+        """Create the flag, not set."""
+        self._hass = hass
+        self._lifetime = lifetime
+        self._cancel: CALLBACK_TYPE | None = None
+
+    def __bool__(self) -> bool:
+        """Whether the flag is set."""
+        return self._cancel is not None
+
+    @callback
+    def set(self) -> None:
+        """Set the flag for a whole lifetime from now."""
+        self.clear()
+        self._cancel = async_call_later(
+            self._hass,
+            self._lifetime,
+            HassJob(self._async_expire, cancel_on_shutdown=True),
+        )
+
+    @callback
+    def restart(self) -> None:
+        """Count the lifetime again, if the flag is still set."""
+        if self:
+            self.set()
+
+    @callback
+    def clear(self) -> None:
+        """Drop the flag now."""
+        if self._cancel:
+            self._cancel()
+            self._cancel = None
+
+    @callback
+    def _async_expire(self, _now: datetime) -> None:
+        self._cancel = None
+
+
 class _LightCommandSlot:
     """Send the commands for one light one at a time.
 
@@ -155,11 +206,16 @@ class _LightCommandSlot:
         # What was asked of the power of the light and the entity has not
         # confirmed yet. It lives here, not on the accessory, so a reload does
         # not forget an Off that is still in flight. The tokens tell a request
-        # from a newer one when its call fails.
-        self.pending_turn_on = False
+        # from a newer one when its call ends.
+        self.pending_turn_on = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
         self.turn_on_token = 0
-        self.pending_turn_off = False
+        self.pending_turn_off = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
+        self.curve_hold = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
+        # The call of the newest turn-off has not returned. Bounded as well,
+        # for a call that never does.
+        self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
+        self._active_service: str | None = None
         self._waiting_value: _LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
@@ -175,8 +231,58 @@ class _LightCommandSlot:
             self.busy
             or self._abandoned
             or self.pending_turn_on
-            or self.pending_turn_off
+            or self.turn_off_blocks_colour
+            or self.turn_off_blocks_curve
         )
+
+    @property
+    def turn_off_blocks_colour(self) -> bool:
+        """Whether a turn-off still holds back a colour a person writes."""
+        return bool(self.pending_turn_off or self.off_in_flight)
+
+    @property
+    def turn_off_blocks_curve(self) -> bool:
+        """Whether a turn-off still holds back the points of the curve."""
+        return bool(self.curve_hold or self.off_in_flight)
+
+    @property
+    def holds_unsent_turn_off_only(self) -> bool:
+        """Whether a turn-off waits for its turn and none is on its way."""
+        return (
+            self._waiting is not None
+            and self._waiting.service == LightService.TURN_OFF
+            and self._active_service != LightService.TURN_OFF
+        )
+
+    @callback
+    def request_turn_off(self, *, confirmable: bool) -> int:
+        """Start the guards of a turn-off and return its token.
+
+        A light that is off already sends no state to confirm it, so colours of
+        a person are not held back then.
+        """
+        self.pending_turn_on.clear()
+        self.pending_turn_off.clear()
+        if confirmable:
+            self.pending_turn_off.set()
+        self.curve_hold.set()
+        self.off_in_flight.set()
+        self.turn_off_token += 1
+        return self.turn_off_token
+
+    @callback
+    def forget_turn_off(self) -> None:
+        """Drop the guards of a turn-off that no longer counts."""
+        self.pending_turn_off.clear()
+        self.curve_hold.clear()
+        self.off_in_flight.clear()
+
+    @callback
+    def turn_off_returned(self) -> None:
+        """Count the wait for the confirmation from the end of the call."""
+        self.off_in_flight.clear()
+        self.pending_turn_off.restart()
+        self.curve_hold.restart()
 
     @property
     def busy(self) -> bool:
@@ -262,6 +368,7 @@ class _LightCommandSlot:
         if task.done():
             return
         self._active = task
+        self._active_service = command.service
         self._abandon_timer = async_call_later(
             self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
         )
@@ -307,6 +414,7 @@ class _LightCommandSlot:
     def _release(self) -> None:
         """Free the slot for the next command, the one waiting first."""
         self._active = None
+        self._active_service = None
         waiting, self._waiting = self._waiting, None
         if waiting is None:
             return
@@ -618,9 +726,10 @@ class Light(HomeAccessory):
         if new_state and new_state.state in (STATE_ON, STATE_OFF):
             old_state = event.data["old_state"]
             if new_state.state == STATE_OFF:
-                self._light_commands.pending_turn_off = False
+                self._light_commands.pending_turn_off.clear()
+                self._light_commands.curve_hold.clear()
             elif old_state is None or old_state.state != STATE_ON:
-                self._light_commands.pending_turn_on = False
+                self._light_commands.pending_turn_on.clear()
         if (
             not self._adaptive_lighting_enabled
             and new_state
@@ -703,13 +812,13 @@ class Light(HomeAccessory):
 
     @property
     def turn_off_pending(self) -> bool:
-        """Whether a requested turn-off still waits for the entity to confirm."""
-        return self._light_commands.pending_turn_off
+        """Whether the curve still has to wait after a requested turn-off."""
+        return self._light_commands.turn_off_blocks_curve
 
     @property
     def turn_on_pending(self) -> bool:
         """Whether a requested turn-on still waits for the entity to confirm."""
-        return self._light_commands.pending_turn_on
+        return bool(self._light_commands.pending_turn_on)
 
     @callback
     def async_set_adaptive_color_temperature(self, mireds: int) -> None:
@@ -781,7 +890,7 @@ class Light(HomeAccessory):
         # is never a request to turn a light on, unless we just asked for On
         # and the state has not caught up yet.
         if self.adaptive_lighting and self._colour_write_would_switch_on_the_light(
-            char_values
+            char_values, curve=curve
         ):
             _LOGGER.debug(
                 "%s: ignoring colour only write %s, the light is off",
@@ -801,20 +910,23 @@ class Light(HomeAccessory):
         elif char_values.get(CHAR_BRIGHTNESS):
             # Brightness alone turns a light on too.
             wants_turn_on = True
-        if has_on or wants_turn_on:
-            # A light that is already on sends no state event to confirm the
-            # request, so a flag armed for it would never be cleared.
-            # An Off that the entity has not confirmed yet means the state
-            # still reads on although the light is about to go off.
-            self._light_commands.pending_turn_on = wants_turn_on and (
-                not entity_on or self._light_commands.pending_turn_off
-            )
+        slot = self._light_commands
+        # Read before an On in this batch arms the flag again.
+        turn_on_was_pending = bool(slot.pending_turn_on)
         if wants_turn_on:
+            # A light that is already on sends no state event to confirm the
+            # request. An Off the entity has not confirmed yet means the state
+            # still reads on although the light is about to go off, unless that
+            # Off was never sent. A repeated On keeps what is pending.
+            if entity_on and slot.holds_unsent_turn_off_only:
+                slot.pending_turn_on.clear()
+            elif slot.pending_turn_on or not entity_on or slot.turn_off_blocks_curve:
+                slot.pending_turn_on.set()
             # A newer turn-on supersedes an off that was still waiting for the
             # entity: an on state never clears it.
-            self._light_commands.pending_turn_off = False
-            self._light_commands.turn_on_token += 1
-            turn_on_token = self._light_commands.turn_on_token
+            slot.forget_turn_off()
+            slot.turn_on_token += 1
+            turn_on_token = slot.turn_on_token
 
         if CHAR_BRIGHTNESS in char_values:
             if char_values[CHAR_BRIGHTNESS] == 0:
@@ -826,23 +938,21 @@ class Light(HomeAccessory):
             events.append(f"brightness at {char_values[CHAR_BRIGHTNESS]}%")
 
         if service == LightService.TURN_OFF:
-            self._light_commands.pending_turn_on = False
-            # Suppress adaptive colour writes until the entity confirms the
-            # off: a slow entity still reports on and the next curve update
-            # would call light.turn_on and undo the request. Only track an
-            # off that is actually in flight — writing Off to a light that
-            # is already off would leave the flag with no state event to
-            # clear it.
-            self._light_commands.pending_turn_off = (
-                state is None or state.state == STATE_ON
+            # Suppress colour writes until the entity confirms the off: a slow
+            # entity still reports on and the next write would call
+            # light.turn_on and undo the request. An entity that reads off may
+            # still be on its way on, after a turn-on it has not reported.
+            turn_off_token = slot.request_turn_off(
+                confirmable=state is None
+                or state.state != STATE_OFF
+                or turn_on_was_pending
             )
-            self._light_commands.turn_off_token += 1
             self._async_dispatch(
                 _LightCommand(
                     service,
                     description=", ".join(events),
                     sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
-                    turn_off_token=self._light_commands.turn_off_token,
+                    turn_off_token=turn_off_token,
                 )
             )
             return
@@ -858,7 +968,7 @@ class Light(HomeAccessory):
         )
 
     def _colour_write_would_switch_on_the_light(
-        self, char_values: dict[str, Any]
+        self, char_values: dict[str, Any], *, curve: bool
     ) -> bool:
         """Whether the colour these values carry is all there is, for a light that is off."""
         if (
@@ -869,7 +979,12 @@ class Light(HomeAccessory):
             return False
         state = self.hass.states.get(self.entity_id)
         entity_on = state is not None and state.state == STATE_ON
-        return self._light_commands.pending_turn_off or (
+        turn_off_blocks = (
+            self._light_commands.turn_off_blocks_curve
+            if curve
+            else self._light_commands.turn_off_blocks_colour
+        )
+        return turn_off_blocks or (
             not entity_on and not self._light_commands.pending_turn_on
         )
 
@@ -891,7 +1006,9 @@ class Light(HomeAccessory):
             params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
             description = command.description
         else:
-            if self._colour_write_would_switch_on_the_light(command.char_values):
+            if self._colour_write_would_switch_on_the_light(
+                command.char_values, curve=command.curve
+            ):
                 # The light went off while the colour waited for its turn, and
                 # a colour on its own is never a request to turn it back on.
                 _LOGGER.debug(
@@ -1008,6 +1125,11 @@ class Light(HomeAccessory):
         succeeded = await self.async_call_service_and_wait(
             LIGHT_DOMAIN, service, params, value
         )
+        if (
+            turn_off_token is not None
+            and self._light_commands.turn_off_token == turn_off_token
+        ):
+            self._light_commands.turn_off_returned()
         if not succeeded:
             # Only the request that set the pending turn-on may clear it: a
             # newer On=1 written while this call was in flight bumps the
@@ -1016,14 +1138,14 @@ class Light(HomeAccessory):
                 turn_on_token is not None
                 and self._light_commands.turn_on_token == turn_on_token
             ):
-                self._light_commands.pending_turn_on = False
+                self._light_commands.pending_turn_on.clear()
             # Same for the pending turn-off: an older Off that fails after a
             # newer one was accepted must not unblock the curve.
             if (
                 turn_off_token is not None
                 and self._light_commands.turn_off_token == turn_off_token
             ):
-                self._light_commands.pending_turn_off = False
+                self._light_commands.forget_turn_off()
             if sets_colour and self.adaptive_lighting:
                 self.adaptive_lighting.discard_applied()
         return succeeded

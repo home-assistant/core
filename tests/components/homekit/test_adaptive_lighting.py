@@ -79,6 +79,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     CommonServiceArgument,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -3297,3 +3298,204 @@ async def test_a_plain_replacement_keeps_track_of_what_it_sent_after_giving_up(
     await hass.async_block_till_done()
 
     assert len(turned_off) == 2
+
+
+def _report_the_light(hass: HomeAssistant, state: str) -> None:
+    """Report a new state of the light, with its capabilities."""
+    hass.states.async_set(
+        "light.demo",
+        state,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+
+
+async def _switch_off_a_light_that_keeps_reporting_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> tuple[Light, list[ServiceCall]]:
+    """Send an Off to a light with a schedule whose state does not change."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    call_turn_on.clear()
+    return acc, call_turn_on
+
+
+async def _tick_after(hass: HomeAssistant, acc: Light, seconds: int) -> None:
+    """Let the given time pass and the schedule write its next point."""
+    _let_time_pass(hass, seconds)
+    await asyncio.sleep(0)
+    await _curve_tick(hass, acc)
+    await _wait_for_light_coalesce(hass)
+
+
+@pytest.mark.parametrize("seconds", [16, 59])
+async def test_the_curve_waits_for_a_late_confirmation_of_an_off(
+    hass: HomeAssistant, hk_driver: HomeDriver, seconds: int
+) -> None:
+    """A light that confirms after the other flags expired is not switched back on."""
+    acc, call_turn_on = await _switch_off_a_light_that_keeps_reporting_on(
+        hass, hk_driver
+    )
+
+    await _tick_after(hass, acc, seconds)
+
+    assert not call_turn_on
+
+
+async def test_the_curve_resumes_when_the_off_was_never_confirmed(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A confirmation missed by polling does not stop the curve for good."""
+    acc, call_turn_on = await _switch_off_a_light_that_keeps_reporting_on(
+        hass, hk_driver
+    )
+
+    await _tick_after(hass, acc, 61)
+
+    assert len(call_turn_on) == 1
+
+
+async def test_a_colour_of_the_person_goes_out_once_an_off_is_old(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The unconfirmed Off does not swallow colours for more than 15 seconds."""
+    acc, call_turn_on = await _switch_off_a_light_that_keeps_reporting_on(
+        hass, hk_driver
+    )
+
+    _let_time_pass(hass, 16)
+    await asyncio.sleep(0)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 1
+
+
+async def test_a_turn_on_nobody_confirms_stops_counting_after_a_while(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A later colour write does not switch on a light that stayed off."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    call_turn_on.clear()
+
+    _let_time_pass(hass, 16)
+    await asyncio.sleep(0)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert not call_turn_on
+
+
+async def test_an_off_in_flight_holds_the_curve_after_the_light_reported_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light that flips back on before the Off returns gets no curve point."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    call_turn_on.clear()
+    off_returns = asyncio.Event()
+
+    async def turn_off(call: ServiceCall) -> None:
+        await off_returns.wait()
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    await _switch_the_light_off_elsewhere(hass)
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+    await _curve_tick(hass, acc)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    off_returns.set()
+    await hass.async_block_till_done()
+
+    assert not call_turn_on
+
+
+async def test_repeating_on_keeps_a_turn_on_that_is_not_confirmed(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A second tap does not forget that the light is on its way back on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+
+    assert acc.turn_on_pending
+
+
+async def test_an_on_that_replaces_an_unsent_off_leaves_nothing_pending(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The light never left on, so there is no turn-on to wait for."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    held = asyncio.Event()
+    await _start_a_slow_curve_write(hass, acc, [held, held])
+    await _send_chars(hk_driver, acc, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    await _send_chars(hk_driver, acc, {"on": 1})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    assert not acc.turn_on_pending
+    held.set()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("reported", [STATE_OFF, STATE_UNKNOWN])
+async def test_an_off_behind_a_slow_on_holds_back_later_colours(
+    hass: HomeAssistant, hk_driver: HomeDriver, reported: str
+) -> None:
+    """The late on report of the older On does not let a colour switch it on."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    _report_the_light(hass, reported)
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    call_turn_on.clear()
+
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert not call_turn_on
+
+
+async def test_a_replacement_that_starts_off_does_not_stay_blocked_by_an_old_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light switched on by hand later follows the curve again."""
+    old, call_turn_on = await _switch_off_a_light_that_keeps_reporting_on(
+        hass, hk_driver
+    )
+    old.async_stop()
+    _report_the_light(hass, STATE_OFF)
+    new = await _reload_light(hass, hk_driver, old)
+    _let_time_pass(hass, 61)
+    await asyncio.sleep(0)
+
+    _report_the_light(hass, STATE_ON)
+    await asyncio.sleep(0)
+    await _curve_tick(hass, new)
+    await _wait_for_light_coalesce(hass)
+
+    assert call_turn_on
