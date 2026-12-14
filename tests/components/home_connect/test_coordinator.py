@@ -1,6 +1,8 @@
 """Test for Home Connect coordinator."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import replace
 from datetime import timedelta
 from http import HTTPStatus
 import re
@@ -58,10 +60,14 @@ from homeassistant.components.home_connect.const import (
     BSH_POWER_OFF,
     DOMAIN,
 )
+from homeassistant.components.home_connect.coordinator import (
+    HomeConnectApplianceCoordinator,
+)
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
     HomeAssistantService,
 )
+from homeassistant.components.select import SelectEntityCapabilityAttribute
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntries, ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -74,11 +80,18 @@ from homeassistant.const import (
 )
 from homeassistant.core import (
     Event as HassEvent,
+    EventStateChangedData,
     EventStateReportedData,
     HomeAssistant,
     callback,
 )
+from homeassistant.exceptions import (
+    OAuth2TokenRequestConnectionError,
+    OAuth2TokenRequestReauthError,
+    OAuth2TokenRequestTransientError,
+)
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -149,11 +162,14 @@ async def test_coordinator_failure_refresh_and_stream(
 
     client.get_specific_appliance.side_effect = None
     client.get_specific_appliance.return_value = HomeAppliance.from_json(appliance_data)
+    await_count = client.get_specific_appliance.await_count
 
-    # Move time forward to pass the debounce time.
-    freezer.tick(timedelta(hours=1))
+    # Move time forward to pass the debounce time,
+    # but not as far as the retry of the failed refresh.
+    freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
+    assert client.get_specific_appliance.await_count == await_count
 
     # Force a coordinator refresh.
     await hass.services.async_call(
@@ -164,12 +180,19 @@ async def test_coordinator_failure_refresh_and_stream(
     )
     await hass.async_block_till_done()
 
+    assert client.get_specific_appliance.await_count == await_count + 1
     state = hass.states.get(entity_id_1)
     assert state
     assert state.state != STATE_UNAVAILABLE
     state = hass.states.get(entity_id_2)
     assert state
     assert state.state != STATE_UNAVAILABLE
+
+    # The successful refresh stopped the retries.
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert client.get_specific_appliance.await_count == await_count + 1
 
     # Test that the event stream makes the entity go available too.
 
@@ -270,6 +293,595 @@ async def test_coordinator_update_failing(
     assert config_entry.state is ConfigEntryState.LOADED
 
     getattr(client, mock_method).assert_called()
+
+
+async def _setup_with_failed_lookup(
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> HomeConnectApplianceCoordinator:
+    """Set up the integration while the appliance can't be looked up."""
+    client.get_specific_appliance.side_effect = HomeConnectRequestError(
+        "ConnectTimeout: "
+    )
+
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    coordinator = config_entry.runtime_data.appliance_coordinators[appliance.ha_id]
+    assert coordinator.update_interval == timedelta(minutes=1)
+    return coordinator
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+@pytest.mark.parametrize("connected", [True, False])
+async def test_coordinator_retries_failed_initial_refresh(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    connected: bool,
+) -> None:
+    """Test that a failed initial refresh is retried until the appliance is found.
+
+    When the API reports the appliance as disconnected, the event stream reports
+    when it connects again.
+    """
+    entity_id = "sensor.dishwasher_salt_nearly_empty"
+    coordinator = await _setup_with_failed_lookup(
+        client, config_entry, integration_setup, appliance
+    )
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+    assert not hass.states.get("switch.dishwasher_power")
+
+    client.get_specific_appliance.side_effect = None
+    client.get_specific_appliance.return_value = replace(appliance, connected=connected)
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 2
+    assert coordinator.update_interval is None
+    if connected:
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state != STATE_UNAVAILABLE
+        assert hass.states.is_state("switch.dishwasher_power", STATE_ON)
+    else:
+        assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+        for method in INITIAL_FETCH_CLIENT_METHODS:
+            getattr(client, method).assert_not_awaited()
+
+    # Back to event updates only
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert client.get_specific_appliance.await_count == 2
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_coordinator_failed_refresh_retry_backoff(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that the retry interval doubles on each failure up to a maximum."""
+    coordinator = await _setup_with_failed_lookup(
+        client, config_entry, integration_setup, appliance
+    )
+
+    for next_interval_minutes in (2, 4, 8, 16, 30, 30):
+        await_count = client.get_specific_appliance.await_count
+
+        freezer.tick(
+            cast(timedelta, coordinator.update_interval) - timedelta(seconds=5)
+        )
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert client.get_specific_appliance.await_count == await_count
+
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert client.get_specific_appliance.await_count == await_count + 1
+        assert coordinator.update_interval == timedelta(minutes=next_interval_minutes)
+
+    # The retries don't count as connected/paired events,
+    # which disable the updates when there are 8 in less than an hour
+    await_count = client.get_specific_appliance.await_count
+    await client.add_events(
+        [
+            EventMessage(appliance.ha_id, EventType.CONNECTED, ArrayOfEvents([]))
+            for _ in range(7)
+        ]
+    )
+    await hass.async_block_till_done()
+    assert client.get_specific_appliance.await_count == await_count + 7
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+@pytest.mark.parametrize("shutdown_cause", ["unload", "depaired"])
+@pytest.mark.parametrize("rate_limited", [False, True])
+async def test_coordinator_failed_refresh_retry_stopped_on_shutdown(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    shutdown_cause: str,
+    rate_limited: bool,
+) -> None:
+    """Test that no retry is done after the coordinator shuts down.
+
+    Also when a retry is waiting out a rate limit at that moment.
+    """
+    coordinator = await _setup_with_failed_lookup(
+        client, config_entry, integration_setup, appliance
+    )
+
+    if rate_limited:
+        client.get_specific_appliance.side_effect = [
+            TooManyRequestsError("rate-limit-error", retry_after=30),
+            replace(appliance, connected=True),
+        ]
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        # The retry is now waiting for the rate limit to pass
+        assert client.get_specific_appliance.await_count == 2
+    await_count = client.get_specific_appliance.await_count
+
+    if shutdown_cause == "unload":
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        await hass.async_block_till_done()
+        assert config_entry.state is ConfigEntryState.NOT_LOADED
+    else:
+        assert device_registry.async_get_device_by_identifier(
+            (DOMAIN, appliance.ha_id), config_entry.entry_id
+        )
+        await client.add_events(
+            [EventMessage(appliance.ha_id, EventType.DEPAIRED, ArrayOfEvents([]))]
+        )
+        await hass.async_block_till_done()
+        assert appliance.ha_id not in config_entry.runtime_data.appliance_coordinators
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == await_count
+    for method in INITIAL_FETCH_CLIENT_METHODS:
+        getattr(client, method).assert_not_awaited()
+    if rate_limited:
+        # The stopped retry doesn't schedule another one
+        assert coordinator.update_interval is None
+    if shutdown_cause == "depaired":
+        assert not device_registry.async_get_device_by_identifier(
+            (DOMAIN, appliance.ha_id), config_entry.entry_id
+        )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_coordinator_failed_refresh_retry_kept_when_caller_cancelled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that retries go on when the caller of a refresh is cancelled."""
+    entity_id = "sensor.dishwasher_salt_nearly_empty"
+    await async_setup_component(hass, HA_DOMAIN, {})
+    await _setup_with_failed_lookup(client, config_entry, integration_setup, appliance)
+
+    lookup_started = asyncio.Event()
+
+    async def get_specific_appliance(ha_id: str) -> HomeAppliance:
+        """Wait for an answer that doesn't come."""
+        lookup_started.set()
+        await asyncio.Event().wait()
+        return replace(appliance, connected=True)
+
+    client.get_specific_appliance.side_effect = get_specific_appliance
+    # Like a script that is stopped while it updates the entity
+    update_task = hass.async_create_background_task(
+        hass.services.async_call(
+            HA_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
+            blocking=True,
+        ),
+        "update_entity",
+    )
+    await lookup_started.wait()
+    update_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await update_task
+    assert client.get_specific_appliance.await_count == 2
+
+    client.get_specific_appliance.side_effect = None
+    client.get_specific_appliance.return_value = replace(appliance, connected=True)
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 3
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_coordinator_failed_refresh_retry_kept_when_caller_cancelled_late(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that the retry of a failed fetch is kept when its caller is cancelled.
+
+    The fetch can complete before the cancelled caller resumes.
+    """
+    entity_id = "sensor.dishwasher_salt_nearly_empty"
+    await async_setup_component(hass, HA_DOMAIN, {})
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    coordinator = config_entry.runtime_data.appliance_coordinators[appliance.ha_id]
+    assert coordinator.update_interval is None
+
+    async def get_specific_appliance(ha_id: str) -> HomeAppliance:
+        """Fail, and cancel the caller before the failure wakes it up."""
+        # Let the caller wait for the fetch
+        await asyncio.sleep(0)
+        # Callbacks run in the order they are scheduled
+        hass.loop.call_soon(update_task.cancel)
+        raise HomeConnectRequestError("ConnectTimeout: ")
+
+    client.get_specific_appliance.side_effect = get_specific_appliance
+    update_task = hass.async_create_background_task(
+        hass.services.async_call(
+            HA_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
+            blocking=True,
+        ),
+        "update_entity",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await update_task
+    assert client.get_specific_appliance.await_count == 2
+    assert coordinator.update_interval == timedelta(minutes=1)
+    # The outcome of the fetch still reaches the entities
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+
+    client.get_specific_appliance.side_effect = None
+    client.get_specific_appliance.return_value = replace(appliance, connected=True)
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 3
+    assert coordinator.last_update_success
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+@pytest.mark.parametrize(
+    ("token_request_failure", "token_error"),
+    [
+        pytest.param(
+            {"exc": ConnectionTimeoutError()},
+            OAuth2TokenRequestConnectionError,
+            id="connection_timeout",
+        ),
+        pytest.param({"exc": TimeoutError()}, TimeoutError, id="total_timeout"),
+        pytest.param(
+            {"status": HTTPStatus.SERVICE_UNAVAILABLE},
+            OAuth2TokenRequestTransientError,
+            id="server_error",
+        ),
+    ],
+)
+async def test_coordinator_failed_refresh_retry_after_token_refresh_error(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    token_expiration_time: float,
+    aioclient_mock: AiohttpClientMocker,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    token_request_failure: dict[str, Any],
+    token_error: type[Exception],
+) -> None:
+    """Test that retries go on when the access token can't be refreshed for now."""
+    entity_id = "sensor.dishwasher_salt_nearly_empty"
+    coordinator = await _setup_with_failed_lookup(
+        client, config_entry, integration_setup, appliance
+    )
+
+    async def get_specific_appliance(ha_id: str) -> HomeAppliance:
+        """Get the access token first, like aiohomeconnect."""
+        await client._auth.async_get_access_token()
+        return replace(appliance, connected=True)
+
+    client.get_specific_appliance.side_effect = get_specific_appliance
+    aioclient_mock.post(OAUTH2_TOKEN, **token_request_failure)
+    # Jump past the token expiration; this also fires the retry
+    freezer.move_to(dt_util.utc_from_timestamp(token_expiration_time + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 2
+    assert aioclient_mock.call_count == 1
+    assert type(coordinator.last_exception) is token_error
+    assert coordinator.update_interval == timedelta(minutes=2)
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(OAUTH2_TOKEN, json=SERVER_ACCESS_TOKEN)
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 3
+    assert aioclient_mock.call_count == 1
+    assert coordinator.last_update_success
+    assert coordinator.update_interval is None
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_coordinator_failed_refresh_retry_stops_on_token_reauth_error(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    token_expiration_time: float,
+    aioclient_mock: AiohttpClientMocker,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that retries stop when the token refresh needs reauthentication."""
+    coordinator = await _setup_with_failed_lookup(
+        client, config_entry, integration_setup, appliance
+    )
+
+    async def get_specific_appliance(ha_id: str) -> HomeAppliance:
+        """Get the access token first, like aiohomeconnect."""
+        await client._auth.async_get_access_token()
+        return replace(appliance, connected=True)
+
+    client.get_specific_appliance.side_effect = get_specific_appliance
+    aioclient_mock.post(
+        OAUTH2_TOKEN,
+        status=HTTPStatus.BAD_REQUEST,
+        json={"error": "invalid_grant"},
+    )
+    # Jump past the token expiration; this also fires the retry
+    freezer.move_to(dt_util.utc_from_timestamp(token_expiration_time + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 2
+    assert aioclient_mock.call_count == 1
+    assert isinstance(coordinator.last_exception, OAuth2TokenRequestReauthError)
+    assert coordinator.update_interval is None
+
+    flows_in_progress = hass.config_entries.flow.async_progress()
+    assert len(flows_in_progress) == 1
+    assert flows_in_progress[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows_in_progress[0]["context"]["entry_id"] == config_entry.entry_id
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 2
+    assert aioclient_mock.call_count == 1
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_coordinator_failed_refresh_not_retried_with_polling_disabled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that failed refreshes are not retried when polling is disabled."""
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    client.get_specific_appliance.side_effect = HomeConnectRequestError(
+        "ConnectTimeout: "
+    )
+
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    coordinator = config_entry.runtime_data.appliance_coordinators[appliance.ha_id]
+    assert not coordinator.last_update_success
+    assert coordinator.update_interval is None
+
+    client.get_specific_appliance.side_effect = None
+    client.get_specific_appliance.return_value = replace(appliance, connected=True)
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    client.get_specific_appliance.assert_awaited_once()
+
+    # Event driven refreshes still work
+    await client.add_events(
+        [EventMessage(appliance.ha_id, EventType.CONNECTED, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 2
+    assert coordinator.last_update_success
+    assert hass.states.is_state("switch.dishwasher_power", STATE_ON)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("platforms", [[Platform.SENSOR, Platform.SELECT]])
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+@pytest.mark.parametrize(
+    "lookup_error",
+    [
+        pytest.param(HomeConnectRequestError("ConnectTimeout: "), id="api_error"),
+        pytest.param(None, id="appliance_disconnected"),
+    ],
+)
+@pytest.mark.parametrize("event", ["before_lookup", "during_lookup", "none"])
+async def test_coordinator_failed_refresh_retry_updates_availability(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    lookup_error: HomeConnectError | None,
+    event: str,
+) -> None:
+    """Test that entities are updated when a retry fails after a failed refresh.
+
+    An event can mark the appliance as connected in between. When the API
+    reports the appliance as disconnected, the entities are only updated once
+    the appliance data was cleared.
+    """
+    entity_id = "sensor.dishwasher_salt_nearly_empty"
+    program_select_id = "select.dishwasher_selected_program"
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    state = hass.states.get(program_select_id)
+    assert state
+    programs = state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
+    assert programs
+
+    # A refresh that can't look up the appliance keeps its data
+    client.get_specific_appliance.side_effect = HomeConnectRequestError(
+        "ConnectTimeout: "
+    )
+    await client.add_events(
+        [EventMessage(appliance.ha_id, EventType.CONNECTED, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+    assert client.get_specific_appliance.await_count == 2
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+
+    async def receive_event() -> None:
+        """Receive an event; any event marks the appliance as connected."""
+        await client.add_events(
+            [EventMessage(appliance.ha_id, EventType.EVENT, ArrayOfEvents([]))]
+        )
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state != STATE_UNAVAILABLE
+        state = hass.states.get(program_select_id)
+        assert state
+        assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == programs
+
+    lookup_answered = asyncio.Event()
+
+    async def get_specific_appliance(ha_id: str) -> HomeAppliance:
+        """Answer once allowed to."""
+        await lookup_answered.wait()
+        if lookup_error:
+            raise lookup_error
+        # Without an error, the API reports the appliance as disconnected
+        return replace(appliance, connected=False)
+
+    client.get_specific_appliance.side_effect = get_specific_appliance
+    if event == "before_lookup":
+        await receive_event()
+    if event != "during_lookup":
+        lookup_answered.set()
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    if event == "during_lookup":
+        # The retry is waiting for the API to answer
+        await receive_event()
+        lookup_answered.set()
+    await hass.async_block_till_done()
+
+    assert client.get_specific_appliance.await_count == 3
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+    state = hass.states.get(program_select_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == (
+        programs if lookup_error else []
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+async def test_coordinator_failed_refresh_retry_rate_limit_keeps_availability(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test that a rate limited lookup doesn't mark the appliance as disconnected."""
+    entity_id = "sensor.dishwasher_salt_nearly_empty"
+    coordinator = await _setup_with_failed_lookup(
+        client, config_entry, integration_setup, appliance
+    )
+    # Any event marks the appliance as connected
+    await client.add_events(
+        [EventMessage(appliance.ha_id, EventType.EVENT, ArrayOfEvents([]))]
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+    states: list[str] = []
+
+    @callback
+    def record_state(event: HassEvent[EventStateChangedData]) -> None:
+        if new_state := event.data["new_state"]:
+            states.append(new_state.state)
+
+    async_track_state_change_event(hass, entity_id, record_state)
+    client.get_specific_appliance.side_effect = [
+        TooManyRequestsError("rate-limit-error", retry_after=30),
+        replace(appliance, connected=True),
+    ]
+    with patch(
+        "homeassistant.components.home_connect.coordinator.asyncio_sleep",
+    ) as asyncio_sleep_mock:
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    asyncio_sleep_mock.assert_awaited_once_with(30)
+    assert client.get_specific_appliance.await_count == 3
+    assert coordinator.last_update_success
+    assert STATE_UNAVAILABLE not in states
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
