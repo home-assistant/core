@@ -1,4 +1,14 @@
 {
+  "entity": {
+    "select": {
+      "display_unit": {
+        "default": "mdi:thermometer"
+      },
+      "predictive_heating_type": {
+        "default": "mdi:clock-fast"
+      }
+    }
+  },
   "services": {
     "set_room_temperature": {
       "service": "mdi:thermometer"
