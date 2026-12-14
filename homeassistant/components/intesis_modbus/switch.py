@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final, override
 
-from intesis_gw_modbus import IntesisSingleUnitGateway
+from intesis_gw_modbus import Feature, IntesisSingleUnitGateway
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory
@@ -13,7 +13,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import IntesisConfigEntry, IntesisCoordinator, IntesisUnitCoordinator
-from .entity import IntesisEntity
+from .entity import IntesisEntity, supported
 
 PARALLEL_UPDATES = 1
 
@@ -22,6 +22,7 @@ PARALLEL_UPDATES = 1
 class IntesisSwitchEntityDescription(SwitchEntityDescription):
     """A setting that is on or off, and where to read and write it."""
 
+    feature: Feature | None = None
     report_name: str
     value_fn: Callable[[IntesisSingleUnitGateway], bool | None]
     set_fn: Callable[[IntesisSingleUnitGateway, bool], Awaitable[None]]
@@ -41,6 +42,7 @@ GATEWAY_SWITCHES: Final[tuple[IntesisSwitchEntityDescription, ...]] = (
     ),
     IntesisSwitchEntityDescription(
         key="master",
+        feature=Feature.BUS_MASTER,
         translation_key="master",
         report_name="diagnostics",
         entity_category=EntityCategory.CONFIG,
@@ -88,7 +90,7 @@ async def async_setup_entry(
         [
             *(
                 IntesisSwitch(data.gateway, description)
-                for description in GATEWAY_SWITCHES
+                for description in supported(data.gateway.device, GATEWAY_SWITCHES)
             ),
             *(IntesisSwitch(data.unit, description) for description in UNIT_SWITCHES),
             *(

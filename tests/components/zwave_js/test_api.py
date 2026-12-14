@@ -1735,13 +1735,23 @@ async def test_provision_smart_start_node(
     assert msg["success"]
 
     assert len(client.async_send_command.call_args_list) == 1
+    # The entry must contain every field from the QR code
     assert client.async_send_command.call_args[0][0] == {
         "command": "controller.provision_smart_start_node",
-        "entry": ProvisioningEntry(
-            dsk="test",
-            security_classes=[SecurityClass.S2_UNAUTHENTICATED],
-            additional_properties={"name": "test"},
-        ).to_dict(),
+        "entry": {
+            "version": 1,
+            "securityClasses": [0],
+            "dsk": "test",
+            "status": 0,
+            "genericDeviceClass": 1,
+            "specificDeviceClass": 1,
+            "installerIconType": 1,
+            "manufacturerId": 1,
+            "productType": 1,
+            "productId": 1,
+            "applicationVersion": "test",
+            "name": "test",
+        },
     }
 
     client.async_send_command.reset_mock()
@@ -1756,6 +1766,10 @@ async def test_provision_smart_start_node(
             ENTRY_ID: entry.entry_id,
             QR_PROVISIONING_INFORMATION: {
                 **valid_qr_info,
+                SUPPORTED_PROTOCOLS: [
+                    Protocols.ZWAVE,
+                    Protocols.ZWAVE_LONG_RANGE,
+                ],
             },
             PROTOCOL: Protocols.ZWAVE_LONG_RANGE,
             DEVICE_NAME: "test_name",
@@ -1780,17 +1794,26 @@ async def test_provision_smart_start_node(
         "productType": 1,
         "productId": 1,
     }
+    # The entry must contain every field from the QR code, the picked protocol and the device ID
     assert client.async_send_command.call_args_list[1][0][0] == {
         "command": "controller.provision_smart_start_node",
-        "entry": ProvisioningEntry(
-            dsk="test",
-            security_classes=[SecurityClass.S2_UNAUTHENTICATED],
-            protocol=Protocols.ZWAVE_LONG_RANGE,
-            additional_properties={
-                "name": "test",
-                "device_id": device.id,
-            },
-        ).to_dict(),
+        "entry": {
+            "version": 1,
+            "securityClasses": [0],
+            "dsk": "test",
+            "status": 0,
+            "genericDeviceClass": 1,
+            "specificDeviceClass": 1,
+            "installerIconType": 1,
+            "manufacturerId": 1,
+            "productType": 1,
+            "productId": 1,
+            "applicationVersion": "test",
+            "supportedProtocols": [0, 1],
+            "protocol": 1,
+            "name": "test",
+            "device_id": device.id,
+        },
     }
 
     # Test QR provisioning information with S2 version throws error
