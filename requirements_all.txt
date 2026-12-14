@@ -679,7 +679,7 @@ av==19.0.2
 avea==1.8.0
 
 # homeassistant.components.axis
-axis==75
+axis==76
 
 # homeassistant.components.fujitsu_fglair
 ayla-iot-unofficial==1.5.2
