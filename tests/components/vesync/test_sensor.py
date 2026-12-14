@@ -231,12 +231,22 @@ async def test_humidity(
     assert hass.states.get(ENTITY_HUMIDIFIER_HUMIDITY).state == "35"
 
 
+@pytest.mark.parametrize(
+    ("drying_state", "expected"),
+    [
+        (1, "1664"),
+        (2, STATE_UNKNOWN),
+        (0, STATE_UNKNOWN),
+    ],
+)
 async def test_drying_time_remaining(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
+    drying_state: int,
+    expected: str,
 ) -> None:
-    """Test the drying time remaining sensor reports the device countdown."""
+    """Test drying time remaining is only reported while the device is drying."""
     mock_devices_response(
         aioclient_mock,
         "Humidifier 6000s",
@@ -244,7 +254,7 @@ async def test_drying_time_remaining(
             "dryingMode": {
                 "dryingLevel": 1,
                 "autoDryingSwitch": 1,
-                "dryingState": 1,
+                "dryingState": drying_state,
                 "dryingRemain": 1664,
             }
         },
@@ -255,4 +265,4 @@ async def test_drying_time_remaining(
 
     state = hass.states.get("sensor.humidifier_6000s_drying_time_remaining")
     assert state is not None
-    assert state.state == "1664"
+    assert state.state == expected

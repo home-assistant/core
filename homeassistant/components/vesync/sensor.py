@@ -12,6 +12,7 @@ from pyvesync.const import (
     RUNNING_STATUSES,
     AirFryerFeatures,
     AirQualityLevel,
+    DryingModes,
     HumidifierFeatures,
     TemperatureUnits,
     TimeUnits,
@@ -268,7 +269,11 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         translation_key="drying_time_remaining",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.SECONDS,
-        value_fn=lambda device: device.state.drying_mode_time_remain,
+        value_fn=lambda device: (
+            device.state.drying_mode_time_remain
+            if device.state.drying_mode_status == DryingModes.RUNNING
+            else None
+        ),
         exists_fn=lambda device: (
             is_humidifier(device) and HumidifierFeatures.DRYING_MODE in device.features
         ),
