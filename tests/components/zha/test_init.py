@@ -609,6 +609,25 @@ async def test_setup_retried_when_radio_connected_again(
 
         assert config_entry.state is ConfigEntryState.LOADED
 
+        # A running radio is left alone when ports change
+        startup_calls = len(mock_startup.mock_calls)
+
+        for old_ports, new_ports in (
+            ([other, radio], [radio]),
+            ([radio], [other, radio]),
+        ):
+            # Let the USB scan debouncer cool off
+            with patch_scanned_serial_ports(return_value=old_ports):
+                async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+                await hass.async_block_till_done(wait_background_tasks=True)
+
+            with patch_scanned_serial_ports(return_value=new_ports):
+                await async_request_scan(hass)
+                await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert config_entry.state is ConfigEntryState.LOADED
+        assert len(mock_startup.mock_calls) == startup_calls
+
 
 async def test_device_path_not_changed_when_already_unique(
     hass: HomeAssistant,
