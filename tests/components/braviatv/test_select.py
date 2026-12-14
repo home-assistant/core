@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pybravia import BraviaError
+from pybravia import BraviaConnectionError, BraviaError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -104,6 +104,33 @@ async def test_select_not_supported(
     await init_integration(hass, mock_config_entry)
 
     assert entity_registry.async_get(ENTITY_ID) is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_select_added_when_tv_answers(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_braviatv_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the select is added once a TV unreachable at setup answers."""
+    mock_braviatv_client.get_power_status.side_effect = BraviaConnectionError
+
+    await init_integration(hass, mock_config_entry)
+
+    assert entity_registry.async_get(ENTITY_ID) is None
+
+    mock_braviatv_client.get_power_status.side_effect = None
+    await async_poll(hass, freezer)
+
+    assert entity_registry.async_get(ENTITY_ID)
+
+    await async_poll(hass, freezer)
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.state == "off"
 
 
 @pytest.mark.parametrize(

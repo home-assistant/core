@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, override
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import POWER_SAVING_MODE, POWER_SAVING_MODES
@@ -30,14 +30,22 @@ async def async_setup_entry(
     """Set up the Bravia TV select entities."""
 
     coordinator = config_entry.runtime_data
-    if not coordinator.power_saving_mode_supported:
-        return
-
     unique_id = config_entry.unique_id
     if TYPE_CHECKING:
         assert unique_id is not None
+    power_saving_mode_added = False
 
-    async_add_entities([BraviaTVPowerSavingModeSelect(coordinator, unique_id)])
+    # Support is only known once the TV has answered, which can be after setup
+    @callback
+    def _async_add_select() -> None:
+        nonlocal power_saving_mode_added
+        if power_saving_mode_added or not coordinator.power_saving_mode_supported:
+            return
+        power_saving_mode_added = True
+        async_add_entities([BraviaTVPowerSavingModeSelect(coordinator, unique_id)])
+
+    config_entry.async_on_unload(coordinator.async_add_listener(_async_add_select))
+    _async_add_select()
 
 
 class BraviaTVPowerSavingModeSelect(BraviaTVEntity, SelectEntity):
