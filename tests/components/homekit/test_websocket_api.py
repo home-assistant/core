@@ -5513,7 +5513,9 @@ async def test_lost_store_keeps_what_the_bridges_paired(
 ) -> None:
     """Test bridges keep what they paired, managed by the user, without the store.
 
-    Home Assistant renames a store it cannot read, and starts without it.
+    Home Assistant renames a store it cannot read, and starts without it. An
+    extra bridge Home Assistant added has no rules of its own, and what no
+    rules pick any more is from before.
     """
     _set_states(hass)
     hass.states.async_set("switch.pump", "off")
@@ -5532,10 +5534,10 @@ async def test_lost_store_keeps_what_the_bridges_paired(
         version=2,
         title="Other",
         data={CONF_NAME: "Other", CONF_PORT: 21064, CONF_UNIQUE_LINKED_SENSORS: False},
-        options={CONF_RULES: Rules.empty().with_always(["switch.fountain"]).as_dict()},
+        options={CONF_RULES: Rules.empty().as_dict()},
     )
     other.add_to_hass(hass)
-    store_aids(hass_storage, main, {"light.kitchen": 100})
+    store_aids(hass_storage, main, {"light.kitchen": 100, "sensor.unsupported": 102})
     store_aids(hass_storage, other, {"switch.fountain": 101})
     hass_storage.update(stored)
     await async_setup_homekit(hass)
