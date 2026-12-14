@@ -1,7 +1,7 @@
 """Sensor platform for the ENGIE Belgium integration."""
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import product
@@ -39,7 +39,6 @@ from .coordinator import (
     EngieBePricesCoordinator,
     EngieBePricesData,
     EngieBeTouCoordinator,
-    EngieBeTouData,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
@@ -96,18 +95,6 @@ def _duplicate_type_eans(
     return {ean for ean, type_key in type_keys.items() if counts[type_key] > 1}
 
 
-def _electricity_supplier_schedules(
-    tou_data: EngieBeTouData, ean_energy_types: Mapping[str, str | None]
-) -> Iterator[tuple[str, TouSchedule]]:
-    """Yield the supplier schedule of each electricity meter, keyed by bare EAN."""
-    for ean, meter in tou_data.meters.items():
-        if (
-            meter.supplier is not None
-            and _energy_type_key(ean, ean_energy_types) == "electricity"
-        ):
-            yield ean, meter.supplier
-
-
 def _new_household_tou_sensors(
     household: EngieBeHouseholdCoordinators, known_sensors: set[tuple[str, str]]
 ) -> list[EngieBeTouSlotSensor]:
@@ -121,9 +108,9 @@ def _new_household_tou_sensors(
         for ean in _duplicate_type_eans(prices.data.eans, prices.ean_energy_types)
     }
     new_entities: list[EngieBeTouSlotSensor] = []
-    for ean, schedule in _electricity_supplier_schedules(
-        tou.data, prices.ean_energy_types
-    ):
+    for ean, meter in tou.data.meters.items():
+        if (schedule := meter.supplier) is None:
+            continue
         for direction, direction_schedule in _TOU_DIRECTION_SCHEDULES.items():
             if (ean, direction) in known_sensors or not (
                 (slots := direction_schedule(schedule)) is not None

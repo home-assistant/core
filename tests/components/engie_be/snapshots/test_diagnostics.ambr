@@ -331,16 +331,6 @@
                 ]),
               }),
             }),
-            '**REDACTED_a289ff0d5e276f6d': dict({
-              'dgo_tgo': None,
-              'supplier': dict({
-                'active_configuration_id': 'supplier-config-2',
-                'injection_slot_codes': None,
-                'offtake_slot_codes': list([
-                  'total_hours',
-                ]),
-              }),
-            }),
           }),
           'update_interval': '1:00:00',
         }),
@@ -430,16 +420,6 @@
                 'offtake_slot_codes': list([
                   'offpeak',
                   'peak',
-                ]),
-              }),
-            }),
-            '**REDACTED_a289ff0d5e276f6d': dict({
-              'dgo_tgo': None,
-              'supplier': dict({
-                'active_configuration_id': 'supplier-config-2',
-                'injection_slot_codes': None,
-                'offtake_slot_codes': list([
-                  'total_hours',
                 ]),
               }),
             }),
@@ -668,16 +648,6 @@
                 ]),
               }),
             }),
-            '**REDACTED_a289ff0d5e276f6d': dict({
-              'dgo_tgo': None,
-              'supplier': dict({
-                'active_configuration_id': 'supplier-config-2',
-                'injection_slot_codes': None,
-                'offtake_slot_codes': list([
-                  'total_hours',
-                ]),
-              }),
-            }),
           }),
           'update_interval': '1:00:00',
         }),
@@ -792,16 +762,6 @@
                 'offtake_slot_codes': list([
                   'offpeak',
                   'peak',
-                ]),
-              }),
-            }),
-            '**REDACTED_a289ff0d5e276f6d': dict({
-              'dgo_tgo': None,
-              'supplier': dict({
-                'active_configuration_id': 'supplier-config-2',
-                'injection_slot_codes': None,
-                'offtake_slot_codes': list([
-                  'total_hours',
                 ]),
               }),
             }),

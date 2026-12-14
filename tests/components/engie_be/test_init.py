@@ -55,6 +55,7 @@ from .conftest import (
     build_tou_schedules,
     contracts_failing_for,
     get_state,
+    price_sensors,
     setup_dynamic_entry,
     setup_entry,
     without_capacity_tariff,
@@ -338,7 +339,7 @@ async def test_device_created_for_household_without_prices(
         (DOMAIN, BAN_2), mock_config_entry.entry_id
     )
     assert ban_2_device is not None
-    assert not without_capacity_tariff(
+    assert not price_sensors(
         er.async_entries_for_device(entity_registry, ban_2_device.id)
     )
 

@@ -59,7 +59,6 @@ from .conftest import (
     EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
     GAS_CONVERSION_COEFFICIENT,
-    GAS_OFFTAKE_SLOT_UNIQUE_ID,
     INJECTION_SLOT_UNIQUE_ID,
     OFFTAKE_INJECTION_EAN,
     OFFTAKE_ONLY_EAN,
@@ -1383,14 +1382,6 @@ async def test_tou_slot_sensors(
     assert offtake_state.name.endswith("Supplier offtake slot")
     assert injection_state.name.endswith("Supplier injection slot")
     assert offtake_state.attributes["options"] == [code.value for code in TouSlotCode]
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR,
-            DOMAIN,
-            f"{BAN}_{bare_ean(OFFTAKE_ONLY_EAN)}_supplier_offtake",
-        )
-        is None
-    )
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
@@ -1449,33 +1440,6 @@ async def test_no_tou_slot_sensors_for_single_code_household(
             Platform.SENSOR, DOMAIN, INJECTION_SLOT_UNIQUE_ID
         )
         is None
-    )
-
-
-@pytest.mark.usefixtures("frozen_afternoon")
-async def test_no_tou_slot_sensor_for_gas_meter(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test a gas meter with a multi-rate supplier schedule gets no slot sensor."""
-    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
-        build_tou_schedules(gas_offtake=build_bi_horaire_tou_schedule())
-    )
-    await setup_entry(hass, mock_config_entry)
-
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, GAS_OFFTAKE_SLOT_UNIQUE_ID
-        )
-        is None
-    )
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
-        )
-        is not None
     )
 
 
