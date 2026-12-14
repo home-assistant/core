@@ -24,6 +24,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryState,
+    OperationNotAllowed,
     UnknownEntry,
 )
 from homeassistant.const import (
@@ -561,7 +562,8 @@ class AppleHomeManager:
         The first entry's options of an entity are shared, and an entry with
         other ones keeps them, so nothing changes in the Apple Home app until
         the user picks one set in a repair. With defaults, an entry without
-        options counts as one using the defaults.
+        options counts as one using the defaults. One shared already by
+        another entry keeps the shared options, which may be the defaults.
         """
         configs = {
             entry.entry_id: entry_config(entry).get(CONF_ENTITY_CONFIG, {})
@@ -573,14 +575,19 @@ class AppleHomeManager:
         for entity_id in {
             entity_id for config in configs.values() for entity_id in config
         }:
-            options = shared.setdefault(
-                entity_id,
-                next(
-                    config[entity_id]
-                    for config in configs.values()
-                    if entity_id in config
-                ),
-            )
+            if entity_id not in shared and any(
+                entry_id not in configs for entry_id in self._shared_by(entity_id)
+            ):
+                options: dict[str, Any] = {}
+            else:
+                options = shared.setdefault(
+                    entity_id,
+                    next(
+                        config[entity_id]
+                        for config in configs.values()
+                        if entity_id in config
+                    ),
+                )
             for entry_id, config in configs.items():
                 if not _same_options(entity_id, config.get(entity_id, {}), options):
                     overrides.setdefault(entry_id, {})[entity_id] = config.get(
@@ -1569,8 +1576,20 @@ class AppleHomeManager:
         Raises when it does not stop, as removing it would leave it running.
         """
         with suppress(UnknownEntry):
-            if not await self.hass.config_entries.async_unload(entry_id):
-                raise HomeAssistantError(f"HomeKit bridge {entry_id} did not stop")
+            try:
+                unloaded = await self.hass.config_entries.async_unload(entry_id)
+            except OperationNotAllowed:
+                # Still setting up
+                unloaded = False
+            if not unloaded:
+                entry = self.hass.config_entries.async_get_entry(entry_id)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="entry_not_stopped",
+                    translation_placeholders={
+                        "name": entry.title if entry else entry_id
+                    },
+                )
             await self.hass.config_entries.async_remove(entry_id)
 
     async def _async_create_entry(
