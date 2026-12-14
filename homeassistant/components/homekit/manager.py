@@ -22,6 +22,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryState,
+    OperationNotAllowed,
     UnknownEntry,
 )
 from homeassistant.const import (
@@ -1442,8 +1443,20 @@ class AppleHomeManager:
         Raises when it does not stop, as removing it would leave it running.
         """
         with suppress(UnknownEntry):
-            if not await self.hass.config_entries.async_unload(entry_id):
-                raise HomeAssistantError(f"HomeKit bridge {entry_id} did not stop")
+            try:
+                unloaded = await self.hass.config_entries.async_unload(entry_id)
+            except OperationNotAllowed:
+                # Still setting up
+                unloaded = False
+            if not unloaded:
+                entry = self.hass.config_entries.async_get_entry(entry_id)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="entry_not_stopped",
+                    translation_placeholders={
+                        "name": entry.title if entry else entry_id
+                    },
+                )
             await self.hass.config_entries.async_remove(entry_id)
 
     async def _async_create_entry(
