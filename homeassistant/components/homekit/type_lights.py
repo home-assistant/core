@@ -780,14 +780,15 @@ class Light(HomeAccessory):
         # The replacement accessory writes its own point, and this one may lie
         # outside its range.
         self.async_forget_curve()
-        # A batch still coalescing has to be in the shared queue before an
-        # entry reload drops the queues that hold nothing.
-        if self._event_timer and self._pending_events:
-            self._event_timer()
-            self._async_send_events(dt_util.utcnow())
         super().async_stop()
         if self.adaptive_lighting:
             self.adaptive_lighting.stop()
+        # A batch still coalescing has to be in the shared queue before an
+        # entry reload drops the queues that hold nothing. Sent after the
+        # listeners are gone, so the state it causes starts no new curve point.
+        if self._event_timer and self._pending_events:
+            self._event_timer()
+            self._async_send_events(dt_util.utcnow())
 
     @callback
     def async_forget_curve(self) -> None:

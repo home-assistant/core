@@ -2534,6 +2534,34 @@ async def test_a_curve_point_in_the_coalescing_window_is_not_sent_once_disabled(
     assert len(call_turn_on) == turn_ons_before
 
 
+async def test_the_write_flushed_on_stop_does_not_start_another_curve_point(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A light that reports at once does not wake the accessory being stopped."""
+    acc = await _setup_light(hass, hk_driver)
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    landed: list[ServiceCall] = []
+
+    async def turn_on(call: ServiceCall) -> None:
+        landed.append(call)
+        state = hass.states.get("light.demo")
+        hass.states.async_set(
+            "light.demo",
+            STATE_ON,
+            {**state.attributes, LightEntityStateAttribute.BRIGHTNESS: 77},
+        )
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    acc.async_stop()
+    await _wait_for_light_coalesce(hass)
+
+    assert len(landed) == 1
+    assert landed[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+
+
 async def test_the_brightness_of_the_person_still_goes_out_when_the_transition_ends(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
