@@ -5,10 +5,9 @@ from unittest.mock import patch
 import pytest
 
 from homeassistant.components.energy import validate
-from homeassistant.components.energy.data import EnergyManager
+from homeassistant.components.energy.data import LEGACY_SOURCE_TYPES, EnergyManager
 from homeassistant.components.energy.resources import (
     ENERGY_RESOURCES,
-    SOURCE_TYPE_TO_RESOURCE,
     VOLUME_FLOW_RATE_UNITS,
     EnergyResource,
     SourceAdapter,
@@ -50,19 +49,12 @@ WOOD = EnergyResource(
 
 
 def test_registry() -> None:
-    """Test the keys of the resources match the v1 preferences."""
+    """Test the source types of the resources match the v1 preferences."""
     assert {
-        source_type: resource.key
-        for source_type, resource in SOURCE_TYPE_TO_RESOURCE.items()
-    } == {
-        "grid": "electricity",
-        "solar": "electricity",
-        "battery": "electricity",
-        "home": "electricity",
-        "gas": "gas",
-        "water": "water",
-        "heat": "heat",
-    }
+        (key, source_type)
+        for key, resource in ENERGY_RESOURCES.items()
+        for source_type in resource.source_schemas()
+    } == set(LEGACY_SOURCE_TYPES.values())
 
 
 def test_custom_resource_units() -> None:
@@ -79,10 +71,12 @@ def test_custom_resource_units() -> None:
 @pytest.mark.usefixtures("hass")
 async def test_cost_sensor_converts_mass_price() -> None:
     """Test the cost sensor converts a price per mass unit to the meter unit."""
-    with patch.dict(SOURCE_TYPE_TO_RESOURCE, {"pellets": PELLETS}):
+    with patch.dict(ENERGY_RESOURCES, {"pellets": PELLETS}):
         sensor = EnergyCostSensor(
             SourceAdapter(
-                source_type="pellets",
+                resource="pellets",
+                source_type="meter",
+                id_prefix="pellets",
                 flow_type=None,
                 stat_energy_key="stat_energy_from",
                 total_money_key="stat_cost",
@@ -128,7 +122,8 @@ async def test_validate_custom_resource_price_unit_mismatch(
     PELLETS.validate_source(
         ctx,
         {
-            "type": "pellets",
+            "resource": "pellets",
+            "type": "meter",
             "stat_energy_from": "sensor.pellets",
             "stat_cost": None,
             "entity_energy_price": "sensor.pellets_price",

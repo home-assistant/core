@@ -130,7 +130,8 @@ async def test_save_preferences(
         "sources": [
             # Grid 1: heat_pump_meter paired with return_to_grid_peak + power
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.heat_pump_meter",
                 "stat_energy_to": "sensor.return_to_grid_peak",
                 "stat_cost": "heat_pump_kwh_cost",
@@ -144,7 +145,8 @@ async def test_save_preferences(
             },
             # Grid 2: heat_pump_meter_2 paired with return_to_grid_offpeak
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.heat_pump_meter_2",
                 "stat_energy_to": "sensor.return_to_grid_offpeak",
                 "stat_cost": None,
@@ -155,14 +157,16 @@ async def test_save_preferences(
                 "number_energy_price_export": 0.20,
             },
             {
-                "type": "solar",
+                "resource": "electricity",
+                "type": "production",
                 "stat_energy_from": "my_solar_production",
                 "stat_rate": "my_solar_power",
                 "config_entry_solar_forecast": ["predicted_config_entry"],
                 "name": "Panels",
             },
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "my_battery_draining",
                 "stat_energy_to": "my_battery_charging",
                 "stat_rate": "my_battery_power",
@@ -171,7 +175,8 @@ async def test_save_preferences(
                 "name": "Battery",
             },
             {
-                "type": "gas",
+                "resource": "gas",
+                "type": "meter",
                 "stat_energy_from": "sensor.gas",
                 "stat_cost": None,
                 "entity_energy_price": None,
@@ -179,7 +184,8 @@ async def test_save_preferences(
                 "name": "My gas",
             },
             {
-                "type": "water",
+                "resource": "water",
+                "type": "meter",
                 "stat_energy_from": "sensor.water",
                 "stat_cost": None,
                 "entity_energy_price": None,
@@ -187,7 +193,8 @@ async def test_save_preferences(
                 "name": "My water",
             },
             {
-                "type": "heat",
+                "resource": "heat",
+                "type": "meter",
                 "stat_energy_from": "sensor.heat",
                 "stat_cost": None,
                 "entity_energy_price": None,
@@ -281,7 +288,8 @@ async def test_save_preferences(
     new_prefs_2 = {
         "sources": [
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.heat_pump_meter",
                 "stat_energy_to": None,
                 "stat_cost": None,
@@ -292,7 +300,8 @@ async def test_save_preferences(
                 "number_energy_price_export": None,
             },
             {
-                "type": "solar",
+                "resource": "electricity",
+                "type": "production",
                 "stat_energy_from": "my_solar_production",
                 "config_entry_solar_forecast": None,
             },
@@ -321,7 +330,8 @@ async def test_save_preferences_drops_cost_adjustment_day(
             "type": "energy/save_prefs",
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_pump_meter",
                     "cost_adjustment_day": 0,
                 }
@@ -335,7 +345,8 @@ async def test_save_preferences_drops_cost_adjustment_day(
     assert msg["success"]
     assert msg["result"]["sources"] == [
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.heat_pump_meter",
             "stat_energy_to": None,
             "stat_cost": None,
@@ -360,11 +371,12 @@ async def test_save_preferences_meter_cost_defaults(
             "type": "energy/save_prefs",
             "sources": [
                 {
-                    "type": source_type,
-                    "stat_energy_from": f"sensor.{source_type}",
+                    "resource": resource,
+                    "type": "meter",
+                    "stat_energy_from": f"sensor.{resource}",
                     "number_energy_price": 0.5,
                 }
-                for source_type in ("gas", "water")
+                for resource in ("gas", "water")
             ],
         }
     )
@@ -374,13 +386,14 @@ async def test_save_preferences_meter_cost_defaults(
     assert msg["success"]
     assert msg["result"]["sources"] == [
         {
-            "type": source_type,
-            "stat_energy_from": f"sensor.{source_type}",
+            "resource": resource,
+            "type": "meter",
+            "stat_energy_from": f"sensor.{resource}",
             "stat_cost": None,
             "entity_energy_price": None,
             "number_energy_price": 0.5,
         }
-        for source_type in ("gas", "water")
+        for resource in ("gas", "water")
     ]
 
 
@@ -397,11 +410,13 @@ async def test_handle_duplicate_from_stat(
             "type": "energy/save_prefs",
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_pump_meter",
                 },
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_pump_meter",
                 },
             ],
@@ -451,7 +466,8 @@ async def test_get_solar_forecast(
     manager.data = data.EnergyManager.default_preferences()
     manager.data["sources"].append(
         {
-            "type": "solar",
+            "resource": "electricity",
+            "type": "production",
             "stat_energy_from": "my_solar_production",
             "config_entry_solar_forecast": [entry.entry_id],
         }
@@ -1543,11 +1559,13 @@ async def test_save_home_source(
     client = await hass_ws_client(hass)
     sources = [
         {
-            "type": "solar",
+            "resource": "electricity",
+            "type": "production",
             "stat_energy_from": "sensor.solar_production",
             "config_entry_solar_forecast": None,
         },
         {
+            "resource": "electricity",
             "type": "home",
             "stat_energy_to": "sensor.home_energy",
             "stat_rate": "sensor.home_power",
@@ -1573,12 +1591,22 @@ async def test_save_home_source(
     [
         pytest.param(
             [
-                {"type": "home", "stat_energy_to": "sensor.home_a"},
-                {"type": "home", "stat_energy_to": "sensor.home_b"},
+                {
+                    "resource": "electricity",
+                    "type": "home",
+                    "stat_energy_to": "sensor.home_a",
+                },
+                {
+                    "resource": "electricity",
+                    "type": "home",
+                    "stat_energy_to": "sensor.home_b",
+                },
             ],
             id="two_home_sources",
         ),
-        pytest.param([{"type": "home"}], id="missing_stat_energy_to"),
+        pytest.param(
+            [{"resource": "electricity", "type": "home"}], id="missing_stat_energy_to"
+        ),
     ],
 )
 async def test_save_home_source_invalid(
@@ -1605,16 +1633,18 @@ async def test_save_battery_directions(
     """Test a battery measured per direction next to one measured in total."""
     client = await hass_ws_client(hass)
     total_battery = {
-        "type": "battery",
+        "resource": "electricity",
+        "type": "storage",
         "stat_energy_from": "sensor.battery_energy_from",
         "stat_energy_to": "sensor.battery_energy_to",
     }
     directions_battery = {
-        "type": "battery",
+        "resource": "electricity",
+        "type": "storage",
         "stat_energy_from_grid": "sensor.battery_from_grid",
         "stat_energy_from_solar": "sensor.battery_from_solar",
         "stat_energy_to_home": "sensor.battery_to_home",
-        "power_config": {
+        "rate_config": {
             "stat_rate_from_solar": "sensor.battery_from_solar_power",
             "stat_rate_to_home": "sensor.battery_to_home_power",
         },
@@ -1660,7 +1690,8 @@ async def test_save_battery_directions_invalid(
             "type": "energy/save_prefs",
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
                     "stat_energy_to_home": "sensor.battery_to_home",
@@ -1674,8 +1705,7 @@ async def test_save_battery_directions_invalid(
     assert msg["error"]["code"] == "invalid_format"
 
 
-GRID_SOURCE = {
-    "type": "grid",
+_GRID = {
     "stat_energy_from": "sensor.grid_import",
     "stat_energy_to": None,
     "stat_cost": None,
@@ -1684,7 +1714,48 @@ GRID_SOURCE = {
     "stat_compensation": None,
     "entity_energy_price_export": None,
     "number_energy_price_export": None,
+    "stat_rate": "sensor.grid_power",
 }
+GRID_SOURCE = {
+    "resource": "electricity",
+    "type": "meter",
+    **_GRID,
+    "rate_config": {"stat_rate": "sensor.grid_power"},
+}
+LEGACY_GRID_SOURCE = {
+    "type": "grid",
+    **_GRID,
+    "power_config": {"stat_rate": "sensor.grid_power"},
+}
+_BATTERY = {
+    "stat_energy_from": "sensor.battery_from",
+    "stat_energy_to": "sensor.battery_to",
+    "stat_rate": "sensor.battery_power_inverted",
+}
+BATTERY_SOURCE = {
+    "resource": "electricity",
+    "type": "storage",
+    **_BATTERY,
+    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
+}
+LEGACY_BATTERY_SOURCE = {
+    "type": "battery",
+    **_BATTERY,
+    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+}
+_SOLAR = {"stat_energy_from": "sensor.solar"}
+SOLAR_SOURCE = {"resource": "electricity", "type": "production", **_SOLAR}
+LEGACY_SOLAR_SOURCE = {"type": "solar", **_SOLAR}
+_GAS = {
+    "stat_energy_from": "sensor.gas",
+    "stat_cost": None,
+    "entity_energy_price": None,
+    "number_energy_price": None,
+}
+GAS_SOURCE = {"resource": "gas", "type": "meter", **_GAS}
+LEGACY_GAS_SOURCE = {"type": "gas", **_GAS}
+SOURCES = [GRID_SOURCE, BATTERY_SOURCE, GAS_SOURCE]
+LEGACY_SOURCES = [LEGACY_GRID_SOURCE, LEGACY_BATTERY_SOURCE, LEGACY_GAS_SOURCE]
 FRIDGE = {"stat_consumption": "sensor.fridge"}
 STOVE = {"stat_consumption": "sensor.stove"}
 SHOWER = {"stat_consumption": "sensor.shower"}
@@ -1705,7 +1776,7 @@ async def test_get_preferences_legacy_keys(
     manager = await data.async_get_manager(hass)
     await manager.async_update(
         {
-            "sources": [GRID_SOURCE],
+            "sources": SOURCES,
             "devices": [
                 {"resource": "gas", **STOVE},
                 {"resource": "electricity", **FRIDGE},
@@ -1724,7 +1795,7 @@ async def test_get_preferences_legacy_keys(
 
     assert msg["success"]
     assert msg["result"] == {
-        "sources": [GRID_SOURCE],
+        "sources": SOURCES,
         "devices": [
             {"resource": "gas", **STOVE},
             {"resource": "electricity", **FRIDGE},
@@ -1734,7 +1805,7 @@ async def test_get_preferences_legacy_keys(
             {"resource": "electricity", "type": "grid", **STANDING_CHARGE},
             {"resource": "gas", "type": "gas", **GAS_STANDING_CHARGE},
         ],
-        "energy_sources": [GRID_SOURCE],
+        "energy_sources": LEGACY_SOURCES,
         "device_consumption": [FRIDGE],
         "device_consumption_gas": [STOVE],
         "device_consumption_water": [SHOWER],
@@ -1765,7 +1836,7 @@ async def test_save_preferences_legacy_keys(
         {
             "id": 5,
             "type": "energy/save_prefs",
-            "energy_sources": [GRID_SOURCE],
+            "energy_sources": LEGACY_SOURCES,
             "device_consumption_water": [bath],
             "fixed_costs": [
                 {"type": "grid", **STANDING_CHARGE},
@@ -1777,7 +1848,7 @@ async def test_save_preferences_legacy_keys(
 
     assert msg["success"]
     assert manager.data == {
-        "sources": [GRID_SOURCE],
+        "sources": SOURCES,
         "devices": [
             {"resource": "electricity", **FRIDGE},
             {"resource": "gas", **STOVE},
@@ -1788,6 +1859,7 @@ async def test_save_preferences_legacy_keys(
             {"resource": "gas", **GAS_STANDING_CHARGE},
         ],
     }
+    assert msg["result"]["energy_sources"] == LEGACY_SOURCES
     assert msg["result"]["device_consumption_water"] == [bath]
     assert msg["result"]["fixed_costs"][0]["type"] == "grid"
     assert (
@@ -1806,7 +1878,7 @@ async def test_save_preferences_legacy_round_trip(
     manager = await data.async_get_manager(hass)
     await manager.async_update(
         {
-            "sources": [GRID_SOURCE],
+            "sources": SOURCES,
             "devices": [
                 {"resource": "electricity", **FRIDGE},
                 {"resource": "water", **SHOWER},
@@ -1832,7 +1904,7 @@ async def test_save_preferences_legacy_round_trip(
 
     assert msg["success"]
     assert manager.data == {
-        "sources": [GRID_SOURCE],
+        "sources": SOURCES,
         "devices": [
             {"resource": "electricity", **FRIDGE},
             {"resource": "water", **SHOWER},
@@ -1844,12 +1916,47 @@ async def test_save_preferences_legacy_round_trip(
 
 
 @pytest.mark.parametrize(
+    ("changes", "sources"),
+    [
+        pytest.param(
+            {"energy_sources": [*LEGACY_SOURCES, LEGACY_SOLAR_SOURCE]},
+            [*SOURCES, SOLAR_SOURCE],
+            id="energy_sources",
+        ),
+        pytest.param(
+            {"sources": [*SOURCES, SOLAR_SOURCE]},
+            [*SOURCES, SOLAR_SOURCE],
+            id="sources",
+        ),
+    ],
+)
+async def test_save_preferences_round_trip_sources(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    changes: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> None:
+    """Test spreading get_prefs output saves a change to either key of the sources."""
+    manager = await data.async_get_manager(hass)
+    await manager.async_update({"sources": SOURCES})
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 5, "type": "energy/get_prefs"})
+    prefs = (await client.receive_json())["result"]
+
+    await client.send_json({"id": 6, "type": "energy/save_prefs", **prefs, **changes})
+    msg = await client.receive_json()
+
+    assert msg["success"]
+    assert manager.data["sources"] == sources
+
+
+@pytest.mark.parametrize(
     "prefs",
     [
-        {
-            "sources": [GRID_SOURCE],
-            "energy_sources": [{"type": "solar", "stat_energy_from": "sensor.solar"}],
-        },
+        {"sources": [GRID_SOURCE], "energy_sources": [LEGACY_SOLAR_SOURCE]},
+        {"sources": [LEGACY_GRID_SOURCE]},
+        {"energy_sources": [GRID_SOURCE]},
         {
             "devices": [{"resource": "electricity", **FRIDGE}],
             "device_consumption_gas": [STOVE],
@@ -1861,7 +1968,7 @@ async def test_save_preferences_legacy_round_trip(
 async def test_save_preferences_conflicting_legacy_keys(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, prefs: dict[str, Any]
 ) -> None:
-    """Test conflicting values between a key and its deprecated key are rejected."""
+    """Test conflicting or mixed up formats of a key and its deprecated key."""
     client = await hass_ws_client(hass)
 
     await client.send_json({"id": 5, "type": "energy/save_prefs", **prefs})

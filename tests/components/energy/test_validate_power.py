@@ -28,7 +28,8 @@ async def test_validation_grid_power_valid(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.grid_power",
                 }
             ]
@@ -60,7 +61,8 @@ async def test_validation_grid_power_wrong_unit(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.grid_power",
                 }
             ]
@@ -121,7 +123,8 @@ async def test_validation_heat_power(
         {
             "sources": [
                 {
-                    "type": "heat",
+                    "resource": "heat",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_consumption",
                     "stat_rate": "sensor.heat_power",
                 }
@@ -197,6 +200,7 @@ async def test_validation_home_power(
         {
             "sources": [
                 {
+                    "resource": "electricity",
                     "type": "home",
                     "stat_energy_to": "sensor.home_energy",
                     "stat_rate": "sensor.home_power",
@@ -238,7 +242,8 @@ async def test_validation_grid_power_wrong_state_class(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.grid_power",
                 }
             ]
@@ -278,7 +283,8 @@ async def test_validation_grid_power_entity_missing(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.missing_power",
                 }
             ]
@@ -314,7 +320,8 @@ async def test_validation_grid_power_entity_unavailable(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.unavailable_power",
                 }
             ]
@@ -346,7 +353,8 @@ async def test_validation_grid_power_entity_non_numeric(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.non_numeric_power",
                 }
             ]
@@ -386,7 +394,8 @@ async def test_validation_grid_power_wrong_device_class(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.wrong_device_class_power",
                 }
             ]
@@ -429,11 +438,13 @@ async def test_validation_grid_power_different_units(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.power_watt",
                 },
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.power_milliwatt",
                 },
             ]
@@ -476,7 +487,8 @@ async def test_validation_grid_power_external_statistics(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "external:power_stat",
                 }
             ]
@@ -509,7 +521,8 @@ async def test_validation_grid_power_recorder_untracked(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_rate": "sensor.untracked_power",
                 }
             ]
@@ -575,14 +588,19 @@ async def test_validation_battery_direction_power(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from_solar": "sensor.battery_from_solar",
                     "stat_energy_to_home": "sensor.battery_to_home",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_to_home": "sensor.battery_to_home_power"
                     },
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ]
         }
     )

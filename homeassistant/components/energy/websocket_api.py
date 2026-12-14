@@ -30,15 +30,19 @@ from .data import (
     EnergyPreferences,
     EnergyPreferencesUpdate,
     FixedCostType,
+    SolarSourceType,
     async_get_manager,
     build_fixed_cost_schema,
     generate_unique_value_validator,
+    is_source,
+    source_to_legacy,
 )
 from .resources import (
     DEVICES_SCHEMA,
     ENERGY_SOURCE_SCHEMA,
     FIXED_COST_RESOURCES,
     FIXED_COST_SCHEMA,
+    LEGACY_ENERGY_SOURCE_SCHEMA,
 )
 from .types import EnergyPlatform, GetSolarForecastType, SolarForecastType
 from .validate import async_validate
@@ -194,7 +198,9 @@ def _with_legacy_keys(preferences: EnergyPreferences) -> dict[str, Any]:
             }
             for fixed_cost in preferences["fixed_costs"]
         ],
-        "energy_sources": preferences["sources"],
+        "energy_sources": [
+            source_to_legacy(source) for source in preferences["sources"]
+        ],
         **_split_devices(
             devices,
             [
@@ -295,7 +301,7 @@ def _fixed_cost_from_legacy(fixed_cost: dict[str, Any]) -> FixedCostType:
     {
         probatio.Required("type"): "energy/save_prefs",
         probatio.Optional("sources"): ENERGY_SOURCE_SCHEMA,
-        probatio.Optional("energy_sources"): ENERGY_SOURCE_SCHEMA,
+        probatio.Optional("energy_sources"): LEGACY_ENERGY_SOURCE_SCHEMA,
         probatio.Optional("devices"): DEVICES_SCHEMA,
         **{
             probatio.Optional(key): [LEGACY_DEVICE_CONSUMPTION_SCHEMA]
@@ -418,8 +424,13 @@ async def ws_solar_forecast(
 
     for source in manager.data["sources"]:
         if (
-            source["type"] != "solar"
-            or (solar_forecast := source.get("config_entry_solar_forecast")) is None
+            not is_source(source, "electricity", "production")
+            or (
+                solar_forecast := cast(SolarSourceType, source).get(
+                    "config_entry_solar_forecast"
+                )
+            )
+            is None
         ):
             continue
 

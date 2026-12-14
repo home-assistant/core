@@ -91,7 +91,8 @@ async def test_cost_sensor_no_states(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "foo",
             "stat_cost": None,
             "entity_energy_price": "bar",
@@ -119,7 +120,8 @@ async def test_cost_sensor_attributes(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -150,7 +152,8 @@ async def test_cost_sensor_names(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.grid_import",
             "stat_energy_to": "sensor.grid_export",
             "stat_cost": None,
@@ -206,7 +209,8 @@ async def test_cost_sensor_names(
             "sensor.energy_consumption_cost",
             "flow_from",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.energy_consumption",
             },
             "number_energy_price",
@@ -216,7 +220,8 @@ async def test_cost_sensor_names(
             "sensor.energy_production_compensation",
             "flow_to",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_to": "sensor.energy_production",
             },
             "number_energy_price_export",
@@ -459,7 +464,8 @@ async def test_cost_sensor_price_entity_total_increasing(
             "sensor.energy_consumption_cost",
             "flow_from",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.energy_consumption",
             },
             "number_energy_price",
@@ -469,7 +475,8 @@ async def test_cost_sensor_price_entity_total_increasing(
             "sensor.energy_production_compensation",
             "flow_to",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_to": "sensor.energy_production",
             },
             "number_energy_price_export",
@@ -716,7 +723,8 @@ async def test_cost_sensor_price_entity_total(
             "sensor.energy_consumption_cost",
             "flow_from",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.energy_consumption",
             },
             "number_energy_price",
@@ -726,7 +734,8 @@ async def test_cost_sensor_price_entity_total(
             "sensor.energy_production_compensation",
             "flow_to",
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_to": "sensor.energy_production",
             },
             "number_energy_price_export",
@@ -946,7 +955,8 @@ async def test_cost_sensor_handle_energy_units(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1013,7 +1023,8 @@ async def test_cost_sensor_handle_price_units(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": "sensor.energy_price",
@@ -1069,7 +1080,8 @@ async def test_cost_sensor_handle_late_price_sensor(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": "sensor.energy_price",
@@ -1170,7 +1182,8 @@ async def test_cost_sensor_handle_gas(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1218,7 +1231,8 @@ async def test_cost_sensor_handle_gas_kwh(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1296,7 +1310,8 @@ async def test_cost_sensor_handle_heat(
         SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL_INCREASING,
     }
     heat_source: dict[str, Any] = {
-        "type": "heat",
+        "resource": "heat",
+        "type": "meter",
         "stat_energy_from": "sensor.heat_consumption",
         "number_energy_price": number_energy_price,
     }
@@ -1374,7 +1389,8 @@ async def test_cost_sensor_gas_price_unit_mismatch(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": "sensor.gas_price",
@@ -1458,7 +1474,8 @@ async def test_cost_sensor_handle_water(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "water",
+            "resource": "water",
+            "type": "meter",
             "stat_energy_from": "sensor.water_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1495,12 +1512,12 @@ async def test_cost_sensor_handle_water(
     assert float(state.state) == pytest.approx(growth)
 
 
-@pytest.mark.parametrize("source_type", ["gas", "water"])
+@pytest.mark.parametrize("resource", ["gas", "water"])
 async def test_cost_sensor_fixed_price_without_other_cost_keys(
     setup_integration,
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    source_type: str,
+    resource: str,
 ) -> None:
     """Test a fixed price works for a meter stored without the other cost keys."""
     energy_attributes = {
@@ -1510,7 +1527,8 @@ async def test_cost_sensor_fixed_price_without_other_cost_keys(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": source_type,
+            "resource": resource,
+            "type": "meter",
             "stat_energy_from": "sensor.meter",
             "number_energy_price": 0.5,
         }
@@ -1548,7 +1566,8 @@ async def test_cost_sensor_wrong_state_class(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1605,7 +1624,8 @@ async def test_cost_sensor_state_class_measurement_no_reset(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1652,7 +1672,8 @@ async def test_inherit_source_unique_id(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1702,7 +1723,8 @@ async def test_cost_sensor_rename(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "gas",
+            "resource": "gas",
+            "type": "meter",
             "stat_energy_from": "sensor.gas_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -1742,7 +1764,8 @@ async def test_cost_sensor_rename(
 
 
 FIXED_PRICE_GRID_SOURCE = {
-    "type": "grid",
+    "resource": "electricity",
+    "type": "meter",
     "stat_energy_from": "sensor.energy_consumption",
     "stat_cost": None,
     "entity_energy_price": None,
@@ -1974,10 +1997,10 @@ async def test_cost_sensor_readded_starts_over(
 
 
 @pytest.mark.parametrize(
-    ("source_type", "first_unit", "second_unit", "readings"),
+    ("resource", "first_unit", "second_unit", "readings"),
     [
         pytest.param(
-            "grid",
+            "electricity",
             UnitOfEnergy.KILO_WATT_HOUR,
             UnitOfEnergy.WATT_HOUR,
             ("110000", "112000"),
@@ -2004,7 +2027,7 @@ async def test_cost_sensor_meter_unit_change(
     setup_integration: Callable[[HomeAssistant], Coroutine[Any, Any, None]],
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    source_type: str,
+    resource: str,
     first_unit: str,
     second_unit: str,
     readings: tuple[str, str],
@@ -2013,7 +2036,8 @@ async def test_cost_sensor_meter_unit_change(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": source_type,
+            "resource": resource,
+            "type": "meter",
             "stat_energy_from": "sensor.meter",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -2112,15 +2136,16 @@ async def test_power_sensor_manager_creation(
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2159,10 +2184,11 @@ async def test_power_sensor_inverted_propagates_unit(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2210,10 +2236,11 @@ async def test_power_sensor_inverted_source_without_unit(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2240,15 +2267,16 @@ async def test_power_sensor_manager_cleanup(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Create with inverted power_config
+    # Create with inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2262,12 +2290,13 @@ async def test_power_sensor_manager_cleanup(
     assert state is not None
     assert state.state == "-100.0"
 
-    # Update to remove power_config (use direct stat_rate)
+    # Update to remove rate_config (use direct stat_rate)
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
                     "stat_rate": "sensor.battery_power",
@@ -2304,15 +2333,16 @@ async def test_power_sensor_grid_combined(
     )
     await hass.async_block_till_done()
 
-    # Update with grid that has combined power_config
+    # Update with grid that has combined rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_energy_import",
                     "stat_energy_to": "sensor.grid_energy_export",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.grid_import",
                         "stat_rate_to": "sensor.grid_export",
                     },
@@ -2372,15 +2402,16 @@ async def test_power_sensor_device_assignment(
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2447,15 +2478,16 @@ async def test_power_sensor_device_assignment_combined_second_sensor(
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has combined power_config
+    # Update with battery that has combined rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2485,15 +2517,16 @@ async def test_power_sensor_inverted_availability(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2539,15 +2572,16 @@ async def test_power_sensor_combined_availability(
     hass.states.async_set("sensor.battery_charge", "50.0")
     await hass.async_block_till_done()
 
-    # Configure battery with combined power_config
+    # Configure battery with combined rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2619,15 +2653,16 @@ async def test_power_sensor_battery_combined(
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has combined power_config
+    # Update with battery that has combined rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2680,15 +2715,16 @@ async def test_power_sensor_combined_unit_conversion(
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has combined power_config
+    # Update with battery that has combined rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -2726,15 +2762,16 @@ async def test_power_sensor_inverted_negative_values(
     )
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -2764,7 +2801,8 @@ async def test_energy_data_removal(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -2813,7 +2851,8 @@ async def test_stat_cost_already_configured(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": "sensor.existing_cost",
             "entity_energy_price": None,
@@ -2851,7 +2890,8 @@ async def test_invalid_energy_state(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -2906,7 +2946,8 @@ async def test_invalid_energy_unit(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -2977,7 +3018,8 @@ async def test_no_energy_unit(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": None,
@@ -3034,15 +3076,16 @@ async def test_power_sensor_inverted_invalid_value(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -3079,15 +3122,16 @@ async def test_power_sensor_combined_invalid_value(
     hass.states.async_set("sensor.battery_charge", "50.0")
     await hass.async_block_till_done()
 
-    # Configure battery with combined power_config
+    # Configure battery with combined rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -3178,10 +3222,11 @@ async def test_power_sensor_combined_invalid_unit(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.battery_discharge",
                         "stat_rate_to": "sensor.battery_charge",
                     },
@@ -3242,15 +3287,16 @@ async def test_power_sensor_naming_fallback(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -3290,15 +3336,16 @@ async def test_power_sensor_no_device_assignment(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Update with battery that has inverted power_config
+    # Update with battery that has inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -3328,10 +3375,11 @@ async def test_power_sensor_keeps_existing_on_update(
     config = {
         "sources": [
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
-                "power_config": {
+                "rate_config": {
                     "stat_rate_inverted": "sensor.battery_power",
                 },
             }
@@ -3368,7 +3416,8 @@ async def test_invalid_price_entity_value(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": "sensor.energy_price",
@@ -3439,15 +3488,16 @@ async def test_power_sensor_naming_with_registry_name(
     hass.states.async_set("sensor.battery_power", "100.0")
     await hass.async_block_till_done()
 
-    # Configure battery with inverted power_config
+    # Configure battery with inverted rate_config
     await manager.async_update(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_inverted": "sensor.battery_power",
                     },
                 }
@@ -3474,7 +3524,8 @@ async def test_missing_price_entity(
     energy_data = data.EnergyManager.default_preferences()
     energy_data["sources"].append(
         {
-            "type": "grid",
+            "resource": "electricity",
+            "type": "meter",
             "stat_energy_from": "sensor.energy_consumption",
             "stat_cost": None,
             "entity_energy_price": "sensor.nonexistent_price",
@@ -3544,7 +3595,9 @@ def _make_cost_sensor() -> EnergyCostSensor:
     """Build an EnergyCostSensor for the abort test."""
     return EnergyCostSensor(
         SourceAdapter(
-            source_type="grid",
+            resource="electricity",
+            source_type="meter",
+            id_prefix="grid",
             flow_type="flow_from",
             stat_energy_key="stat_energy_from",
             total_money_key="stat_cost",
@@ -3563,7 +3616,7 @@ def _make_cost_sensor() -> EnergyCostSensor:
 def _make_power_sensor() -> EnergyRateSensor:
     """Build an EnergyRateSensor for the abort test."""
     return EnergyRateSensor(
-        source_type="battery",
+        id_prefix="battery",
         rate_spec=POWER_UNITS,
         config={"stat_rate_inverted": "sensor.battery_power"},
         unique_id="test_unique_id",
@@ -3604,13 +3657,15 @@ async def test_add_finished_resolved_on_abort(
         ),
         pytest.param(
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
-                "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
             },
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
                 "stat_rate": "sensor.battery_power",
@@ -3659,20 +3714,22 @@ async def test_disabled_sensor_removed_from_config(
     [
         pytest.param(
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from": "sensor.battery_energy_from",
                 "stat_energy_to": "sensor.battery_energy_to",
-                "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
             },
             "sensor.battery_power_inverted",
             id="battery_inverted",
         ),
         pytest.param(
             {
-                "type": "grid",
+                "resource": "electricity",
+                "type": "meter",
                 "stat_energy_from": "sensor.grid_energy_import",
                 "stat_energy_to": "sensor.grid_energy_export",
-                "power_config": {
+                "rate_config": {
                     "stat_rate_from": "sensor.grid_import",
                     "stat_rate_to": "sensor.grid_export",
                 },
@@ -3682,10 +3739,11 @@ async def test_disabled_sensor_removed_from_config(
         ),
         pytest.param(
             {
-                "type": "battery",
+                "resource": "electricity",
+                "type": "storage",
                 "stat_energy_from_grid": "sensor.battery_from_grid",
                 "stat_energy_to_home": "sensor.battery_to_home",
-                "power_config": {
+                "rate_config": {
                     "stat_rate_from_grid": "sensor.battery_from_grid_power",
                     "stat_rate_to_home": "sensor.battery_to_home_power",
                 },
@@ -3748,10 +3806,11 @@ async def test_power_sensor_rename_other_entity_keeps_prefs(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
                 }
             ],
         }
@@ -3785,10 +3844,11 @@ async def test_power_sensor_suggested_entity_id_taken(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_energy_from",
                     "stat_energy_to": "sensor.battery_energy_to",
-                    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+                    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
                 }
             ],
         }
@@ -3861,9 +3921,10 @@ async def test_power_sensor_battery_directions(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ],
         }
@@ -3917,9 +3978,10 @@ async def test_power_sensor_battery_one_charge_direction(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": {"stat_rate_from_grid": "sensor.from_grid"},
+                    "rate_config": {"stat_rate_from_grid": "sensor.from_grid"},
                 }
             ],
         }
@@ -3971,9 +4033,10 @@ async def test_power_sensor_battery_directions_device_assignment(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ],
         }
@@ -4010,9 +4073,10 @@ async def test_power_sensor_battery_directions_invalid_unit(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ],
         }
@@ -4049,10 +4113,11 @@ async def test_power_sensor_battery_measurement_switch(
     await hass.async_block_till_done()
 
     total_battery = {
-        "type": "battery",
+        "resource": "electricity",
+        "type": "storage",
         "stat_energy_from": "sensor.battery_energy_from",
         "stat_energy_to": "sensor.battery_energy_to",
-        "power_config": {
+        "rate_config": {
             "stat_rate_from": "sensor.battery_discharge",
             "stat_rate_to": "sensor.battery_charge",
         },
@@ -4072,9 +4137,10 @@ async def test_power_sensor_battery_measurement_switch(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": two_directions,
+                    "rate_config": two_directions,
                 }
             ]
         }
@@ -4089,9 +4155,10 @@ async def test_power_sensor_battery_measurement_switch(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     **BATTERY_DIRECTIONS_ENERGY,
-                    "power_config": BATTERY_DIRECTIONS_POWER,
+                    "rate_config": BATTERY_DIRECTIONS_POWER,
                 }
             ]
         }
@@ -4766,3 +4833,77 @@ async def test_fixed_cost_sensor_disabled(
     await manager.async_update({"fixed_costs": []})
     await hass.async_block_till_done()
     assert entity_registry.async_get(FIXED_COST_ENTITY_ID) is None
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_sensor_ids_keep_source_types_of_version_1(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the sensors keep the unique and entity IDs of storage version 1."""
+    meter_price = {"stat_cost": None, "number_energy_price": 0.5}
+    assert await async_setup_component(hass, DOMAIN, {"energy": {}})
+    manager = await async_get_manager(hass)
+    manager.data = manager.default_preferences()
+
+    await manager.async_update(
+        {
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.grid_import",
+                    "stat_energy_to": "sensor.grid_export",
+                    **meter_price,
+                    "stat_compensation": None,
+                    "number_energy_price_export": 0.1,
+                    "rate_config": {
+                        "stat_rate_from": "sensor.grid_import_power",
+                        "stat_rate_to": "sensor.grid_export_power",
+                    },
+                },
+                {
+                    "resource": "electricity",
+                    "type": "storage",
+                    "stat_energy_from": "sensor.battery_from",
+                    "stat_energy_to": "sensor.battery_to",
+                    "rate_config": {
+                        "stat_rate_from": "sensor.battery_discharge",
+                        "stat_rate_to": "sensor.battery_charge",
+                    },
+                },
+                *(
+                    {
+                        "resource": resource,
+                        "type": "meter",
+                        "stat_energy_from": f"sensor.{resource}",
+                        **meter_price,
+                    }
+                    for resource in ("gas", "water", "heat")
+                ),
+            ]
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert {
+        entry.unique_id: (entry.entity_id, entry.translation_key)
+        for entry in entity_registry.entities.values()
+        if entry.platform == DOMAIN
+    } == {
+        "sensor.grid_import_grid_cost": ("sensor.grid_import_cost", "cost"),
+        "sensor.grid_export_grid_compensation": (
+            "sensor.grid_export_compensation",
+            "compensation",
+        ),
+        "sensor.gas_gas_cost": ("sensor.gas_cost", "cost"),
+        "sensor.water_water_cost": ("sensor.water_cost", "cost"),
+        "sensor.heat_heat_cost": ("sensor.heat_cost", "cost"),
+        "energy_power_grid_combined_sensor_grid_import_power_sensor_grid_export_power": (
+            "sensor.energy_grid_grid_import_power_grid_export_power_net_power",
+            "grid_power",
+        ),
+        "energy_power_battery_combined_sensor_battery_discharge_sensor_battery_charge": (
+            "sensor.energy_battery_battery_discharge_battery_charge_net_power",
+            "battery_power",
+        ),
+    }

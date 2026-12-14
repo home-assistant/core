@@ -21,6 +21,7 @@ from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
+    LEGACY_SOURCE_TYPES,
     EnergyManager,
     EnergyPreferences,
     EnergyPreferencesUpdate,
@@ -39,9 +40,8 @@ from .resources import (
 from .validate import async_validate
 
 _SOURCE_KEYS = {
-    source_type: f"{source_type}_sources"
-    for resource in ENERGY_RESOURCES.values()
-    for source_type in resource.source_schemas()
+    resource_type: f"{legacy_type}_sources"
+    for legacy_type, resource_type in LEGACY_SOURCE_TYPES.items()
 }
 _METER_RESOURCES = tuple(
     resource
@@ -54,13 +54,13 @@ _METER_RESOURCES = tuple(
 _STR_OR_NONE = probatio.Any(None, str)
 _FLOAT_OR_NONE = probatio.Any(None, probatio.Coerce(float))
 
-_POWER_CONFIG: VolDictType = {
+_RATE_CONFIG: VolDictType = {
     probatio.Optional("stat_rate"): str,
     probatio.Optional("stat_rate_inverted"): str,
     probatio.Optional("stat_rate_from"): str,
     probatio.Optional("stat_rate_to"): str,
 }
-_POWER_CONFIG_DESCRIPTION = (
+_RATE_CONFIG_DESCRIPTION = (
     "Power sensors, used instead of stat_rate: one sensor in stat_rate, one with "
     "the opposite sign in stat_rate_inverted, or one per direction in "
     "stat_rate_from and stat_rate_to."
@@ -83,8 +83,8 @@ _GRID_SOURCE: VolDictType = {
     probatio.Optional("entity_energy_price_export"): _STR_OR_NONE,
     probatio.Optional("number_energy_price_export"): _FLOAT_OR_NONE,
     probatio.Optional("stat_rate"): str,
-    probatio.Optional("power_config", description=_POWER_CONFIG_DESCRIPTION): (
-        _POWER_CONFIG
+    probatio.Optional("rate_config", description=_RATE_CONFIG_DESCRIPTION): (
+        _RATE_CONFIG
     ),
     probatio.Optional("name"): str,
 }
@@ -99,8 +99,8 @@ _BATTERY_SOURCE: VolDictType = {
     probatio.Optional("stat_energy_to"): str,
     **{probatio.Optional(energy_key): str for energy_key, _ in BATTERY_DIRECTIONS},
     probatio.Optional("stat_rate"): str,
-    probatio.Optional("power_config", description=_POWER_CONFIG_DESCRIPTION): {
-        **_POWER_CONFIG,
+    probatio.Optional("rate_config", description=_RATE_CONFIG_DESCRIPTION): {
+        **_RATE_CONFIG,
         **{probatio.Optional(power_key): str for _, power_key in BATTERY_DIRECTIONS},
     },
     probatio.Optional("stat_soc"): str,
@@ -230,7 +230,7 @@ def _split_by_type(
     """Return the values of the energy sources, in the same order, per source type."""
     split: dict[str, list[Any]] = {key: [] for key in _SOURCE_KEYS.values()}
     for source, value in zip(preferences["sources"], values, strict=True):
-        split[_SOURCE_KEYS[source["type"]]].append(value)
+        split[_SOURCE_KEYS[source["resource"], source["type"]]].append(value)
     return split
 
 
@@ -267,7 +267,7 @@ def _with_ids(
 def _format_preferences(preferences: EnergyPreferences) -> JsonObjectType:
     """Return the preferences with the energy sources per type, without the type."""
     sources = [
-        {key: value for key, value in source.items() if key != "type"}
+        {key: value for key, value in source.items() if key not in ("resource", "type")}
         for source in preferences["sources"]
     ]
     return cast(
@@ -341,8 +341,8 @@ class UpdatePreferencesTool(Tool):
         if any(key in args for key in _SOURCE_KEYS.values()):
             lists = {**_format_preferences(current), **args}
             sources = [
-                {"type": source_type, **item}
-                for source_type, key in _SOURCE_KEYS.items()
+                {"resource": resource, "type": source_type, **item}
+                for (resource, source_type), key in _SOURCE_KEYS.items()
                 for item in lists[key]
             ]
             try:

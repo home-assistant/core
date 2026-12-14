@@ -26,7 +26,8 @@ async def test_validation_gas_flow_rate_valid(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_rate": "sensor.gas_flow_rate",
                 }
@@ -68,7 +69,8 @@ async def test_validation_gas_flow_rate_wrong_unit(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_rate": "sensor.gas_flow_rate",
                 }
@@ -120,7 +122,8 @@ async def test_validation_gas_flow_rate_wrong_state_class(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_rate": "sensor.gas_flow_rate",
                 }
@@ -171,7 +174,8 @@ async def test_validation_gas_flow_rate_entity_missing(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_rate": "sensor.missing_flow_rate",
                 }
@@ -217,7 +221,8 @@ async def test_validation_gas_without_flow_rate(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                 }
             ]
@@ -249,7 +254,8 @@ async def test_validation_water_flow_rate_valid(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption",
                     "stat_rate": "sensor.water_flow_rate",
                 }
@@ -291,7 +297,8 @@ async def test_validation_water_flow_rate_wrong_unit(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption",
                     "stat_rate": "sensor.water_flow_rate",
                 }
@@ -343,7 +350,8 @@ async def test_validation_water_flow_rate_wrong_state_class(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption",
                     "stat_rate": "sensor.water_flow_rate",
                 }
@@ -396,7 +404,8 @@ async def test_validation_water_flow_rate_entity_missing(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption",
                     "stat_rate": "sensor.missing_flow_rate",
                 }
@@ -442,7 +451,8 @@ async def test_validation_water_without_flow_rate(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption",
                 }
             ]
@@ -474,12 +484,14 @@ async def test_validation_gas_flow_rate_different_units(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_1",
                     "stat_rate": "sensor.gas_flow_m3h",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_2",
                     "stat_rate": "sensor.gas_flow_lmin",
                 },
@@ -541,7 +553,8 @@ async def test_validation_gas_flow_rate_recorder_untracked(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_rate": "sensor.untracked_flow_rate",
                 }
@@ -584,7 +597,8 @@ async def test_validation_water_flow_rate_recorder_untracked(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption",
                     "stat_rate": "sensor.untracked_flow_rate",
                 }

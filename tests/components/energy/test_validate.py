@@ -78,16 +78,22 @@ async def test_validation(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_import",
                     "stat_energy_to": "sensor.battery_export",
                 },
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from_solar": "sensor.battery_from_solar",
                     "stat_energy_to_home": "sensor.battery_to_home",
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ],
             "devices": [
                 {"resource": "electricity", "stat_consumption": "sensor.device_cons"}
@@ -322,7 +328,15 @@ async def test_validation_solar(
 ) -> None:
     """Test validating missing stat for device."""
     await mock_energy_manager.async_update(
-        {"sources": [{"type": "solar", "stat_energy_from": "sensor.solar_production"}]}
+        {
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                }
+            ]
+        }
     )
     hass.states.async_set(
         "sensor.solar_production",
@@ -375,7 +389,15 @@ async def test_validation_home(
 ) -> None:
     """Test validating the whole-home meter unit."""
     await mock_energy_manager.async_update(
-        {"sources": [{"type": "home", "stat_energy_to": "sensor.home_energy"}]}
+        {
+            "sources": [
+                {
+                    "resource": "electricity",
+                    "type": "home",
+                    "stat_energy_to": "sensor.home_energy",
+                }
+            ]
+        }
     )
     hass.states.async_set(
         "sensor.home_energy",
@@ -402,7 +424,8 @@ async def test_validation_battery(
         {
             "sources": [
                 {
-                    "type": "battery",
+                    "resource": "electricity",
+                    "type": "storage",
                     "stat_energy_from": "sensor.battery_import",
                     "stat_energy_to": "sensor.battery_export",
                 }
@@ -447,7 +470,8 @@ async def test_validation_battery(
 
 
 BATTERY_DIRECTIONS = {
-    "type": "battery",
+    "resource": "electricity",
+    "type": "storage",
     "stat_energy_from_grid": "sensor.battery_from_grid",
     "stat_energy_from_solar": "sensor.battery_from_solar",
     "stat_energy_to_home": "sensor.battery_to_home",
@@ -465,12 +489,17 @@ async def test_validation_battery_directions(
             "sources": [
                 BATTERY_DIRECTIONS,
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_import",
                     "stat_energy_to": "sensor.grid_export",
                     "cost_adjustment_day": 0.0,
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ]
         }
     )
@@ -532,12 +561,17 @@ async def test_validation_battery_directions(
         pytest.param(
             [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_import",
                     "stat_energy_to": None,
                     "cost_adjustment_day": 0.0,
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ],
             [
                 {
@@ -551,7 +585,8 @@ async def test_validation_battery_directions(
         pytest.param(
             [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": None,
                     "stat_energy_to": "sensor.grid_export",
                     "cost_adjustment_day": 0.0,
@@ -574,12 +609,17 @@ async def test_validation_battery_directions(
         pytest.param(
             [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_import",
                     "stat_energy_to": "sensor.grid_export",
                     "cost_adjustment_day": 0.0,
                 },
-                {"type": "solar", "stat_energy_from": "sensor.solar_production"},
+                {
+                    "resource": "electricity",
+                    "type": "production",
+                    "stat_energy_from": "sensor.solar_production",
+                },
             ],
             [],
             id="all_sources",
@@ -628,7 +668,8 @@ async def test_validation_grid(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "stat_energy_to": "sensor.grid_production_1",
                     "stat_cost": "sensor.grid_cost_1",
@@ -712,7 +753,8 @@ async def test_validation_grid_external_cost_compensation(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "stat_energy_to": "sensor.grid_production_1",
                     "stat_cost": "external:grid_cost_1",
@@ -798,7 +840,8 @@ async def test_validation_grid_price_not_exist(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "stat_energy_to": "sensor.grid_production_1",
                     "entity_energy_price": "sensor.grid_price_1",
@@ -866,7 +909,8 @@ async def test_validation_grid_auto_cost_entity_errors(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "flow_from": [
                         {
                             "stat_energy_from": "sensor.grid_consumption_1",
@@ -939,7 +983,8 @@ async def test_validation_grid_price_errors(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "stat_energy_from": "sensor.grid_consumption_1",
                     "entity_energy_price": "sensor.grid_price_1",
                 }
@@ -967,27 +1012,32 @@ async def test_validation_gas(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_1",
                     "stat_cost": "sensor.gas_cost_1",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_2",
                     "stat_cost": "sensor.gas_cost_2",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_3",
                     "stat_cost": "sensor.gas_cost_2",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_4",
                     "entity_energy_price": "sensor.gas_price_1",
                 },
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_3",
                     "entity_energy_price": "sensor.gas_price_2",
                 },
@@ -1159,7 +1209,8 @@ async def test_validation_gas_price_unit_mismatch(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_cost": None,
                     "entity_energy_price": "sensor.gas_price",
@@ -1197,7 +1248,8 @@ async def test_validation_gas_price_not_exist(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption",
                     "stat_cost": None,
                     "entity_energy_price": "sensor.gas_price",
@@ -1239,7 +1291,8 @@ async def test_validation_gas_no_costs_tracking(
         {
             "sources": [
                 {
-                    "type": "gas",
+                    "resource": "gas",
+                    "type": "meter",
                     "stat_energy_from": "sensor.gas_consumption_1",
                     "stat_cost": None,
                     "entity_energy_price": None,
@@ -1273,7 +1326,8 @@ async def test_validation_grid_no_costs_tracking(
         {
             "sources": [
                 {
-                    "type": "grid",
+                    "resource": "electricity",
+                    "type": "meter",
                     "flow_from": [
                         {
                             "stat_energy_from": "sensor.grid_energy",
@@ -1322,27 +1376,32 @@ async def test_validation_water(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_1",
                     "stat_cost": "sensor.water_cost_1",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_2",
                     "stat_cost": "sensor.water_cost_2",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_3",
                     "stat_cost": "sensor.water_cost_2",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_4",
                     "entity_energy_price": "sensor.water_price_1",
                 },
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_3",
                     "entity_energy_price": "sensor.water_price_2",
                 },
@@ -1454,17 +1513,20 @@ async def test_validation_heat(
         {
             "sources": [
                 {
-                    "type": "heat",
+                    "resource": "heat",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_consumption_1",
                     "stat_cost": "sensor.heat_cost_1",
                 },
                 {
-                    "type": "heat",
+                    "resource": "heat",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_consumption_2",
                     "entity_energy_price": "sensor.heat_price_1",
                 },
                 {
-                    "type": "heat",
+                    "resource": "heat",
+                    "type": "meter",
                     "stat_energy_from": "sensor.heat_consumption_3",
                     "entity_energy_price": "sensor.heat_price_bad",
                 },
@@ -1553,7 +1615,8 @@ async def test_validation_water_no_costs_tracking(
         {
             "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water_consumption_1",
                     "stat_cost": None,
                     "entity_energy_price": None,

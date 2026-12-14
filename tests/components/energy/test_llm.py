@@ -36,7 +36,7 @@ SOLAR_SOURCE = {
 BATTERY_SOURCE = {
     "stat_energy_from": "sensor.battery_out",
     "stat_energy_to": "sensor.battery_in",
-    "power_config": {"stat_rate_inverted": "sensor.battery_power"},
+    "rate_config": {"stat_rate_inverted": "sensor.battery_power"},
 }
 HEAT_SOURCE = {
     "stat_energy_from": "sensor.heat_meter",
@@ -138,7 +138,7 @@ async def test_update_parameters_list_all_properties(api: llm.APIInstance) -> No
 
 
 def _fields(schema: Any) -> set[str]:
-    """Return the field names of a schema, without the type and removed fields."""
+    """Return the field names of a schema, without the tags and removed fields."""
     if isinstance(schema, probatio.All):
         schema = schema.validators[0]
     if isinstance(schema, probatio.Schema):
@@ -146,12 +146,12 @@ def _fields(schema: Any) -> set[str]:
     return {
         str(key)
         for key in schema
-        if str(key) != "type" and not isinstance(key, probatio.Remove)
+        if str(key) not in ("resource", "type") and not isinstance(key, probatio.Remove)
     }
 
 
 @pytest.mark.parametrize(
-    ("key", "schema", "power_config_schema"),
+    ("key", "schema", "rate_config_schema"),
     [
         ("grid_sources", data.GRID_SOURCE_SCHEMA, data.POWER_CONFIG_SCHEMA),
         ("solar_sources", data.SOLAR_SOURCE_SCHEMA, None),
@@ -171,7 +171,7 @@ async def test_update_parameters_declare_all_fields(
     api: llm.APIInstance,
     key: str,
     schema: probatio.All | probatio.Schema,
-    power_config_schema: probatio.All | None,
+    rate_config_schema: probatio.All | None,
 ) -> None:
     """Test the update parameters declare every field of the energy schemas.
 
@@ -180,8 +180,8 @@ async def test_update_parameters_declare_all_fields(
     tool = next(tool for tool in api.tools if tool.name == UPDATE_TOOL)
     item = tool.parameters.schema[key][0]
     assert _fields(item) == _fields(schema)
-    if power_config_schema is not None:
-        assert _fields(item["power_config"]) == _fields(power_config_schema)
+    if rate_config_schema is not None:
+        assert _fields(item["rate_config"]) == _fields(rate_config_schema)
 
 
 async def test_get_preferences_not_configured(api: llm.APIInstance) -> None:
@@ -197,8 +197,8 @@ async def test_get_preferences(hass: HomeAssistant, api: llm.APIInstance) -> Non
     await manager.async_update(
         {
             "sources": [
-                {"type": "solar", **SOLAR_SOURCE},
-                {"type": "grid", **GRID_SOURCE},
+                {"resource": "electricity", "type": "production", **SOLAR_SOURCE},
+                {"resource": "electricity", "type": "meter", **GRID_SOURCE},
             ],
             "devices": [
                 {"resource": "electricity", "stat_consumption": "sensor.fridge"}
@@ -228,8 +228,8 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
     await manager.async_update(
         {
             "sources": [
-                {"type": "grid", **GRID_SOURCE},
-                {"type": "battery", **BATTERY_SOURCE},
+                {"resource": "electricity", "type": "meter", **GRID_SOURCE},
+                {"resource": "electricity", "type": "storage", **BATTERY_SOURCE},
             ]
         }
     )
@@ -249,16 +249,18 @@ async def test_update_preferences(hass: HomeAssistant, api: llm.APIInstance) -> 
         **EMPTY_PREFERENCES,
         "grid_sources": [GRID_SOURCE],
         "solar_sources": [{"stat_energy_from": "sensor.solar"}],
-        # A power_config generates the stat_rate
+        # A rate_config generates the stat_rate
         "battery_sources": [
             {**BATTERY_SOURCE, "stat_rate": "sensor.battery_power_inverted"}
         ],
         "devices": [{"resource": "water", "stat_consumption": "sensor.shower"}],
     }
-    assert [source["type"] for source in manager.data["sources"]] == [
-        "grid",
-        "solar",
-        "battery",
+    assert [
+        (source["resource"], source["type"]) for source in manager.data["sources"]
+    ] == [
+        ("electricity", "meter"),
+        ("electricity", "production"),
+        ("electricity", "storage"),
     ]
     # The sensors do not exist, so validation reports issues for each item
     validation = result.data["validation"]
@@ -312,7 +314,7 @@ async def test_update_fixed_costs(hass: HomeAssistant, api: llm.APIInstance) -> 
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "sources": [{"type": "grid", **GRID_SOURCE}],
+            "sources": [{"resource": "electricity", "type": "meter", **GRID_SOURCE}],
             "fixed_costs": [FIXED_COST, tax_rebate],
         }
     )
@@ -433,10 +435,10 @@ async def test_update_preferences_round_trip(
     await manager.async_update(
         {
             "sources": [
-                {"type": "grid", **GRID_SOURCE},
-                {"type": "solar", **SOLAR_SOURCE},
-                {"type": "battery", **BATTERY_SOURCE},
-                {"type": "heat", **HEAT_SOURCE},
+                {"resource": "electricity", "type": "meter", **GRID_SOURCE},
+                {"resource": "electricity", "type": "production", **SOLAR_SOURCE},
+                {"resource": "electricity", "type": "storage", **BATTERY_SOURCE},
+                {"resource": "heat", "type": "meter", **HEAT_SOURCE},
             ],
             "fixed_costs": [FIXED_COST],
         }
@@ -483,7 +485,7 @@ async def test_update_preferences_invalid(
     manager = await async_get_manager(hass)
     await manager.async_update(
         {
-            "sources": [{"type": "grid", **GRID_SOURCE}],
+            "sources": [{"resource": "electricity", "type": "meter", **GRID_SOURCE}],
             "fixed_costs": [FIXED_COST],
         }
     )
@@ -501,7 +503,15 @@ async def test_update_preferences_invalid(
         {"wind_sources": [{"stat_energy_from": "sensor.wind"}]},
         {"devices": [{"resource": "electricity", "name": "Fridge"}]},
         {"devices": "sensor.gas"},
-        {"solar_sources": [{"stat_energy_from": "sensor.solar", "type": "grid"}]},
+        {
+            "solar_sources": [
+                {
+                    "stat_energy_from": "sensor.solar",
+                    "resource": "electricity",
+                    "type": "meter",
+                }
+            ]
+        },
         {"fixed_costs": [{**FIXED_COST, "amount": 0.5}]},
     ],
 )

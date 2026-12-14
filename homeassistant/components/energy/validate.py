@@ -21,7 +21,6 @@ from .resources import (
     GAS_VOLUME_UNITS,
     POWER_UNIT_ERROR,
     POWER_UNITS,
-    SOURCE_TYPE_TO_RESOURCE,
     VOLUME_FLOW_RATE_UNIT_ERROR,
     VOLUME_FLOW_RATE_UNITS,
     WATER_PRICE_UNIT_ERROR,
@@ -577,7 +576,7 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
     for source in sources:
         source_result = ValidationIssues()
         result.sources.append(source_result)
-        SOURCE_TYPE_TO_RESOURCE[source["type"]].validate_source(
+        ENERGY_RESOURCES[source["resource"]].validate_source(
             ctx, source, sources, source_result
         )
 

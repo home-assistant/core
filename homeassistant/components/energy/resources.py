@@ -22,6 +22,7 @@ from .data import (
     GRID_SOURCE_SCHEMA,
     HOME_SOURCE_SCHEMA,
     LEGACY_DEVICE_CONSUMPTION_SCHEMA,
+    LEGACY_SOURCE_TYPES,
     SOLAR_SOURCE_SCHEMA,
     BatterySourceType,
     DeviceConsumption,
@@ -31,6 +32,8 @@ from .data import (
     build_meter_source_schema,
     check_type_limits,
     generate_unique_value_validator,
+    is_source,
+    source_from_legacy,
     validate_battery_stat_uniqueness,
     validate_grid_stat_uniqueness,
 )
@@ -71,7 +74,10 @@ class UnitClassSpec:
 class SourceAdapter:
     """Adapter to allow sources and their flows to be used as sensors."""
 
+    resource: str
     source_type: str
+    # The source type before storage version 2, which the unique IDs keep
+    id_prefix: str
     flow_type: str | None
     stat_energy_key: str
     total_money_key: str
@@ -200,7 +206,7 @@ class EnergyResource:
 
     def source_schemas(self) -> dict[str, Any]:
         """Return the schemas of the source types of the resource."""
-        return {self.key: build_meter_source_schema(self.key)}
+        return {"meter": build_meter_source_schema(self.key)}
 
     def validate_source_list(self, sources: list[SourceType]) -> list[SourceType]:
         """Validate the sources of all resources together."""
@@ -210,7 +216,9 @@ class EnergyResource:
         """Return the adapters of the cost sensors of a source."""
         return (
             SourceAdapter(
-                source_type=self.key,
+                resource=self.key,
+                source_type="meter",
+                id_prefix=self.key,
                 flow_type=None,
                 stat_energy_key="stat_energy_from",
                 total_money_key="stat_cost",
@@ -273,9 +281,9 @@ class ElectricityResource(EnergyResource):
     def source_schemas(self) -> dict[str, Any]:
         """Return the schemas of the electricity source types."""
         return {
-            "grid": GRID_SOURCE_SCHEMA,
-            "solar": SOLAR_SOURCE_SCHEMA,
-            "battery": BATTERY_SOURCE_SCHEMA,
+            "meter": GRID_SOURCE_SCHEMA,
+            "production": SOLAR_SOURCE_SCHEMA,
+            "storage": BATTERY_SOURCE_SCHEMA,
             "home": HOME_SOURCE_SCHEMA,
         }
 
@@ -291,7 +299,9 @@ class ElectricityResource(EnergyResource):
         """Return the adapters of the grid import cost and export compensation."""
         return (
             SourceAdapter(
-                source_type="grid",
+                resource=self.key,
+                source_type="meter",
+                id_prefix="grid",
                 flow_type=None,
                 stat_energy_key="stat_energy_from",
                 total_money_key="stat_cost",
@@ -299,7 +309,9 @@ class ElectricityResource(EnergyResource):
                 entity_id_suffix="cost",
             ),
             SourceAdapter(
-                source_type="grid",
+                resource=self.key,
+                source_type="meter",
+                id_prefix="grid",
                 flow_type=None,
                 stat_energy_key="stat_energy_to",
                 total_money_key="stat_compensation",
@@ -319,15 +331,15 @@ class ElectricityResource(EnergyResource):
         issues: ValidationIssues,
     ) -> None:
         """Validate a grid, solar, home or battery source."""
-        if source["type"] == "grid":
-            self._validate_grid(ctx, source, issues)
-        elif source["type"] == "solar":
+        if source["type"] == "meter":
+            self._validate_grid(ctx, cast(GridSourceType, source), issues)
+        elif source["type"] == "production":
             ctx.usage_stat(source["stat_energy_from"], self.usage_unit_classes, issues)
         elif source["type"] == "home":
             ctx.usage_stat(source["stat_energy_to"], self.usage_unit_classes, issues)
             if stat_rate := source.get("stat_rate"):
                 ctx.rate_stat(stat_rate, POWER_UNITS, issues)
-        elif source["type"] == "battery":
+        elif source["type"] == "storage":
             self._validate_battery(ctx, source, sources, issues)
 
     def _validate_grid(
@@ -358,12 +370,16 @@ class ElectricityResource(EnergyResource):
             if stat is not None:
                 ctx.usage_stat(stat, self.usage_unit_classes, issues)
 
-        if power_config := source.get("power_config"):
+        if rate_config := source.get("rate_config"):
             for _, power_key in BATTERY_DIRECTIONS:
-                if (stat_rate := power_config.get(power_key)) is not None:
+                if (stat_rate := rate_config.get(power_key)) is not None:
                     ctx.rate_stat(stat_rate, POWER_UNITS, issues, check_negative=True)
 
-        grids = [grid for grid in sources if grid["type"] == "grid"]
+        grids = [
+            cast(GridSourceType, grid)
+            for grid in sources
+            if is_source(grid, "electricity", "meter")
+        ]
         # The dashboard has nowhere to draw a flow from or to a missing source
         for stat, has_source, issue_type in (
             (
@@ -378,7 +394,7 @@ class ElectricityResource(EnergyResource):
             ),
             (
                 source.get("stat_energy_from_solar"),
-                any(solar["type"] == "solar" for solar in sources),
+                any(is_source(solar, "electricity", "production") for solar in sources),
                 "battery_from_solar_without_solar",
             ),
         ):
@@ -413,12 +429,6 @@ ENERGY_RESOURCES: Final[dict[str, EnergyResource]] = {
     )
 }
 
-SOURCE_TYPE_TO_RESOURCE: Final[dict[str, EnergyResource]] = {
-    source_type: resource
-    for resource in ENERGY_RESOURCES.values()
-    for source_type in resource.source_schemas()
-}
-
 
 def _validate_source_lists(value: list[SourceType]) -> list[SourceType]:
     """Validate the sources with the rules of each resource."""
@@ -431,16 +441,30 @@ ENERGY_SOURCE_SCHEMA: Final = probatio.All(
     probatio.Schema(
         [
             probatio.TaggedUnion(
-                "type",
+                "resource",
                 {
-                    source_type: schema
-                    for resource in ENERGY_RESOURCES.values()
-                    for source_type, schema in resource.source_schemas().items()
+                    key: probatio.TaggedUnion("type", resource.source_schemas())
+                    for key, resource in ENERGY_RESOURCES.items()
                 },
             )
         ]
     ),
     _validate_source_lists,
+)
+
+
+def _source_from_legacy(value: Any) -> dict[str, Any]:
+    """Return a source of the deprecated format with its resource and type."""
+    if not isinstance(value, dict) or value.get("type") not in LEGACY_SOURCE_TYPES:
+        raise probatio.Invalid(
+            f"Source type must be one of {', '.join(LEGACY_SOURCE_TYPES)}"
+        )
+    return source_from_legacy(value)
+
+
+# The deprecated energy_sources format is removed in Home Assistant 2028.1
+LEGACY_ENERGY_SOURCE_SCHEMA: Final = probatio.All(
+    [_source_from_legacy], ENERGY_SOURCE_SCHEMA
 )
 
 DEVICE_CONSUMPTION_SCHEMA: Final = LEGACY_DEVICE_CONSUMPTION_SCHEMA.extend(

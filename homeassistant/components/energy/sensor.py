@@ -40,14 +40,15 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util, slugify
 
 from .const import BATTERY_CHARGE_DIRECTIONS, BATTERY_DIRECTIONS, DOMAIN
-from .data import EnergyManager, FixedCostType, PowerConfig, async_get_manager
-from .helpers import generate_power_sensor_entity_id, generate_power_sensor_unique_id
-from .resources import (
-    ENERGY_RESOURCES,
-    SOURCE_TYPE_TO_RESOURCE,
-    SourceAdapter,
-    UnitClassSpec,
+from .data import (
+    EnergyManager,
+    FixedCostType,
+    RateConfig,
+    async_get_manager,
+    legacy_source_type,
 )
+from .helpers import generate_power_sensor_entity_id, generate_power_sensor_unique_id
+from .resources import ENERGY_RESOURCES, SourceAdapter, UnitClassSpec
 
 SUPPORTED_STATE_CLASSES = {
     SensorStateClass.MEASUREMENT,
@@ -142,7 +143,10 @@ class SensorManager:
 
         for energy_source in self.manager.data["sources"]:
             for adapter in SOURCE_ADAPTERS:
-                if adapter.source_type != energy_source["type"]:
+                if (
+                    adapter.resource != energy_source["resource"]
+                    or adapter.source_type != energy_source["type"]
+                ):
                     continue
 
                 self._process_sensor_data(adapter, energy_source, to_add, to_remove)
@@ -178,7 +182,7 @@ class SensorManager:
         if not stat_energy:
             return
 
-        key = (adapter.source_type, adapter.flow_type, stat_energy)
+        key = (adapter.id_prefix, adapter.flow_type, stat_energy)
 
         # Make sure the right data is there
         # If the entity existed, we don't pop it from to_remove so it's removed
@@ -206,23 +210,26 @@ class SensorManager:
         to_remove: dict[str, EnergyRateSensor],
     ) -> None:
         """Process the rate transform sensor of a source."""
-        source_type: str = energy_source["type"]
-        rate_spec = SOURCE_TYPE_TO_RESOURCE[source_type].rate_unit_class
-        power_config = energy_source.get("power_config")
-        if rate_spec and power_config and self._needs_power_sensor(power_config):
+        rate_spec = ENERGY_RESOURCES[energy_source["resource"]].rate_unit_class
+        rate_config = energy_source.get("rate_config")
+        if rate_spec and rate_config and self._needs_power_sensor(rate_config):
             self._create_or_keep_rate_sensor(
-                source_type, rate_spec, power_config, to_add, to_remove
+                legacy_source_type(energy_source),
+                rate_spec,
+                rate_config,
+                to_add,
+                to_remove,
             )
 
     @staticmethod
-    def _needs_power_sensor(power_config: PowerConfig) -> bool:
-        """Check if power_config needs a transform sensor."""
+    def _needs_power_sensor(rate_config: RateConfig) -> bool:
+        """Check if rate_config needs a transform sensor."""
         # Standard stat_rate configs don't need a transform sensor; battery
         # directions do even with one sensor, because charging is negative
         return (
-            "stat_rate_inverted" in power_config
-            or ("stat_rate_from" in power_config and "stat_rate_to" in power_config)
-            or any(power_key in power_config for _, power_key in BATTERY_DIRECTIONS)
+            "stat_rate_inverted" in rate_config
+            or ("stat_rate_from" in rate_config and "stat_rate_to" in rate_config)
+            or any(power_key in rate_config for _, power_key in BATTERY_DIRECTIONS)
         )
 
     async def _async_remove_fixed_cost_sensor(
@@ -240,14 +247,14 @@ class SensorManager:
 
     def _create_or_keep_rate_sensor(
         self,
-        source_type: str,
+        id_prefix: str,
         rate_spec: UnitClassSpec,
-        power_config: PowerConfig,
+        rate_config: RateConfig,
         to_add: list[_ManagedSensor],
         to_remove: dict[str, EnergyRateSensor],
     ) -> None:
         """Create a rate sensor or keep an existing one."""
-        unique_id = generate_power_sensor_unique_id(source_type, power_config)
+        unique_id = generate_power_sensor_unique_id(id_prefix, rate_config)
 
         # If entity already exists, keep it
         if unique_id in to_remove:
@@ -255,11 +262,11 @@ class SensorManager:
             return
 
         sensor = EnergyRateSensor(
-            source_type,
+            id_prefix,
             rate_spec,
-            power_config,
+            rate_config,
             unique_id,
-            generate_power_sensor_entity_id(source_type, power_config),
+            generate_power_sensor_entity_id(id_prefix, rate_config),
         )
         self.current_rate_entities[unique_id] = sensor
         to_add.append(sensor)
@@ -342,7 +349,7 @@ class EnergyCostSensor(RestoreSensor):
         super().__init__()
 
         self._adapter = adapter
-        self._resource = SOURCE_TYPE_TO_RESOURCE[adapter.source_type]
+        self._resource = ENERGY_RESOURCES[adapter.resource]
         self.entity_id = f"{config[adapter.stat_energy_key]}_{adapter.entity_id_suffix}"
         self._attr_translation_key = adapter.translation_key
         self._attr_device_class = SensorDeviceClass.MONETARY
@@ -667,7 +674,7 @@ class EnergyCostSensor(RestoreSensor):
         else:
             prefix = self._config[self._adapter.stat_energy_key]
 
-        return f"{prefix}_{self._adapter.source_type}_{self._adapter.entity_id_suffix}"
+        return f"{prefix}_{self._adapter.id_prefix}_{self._adapter.entity_id_suffix}"
 
 
 class EnergyRateSensor(SensorEntity):
@@ -684,18 +691,18 @@ class EnergyRateSensor(SensorEntity):
 
     def __init__(
         self,
-        source_type: str,
+        id_prefix: str,
         rate_spec: UnitClassSpec,
-        config: PowerConfig,
+        config: RateConfig,
         unique_id: str,
         entity_id: str,
     ) -> None:
         """Initialize the sensor."""
         super().__init__()
-        self._source_type = source_type
+        self._id_prefix = id_prefix
         self._rate_spec = rate_spec
         self._attr_device_class = rate_spec.device_classes[0]
-        self._config: PowerConfig = config
+        self._config: RateConfig = config
         self._attr_unique_id = unique_id
         self.entity_id = entity_id
         self._source_sensors: list[str] = []
@@ -717,7 +724,7 @@ class EnergyRateSensor(SensorEntity):
         # source unit in _update_state to track source changes.
         if self._is_combined:
             self._attr_native_unit_of_measurement = rate_spec.combined_rate_unit
-            self._attr_translation_key = f"{source_type}_{rate_spec.unit_class}"
+            self._attr_translation_key = f"{id_prefix}_{rate_spec.unit_class}"
 
         # Determine source sensors
         if self._is_inverted:
