@@ -21,6 +21,9 @@
     "accessory_not_found": {
       "message": "No HomeKit accessory found for device ID: {device_id}"
     },
+    "bridge_not_converted": {
+      "message": "The bridge {bridge} has not moved to Apple Home yet, so what it shares cannot change. Wait until Home Assistant has started, or check the repair about the bridge."
+    },
     "device_not_found": {
       "message": "No device found for device ID: {device_id}"
     },
