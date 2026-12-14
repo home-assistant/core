@@ -1,6 +1,6 @@
 """Support for Velbus light."""
 
-from typing import Any, cast, override
+from typing import Any, override
 
 from velbusaio.channels import (
     Button as VelbusButton,
@@ -8,12 +8,7 @@ from velbusaio.channels import (
     Dimmer as VelbusDimmer,
 )
 from velbusaio.channels.edgelit import EdgeLitAmbient, EdgeLitFeedbackBase
-
-try:
-    from velbusaio.channels.led_pwm import LedPwmColorBase, LedPwmRgb, LedPwmRgbw
-except ImportError:  # pragma: no cover — velbus-aio may lag HA integration
-    LedPwmColorBase = VelbusChannel  # type: ignore[misc, assignment]
-    LedPwmRgb = LedPwmRgbw = None  # type: ignore[misc, assignment]
+from velbusaio.channels.led_pwm import LedPwmColorBase, LedPwmRgbw
 
 from homeassistant.components.light import (
     FLASH_LONG,
@@ -167,97 +162,23 @@ class VelbusEdgeLitLight(VelbusEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         red, green, blue = self._channel.get_rgb()
-        await self._channel.apply_rgb(red, green, blue, 0, turn_off=True)
-
-
-def _led_pwm_is_rgbw(channel: LedPwmColorBase) -> bool:
-    """Return whether the channel is a four-component LED PWM light."""
-    if LedPwmRgb is not None and isinstance(channel, LedPwmRgb):
-        return False
-    if LedPwmRgbw is not None and isinstance(channel, LedPwmRgbw):
-        return True
-    get_rgbw = getattr(channel, "get_rgbw", None)
-    return callable(get_rgbw)
-
-
-def _led_pwm_read_rgb(channel: LedPwmColorBase) -> tuple[int, int, int]:
-    """Return RGB components on the HA 0-255 scale."""
-    return channel.get_rgb()
-
-
-def _led_pwm_read_rgbw(channel: LedPwmColorBase) -> tuple[int, int, int, int]:
-    """Return RGBW components on the HA 0-255 scale."""
-    if LedPwmRgbw is not None and isinstance(channel, LedPwmRgbw):
-        return channel.get_rgbw()
-    if _led_pwm_is_rgbw(channel):
-        get_rgbw = channel.get_rgbw  # type: ignore[attr-defined]
-        return cast(tuple[int, int, int, int], get_rgbw())
-    red, green, blue = _led_pwm_read_rgb(channel)
-    return (red, green, blue, 0)
-
-
-def _led_pwm_read_brightness(channel: LedPwmColorBase) -> int:
-    """Return color brightness (HA scale), including the white channel for RGBW."""
-    get_brightness = getattr(channel, "get_brightness", None)
-    if callable(get_brightness):
-        return int(get_brightness())
-    red, green, blue, white = _led_pwm_read_rgbw(channel)
-    return max(red, green, blue, white)
-
-
-def _scale_rgb_components(
-    rgb: tuple[int, int, int], old_brightness: int, new_brightness: int
-) -> tuple[int, int, int]:
-    """Scale RGB when only the brightness slider changes."""
-    safe_old = old_brightness if old_brightness > 0 else 1
-    factor = new_brightness / safe_old
-
-    def _scale(component: int) -> int:
-        if component == 0:
-            return 0
-        if old_brightness <= 0:
-            return max(0, min(255, int(max(component, 1) * factor)))
-        return max(0, min(255, int(component * factor)))
-
-    return (_scale(rgb[0]), _scale(rgb[1]), _scale(rgb[2]))
-
-
-def _scale_rgbw_components(
-    rgbw: tuple[int, int, int, int], old_brightness: int, new_brightness: int
-) -> tuple[int, int, int, int]:
-    """Scale RGBW when only the brightness slider changes."""
-    red, green, blue, white = rgbw
-    scaled_red, scaled_green, scaled_blue = _scale_rgb_components(
-        (red, green, blue), old_brightness, new_brightness
-    )
-    safe_old = old_brightness if old_brightness > 0 else 1
-    factor = new_brightness / safe_old
-
-    def _scale_white(component: int) -> int:
-        if component == 0:
-            return 0
-        if old_brightness <= 0:
-            return max(0, min(255, int(max(component, 1) * factor)))
-        return max(0, min(255, int(component * factor)))
-
-    return (scaled_red, scaled_green, scaled_blue, _scale_white(white))
+        if isinstance(self._channel, EdgeLitFeedbackBase):
+            await self._channel.apply_rgb(
+                red, green, blue, 0, turn_off=True, activate=True
+            )
+        else:
+            await self._channel.apply_rgb(red, green, blue, 0, turn_off=True)
 
 
 class VelbusLedPwmLight(VelbusEntity, LightEntity):
-    """Representation of a VMB4LEDPWM logical RGB or RGBW light.
-
-    RGB channels may be exposed as RGBW in HA for brightness/color-wheel parity
-    (see signum-home-assistant-integration).
-    """
+    """Representation of a VMB4LEDPWM logical RGB or RGBW light."""
 
     _channel: LedPwmColorBase
-    _serve_rgb_as_rgbw = True
 
     def __init__(self, channel: LedPwmColorBase) -> None:
         """Initialize an LED PWM color light."""
         super().__init__(channel)
-        rgbw_channel = _led_pwm_is_rgbw(channel)
-        if rgbw_channel or self._serve_rgb_as_rgbw:
+        if isinstance(channel, LedPwmRgbw):
             self._attr_color_mode = ColorMode.RGBW
             self._attr_supported_color_modes = {ColorMode.RGBW}
         else:
@@ -276,7 +197,7 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
         """Return color brightness (max RGBW components)."""
         if not self.is_on:
             return None
-        return _led_pwm_read_brightness(self._channel)
+        return self._channel.get_brightness()
 
     @property
     @override
@@ -286,7 +207,7 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
             return None
         if not self.is_on:
             return None
-        return _led_pwm_read_rgbw(self._channel)
+        return self._channel.get_rgbw()
 
     @property
     @override
@@ -296,88 +217,49 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
             return None
         if not self.is_on:
             return None
-        return _led_pwm_read_rgb(self._channel)
-
-    async def _async_set_color(
-        self,
-        red: int,
-        green: int,
-        blue: int,
-        *,
-        brightness: int,
-        white: int = 0,
-    ) -> None:
-        await self._channel.set_color(
-            red,
-            green,
-            blue,
-            brightness=brightness,
-            white=white,
-        )
+        red, green, blue, _white = self._channel.get_rgbw()
+        return (red, green, blue)
 
     @api_call
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Set LED PWM color and/or brightness."""
+        channel = self._channel
         if LightServiceArgument.BRIGHTNESS in kwargs:
             brightness = int(kwargs[LightServiceArgument.BRIGHTNESS])
-            red, green, blue, white = _led_pwm_read_rgbw(self._channel)
-            old_brightness = _led_pwm_read_brightness(self._channel)
-
             if LightServiceArgument.RGBW_COLOR in kwargs:
                 rgbw = kwargs[LightServiceArgument.RGBW_COLOR]
-                red, green, blue, white = (
+                await channel.set_rgbw_color(
                     int(rgbw[0]),
                     int(rgbw[1]),
                     int(rgbw[2]),
                     int(rgbw[3]),
+                    brightness=brightness,
+                    reference_brightness=brightness,
                 )
             elif (
                 self._attr_color_mode == ColorMode.RGB
                 and LightServiceArgument.RGB_COLOR in kwargs
             ):
                 rgb = kwargs[LightServiceArgument.RGB_COLOR]
-                red, green, blue = int(rgb[0]), int(rgb[1]), int(rgb[2])
-            elif LightServiceArgument.RGBW_COLOR not in kwargs and (
-                self._attr_color_mode == ColorMode.RGBW or old_brightness > 0
-            ):
-                if max(red, green, blue, white) == 0:
-                    red, green, blue, white = 254, 254, 254, 0
-                    old_brightness = max(red, green, blue, white)
-                if self._attr_color_mode == ColorMode.RGBW:
-                    red, green, blue, white = _scale_rgbw_components(
-                        (red, green, blue, white), old_brightness, brightness
-                    )
-                else:
-                    red, green, blue = _scale_rgb_components(
-                        (red, green, blue), old_brightness, brightness
-                    )
-
-            await self._async_set_color(
-                red,
-                green,
-                blue,
-                brightness=brightness,
-                white=white,
-            )
+                await channel.set_rgb_color(
+                    int(rgb[0]),
+                    int(rgb[1]),
+                    int(rgb[2]),
+                    brightness=brightness,
+                    reference_brightness=brightness,
+                )
+            else:
+                await channel.set_brightness_only(brightness)
             return
 
         if LightServiceArgument.RGBW_COLOR in kwargs:
             rgbw = kwargs[LightServiceArgument.RGBW_COLOR]
-            color_brightness = max(
-                int(rgbw[0]), int(rgbw[1]), int(rgbw[2]), int(rgbw[3])
-            )
-            brightness = (
-                _led_pwm_read_brightness(self._channel)
-                if self.is_on and self.brightness
-                else color_brightness
-            )
-            await self._async_set_color(
+            await channel.set_rgbw_preserve_brightness(
                 int(rgbw[0]),
                 int(rgbw[1]),
                 int(rgbw[2]),
-                brightness=brightness or color_brightness,
-                white=int(rgbw[3]),
+                int(rgbw[3]),
             )
             return
 
@@ -386,39 +268,18 @@ class VelbusLedPwmLight(VelbusEntity, LightEntity):
             and LightServiceArgument.RGB_COLOR in kwargs
         ):
             rgb = kwargs[LightServiceArgument.RGB_COLOR]
-            brightness = _led_pwm_read_brightness(self._channel) or max(rgb)
-            await self._async_set_color(
-                int(rgb[0]),
-                int(rgb[1]),
-                int(rgb[2]),
-                brightness=brightness,
+            await channel.set_rgb_preserve_brightness(
+                int(rgb[0]), int(rgb[1]), int(rgb[2])
             )
             return
 
-        if self.is_on:
-            red, green, blue, white = _led_pwm_read_rgbw(self._channel)
-            brightness = _led_pwm_read_brightness(self._channel)
-            await self._async_set_color(
-                red, green, blue, brightness=brightness, white=white
-            )
-            return
-
-        red, green, blue, white = _led_pwm_read_rgbw(self._channel)
-        stored_brightness = _led_pwm_read_brightness(self._channel)
-        if max(red, green, blue, white) > 0:
-            brightness = stored_brightness or max(red, green, blue, white)
-            await self._async_set_color(
-                red, green, blue, brightness=brightness, white=white
-            )
-            return
-
-        await self._async_set_color(254, 254, 254, brightness=254, white=0)
+        await channel.turn_on_restored(already_on=self.is_on)
 
     @api_call
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the LED PWM light off."""
-        await self._async_set_color(0, 0, 0, brightness=0, white=0)
+        await self._channel.set_color(0, 0, 0, brightness=0, white=0)
 
 
 class VelbusButtonLight(VelbusEntity, LightEntity):

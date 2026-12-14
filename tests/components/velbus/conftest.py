@@ -576,40 +576,49 @@ def mock_edge_feedback() -> MagicMock:
     return item
 
 
-def _mock_led_pwm_channel(*, spec: object | None = None) -> MagicMock:
-    """Return an LED PWM channel mock with VelbusEntity accessors."""
-    channel = MagicMock(spec=spec) if spec is not None else MagicMock()
-    channel.get_module_serial.return_value = "a1b2c3d4e5f6g7"
-    channel.get_module_address.return_value = 88
-    channel.get_channel_number.return_value = 6
-    channel.get_module_type_name.return_value = "VMBDN1"
-    channel.get_module_type.return_value = 9
-    channel.get_full_name.return_value = "Dimmer full name"
-    channel.get_module_sw_version.return_value = "1.0.0"
-    channel.is_sub_device.return_value = True
-    channel.is_on.return_value = True
-    channel.get_name.return_value = "RGBW"
-    channel.set_color = AsyncMock()
-    channel.is_connected.return_value = True
+def _mock_led_pwm_module() -> MagicMock:
+    """Module stub shared by LED PWM channel fixtures."""
+    module = MagicMock()
+    module.manager_transport_active.return_value = True
+    module.apply_manager_command_effect = AsyncMock()
+    module.get_serial.return_value = "a1b2c3d4e5f6g7"
+    module.get_address.return_value = 88
+    module.get_name.return_value = "Kitchen"
+    module.get_type_name.return_value = "VMB2BLE"
+    module.get_type.return_value = "123"
+    module.get_sw_version.return_value = "2.0.0"
+    return module
+
+
+@pytest.fixture
+def mock_led_pwm_rgbw() -> LedPwmRgbw:
+    """VMB4LEDPWM RGBW channel with live colour helpers."""
+    channel = LedPwmRgbw(
+        _mock_led_pwm_module(),
+        6,
+        "RGBW",
+        AsyncMock(),
+        88,
+        bus_channel=1,
+    )
+    channel._red, channel._green, channel._blue, channel._white = 10, 20, 30, 40
+    channel._is_on = True
     return channel
 
 
 @pytest.fixture
-def mock_led_pwm_rgbw() -> MagicMock:
-    """Mock a VMB4LEDPWM RGBW channel."""
-    channel = _mock_led_pwm_channel(spec=LedPwmRgbw)
-    channel.get_rgbw.return_value = (10, 20, 30, 40)
-    channel.get_rgb.return_value = (10, 20, 30)
-    channel.get_brightness.return_value = 30
-    return channel
-
-
-@pytest.fixture
-def mock_led_pwm_rgb() -> MagicMock:
-    """Mock a VMB4LEDPWM RGB channel."""
-    channel = _mock_led_pwm_channel(spec=LedPwmRgb)
-    channel.get_rgb.return_value = (10, 20, 30)
-    channel.get_brightness.return_value = 30
+def mock_led_pwm_rgb() -> LedPwmRgb:
+    """VMB4LEDPWM RGB channel with live colour helpers."""
+    channel = LedPwmRgb(
+        _mock_led_pwm_module(),
+        6,
+        "RGB",
+        AsyncMock(),
+        88,
+        bus_channel=1,
+    )
+    channel._red, channel._green, channel._blue = 10, 20, 30
+    channel._is_on = True
     return channel
 
 

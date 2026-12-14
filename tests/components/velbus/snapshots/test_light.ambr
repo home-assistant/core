@@ -235,7 +235,7 @@
 # name: test_entities[light.kitchen_vmb2ble_rgbw-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 30,
+      <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 40,
       <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.RGBW: 'rgbw'>,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'RGBW',
       <LightEntityStateAttribute.HS_COLOR: 'hs_color'>: tuple(
