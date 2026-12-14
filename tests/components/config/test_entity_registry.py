@@ -218,133 +218,6 @@ async def test_list_entities(
     ]
 
 
-@pytest.mark.parametrize(
-    ("filter_data", "expected_entity_ids"),
-    [
-        pytest.param(
-            {},
-            [
-                "light.kitchen",
-                "light.bedroom",
-                "light.disabled",
-                "switch.fan",
-                "sensor.power",
-            ],
-            id="no_filter",
-        ),
-        pytest.param(
-            {
-                "config_entry_ids": [],
-                "include": {},
-                "exclude": {},
-            },
-            [
-                "light.kitchen",
-                "light.bedroom",
-                "light.disabled",
-                "switch.fan",
-                "sensor.power",
-            ],
-            id="empty_filters",
-        ),
-        pytest.param(
-            {"include": {"domains": ["light"]}},
-            ["light.kitchen", "light.bedroom", "light.disabled"],
-            id="include",
-        ),
-        pytest.param(
-            {"exclude": {"domains": ["light"]}},
-            ["switch.fan", "sensor.power"],
-            id="exclude",
-        ),
-        pytest.param(
-            {"config_entry_ids": ["fan_entry"]},
-            ["switch.fan"],
-            id="config_entry_ids_entity_without_device",
-        ),
-        pytest.param(
-            {"config_entry_ids": ["light_entry", "unknown_entry"]},
-            ["light.kitchen", "light.bedroom", "light.disabled"],
-            id="config_entry_ids",
-        ),
-        pytest.param(
-            {
-                "config_entry_ids": ["light_entry"],
-                "exclude": {"entities": ["light.disabled"]},
-            },
-            ["light.kitchen", "light.bedroom"],
-            id="config_entry_ids_and_exclude",
-        ),
-    ],
-)
-async def test_list_entities_with_filter(
-    hass: HomeAssistant,
-    client: MockHAClientWebSocket,
-    filter_data: dict[str, Any],
-    expected_entity_ids: list[str],
-) -> None:
-    """Test list entries limited by config entry or entity filter."""
-
-    class Unserializable:
-        """Good luck serializing me."""
-
-    mock_registry(
-        hass,
-        {
-            # Matches the light filters, but is never sent
-            "light.unserializable": RegistryEntryWithDefaults(
-                config_entry_id="light_entry",
-                device_id="kitchen_device",
-                entity_id="light.unserializable",
-                name=Unserializable(),
-                platform="test_platform",
-                unique_id="6789",
-            ),
-            "light.kitchen": RegistryEntryWithDefaults(
-                config_entry_id="light_entry",
-                device_id="kitchen_device",
-                entity_id="light.kitchen",
-                platform="test_platform",
-                unique_id="1234",
-            ),
-            "light.bedroom": RegistryEntryWithDefaults(
-                config_entry_id="light_entry",
-                device_id="bedroom_device",
-                entity_id="light.bedroom",
-                platform="test_platform",
-                unique_id="2345",
-            ),
-            "light.disabled": RegistryEntryWithDefaults(
-                config_entry_id="light_entry",
-                device_id="kitchen_device",
-                disabled_by=RegistryEntryDisabler.USER,
-                entity_id="light.disabled",
-                platform="test_platform",
-                unique_id="3456",
-            ),
-            "switch.fan": RegistryEntryWithDefaults(
-                config_entry_id="fan_entry",
-                entity_id="switch.fan",
-                platform="test_platform",
-                unique_id="4567",
-            ),
-            "sensor.power": RegistryEntryWithDefaults(
-                entity_id="sensor.power",
-                platform="test_platform",
-                unique_id="5678",
-            ),
-        },
-    )
-
-    await client.send_json_auto_id(
-        {"type": "config/entity_registry/list", **filter_data}
-    )
-    msg = await client.receive_json()
-
-    assert msg["success"]
-    assert [entry["entity_id"] for entry in msg["result"]] == expected_entity_ids
-
-
 async def test_list_entities_for_display(
     hass: HomeAssistant, client: MockHAClientWebSocket
 ) -> None:
@@ -923,6 +796,27 @@ async def test_subscribe_entries(
     assert msg["event"] == {"test_domain.name": None}
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param({}, id="neither"),
+        pytest.param(
+            {"entity_ids": ["light.kitchen"], "domains": ["light"]}, id="both"
+        ),
+    ],
+)
+async def test_subscribe_entries_needs_one_target(
+    client: MockHAClientWebSocket, target: dict[str, list[str]]
+) -> None:
+    """Test entity_ids and domains are required, and exclusive."""
+    await client.send_json_auto_id(
+        {"type": "config/entity_registry/subscribe_entries", **target}
+    )
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+
+
 async def test_subscribe_entries_non_admin(
     client: MockHAClientWebSocket,
     entity_registry: er.EntityRegistry,
@@ -938,6 +832,17 @@ async def test_subscribe_entries_non_admin(
         {
             "type": "config/entity_registry/subscribe_entries",
             "entity_ids": ["test_domain.name"],
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    msg = await client.receive_json()
+    assert msg["event"] == {"test_domain.name": entry.extended_dict}
+
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "domains": ["test_domain"],
         }
     )
     msg = await client.receive_json()
@@ -1036,6 +941,111 @@ async def test_subscribe_entries_unsubscribe(
     assert msg["success"]
 
     entity_registry.async_update_entity("test_domain.name", name="New name")
+    await _assert_no_event(client)
+
+
+async def test_subscribe_entries_domains(
+    client: MockHAClientWebSocket,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test subscribing by domain follows every entry of those domains."""
+    # Created in this order, which is not alphabetical
+    zebra = entity_registry.async_get_or_create(
+        "light", "test_platform", "1", suggested_object_id="zebra"
+    )
+    entity_registry.async_get_or_create(
+        "switch", "test_platform", "2", suggested_object_id="fan"
+    )
+    alpha = entity_registry.async_get_or_create(
+        "light",
+        "test_platform",
+        "3",
+        suggested_object_id="alpha",
+        disabled_by=RegistryEntryDisabler.USER,
+    )
+    sensor = entity_registry.async_get_or_create(
+        "sensor", "test_platform", "4", suggested_object_id="power"
+    )
+
+    await client.send_json_auto_id(
+        {
+            "type": "config/entity_registry/subscribe_entries",
+            "domains": ["light", "sensor", "unknown", "light"],
+        }
+    )
+    msg = await client.receive_json()
+    subscribe_id = msg["id"]
+    assert msg["success"]
+
+    # Registry order, disabled entries included, other domains left out
+    msg = await client.receive_json()
+    assert msg["id"] == subscribe_id
+    assert list(msg["event"].items()) == [
+        ("light.zebra", zebra.extended_dict),
+        ("light.alpha", alpha.extended_dict),
+        ("sensor.power", sensor.extended_dict),
+    ]
+
+    # Another domain sends nothing
+    entity_registry.async_update_entity("switch.fan", name="Fan")
+    entity_registry.async_get_or_create(
+        "switch", "test_platform", "5", suggested_object_id="other"
+    )
+    entity_registry.async_remove("switch.other")
+    await _assert_no_event(client)
+
+    # Create
+    new = entity_registry.async_get_or_create(
+        "light", "test_platform", "6", suggested_object_id="new"
+    )
+    msg = await client.receive_json()
+    assert msg["event"] == {"light.new": new.extended_dict}
+
+    # Update
+    zebra = entity_registry.async_update_entity("light.zebra", name="Zebra")
+    msg = await client.receive_json()
+    assert msg["event"] == {"light.zebra": zebra.extended_dict}
+
+    # Rename
+    renamed = entity_registry.async_update_entity(
+        "light.zebra", new_entity_id="light.zoo"
+    )
+    msg = await client.receive_json()
+    assert msg["event"] == {"light.zebra": None, "light.zoo": renamed.extended_dict}
+
+    # Remove
+    entity_registry.async_remove("sensor.power")
+    msg = await client.receive_json()
+    assert msg["event"] == {"sensor.power": None}
+
+    # Unsubscribe
+    await client.send_json_auto_id(
+        {"type": "unsubscribe_events", "subscription": subscribe_id}
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    entity_registry.async_update_entity("light.new", name="New name")
+    await _assert_no_event(client)
+
+
+async def test_subscribe_entries_no_domains(
+    client: MockHAClientWebSocket,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test an empty list of domains follows nothing."""
+    entity_registry.async_get_or_create(
+        "light", "test_platform", "1", suggested_object_id="kitchen"
+    )
+
+    await client.send_json_auto_id(
+        {"type": "config/entity_registry/subscribe_entries", "domains": []}
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    msg = await client.receive_json()
+    assert msg["event"] == {}
+
+    entity_registry.async_update_entity("light.kitchen", name="Kitchen")
     await _assert_no_event(client)
 
 

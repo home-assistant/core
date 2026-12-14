@@ -43,11 +43,7 @@ def async_setup(hass: HomeAssistant) -> bool:
 
 
 @websocket_api.websocket_command(
-    {
-        probatio.Required("type"): "config/entity_registry/list",
-        probatio.Optional("config_entry_ids"): [str],
-        **INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA.schema,
-    }
+    {probatio.Required("type"): "config/entity_registry/list"}
 )
 @callback
 def websocket_list_entities(
@@ -57,35 +53,19 @@ def websocket_list_entities(
 ) -> None:
     """Handle list registry entries command."""
     registry = er.async_get(hass)
-    config_entry_ids = set(msg.get("config_entry_ids", [])) or None
-    _filter = convert_include_exclude_filter(msg)
-    entity_filter = None if _filter.empty_filter else _filter.get_filter()
     # Build start of response message
     msg_json_prefix = (
         f'{{"id":{msg["id"]},"type": "{websocket_api.TYPE_RESULT}",'
         '"success":true,"result": ['
     ).encode()
     # Concatenate cached entity registry item JSON serializations
-    if config_entry_ids or entity_filter:
-        # Filter first, so entries that are left out are not serialized
-        inner = b",".join(
-            [
-                entry.partial_json_repr
-                for entry in registry.entities.values()
-                if (not config_entry_ids or entry.config_entry_id in config_entry_ids)
-                and (not entity_filter or entity_filter(entry.entity_id))
-                and entry.partial_json_repr is not None
-            ]
-        )
-    else:
-        # Fast path when not filtering
-        inner = b",".join(
-            [
-                entry.partial_json_repr
-                for entry in registry.entities.values()
-                if entry.partial_json_repr is not None
-            ]
-        )
+    inner = b",".join(
+        [
+            entry.partial_json_repr
+            for entry in registry.entities.values()
+            if entry.partial_json_repr is not None
+        ]
+    )
     msg_json = b"".join((msg_json_prefix, inner, b"]}"))
     connection.send_message(msg_json)
 
@@ -197,13 +177,26 @@ def websocket_get_entities(
     connection.send_message(websocket_api.result_message(msg["id"], entries))
 
 
+def _changed_entity_ids(data: er.EventEntityRegistryUpdatedData) -> list[str]:
+    """Return the entity ID of a registry update, and the old one on a rename."""
+    if data["action"] == "update" and "old_entity_id" in data:
+        return [data["entity_id"], data["old_entity_id"]]
+    return [data["entity_id"]]
+
+
 @websocket_api.websocket_command(
-    {
-        probatio.Required("type"): "config/entity_registry/subscribe_entries",
-        # Plain strings: an invalid or unknown ID reads as null instead of
-        # failing the whole command.
-        probatio.Required("entity_ids"): [str],
-    }
+    probatio.All(
+        probatio.Schema(
+            {
+                probatio.Required("type"): "config/entity_registry/subscribe_entries",
+                # Plain strings: an invalid or unknown ID reads as null instead
+                # of failing the whole command.
+                probatio.Exclusive("entity_ids", "target"): [str],
+                probatio.Exclusive("domains", "target"): [str],
+            }
+        ),
+        probatio.AtLeastOne("entity_ids", "domains"),
+    )
 )
 @callback
 def websocket_subscribe_entries(
@@ -213,12 +206,19 @@ def websocket_subscribe_entries(
 ) -> None:
     """Handle subscribe to entity registry entries command.
 
-    Sends the entries of the given entity IDs, then only the ones that change.
-    An entity that is not in the registry is sent as None.
+    Sends the entries of the given entity IDs, or of all entities in the given
+    domains, then only the ones that change. An entity that is not in the
+    registry is sent as None.
     """
     registry = er.async_get(hass)
     msg_id = msg["id"]
-    entity_ids = set(msg["entity_ids"])
+    entity_ids = set(msg.get("entity_ids", ()))
+    domains = set(msg["domains"]) if "domains" in msg else None
+
+    def _is_watched(entity_id: str) -> bool:
+        if domains is None:
+            return entity_id in entity_ids
+        return entity_id.partition(".")[0] in domains
 
     def _entries(ids: Iterable[str]) -> dict[str, dict[str, Any] | None]:
         return {
@@ -229,26 +229,30 @@ def websocket_subscribe_entries(
         }
 
     @callback
-    def _is_watched(data: er.EventEntityRegistryUpdatedData) -> bool:
-        return (
-            data["entity_id"] in entity_ids or data.get("old_entity_id") in entity_ids
-        )
+    def _is_watched_event(data: er.EventEntityRegistryUpdatedData) -> bool:
+        return any(map(_is_watched, _changed_entity_ids(data)))
 
     @callback
     def _forward_changes(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
         # On a rename the old ID is gone, so it reads as None
-        ids = entity_ids.intersection(
-            (event.data["entity_id"], event.data.get("old_entity_id"))
-        )
-        connection.send_event(msg_id, _entries(ids))
+        ids = _changed_entity_ids(event.data)
+        connection.send_event(msg_id, _entries(filter(_is_watched, ids)))
 
     # Keep this synchronous: the listener is registered before the first event
     # is built, so no change is missed or reordered
     connection.subscriptions[msg_id] = hass.bus.async_listen(
-        er.EVENT_ENTITY_REGISTRY_UPDATED, _forward_changes, event_filter=_is_watched
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        _forward_changes,
+        event_filter=_is_watched_event,
     )
     connection.send_result(msg_id)
-    connection.send_event(msg_id, _entries(entity_ids))
+    # Domains: every entry of those domains, in registry order
+    initial_ids = (
+        entity_ids
+        if domains is None
+        else [entity_id for entity_id in registry.entities if _is_watched(entity_id)]
+    )
+    connection.send_event(msg_id, _entries(initial_ids))
 
 
 @require_admin
