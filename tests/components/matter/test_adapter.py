@@ -31,6 +31,9 @@ from .common import (
     set_node_attribute,
 )
 
+POWER_ENTITY_ID = "sensor.home_relay_6a_wi_fi_power"
+ENERGY_ENTITY_ID = "sensor.home_relay_6a_wi_fi_energy"
+
 
 def identifier_for(
     matter_client: MagicMock, node: MatterNode, endpoint_id: int
@@ -738,10 +741,7 @@ async def test_node_topology_entities_stay_on_node_device(
     assert {child.name for child in children} == {"Channel 1", "Channel 2"}
     channel = next(child for child in children if child.name == "Channel 1")
 
-    for entity_id in (
-        "sensor.home_relay_6a_wi_fi_power",
-        "sensor.home_relay_6a_wi_fi_energy",
-    ):
+    for entity_id in (POWER_ENTITY_ID, ENERGY_ENTITY_ID):
         entry = entity_registry.async_get(entity_id)
         assert entry is not None
         assert entry.device_id == parent.id
@@ -749,6 +749,58 @@ async def test_node_topology_entities_stay_on_node_device(
     switch_entry = entity_registry.async_get("switch.home_relay_6a_wi_fi_channel_1")
     assert switch_entry is not None
     assert switch_entry.device_id == channel.id
+
+
+@pytest.mark.parametrize("node_fixture", ["wago_home_relay_6a"])
+@pytest.mark.parametrize(
+    ("channel_disabled_by", "expected_disabled_by"),
+    [
+        pytest.param(None, None, id="channel_enabled"),
+        pytest.param(
+            dr.DeviceEntryDisabler.USER,
+            er.RegistryEntryDisabler.USER,
+            id="channel_disabled_by_user",
+        ),
+    ],
+)
+async def test_node_topology_entities_moved_off_child_device(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    channel_disabled_by: dr.DeviceEntryDisabler | None,
+    expected_disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """Test Node Topology entities on their child device move to the node device."""
+    entry_id = hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    parent = device_registry.async_get_device_by_identifier(
+        identifier_for(matter_client, matter_node, 0), entry_id
+    )
+    assert parent is not None
+    channel = next(
+        child
+        for child in dr.async_entries_for_parent_device(device_registry, parent.id)
+        if child.name == "Channel 1"
+    )
+    assert await hass.config_entries.async_unload(entry_id)
+
+    # Place the entities on "Channel 1", as before Node Topology was honored.
+    for entity_id in (POWER_ENTITY_ID, ENERGY_ENTITY_ID):
+        entity_registry.async_update_entity(entity_id, device_id=channel.id)
+    device_registry.async_update_child_device(
+        channel.id, disabled_by=channel_disabled_by
+    )
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+
+    for entity_id in (POWER_ENTITY_ID, ENERGY_ENTITY_ID):
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.device_id == parent.id
+        assert entry.disabled_by is expected_disabled_by
 
 
 @pytest.mark.parametrize("node_fixture", ["eve_energy_20ecn4101"])

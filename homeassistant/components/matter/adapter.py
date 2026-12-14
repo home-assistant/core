@@ -25,6 +25,7 @@ from .helpers import (
     get_device_id,
     get_device_id_from_identifiers,
     get_discovery_key,
+    get_entity_child_device_owner,
     get_entity_unique_id,
     get_legacy_device_id,
     get_node_device_identifier,
@@ -706,6 +707,7 @@ class MatterAdapter:
                 self._migrate_legacy_unique_id(
                     endpoint, entity_info, legacy_device_id, device_id
                 )
+            self._move_node_entity_off_child_device(endpoint, entity_info, device_id)
             LOGGER.debug(
                 "Creating %s entity for %s",
                 entity_info.platform,
@@ -719,6 +721,47 @@ class MatterAdapter:
                 self.matter_client, endpoint, entity_info
             )
             self.platform_handlers[entity_info.platform]([new_entity])
+
+    def _move_node_entity_off_child_device(
+        self,
+        endpoint: MatterEndpoint,
+        entity_info: MatterEntityInfo,
+        device_id: str,
+    ) -> None:
+        """Move an entity that now belongs on the node device off its child device.
+
+        E.g. a Node Topology power sensor created on its endpoint's child device
+        before it was placed on the node device. Moving it here, instead of on
+        registration, keeps it disabled when the user disabled its child device.
+        """
+        if (owner := get_child_device_owner(endpoint)) is None or (
+            get_entity_child_device_owner(endpoint, entity_info.primary_attribute)
+            is not None
+        ):
+            return
+        server_info = cast(ServerInfoMessage, self.matter_client.server_info)
+        entity_registry = er.async_get(self.hass)
+        entity_id = entity_registry.async_get_entity_id(
+            entity_info.platform,
+            DOMAIN,
+            get_entity_unique_id(device_id, endpoint, entity_info),
+        )
+        if entity_id is None:
+            return
+        child_device = dr.async_get(self.hass).async_get_child_device_by_identifier(
+            get_child_device_identifier(server_info, owner),
+            self.config_entry.entry_id,
+        )
+        entity_entry = entity_registry.async_get(entity_id)
+        if (
+            child_device is None
+            or entity_entry is None
+            or entity_entry.device_id != child_device.id
+        ):
+            return
+        _move_entity_to_node_device(
+            entity_registry, entity_entry, child_device, child_device.parent_device_id
+        )
 
     def _migrate_legacy_unique_id(
         self,
