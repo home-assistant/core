@@ -258,7 +258,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         CONF_EXCLUDE_ACCESSORY_MODE, DEFAULT_EXCLUDE_ACCESSORY_MODE
     )
     homekit_mode: str = options.get(CONF_HOMEKIT_MODE, DEFAULT_HOMEKIT_MODE)
-    entity_config: dict[str, Any] = options.get(CONF_ENTITY_CONFIG, {}).copy()
+    # Deep copy: what is added per entity at start must not end up in the
+    # stored options.
+    entity_config: dict[str, Any] = deepcopy(options.get(CONF_ENTITY_CONFIG, {}))
     entity_filter: EntityFilter = FILTER_SCHEMA(options.get(CONF_FILTER, {}))
     devices: list[str] = options.get(CONF_DEVICES, [])
 
@@ -909,6 +911,14 @@ class HomeKit:
                         self._name,
                         trigger,
                         ex,
+                    )
+                    continue
+                except Exception:
+                    # A bug in the validator of an integration
+                    _LOGGER.exception(
+                        "%s: Unexpected error validating trigger %s",
+                        self._name,
+                        trigger,
                     )
                     continue
                 valid_device_triggers.append(validated_trigger)

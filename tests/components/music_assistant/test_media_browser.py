@@ -18,13 +18,12 @@ from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_BROWSE_MEDIA,
     BrowseError,
     BrowseMedia,
     MediaClass,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
     SearchError,
     SearchMedia,
@@ -45,7 +44,7 @@ from homeassistant.components.music_assistant.media_browser import (
     async_browse_media,
     async_search_media,
 )
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant
 
 from .common import setup_integration_from_fixtures
@@ -854,6 +853,13 @@ SPOTIFY_ROOT = BrowseFolder(
     uri="spotify://",
     name="Spotify",
 )
+BUILTIN_ROOT = BrowseFolder(
+    item_id="root",
+    provider="builtin",
+    path="builtin://",
+    uri="builtin://",
+    name="Music Assistant",
+)
 LIVE_SOURCES_ROOT = BrowseFolder(
     item_id="root",
     provider="live_sources",
@@ -871,7 +877,7 @@ async def test_browse_root_lists_the_browse_tree(
     """The root lists the browse tree of the server after the library folders."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
     music_assistant_client.music.browse = AsyncMock(
-        return_value=[SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
+        return_value=[BUILTIN_ROOT, SPOTIFY_ROOT, LIVE_SOURCES_ROOT]
     )
     client = await hass_ws_client()
     await client.send_json_auto_id(
@@ -884,6 +890,8 @@ async def test_browse_root_lists_the_browse_tree(
     assert response["success"]
 
     children = response["result"]["children"]
+    # the library folders already list the items of the builtin provider
+    assert "Music Assistant" not in [child["title"] for child in children]
     assert [child["title"] for child in children][7:9] == ["Spotify", "Live sources"]
     assert children[8] == {
         "title": "Live sources",
@@ -895,7 +903,7 @@ async def test_browse_root_lists_the_browse_tree(
         "can_expand": True,
         "can_search": False,
         "search_media_classes": None,
-        "thumbnail": None,
+        "thumbnail": "/api/brands/integration/music_assistant/logo.png",
     }
     # the live sources are the ones this player can play
     music_assistant_client.music.browse.assert_awaited_once()
@@ -1035,11 +1043,11 @@ async def test_browse_folder_acts_as_calling_user(
     MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
+        MediaPlayerService.BROWSE_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.test_player_1",
-            ATTR_MEDIA_CONTENT_ID: '["spotify://","Spotify"]',
-            ATTR_MEDIA_CONTENT_TYPE: MEDIA_TYPE_FOLDER,
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: '["spotify://","Spotify"]',
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MEDIA_TYPE_FOLDER,
         },
         blocking=True,
         return_response=True,
@@ -1068,11 +1076,11 @@ async def test_expand_item_acts_as_calling_user(
     MockUser(id="c7a700ca85784a458e210da573fab731", is_owner=True).add_to_hass(hass)
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_BROWSE_MEDIA,
+        MediaPlayerService.BROWSE_MEDIA,
         {
-            ATTR_ENTITY_ID: "media_player.test_player_1",
-            ATTR_MEDIA_CONTENT_ID: media_content_id,
-            ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+            TargetKey.ENTITY_ID: "media_player.test_player_1",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: media_content_id,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
         },
         blocking=True,
         return_response=True,
