@@ -518,20 +518,6 @@ def get_start_time() -> datetime:
     return current_period - timedelta(minutes=5)
 
 
-def get_first_uncompiled_hour(hass: HomeAssistant) -> datetime | None:
-    """Return the start of the first hour not yet compiled to long-term statistics."""
-    with session_scope(hass=hass, read_only=True) as session:
-        last_run: datetime | None = session.query(
-            func.max(StatisticsRuns.start)
-        ).scalar()
-    if last_run is None:
-        return None
-    # The hourly statistics are compiled with the last 5-minute period of the hour
-    return (process_timestamp(last_run) + StatisticsShortTerm.duration).replace(
-        minute=0, second=0, microsecond=0
-    )
-
-
 def _compile_hourly_statistics_summary_mean_stmt(
     start_time_ts: float, end_time_ts: float
 ) -> StatementLambdaElement:
@@ -2152,7 +2138,6 @@ def _synthesize_open_hours_from_short_term(
     metadata: dict[str, tuple[int, StatisticMetaData]],
     units: dict[str, str] | None,
     types: set[Literal["last_reset", "max", "mean", "min", "state", "sum"]],
-    now: datetime | None,
 ) -> dict[str, list[StatisticsRow]]:
     """Build hourly sum rows from short-term statistics for not yet compiled hours.
 
@@ -2167,9 +2152,7 @@ def _synthesize_open_hours_from_short_term(
     if not query_ids:
         return {}
 
-    current_hour_start = (now or dt_util.utcnow()).replace(
-        minute=0, second=0, microsecond=0
-    )
+    current_hour_start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
     metadata_by_id = dict(metadata.values())
     result: dict[str, list[StatisticsRow]] = defaultdict(list)
     for hour_start in (current_hour_start - Statistics.duration, current_hour_start):
@@ -2237,7 +2220,6 @@ def _statistics_during_period_with_session(
     period: Literal["5minute", "day", "hour", "week", "month", "year"],
     units: dict[str, str] | None,
     _types: set[Literal["change", "last_reset", "max", "mean", "min", "state", "sum"]],
-    now: datetime | None = None,
 ) -> dict[str, list[StatisticsRow]]:
     """Return statistic data points during UTC period start_time - end_time.
 
@@ -2339,7 +2321,7 @@ def _statistics_during_period_with_session(
     open_hours: dict[str, list[StatisticsRow]] = {}
     if table is Statistics:
         open_hours = _synthesize_open_hours_from_short_term(
-            hass, session, start_time, end_time, metadata, units, types, now
+            hass, session, start_time, end_time, metadata, units, types
         )
     if open_hours:
         reducer = partial(
@@ -2390,16 +2372,11 @@ def statistics_during_period(
     period: Literal["5minute", "day", "hour", "week", "month", "year"],
     units: dict[str, str] | None,
     types: set[Literal["change", "last_reset", "max", "mean", "min", "state", "sum"]],
-    *,
-    now: datetime | None = None,
 ) -> dict[str, list[StatisticsRow]]:
     """Return statistic data points during UTC period start_time - end_time.
 
     If end_time is omitted, returns statistics newer than or equal to start_time.
     If statistic_ids is omitted, returns statistics for all statistics ids.
-
-    Optional ``now`` pins the unfinished current-hour synthesis to one clock
-    snapshot so callers can match that hour without a rollover race.
     """
     with session_scope(hass=hass, read_only=True) as session:
         return _statistics_during_period_with_session(
@@ -2411,7 +2388,6 @@ def statistics_during_period(
             period,
             units,
             types,
-            now=now,
         )
 
 
