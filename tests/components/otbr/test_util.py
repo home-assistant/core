@@ -24,6 +24,7 @@ from python_otbr_api import (
 from homeassistant.components import otbr
 from homeassistant.components.otbr.const import WRITE_WINDOW_S
 from homeassistant.components.thread import (
+    NetworkDatasetConflict,
     PropagationWindows,
     async_get_dataset_lock,
     async_get_propagation_windows,
@@ -186,6 +187,13 @@ def router_on_its_network() -> Generator[None]:
             active_timestamp=Timestamp(seconds=1, ticks=0),
         ),
     ):
+        yield
+
+
+@pytest.fixture
+def no_pending_dataset() -> Generator[None]:
+    """Have the router hold no pending dataset, its change through or dropped."""
+    with patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=None):
         yield
 
 
@@ -752,7 +760,7 @@ async def test_a_router_that_cannot_be_read_back_is_tried_again(
     )
 
 
-@pytest.mark.usefixtures("otbr_config_entry_multipan")
+@pytest.mark.usefixtures("otbr_config_entry_multipan", "no_pending_dataset")
 async def test_a_router_on_a_network_the_store_does_not_know_did_not_take_the_change(
     hass: HomeAssistant,
     get_active_dataset_tlvs: AsyncMock,
@@ -771,8 +779,11 @@ async def test_a_router_on_a_network_the_store_does_not_know_did_not_take_the_ch
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
+    # Read on through the retries, then as thread lists the routers, for their
+    # datasets, for pending ones and for the router written through.
     assert (
-        get_active_dataset_tlvs.await_count - reads == pending_dataset.READ_BACK_TRIES
+        get_active_dataset_tlvs.await_count - reads
+        == pending_dataset.READ_BACK_TRIES + 3
     )
     store = await dataset_store.async_get_store(hass)
     assert [entry.tlv for entry in store.datasets.values()] == [DATASET_CH16.hex()]
@@ -870,25 +881,58 @@ async def test_a_changed_network_the_store_does_not_know_is_stored(
     assert [bytes.fromhex(entry.tlv) for entry in store.datasets.values()] == [moved]
 
 
+@pytest.mark.parametrize(
+    ("pending", "held"),
+    [
+        pytest.param(None, False, id="none pending"),
+        pytest.param(DATASET_CH15, True, id="still pending"),
+    ],
+)
 async def test_a_change_that_did_not_land_holds_the_network_no_longer(
     hass: HomeAssistant,
     otbr_config_entry_multipan: str,
     get_active_dataset_tlvs: AsyncMock,
     freezer: FrozenDateTimeFactory,
+    pending: bytes | None,
+    held: bool,
 ) -> None:
-    """A router read back on its old dataset throughout did not take the change."""
+    """A router read back on its old dataset throughout, holding no pending one, did not take the change."""
     with patch("python_otbr_api.OTBR.set_channel"):
         await _set_channel(hass, 15, delay=5 * 300)
     changes = await async_get_unconfirmed_changes(hass)
     store = await dataset_store.async_get_store(hass)
     assert changes.is_unconfirmed("f642646da209b1c0", store)
 
-    for seconds in (5 * 300, *[pending_dataset.READ_BACK_RETRY_S] * 4):
-        freezer.tick(seconds)
+    with patch("python_otbr_api.OTBR.get_pending_dataset_tlvs", return_value=pending):
+        for seconds in (5 * 300, *[pending_dataset.READ_BACK_RETRY_S] * 4):
+            freezer.tick(seconds)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert changes.is_unconfirmed("f642646da209b1c0", store) is held
+
+
+async def test_a_change_stored_elsewhere_is_told_to_the_managers(
+    hass: HomeAssistant,
+    otbr_config_entry_multipan: str,
+    get_active_dataset_tlvs: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A change an import stored before the read-back still refreshes the managers."""
+    with patch("python_otbr_api.OTBR.set_channel"):
+        await _set_channel(hass, 15, delay=5 * 300)
+    moved = _moved_to(15)
+    await dataset_store.async_add_dataset(hass, "test", moved.hex())
+    get_active_dataset_tlvs.return_value = moved
+
+    with patch(
+        "homeassistant.components.otbr.util.async_notify_network_stored"
+    ) as notify:
+        freezer.tick(5 * 300)
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert not changes.is_unconfirmed("f642646da209b1c0", store)
+    notify.assert_awaited_once_with(hass, "f642646da209b1c0")
 
 
 async def test_an_unreadable_router_is_read_on_while_its_change_awaits_confirmation(
@@ -932,6 +976,9 @@ async def test_a_change_is_recorded_before_it_is_sent(
         await _set_channel(hass, 15, delay=5 * 300)
 
     assert recorded == [True]
+    change = changes.get("f642646da209b1c0")
+    assert change is not None
+    assert change.writer == (otbr.DOMAIN, otbr_config_entry_multipan)
 
 
 async def test_a_change_refused_unsent_holds_the_network_no_longer(
@@ -978,6 +1025,7 @@ async def test_a_router_ahead_of_the_store_is_confirmed_only_past_its_dataset(
     assert not changes.is_unconfirmed("f642646da209b1c0", store)
 
 
+@pytest.mark.usefixtures("no_pending_dataset")
 async def test_a_router_ahead_of_the_store_read_on_its_old_dataset_did_not_take_the_change(
     hass: HomeAssistant,
     otbr_config_entry_multipan: str,
@@ -1038,9 +1086,9 @@ async def test_a_router_unloaded_before_its_write_is_not_written_to(
     store = await dataset_store.async_get_store(hass)
     record = changes.async_record
 
-    async def unload_then_record(*args: Any) -> str:
+    async def unload_then_record(*args: Any, **kwargs: Any) -> str:
         assert await hass.config_entries.async_unload(otbr_config_entry_multipan)
-        return await record(*args)
+        return await record(*args, **kwargs)
 
     with (
         patch.object(changes, "async_record", side_effect=unload_then_record),
@@ -1052,3 +1100,90 @@ async def test_a_router_unloaded_before_its_write_is_not_written_to(
     assert exc_info.value.translation_key == "router_reloaded"
     set_channel.assert_not_awaited()
     assert not changes.is_unconfirmed("f642646da209b1c0", store)
+
+
+async def test_a_channel_change_read_back_tells_the_managers(
+    hass: HomeAssistant,
+    otbr_config_entry_multipan: str,
+    get_active_dataset_tlvs: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The managers are told of the dataset stored, as for thread's own read-backs."""
+    with patch("python_otbr_api.OTBR.set_channel"):
+        await _set_channel(hass, 15, delay=5 * 300)
+    moved = _moved_to(15)
+    get_active_dataset_tlvs.return_value = moved
+    with patch(
+        "homeassistant.components.otbr.util.async_notify_network_changed"
+    ) as notify:
+        freezer.tick(5 * 300)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    notify.assert_awaited_once_with(hass, moved, {"f642646da209b1c0"})
+
+
+async def test_whether_a_change_landed_is_left_to_thread(
+    hass: HomeAssistant,
+    otbr_config_entry_multipan: str,
+    get_active_dataset_tlvs: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A router read on its old dataset leaves thread to read the other routers."""
+    with (
+        patch("homeassistant.components.otbr.util.async_drop_unless_landed") as drop,
+        patch("python_otbr_api.OTBR.set_channel"),
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+        changes = await async_get_unconfirmed_changes(hass)
+        change = changes.get("f642646da209b1c0")
+        assert change is not None
+        for seconds in (5 * 300, *[pending_dataset.READ_BACK_RETRY_S] * 4):
+            freezer.tick(seconds)
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    drop.assert_awaited_once_with(hass, "f642646da209b1c0", change.generation)
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_no_channel_change_through_a_router_behind_another(
+    hass: HomeAssistant,
+) -> None:
+    """A router behind another managed router of its network missed a change."""
+    with (
+        patch(
+            "homeassistant.components.otbr.util.async_newest_elsewhere",
+            return_value=(5, 0),
+        ) as newest,
+        patch("python_otbr_api.OTBR.set_channel") as set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    assert exc_info.value.translation_key == "router_dataset_outdated"
+    set_channel.assert_not_awaited()
+    (entry,) = hass.config_entries.async_entries(otbr.DOMAIN)
+    newest.assert_awaited_once_with(
+        hass, tlv_parser.parse_tlv(DATASET_CH16.hex()), (otbr.DOMAIN, entry.entry_id)
+    )
+
+
+@pytest.mark.usefixtures("otbr_config_entry_multipan")
+async def test_no_channel_change_while_another_router_runs_another_dataset(
+    hass: HomeAssistant,
+) -> None:
+    """Routers of a network on different datasets at one timestamp may be split."""
+    with (
+        patch(
+            "homeassistant.components.otbr.util.async_newest_elsewhere",
+            side_effect=NetworkDatasetConflict("other router"),
+        ),
+        patch("python_otbr_api.OTBR.set_channel") as set_channel,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await _set_channel(hass, 15, delay=5 * 300)
+
+    assert exc_info.value.translation_key == "router_dataset_conflict"
+    assert exc_info.value.translation_placeholders == {"other": "other router"}
+    set_channel.assert_not_awaited()
