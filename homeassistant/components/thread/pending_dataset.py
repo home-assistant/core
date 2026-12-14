@@ -6,7 +6,7 @@ router, or another integration's, must wait until it has.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Hashable
 from dataclasses import dataclass
 from datetime import datetime
 import logging
@@ -97,6 +97,14 @@ class PropagationWindows:
     def seconds_left(self, extended_pan_id: str) -> int:
         """Return the seconds a network's window has left, zero when none is open."""
         return _seconds_left(self._windows.get(extended_pan_id.lower()))
+
+    def open_windows(self) -> dict[str, int]:
+        """Return the seconds each open window has left, by network."""
+        return {
+            key: left
+            for key, window in self._windows.items()
+            if (left := _seconds_left(window))
+        }
 
     async def async_write(
         self,
@@ -256,6 +264,11 @@ class UnconfirmedChange:
     # its deadline on the monotonic clock, which setting the clock does not move.
     written: float
     deadline: float
+    # For a network merged into another: held while that one's change is.
+    follows: str | None = None
+    # The router written through, by integration and key: it may run the
+    # change while it is not listed.
+    writer: tuple[str, Hashable] | None = None
 
 
 def after(timestamp: tuple[int, int]) -> tuple[int, int]:
@@ -293,11 +306,19 @@ class UnconfirmedChanges:
                 until = (int(saved["until"][0]), int(saved["until"][1]))
                 written = float(saved["written"])
                 generation = str(saved["generation"])
+                follows = (
+                    None if saved.get("follows") is None else str(saved["follows"])
+                )
+                writer = (
+                    None
+                    if (saved_writer := saved.get("writer")) is None
+                    else (str(saved_writer[0]), _hashable(saved_writer[1]))
+                )
             except KeyError, IndexError, TypeError, ValueError:
                 continue
             left = min(UNCONFIRMED_MAX_S - (now - written), UNCONFIRMED_MAX_S)
             self._changes[key] = UnconfirmedChange(
-                until, generation, written, time.monotonic() + left
+                until, generation, written, time.monotonic() + left, follows, writer
             )
 
     @callback
@@ -306,6 +327,13 @@ class UnconfirmedChanges:
         change = self._changes.get(extended_pan_id.lower())
         if change is None or time.monotonic() > change.deadline:
             return False
+        if change.follows is not None:
+            target = self._changes.get(change.follows)
+            return (
+                target is not None
+                and target.generation == change.generation
+                and self.is_unconfirmed(change.follows, store)
+            )
         newest = store.async_newest_timestamp(extended_pan_id)
         return newest is None or newest < change.until
 
@@ -315,37 +343,67 @@ class UnconfirmedChanges:
         return self._changes.get(extended_pan_id.lower())
 
     @callback
+    def merged(self, extended_pan_id: str, generation: str) -> list[str]:
+        """Return the networks the network's change of generation merged into it."""
+        key = extended_pan_id.lower()
+        return [
+            source
+            for source, change in self._changes.items()
+            if change.follows == key and change.generation == generation
+        ]
+
+    @callback
     def networks(self, store: DatasetStore) -> list[str]:
-        """Return the networks a change of which awaits confirmation."""
-        return [key for key in self._changes if self.is_unconfirmed(key, store)]
+        """Return the networks a change of which awaits confirmation.
+
+        A network merged into another is read back through that one.
+        """
+        return [
+            key
+            for key, change in self._changes.items()
+            if change.follows is None and self.is_unconfirmed(key, store)
+        ]
 
     async def async_record(
-        self, extended_pan_id: str, until: tuple[int, int], store: DatasetStore
+        self,
+        extended_pan_id: str,
+        until: tuple[int, int],
+        store: DatasetStore,
+        *,
+        merged: Collection[str] = (),
+        writer: tuple[str, Hashable] | None = None,
     ) -> str:
         """Record a change of the network about to be sent; return its generation.
 
         It is confirmed once the store holds a dataset at least as new as until.
+        The networks merged into it are held along until then: their mesh may
+        have left them. writer is the router it is written through.
         """
         generation = uuid4().hex
         key = extended_pan_id.lower()
-        previous = self._changes.get(key)
+        written = dt_util.utcnow().timestamp()
+        deadline = time.monotonic() + UNCONFIRMED_MAX_S
+        keys = [key, *(source.lower() for source in merged)]
+        previous = {each: self._changes.get(each) for each in keys}
         self._changes[key] = UnconfirmedChange(
-            until,
-            generation,
-            dt_util.utcnow().timestamp(),
-            time.monotonic() + UNCONFIRMED_MAX_S,
+            until, generation, written, deadline, writer=writer
         )
+        for source in merged:
+            self._changes[source.lower()] = UnconfirmedChange(
+                until, generation, written, deadline, key
+            )
         try:
             await self._async_save(store)
         except Exception:
             # The caller sends nothing then: what was recorded before stays.
-            if (change := self._changes.get(key)) is not None and (
-                change.generation == generation
-            ):
-                if previous is None:
-                    del self._changes[key]
-                else:
-                    self._changes[key] = previous
+            for each, before in previous.items():
+                if (change := self._changes.get(each)) is not None and (
+                    change.generation == generation
+                ):
+                    if before is None:
+                        del self._changes[each]
+                    else:
+                        self._changes[each] = before
             raise
         return generation
 
@@ -366,10 +424,15 @@ class UnconfirmedChanges:
     async def async_drop(
         self, extended_pan_id: str, generation: str, store: DatasetStore
     ) -> None:
-        """Drop a change that turned out not to have landed, unless a newer one replaced it."""
+        """Drop a change that turned out not to have landed, unless a newer one replaced it.
+
+        A network merged into another goes with that one's change only.
+        """
         key = extended_pan_id.lower()
-        if (change := self._changes.get(key)) is not None and (
-            change.generation == generation
+        if (
+            (change := self._changes.get(key)) is not None
+            and change.generation == generation
+            and change.follows is None
         ):
             del self._changes[key]
             await self._async_save(store)
@@ -397,10 +460,23 @@ class UnconfirmedChanges:
                         "written": change.written,
                         "generation": change.generation,
                     }
+                    | ({} if change.follows is None else {"follows": change.follows})
+                    | (
+                        {}
+                        if change.writer is None
+                        else {"writer": [change.writer[0], change.writer[1]]}
+                    )
                     for key, change in self._changes.items()
                 }
             )
         )
+
+
+def _hashable(value: Any) -> Hashable:
+    """Return a router key as saved, a list made a tuple again."""
+    return (
+        tuple(_hashable(each) for each in value) if isinstance(value, list) else value
+    )
 
 
 @singleton(UNCONFIRMED_CHANGES_KEY, async_=True)
@@ -428,9 +504,9 @@ def async_read_back_later(
     nothing left to read back. Until then, or while it raises, it is tried
     again a few times. A router that still runs nothing newer then, though it
     was read, did not take the change: not_landed is awaited. One that could
-    not be read is tried on, more slowly, while unconfirmed says its change
-    awaits confirmation; done is called once it ends. Return a function that
-    calls it off, a read under way included.
+    not be read, or whose change not_landed keeps, is tried on, more slowly,
+    while unconfirmed says its change awaits confirmation; done is called once
+    it ends. Return a function that calls it off, a read under way included.
     """
     cancel: CALLBACK_TYPE | None = None
     task: asyncio.Task[None] | None = None
@@ -463,6 +539,9 @@ def async_read_back_later(
             schedule(READ_BACK_RETRY_S)
         elif not_landed is not None:
             await not_landed()
+            # Kept, as when another router could not be read.
+            if unconfirmed is not None and unconfirmed():
+                schedule(READ_BACK_SLOW_RETRY_S)
 
     @callback
     def run(_now: datetime) -> None:
