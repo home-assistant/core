@@ -3001,9 +3001,23 @@ async def test_a_call_given_up_on_that_ends_late_does_not_release_the_slot_again
     assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
 
 
-@pytest.mark.parametrize("new_state", [STATE_UNAVAILABLE, None])
+@pytest.mark.parametrize(
+    "make_light_unavailable",
+    [
+        pytest.param(
+            lambda hass: hass.states.async_set("light.demo", STATE_UNAVAILABLE),
+            id="unavailable",
+        ),
+        pytest.param(
+            lambda hass: hass.states.async_remove("light.demo"),
+            id="removed",
+        ),
+    ],
+)
 async def test_a_queued_curve_point_is_dropped_when_the_light_stops_being_available(
-    hass: HomeAssistant, hk_driver: HomeDriver, new_state: str | None
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    make_light_unavailable: Callable[[HomeAssistant], None],
 ) -> None:
     """The brightness of the person still goes out, without the curve's temperature."""
     acc = await _setup_light(hass, hk_driver)
@@ -3018,10 +3032,7 @@ async def test_a_queued_curve_point_is_dropped_when_the_light_stops_being_availa
     _fire_light_coalesce(hass)
     await asyncio.sleep(0)
 
-    if new_state is None:
-        hass.states.async_remove("light.demo")
-    else:
-        hass.states.async_set("light.demo", new_state)
+    make_light_unavailable(hass)
     await asyncio.sleep(0)
     curve_gate.set()
     await hass.async_block_till_done()
