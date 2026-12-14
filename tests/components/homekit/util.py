@@ -88,9 +88,14 @@ class AppleHomeClient:
 
     async def error(self, **msg: Any) -> str:
         """Send a command that must fail, and return the error code."""
+        return (await self.failure(**msg))["code"]
+
+    async def failure(self, **msg: Any) -> dict[str, Any]:
+        """Send a command that must fail, and return the error."""
         _, response = await self._send(msg)
         assert not response["success"], response
-        return response["error"]["code"]
+        error: dict[str, Any] = response["error"]
+        return error
 
     async def subscribe(self) -> int:
         """Subscribe to the Apple Home updates, returning the subscription id."""
