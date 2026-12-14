@@ -1,0 +1,9 @@
+{
+  "type": "file",
+  "encoding": "base64",
+  "name": "manifest.json",
+  "path": "custom_components/forge_example/manifest.json",
+  "sha": "0000000000000000000000000000000000000000",
+  "size": 252,
+  "content": "ewogICJkb21haW4iOiAiZm9yZ2VfZXhhbXBsZSIsCiAgIm5hbWUiOiAiRm9yZ2UgZXhhbXBsZSIsCiAgImNvZGVvd25lcnMiOiBbXSwKICAiZGVwZW5kZW5jaWVzIjogW10sCiAgImRvY3VtZW50YXRpb24iOiAiaHR0cHM6Ly9jb2RlYmVyZy5vcmcvaGFjcy10ZXN0LW9yZy9pbnRlZ3JhdGlvbi1mb3JnZSIsCiAgImlvdF9jbGFzcyI6ICJsb2NhbF9wb2xsaW5nIiwKICAicmVxdWlyZW1lbnRzIjogW10sCiAgInZlcnNpb24iOiAiMS4wLjAiCn0K"
+}

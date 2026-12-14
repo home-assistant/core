@@ -16,6 +16,7 @@ from .entity import RepositoryEntity
 from .enums import MarketplaceSignal, RepositoryCategory
 from .exceptions import GitHubAnonymousRateLimitError, MarketplaceError
 from .repositories.base import Repository
+from .utils.forge import forge_web_base, split_full_name
 from .utils.logger import LOGGER
 from .utils.validate import valid_ref
 
@@ -80,9 +81,16 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
     @override
     def release_url(self) -> str:
         """Return the URL of the release page."""
+        full_name = self.repository.data.full_name
+        host, name = split_full_name(full_name)
+        page = (
+            f"{forge_web_base(host)}/{name}"
+            if host is not None
+            else f"https://github.com/{full_name}"
+        )
         if self.repository.display_version_or_commit == "commit":
-            return f"https://github.com/{self.repository.data.full_name}"
-        return f"https://github.com/{self.repository.data.full_name}/releases/tag/{self.latest_version}"
+            return page
+        return f"{page}/releases/tag/{self.latest_version}"
 
     @property
     @override

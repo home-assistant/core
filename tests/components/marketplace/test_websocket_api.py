@@ -1584,6 +1584,114 @@ async def test_commands_need_github(
     assert not github_api_calls(aioclient_mock)
 
 
+@pytest.mark.parametrize("command", ["detect", "add"])
+@pytest.mark.parametrize("github_token", [None])
+@pytest.mark.usefixtures("init_integration")
+async def test_forge_repository_needs_no_github(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, command: str
+) -> None:
+    """Test a repository on a forge is not refused for want of a GitHub account."""
+    client = await hass_ws_client(hass)
+
+    message: dict[str, Any] = {
+        "type": f"marketplace/repositories/{command}",
+        "repository": "https://codeberg.org/owner/repo",
+    }
+    if command == "add":
+        message["category"] = "integration"
+    await client.send_json_auto_id(message)
+    response = await client.receive_json()
+
+    assert response.get("error", {}).get("code") != "github_not_connected"
+
+
+FORGE_REPOSITORY = "codeberg.org/hacs-test-org/integration-forge"
+FORGE_COMMIT = "4a5b6c7d8e9f00112233445566778899aabbccdd"
+FORGE_RAW = (
+    Path(__file__).parent
+    / "fixtures/proxy/codeberg.org/api/v1/repos/hacs-test-org/integration-forge/raw"
+)
+
+
+@pytest.mark.parametrize("github_token", [None, TOKEN], ids=["no_github", "github"])
+@pytest.mark.usefixtures("init_integration", "warning_accepted")
+async def test_forge_repository_add_and_install(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    config_dir: Path,
+    github_token: str | None,
+) -> None:
+    """Test a forge repository is added and installed from the forge's answers.
+
+    The recordings are in Forgejo's own shapes: its names for stars and open
+    issues, a branch whose commit carries an id, a tree answered in pages. With
+    or without a GitHub account, the forge is asked without its token, and the
+    repository is still there, by the same name and id, after a reload.
+    """
+    client = await hass_ws_client(hass)
+    calls_before = len(aioclient_mock.mock_calls)
+
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repositories/add",
+            "repository": f"https://{FORGE_REPOSITORY}",
+            "category": "integration",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    marketplace = get_marketplace(hass)
+    repository = marketplace.repositories.get_by_full_name(FORGE_REPOSITORY)
+    assert repository is not None
+    assert repository.data.id == "codeberg.org:42"
+    assert repository.data.stargazers_count == 5
+
+    await client.send_json_auto_id(
+        {"type": "marketplace/repository/install", "repository": repository.data.id}
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    installed = config_dir / "custom_components" / "forge_example"
+    for name in ("__init__.py", "manifest.json"):
+        assert (installed / name).read_bytes() == (
+            FORGE_RAW / "custom_components" / "forge_example" / name
+        ).read_bytes()
+    assert repository.data.installed
+    assert repository.data.last_commit == FORGE_COMMIT[:7]
+    # Everything came from the forge, nothing from GitHub, and the forge never
+    # saw the GitHub account's token
+    forge_calls = [
+        (url, headers)
+        for _, url, _, headers in aioclient_mock.mock_calls[calls_before:]
+        if url.host == "codeberg.org"
+    ]
+    assert forge_calls
+    assert not [
+        url for url, headers in forge_calls if "Authorization" in (headers or {})
+    ]
+    assert not [
+        url
+        for _, url, _, _ in aioclient_mock.mock_calls[calls_before:]
+        if url.host == "api.github.com"
+    ]
+
+    # after a reload it is the same repository, installed, at the same commit
+    await marketplace.data.async_write()
+    assert marketplace.configuration.config_entry is not None
+    assert await hass.config_entries.async_reload(
+        marketplace.configuration.config_entry.entry_id
+    )
+    await hass.async_block_till_done()
+    reloaded = get_marketplace(hass).repositories.get_by_full_name(FORGE_REPOSITORY)
+    assert reloaded is not None
+    assert reloaded.data.id == "codeberg.org:42"
+    assert reloaded.data.installed
+    assert reloaded.data.installed_commit == FORGE_COMMIT[:7]
+
+
 @pytest.mark.parametrize("github_token", [None])
 async def test_connect_github(
     hass: HomeAssistant,

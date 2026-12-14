@@ -21,6 +21,7 @@ from aiogithubapi import (
 )
 from aiohttp.client import ClientSession, ClientTimeout
 from awesomeversion import AwesomeVersion
+from yarl import URL
 
 from homeassistant.components.lovelace import LOVELACE_DATA
 from homeassistant.config_entries import ConfigEntry
@@ -92,6 +93,7 @@ from .repositories.base import (
 )
 from .utils.data import MarketplaceData
 from .utils.file_system import async_exists, async_run_to_completion
+from .utils.forge import forge_api_base
 from .utils.identity import newest_id_per_name
 from .utils.logger import LOGGER
 from .utils.queue_manager import QueueManager
@@ -404,6 +406,10 @@ class Repositories:
         return removed
 
 
+# A forge may send a file on to its own attachments
+FORGE_MAX_REDIRECTS = 3
+
+
 class MarketplaceManager:
     """The Marketplace, its state and everything it manages."""
 
@@ -429,6 +435,9 @@ class MarketplaceManager:
             client_name=CLIENT_NAME,
             base_url=self.configuration.profile.api,
         )
+        # The API clients of Forgejo and Gitea hosts, by host. Anonymous: the
+        # token of a connected GitHub account only ever goes to GitHub.
+        self.forge_apis: dict[str, GitHubAPI] = {}
         self.data_client = CatalogClient(
             session=self.session, client_name=CLIENT_NAME, endpoints=self.endpoints
         )
@@ -461,20 +470,43 @@ class MarketplaceManager:
 
         @callback
         def _async_run(now: datetime) -> None:
-            run = self.hass.async_create_background_task(
-                action(now), f"marketplace {action.__name__}"
-            )
-            self.recurring_runs.add(run)
-            run.add_done_callback(self.recurring_runs.discard)
+            self._async_track_run(action(now), f"marketplace {action.__name__}")
 
         self.recurring_tasks.append(
             async_track_time_interval(self.hass, _async_run, interval)
         )
 
+    @callback
+    def _async_track_run(
+        self, target: Coroutine[Any, Any, None], name: str
+    ) -> asyncio.Task[None]:
+        """Start background work that an unload cancels before its last save."""
+        run = self.hass.async_create_background_task(target, name)
+        self.recurring_runs.add(run)
+        run.add_done_callback(self.recurring_runs.discard)
+        return run
+
     @property
     def github_connected(self) -> bool:
         """Return if a GitHub account is connected."""
         return bool(self.configuration.token)
+
+    def api_for(self, host: str | None) -> GitHubAPI:
+        """Return the API client of GitHub, or of the forge on a host.
+
+        Forgejo and Gitea serve the API of GitHub below /api/v1, the same
+        client talks to them. Without a token: only public repositories.
+        """
+        if host is None:
+            return self.githubapi
+        if (api := self.forge_apis.get(host)) is None:
+            api = self.forge_apis[host] = GitHubAPI(
+                token="",
+                session=self.session,
+                client_name=CLIENT_NAME,
+                base_url=forge_api_base(host),
+            )
+        return api
 
     @property
     def warning_acceptances(self) -> dict[str, datetime]:
@@ -927,12 +959,12 @@ class MarketplaceManager:
             if not critical["acknowledged"]:
                 async_create_critical_repository_issue(self.hass, critical)
 
-        # Keeping installed repositories up to date takes a connected account,
-        # the catalog comes from the data feed.
-        if self.github_connected:
-            self._async_track_interval(
-                self.async_update_installed_custom_repositories, timedelta(hours=48)
-            )
+        # Installed repositories are checked for updates: those on GitHub take a
+        # connected account, those on a forge only that forge. The catalog
+        # comes from the data feed.
+        self._async_track_interval(
+            self.async_update_installed_custom_repositories, timedelta(hours=48)
+        )
 
         self._async_track_interval(
             self.async_get_all_category_repositories, timedelta(hours=6)
@@ -995,6 +1027,17 @@ class MarketplaceManager:
         if remote_file is None:
             return None
 
+        # A file on another forge comes from that forge, no profile relays it
+        if remote_file.base is not None:
+            return await self._async_download_url(
+                f"{remote_file.base}/{remote_file.path}",
+                same_site=remote_file.base,
+                final=True,
+                nolog=nolog,
+                handle_rate_limit=handle_rate_limit,
+                limit=limit,
+            )
+
         bases = self.endpoints.bases(remote_file.endpoint)
         last_base = bases[-1]
         failed: list[str] = []
@@ -1018,6 +1061,39 @@ class MarketplaceManager:
 
         return None
 
+    async def _async_download_same_site(
+        self, url: str, site: str, limit: int | None
+    ) -> tuple[bytes | None, int | None, str | None]:
+        """Download from a forge, following redirects on that site only.
+
+        A forge sends a release file on to its own attachments, never to
+        another host: anything else is refused. Returns the file, or the
+        status and Retry-After of the answer that ended it, so the caller
+        retries and reports it like any other download. A refused redirect
+        returns no status: it is not retried.
+        """
+        origin = URL(site).origin()
+        for _ in range(FORGE_MAX_REDIRECTS + 1):
+            async with self.session.get(
+                url=url, timeout=DOWNLOAD_TIMEOUT, allow_redirects=False
+            ) as response:
+                if response.status == 200:
+                    return await async_read_limited(response, url, limit), 200, None
+                if response.status not in (301, 302, 303, 307, 308):
+                    return None, response.status, response.headers.get("retry-after")
+                target = URL(url).join(URL(response.headers.get("Location", "")))
+                if target.origin() != origin:
+                    LOGGER.warning(
+                        "Not following %s to %s: a forge file is only downloaded "
+                        "from that forge",
+                        url,
+                        target.origin(),
+                    )
+                    return None, None, None
+                url = str(target)
+        LOGGER.warning("Not following %s further: too many redirects", url)
+        return None, None, None
+
     async def _async_download_url(
         self,
         url: str,
@@ -1026,24 +1102,35 @@ class MarketplaceManager:
         nolog: bool,
         handle_rate_limit: bool,
         limit: int | None,
+        same_site: str | None = None,
     ) -> bytes | None:
         """Download a file from a URL, retrying on timeouts and rate limits.
 
         Not when another endpoint is left to try, that one is quicker.
+        With same_site, a redirect is only followed to that same site.
         """
         LOGGER.debug("Trying to download %s", url)
         attempt_count = 0
 
         while attempt_count < 5:
             try:
-                async with self.session.get(
-                    url=url, timeout=DOWNLOAD_TIMEOUT
-                ) as response:
-                    if response.status == 200:
-                        return await async_read_limited(response, url, limit)
+                if same_site is not None:
+                    (
+                        content,
+                        status,
+                        retry_after_header,
+                    ) = await self._async_download_same_site(url, same_site, limit)
+                    if content is not None or status is None:
+                        return content
+                else:
+                    async with self.session.get(
+                        url=url, timeout=DOWNLOAD_TIMEOUT
+                    ) as response:
+                        if response.status == 200:
+                            return await async_read_limited(response, url, limit)
 
-                    status = response.status
-                    retry_after_header = response.headers.get("retry-after")
+                        status = response.status
+                        retry_after_header = response.headers.get("retry-after")
             except TimeoutError:
                 if not final:
                     LOGGER.debug("Downloading %s timed out", url)
@@ -1070,8 +1157,9 @@ class MarketplaceManager:
                 retry_after = min(header, 60)
 
                 LOGGER.warning(
-                    "GitHub has imposed a ratelimit on the request for %s, "
+                    "%s has imposed a ratelimit on the request for %s, "
                     "retrying after %s seconds",
+                    "GitHub" if same_site is None else URL(same_site).host,
                     url,
                     retry_after,
                 )
@@ -1349,6 +1437,45 @@ class MarketplaceManager:
 
         await self.data.async_write()
 
+    async def _async_update_forge_repositories(
+        self, repositories: list[Repository]
+    ) -> None:
+        """Check repositories on forges for updates, one at a time per forge.
+
+        Each forge has its own rate limit; one request after another keeps well
+        inside it, and different forges are checked side by side.
+        """
+        by_host: dict[str, list[Repository]] = {}
+        for repository in repositories:
+            by_host.setdefault(repository.forge_host or "", []).append(repository)
+
+        async def update_host(host: str, on_host: list[Repository]) -> None:
+            for repository in on_host:
+                # Each repository on its own: one odd answer leaves the rest
+                try:
+                    await repository.update_repository(ignore_issues=True)
+                except MarketplaceError as err:
+                    LOGGER.debug(
+                        "Checking %s on %s for updates failed: %s",
+                        repository.data.full_name,
+                        host,
+                        err,
+                    )
+                except Exception:  # noqa: BLE001
+                    LOGGER.exception(
+                        "Checking %s on %s for updates failed",
+                        repository.data.full_name,
+                        host,
+                    )
+
+        await asyncio.gather(
+            *(update_host(host, on_host) for host, on_host in by_host.items())
+        )
+        # Saved now: the queue's write is GitHub's, and a restart would lose it
+        await self.data.async_write()
+        for coordinator in self.coordinators.values():
+            coordinator.async_update_listeners()
+
     async def async_handle_removed_repositories(
         self, _: datetime | None = None
     ) -> None:
@@ -1435,7 +1562,27 @@ class MarketplaceManager:
     async def async_update_installed_custom_repositories(
         self, _: datetime | None = None
     ) -> None:
-        """Queue an update of every installed custom repository."""
+        """Check every installed custom repository for updates.
+
+        Those on GitHub go through the queue, on GitHub's rate limit and only
+        with a connected account. Those on a forge are checked apart from it:
+        GitHub's limit is not theirs to wait for or to spend.
+        """
+        # The reasons the Marketplace is disabled are GitHub's (its rate limit,
+        # its token), except a removal: only that stops the forge checks
+        if self.system.removed:
+            return
+        custom = [
+            repository
+            for repository in self.repositories.list_installed
+            if repository.data.category in self.common.categories
+            and not self.repositories.is_default(repository.data.id)
+        ]
+        if forge := [r for r in custom if r.forge_host is not None]:
+            self._async_track_run(
+                self._async_update_forge_repositories(forge),
+                "marketplace update forge repositories",
+            )
         if self.system.disabled or not self.github_connected:
             return
         LOGGER.info(
@@ -1456,11 +1603,8 @@ class MarketplaceManager:
                 if not repositories_to_update:
                     repositories_updated.set()
 
-        for repository in self.repositories.list_installed:
-            if (
-                repository.data.category in self.common.categories
-                and not self.repositories.is_default(repository.data.id)
-            ):
+        for repository in custom:
+            if repository.forge_host is None:
                 repositories_to_update += 1
                 self.queue.add(update_repository(repository))
 
