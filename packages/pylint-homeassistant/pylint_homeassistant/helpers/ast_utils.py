@@ -57,6 +57,58 @@ def extended_ancestors(class_node: nodes.ClassDef) -> Iterator[nodes.ClassDef]:
             stack.append(subscript_base)
 
 
+class UnresolvedMroError(Exception):
+    """Raised when the MRO of a class can't be worked out."""
+
+
+def _base_classes(node: nodes.ClassDef) -> list[nodes.ClassDef]:
+    """Return the base classes of *node*, including subscripted generic bases."""
+    bases: list[nodes.ClassDef] = []
+    for base in node.bases:
+        expression = base.value if isinstance(base, nodes.Subscript) else base
+        try:
+            inferred = next(
+                (
+                    item
+                    for item in expression.infer()
+                    if isinstance(item, nodes.ClassDef)
+                ),
+                None,
+            )
+        except astroid.exceptions.InferenceError:
+            inferred = None
+        if inferred is None or inferred.qname() == node.qname():
+            raise UnresolvedMroError
+        bases.append(inferred)
+    return bases
+
+
+def c3_mro(node: nodes.ClassDef) -> list[nodes.ClassDef]:
+    """Return the C3 linearization of *node*.
+
+    astroid's own ``mro()`` drops subscripted bases such as
+    ``CoordinatorEntity[MyCoordinator]``, so it is computed here.
+    """
+    bases = _base_classes(node)
+    sequences = [c3_mro(base) for base in bases] + [bases]
+    result = [node]
+    while sequences := [sequence for sequence in sequences if sequence]:
+        for sequence in sequences:
+            head = sequence[0].qname()
+            if not any(
+                head in (item.qname() for item in other[1:]) for other in sequences
+            ):
+                break
+        else:
+            raise UnresolvedMroError
+        result.append(sequence[0])
+        sequences = [
+            sequence[1:] if sequence[0].qname() == head else sequence
+            for sequence in sequences
+        ]
+    return result
+
+
 def enclosing_function(node: nodes.NodeNG) -> nodes.FunctionDef | None:
     """Walk up the tree to find the enclosing function."""
     current = node.parent

@@ -8,6 +8,7 @@ from aioproxmox.model.pve import (
     ContainerResource,
     NodeStorageResource,
     OperationalStatus,
+    QemuAgentStatus,
     QemuResource,
 )
 
@@ -21,7 +22,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import STATUS_OK, ProxmoxPermission
-from .coordinator import ProxmoxConfigEntry, ProxmoxNodeData
+from .coordinator import (
+    ProxmoxAgentCoordinator,
+    ProxmoxConfigEntry,
+    ProxmoxNodeData,
+    ProxmoxStatusCoordinator,
+)
 from .entity import (
     ProxmoxContainerEntity,
     ProxmoxNodeEntity,
@@ -106,6 +112,13 @@ VM_SENSORS: tuple[ProxmoxVMBinarySensorEntityDescription, ...] = (
     ),
 )
 
+GUEST_AGENT_SENSOR = BinarySensorEntityDescription(
+    key="guest_agent",
+    translation_key="guest_agent",
+    device_class=BinarySensorDeviceClass.CONNECTIVITY,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
+
 STORAGE_SENSORS: tuple[ProxmoxStorageBinarySensorEntityDescription, ...] = (
     ProxmoxStorageBinarySensorEntityDescription(
         key="storage_active",
@@ -183,10 +196,31 @@ async def async_setup_entry(
             for entity_description in STORAGE_SENSORS
         )
 
+    agent_coordinator = entry.runtime_data.agent
+
+    def _async_add_new_agents(vmids: list[int]) -> None:
+        """Add guest agent binary sensors for VMs with a configured agent."""
+        entities: list[ProxmoxVMAgentBinarySensor] = []
+        for vmid in vmids:
+            node_data = status_coordinator.data.get(
+                status_coordinator.guest_nodes.get(vmid, "")
+            )
+            if node_data is None or (vm := node_data.vms.get(vmid)) is None:
+                # Gone since the ping, so add it when it is found again
+                agent_coordinator.known_agents.discard(vmid)
+                continue
+            entities.append(
+                ProxmoxVMAgentBinarySensor(
+                    status_coordinator, agent_coordinator, vm, node_data
+                )
+            )
+        async_add_entities(entities)
+
     status_coordinator.new_nodes_callbacks.append(_async_add_new_nodes)
     status_coordinator.new_vms_callbacks.append(_async_add_new_vms)
     status_coordinator.new_containers_callbacks.append(_async_add_new_containers)
     status_coordinator.new_storages_callbacks.append(_async_add_new_storages)
+    agent_coordinator.new_agents_callbacks.append(_async_add_new_agents)
 
     _async_add_new_nodes(
         [
@@ -211,6 +245,7 @@ async def async_setup_entry(
             if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
+    _async_add_new_agents(list(agent_coordinator.known_agents))
     _async_add_new_storages(
         [
             (node_data, storage_data)
@@ -257,6 +292,55 @@ class ProxmoxVMBinarySensor(ProxmoxVMEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self.entity_description.state_fn(self.vm_data)
+
+
+class ProxmoxVMAgentBinarySensor(ProxmoxVMEntity, BinarySensorEntity):
+    """Whether the QEMU guest agent of a VM responds.
+
+    Off while the VM runs but its agent does not answer, which is how a hung
+    guest shows; unavailable while the VM is stopped.
+    """
+
+    def __init__(
+        self,
+        coordinator: ProxmoxStatusCoordinator,
+        agent_coordinator: ProxmoxAgentCoordinator,
+        vm_data: QemuResource,
+        node_data: ProxmoxNodeData,
+    ) -> None:
+        """Initialize the guest agent binary sensor."""
+        super().__init__(coordinator, GUEST_AGENT_SENSOR, vm_data, node_data)
+        self.agent_coordinator = agent_coordinator
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Also update when the guest agent was pinged."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.agent_coordinator.async_add_listener(self._handle_coordinator_update)
+        )
+
+    @property
+    def _agent_status(self) -> QemuAgentStatus | None:
+        """Return how the guest agent answered the last ping."""
+        return (self.agent_coordinator.data or {}).get(self.device_id)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the guest agent was pinged with a running VM."""
+        return (
+            super().available
+            and self.agent_coordinator.last_update_success
+            and self._agent_status
+            in (QemuAgentStatus.RESPONDING, QemuAgentStatus.NOT_RUNNING)
+        )
+
+    @property
+    @override
+    def is_on(self) -> bool:
+        """Return true if the guest agent responds."""
+        return self._agent_status == QemuAgentStatus.RESPONDING
 
 
 class ProxmoxContainerBinarySensor(ProxmoxContainerEntity, BinarySensorEntity):

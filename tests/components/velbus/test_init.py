@@ -559,6 +559,7 @@ async def test_migrate_via_devices_to_children_skips_non_channel(
 _PROPERTY_KEY_MAP = {
     "selected_program": "SelectedProgram",
     "Selected program": "SelectedProgram",
+    "Program": "SelectedProgram",
     "light_value": "LightValue",
     "Light value": "LightValue",
     "Power Supply 1 Current": "PSUCurrent",
@@ -567,6 +568,7 @@ _PROPERTY_KEY_MAP = {
 _PROPERTY_SPEC_KEY_MAP = {
     "selected_program": "selected_program",
     "Selected program": "selected_program",
+    "Program": "selected_program",
     "light_value": "light_value",
     "Light value": "light_value",
     "Power Supply 1 Current": "psu_current_1",
