@@ -27,10 +27,16 @@ from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, LOGGER
+from .const import CONF_WEB_SEARCH, DOMAIN, LOGGER
 from .coordinator import LiteLLMConfigEntry, LiteLLMDataUpdateCoordinator
 
 MAX_TOOL_ITERATIONS = 10
+
+# LiteLLM runs a tool named `web_search` server-side through its
+# `websearch_interception` callback, so the proxy needs no client-side handler
+# for it. The tool has no `function` key, which is why it is not a
+# `ChatCompletionFunctionToolParam`.
+WEB_SEARCH_TOOL: dict[str, Any] = {"type": "web_search"}
 
 
 def _format_tool(
@@ -153,12 +159,15 @@ class LiteLLMEntity(CoordinatorEntity[LiteLLMDataUpdateCoordinator]):
             "user": chat_log.conversation_id,
         }
 
-        tools: list[ChatCompletionFunctionToolParam] | None = None
+        tools: list[ChatCompletionFunctionToolParam | dict[str, Any]] | None = None
         if chat_log.llm_api:
             tools = [
                 _format_tool(tool, chat_log.llm_api.custom_serializer)
                 for tool in chat_log.llm_api.tools
             ]
+
+        if self.subentry.data.get(CONF_WEB_SEARCH):
+            tools = [*(tools or []), WEB_SEARCH_TOOL]
 
         if tools:
             model_args["tools"] = tools

@@ -11,6 +11,9 @@ CONF_STT_CUSTOM_PROMPT_KEYWORDS = "custom_prompt_keywords"
 CONF_STT_KEYWORDS = "keywords"
 CONF_STT_PROMPT = "prompt"
 CONF_TTS_VOICE = "voice"
+CONF_WEB_SEARCH = "web_search"
+
+RECOMMENDED_WEB_SEARCH = False
 
 # LiteLLM proxies may run without authentication. The OpenAI client requires a
 # non-empty API key, so we send a placeholder when the user did not provide one.
@@ -19,6 +22,7 @@ PLACEHOLDER_API_KEY = "sk-no-key-required"
 RECOMMENDED_CONVERSATION_OPTIONS = {
     CONF_LLM_HASS_API: [llm.LLM_API_ASSIST],
     CONF_PROMPT: llm.DEFAULT_INSTRUCTIONS_PROMPT,
+    CONF_WEB_SEARCH: RECOMMENDED_WEB_SEARCH,
 }
 
 # LiteLLM does not report the languages of a backend model, so this is the

@@ -30,6 +30,7 @@ from homeassistant.helpers import llm
 from homeassistant.helpers.field_visibility import FieldCondition
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -42,6 +43,7 @@ from .const import (
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
     CONF_TTS_VOICE,
+    CONF_WEB_SEARCH,
     DOMAIN,
     PLACEHOLDER_API_KEY,
     RECOMMENDED_CONVERSATION_OPTIONS,
@@ -365,6 +367,13 @@ class ConversationFlowHandler(LiteLLMSubentryFlowHandler):
                             mode=SelectSelectorMode.LIST,
                         )
                     ),
+                    probatio.Optional(
+                        CONF_WEB_SEARCH,
+                        default=self.options.get(
+                            CONF_WEB_SEARCH,
+                            RECOMMENDED_CONVERSATION_OPTIONS[CONF_WEB_SEARCH],
+                        ),
+                    ): BooleanSelector(),
                 }
             ),
         )

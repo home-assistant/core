@@ -305,3 +305,36 @@ async def test_function_call(
         mock_openai_client.chat.completions.create.call_args.kwargs["messages"]
         == snapshot
     )
+
+
+@pytest.mark.parametrize(
+    ("web_search", "expected_tools"),
+    [
+        (True, [{"type": "web_search"}]),
+        (False, None),
+    ],
+    ids=["web_search_enabled", "web_search_disabled"],
+)
+async def test_web_search_tool(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    web_search: bool,
+    expected_tools: list[dict[str, str]] | None,
+) -> None:
+    """Test the web search tool is sent to the proxy when enabled."""
+    await setup_integration(hass, mock_config_entry)
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=AGENT_ID,
+    )
+
+    assert (
+        mock_openai_client.chat.completions.create.call_args.kwargs.get("tools")
+        == expected_tools
+    )

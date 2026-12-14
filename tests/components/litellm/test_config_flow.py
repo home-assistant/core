@@ -19,6 +19,7 @@ from homeassistant.components.litellm.const import (
     CONF_STT_KEYWORDS,
     CONF_STT_PROMPT,
     CONF_TTS_VOICE,
+    CONF_WEB_SEARCH,
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
@@ -461,6 +462,8 @@ async def test_create_conversation_agent(
     assert schema["model"].config["options"] == CONVERSATION_MODEL_OPTIONS
     key = next(k for k in schema if k == CONF_LLM_HASS_API)
     assert key.default() == [llm.LLM_API_ASSIST]
+    key = next(k for k in schema if k == CONF_WEB_SEARCH)
+    assert key.default() is False
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -468,6 +471,7 @@ async def test_create_conversation_agent(
             CONF_MODEL: "gpt-3.5-turbo",
             CONF_PROMPT: "you are an assistant",
             CONF_LLM_HASS_API: ["assist"],
+            CONF_WEB_SEARCH: False,
         },
     )
 
@@ -477,6 +481,7 @@ async def test_create_conversation_agent(
         CONF_MODEL: "gpt-3.5-turbo",
         CONF_PROMPT: "you are an assistant",
         CONF_LLM_HASS_API: ["assist"],
+        CONF_WEB_SEARCH: False,
     }
 
 
@@ -500,6 +505,7 @@ async def test_create_conversation_agent_no_control(
             CONF_MODEL: "gpt-3.5-turbo",
             CONF_PROMPT: "you are an assistant",
             CONF_LLM_HASS_API: [],
+            CONF_WEB_SEARCH: False,
         },
     )
 
@@ -508,6 +514,7 @@ async def test_create_conversation_agent_no_control(
         CONF_MODEL: "gpt-3.5-turbo",
         CONF_PROMPT: "you are an assistant",
         CONF_LLM_HASS_API: [],
+        CONF_WEB_SEARCH: False,
     }
 
 
@@ -667,6 +674,7 @@ async def test_reconfigure_conversation_agent(
             CONF_MODEL: "gpt-4",
             CONF_PROMPT: "updated prompt",
             CONF_LLM_HASS_API: ["assist"],
+            CONF_WEB_SEARCH: True,
         },
     )
 
@@ -678,6 +686,7 @@ async def test_reconfigure_conversation_agent(
     assert subentry.data[CONF_MODEL] == "gpt-4"
     assert subentry.data[CONF_PROMPT] == "updated prompt"
     assert subentry.data[CONF_LLM_HASS_API] == ["assist"]
+    assert subentry.data[CONF_WEB_SEARCH] is True
 
 
 @pytest.mark.usefixtures("mock_models")
@@ -698,6 +707,7 @@ async def test_reconfigure_conversation_agent_disable_llm_api(
             CONF_MODEL: "gpt-4",
             CONF_PROMPT: "updated prompt",
             CONF_LLM_HASS_API: [],
+            CONF_WEB_SEARCH: False,
         },
     )
     assert result["type"] is FlowResultType.ABORT
