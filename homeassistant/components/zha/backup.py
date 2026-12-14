@@ -10,8 +10,9 @@ from .helpers import get_zha_gateway
 _LOGGER = logging.getLogger(__name__)
 
 # Bounds reading the network state from the coordinator, the backup waits for
-# all pre-backup actions before it starts
-COORDINATOR_BACKUP_TIMEOUT = 30
+# all pre-backup actions before it starts. Coordinators connected over the
+# network can take around a minute.
+COORDINATOR_BACKUP_TIMEOUT = 120
 
 
 async def async_pre_backup(hass: HomeAssistant) -> None:
