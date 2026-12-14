@@ -268,6 +268,45 @@ async def test_search_finds_exact_name(
     assert functions[0].startswith("async def test__get_state() -> dict:")
 
 
+async def test_non_identifier_parameters(
+    hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
+) -> None:
+    """Test a tool can receive keys that Python cannot use as keyword arguments."""
+
+    class EchoTool(llm.Tool):
+        """Return the arguments."""
+
+        name = "echo_args"
+        description = "Return the arguments"
+        integration = "test"
+        parameters = probatio.Schema(
+            {probatio.Required("from"): str, probatio.Optional("entity-id"): str}
+        )
+
+        @override
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: llm.ToolInput,
+            llm_context: llm.LLMContext,
+        ) -> llm.ToolResult:
+            return llm.ToolResult(data=tool_input.tool_args)
+
+    api_instance = code_mode_api.async_create_api_instance(
+        await TestAPI(hass, EchoTool()).async_get_api_instance(llm_context),
+        conversation_id,
+    )
+
+    (declaration,) = await _search(api_instance, "echo_args")
+    assert declaration.startswith("async def echo_args(**kwargs) -> dict:")
+    assert '# "from": str,' in declaration
+    assert '# "entity-id": str = None,' in declaration
+    result = await _execute(
+        api_instance, 'await echo_args(**{"from": "office", "entity-id": "light.desk"})'
+    )
+    assert result.data["result"] == {"from": "office", "entity-id": "light.desk"}
+
+
 async def test_nested_parameters(
     hass: HomeAssistant, llm_context: llm.LLMContext, conversation_id: str
 ) -> None:

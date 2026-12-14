@@ -174,7 +174,11 @@ class ToolFunction:
         properties: dict[str, Any] = schema.get("properties", {})
         required = set(schema.get("required", []))
         self.parameters = list(properties)
-        lines = [f"async def {self.name}("]
+        docstring = f'    """{" ".join(self.description.split())}"""'
+        use_kwargs = any(
+            not key.isidentifier() or keyword.iskeyword(key) for key in properties
+        )
+        lines = []
         for param, prop in sorted(
             properties.items(), key=lambda item: item[0] not in required
         ):
@@ -184,14 +188,26 @@ class ToolFunction:
                 if (description := prop.get("description"))
                 else ""
             )
+            if use_kwargs:
+                param = f"# {json.dumps(param)}"
             lines.append(f"    {param}: {_python_type(prop)}{default},{comment}")
-        signature = (
-            "\n".join([lines[0], "    *,", *lines[1:], ") -> dict:"])
-            if properties
-            else f"{lines[0]}) -> dict:"
-        )
-        docstring = f'    """{" ".join(self.description.split())}"""'
-        self.declaration = f"{signature}\n{docstring}"
+
+        if use_kwargs:
+            self.declaration = "\n".join(
+                [
+                    f"async def {self.name}(**kwargs) -> dict:",
+                    docstring,
+                    f"    # Call with await {self.name}(**kwargs) using these keys:",
+                    *lines,
+                ]
+            )
+        else:
+            signature = (
+                "\n".join([f"async def {self.name}(", "    *,", *lines, ") -> dict:"])
+                if properties
+                else f"async def {self.name}() -> dict:"
+            )
+            self.declaration = f"{signature}\n{docstring}"
 
     def create(
         self, tasks: set[asyncio.Task[Any]]
