@@ -84,7 +84,7 @@ async def test_installed_version_after_reconnect(
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
 
     mock_panel.application_version = "v2.1.3"
-    mock_panel.network_modules = [NetworkModule(1, 0x3BC45B194AFB, "v3.15.232")]
+    mock_panel.network_modules = [NetworkModule(1, 0x3BC45B194AFB, "v3.16.202")]
     await call_observable(hass, mock_panel.connection_status_observer)
 
     panel_state = hass.states.get(PANEL_ENTITY_ID)
@@ -94,6 +94,6 @@ async def test_installed_version_after_reconnect(
     module_state = hass.states.get(MODULE_ENTITY_ID)
     assert (
         module_state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
-        == "v3.15.232"
+        == "v3.16.202"
     )
     assert module_state.state == STATE_OFF
