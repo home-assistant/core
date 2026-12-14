@@ -1,7 +1,6 @@
 """Data update coordinator for the Jellyfin integration."""
 
 from datetime import timedelta
-from functools import partial
 from typing import Any, override
 
 from jellyfin_apiclient_python import JellyfinClient
@@ -60,12 +59,19 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
         # ControllableByUserId, which leaves out sessions without remote control.
         # Jellyfin applies the user's permissions to each request, so permission
         # changes take effect on the next poll.
-        sessions = [
-            *await self._async_get_sessions(),
-            *await self._async_get_sessions(
-                {"ControllableByUserId": self.api_client.config.data["auth.user_id"]}
-            ),
-        ]
+        try:
+            sessions = await self.hass.async_add_executor_job(self._get_sessions)
+        except HTTPException as err:
+            if err.status == "ServerUnreachable":
+                raise UpdateFailedUnreachable(
+                    translation_domain=DOMAIN,
+                    translation_key="server_unreachable",
+                ) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err.status)},
+            ) from err
 
         sessions_by_id: dict[str, dict[str, Any]] = {
             session["Id"]: session
@@ -80,26 +86,16 @@ class JellyfinDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, An
 
         return sessions_by_id
 
-    async def _async_get_sessions(
-        self, params: dict[str, str] | None = None
-    ) -> list[dict[str, Any]]:
-        """Get the sessions Jellyfin returns for the given filters."""
-        try:
-            sessions: (
-                list[dict[str, Any]] | None
-            ) = await self.hass.async_add_executor_job(
-                partial(self.api_client.jellyfin.sessions, params=params)
+    def _get_sessions(self) -> list[dict[str, Any]]:
+        """Get the user's own sessions and the sessions it may control."""
+        jellyfin = self.api_client.jellyfin
+        own_sessions = jellyfin.sessions() or []
+        controllable_sessions = (
+            jellyfin.sessions(
+                params={
+                    "ControllableByUserId": self.api_client.config.data["auth.user_id"]
+                }
             )
-        except HTTPException as err:
-            if err.status == "ServerUnreachable":
-                raise UpdateFailedUnreachable(
-                    translation_domain=DOMAIN,
-                    translation_key="server_unreachable",
-                ) from err
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="update_failed",
-                translation_placeholders={"error": str(err.status)},
-            ) from err
-
-        return sessions or []
+            or []
+        )
+        return [*own_sessions, *controllable_sessions]

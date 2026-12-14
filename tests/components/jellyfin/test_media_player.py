@@ -1021,7 +1021,7 @@ def _sessions_by_request(
         session["Id"]: session for session in mock_api.sessions.return_value
     }
 
-    def sessions(params: dict[str, str] | None) -> list[dict[str, Any]]:
+    def sessions(params: dict[str, str] | None = None) -> list[dict[str, Any]]:
         session_ids = own_session_ids if params is None else controllable_session_ids
         return [sessions_by_id[session_id] for session_id in session_ids]
 
@@ -1051,7 +1051,7 @@ async def test_own_and_controllable_sessions_are_merged(
     await hass.async_block_till_done()
 
     assert mock_api.sessions.mock_calls == [
-        call(params=None),
+        call(),
         call(params={"ControllableByUserId": mock_config.data["auth.user_id"]}),
     ]
     assert sorted(hass.states.async_entity_ids(MP_DOMAIN)) == [
