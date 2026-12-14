@@ -100,6 +100,13 @@ class DevoloDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
                 device_id=device_entry.id, sw_version=self.device.firmware_version
             )
 
+            # The update entity reads the firmware version, but only listens to the
+            # rarely polled firmware coordinator.
+            if firmware := self.config_entry.runtime_data.coordinators.get(
+                REGULAR_FIRMWARE
+            ):
+                firmware.async_update_listeners()
+
 
 class DevoloFirmwareUpdateCoordinator(DevoloDataUpdateCoordinator[UpdateFirmwareCheck]):
     """Class to manage fetching data from the UpdateFirmwareCheck endpoint."""
