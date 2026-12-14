@@ -20,10 +20,7 @@ from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
 )
 from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
-from zwave_js_server.const.command_class.thermostat import (
-    THERMOSTAT_FAN_MODE_PROPERTY,
-    THERMOSTAT_SETPOINT_PROPERTY,
-)
+from zwave_js_server.const.command_class.thermostat import THERMOSTAT_FAN_MODE_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
@@ -39,12 +36,12 @@ from homeassistant.helpers.device_registry import DeviceEntry
 from .binary_sensor import DISCOVERY_SCHEMAS as BINARY_SENSOR_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import (
+    BASIC_TARGET_VALUE_SCHEMA,
     COVER_POSITION_PROPERTY_KEYS,
     COVER_TILT_PROPERTY_KEYS,
     LOGGER,
     SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    THERMOSTAT_MODE_SCHEMA,
 )
 from .discovery_data_template import (
     ConfigurableFanValueMappingDataTemplate,
@@ -682,23 +679,6 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_registry_enabled_default=False,
     ),
-    # climate
-    # thermostats supporting mode (and optional setpoint)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=THERMOSTAT_MODE_SCHEMA,
-    ),
-    # thermostats supporting setpoint only (and thus not mode)
-    ZWaveDiscoverySchema(
-        platform=Platform.CLIMATE,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_SETPOINT},
-            property={THERMOSTAT_SETPOINT_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        # mode must not be present to prevent dupes
-        absent_values=[THERMOSTAT_MODE_SCHEMA],
-    ),
     # generic text sensors
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
@@ -720,49 +700,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
         ),
         data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"maximumCapacity"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"temperature"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="list",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BATTERY},
-            type={ValueType.NUMBER},
-            property={"chargingStatus", "rechargeOrReplace"},
-        ),
-        data_template=NumericSensorDataTemplate(),
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.NUMBER},
-            readable=True,
-            writeable=False,
-        ),
-        data_template=NumericSensorDataTemplate(),
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
     ),
     # number for Indicator CC (exclude property keys 3-5)
     ZWaveDiscoverySchema(
@@ -931,30 +868,7 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
             property={CURRENT_VALUE_PROPERTY},
         ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.BASIC},
-                type={ValueType.NUMBER},
-                property={TARGET_VALUE_PROPERTY},
-            )
-        ],
-    ),
-    # sensor for Basic CC without target
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BASIC},
-            type={ValueType.NUMBER},
-            property={CURRENT_VALUE_PROPERTY},
-        ),
-        absent_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.BASIC},
-                type={ValueType.NUMBER},
-                property={TARGET_VALUE_PROPERTY},
-            )
-        ],
+        required_values=[BASIC_TARGET_VALUE_SCHEMA],
     ),
     # number
     # siren default volume

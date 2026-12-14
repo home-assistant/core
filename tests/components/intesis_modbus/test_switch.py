@@ -30,7 +30,7 @@ from homeassistant.helpers import entity_registry as er
 GATEWAY = "switch.inmbsmhi001r000_"
 UNIT = "switch.inmbsmhi001r000_air_conditioner_"
 DISABLED = GATEWAY + "gateway_disabled"
-MASTER = GATEWAY + "xy_bus_master"
+MASTER = GATEWAY + "bus_master"
 LOCK = UNIT + "remote_controller_lock"
 WINDOW = UNIT + "window_contact"
 
@@ -61,7 +61,7 @@ async def test_all_switches_snapshot(
     ("entity_id", "address"),
     [
         pytest.param(DISABLED, 7, id="gateway_disabled"),
-        pytest.param(MASTER, 98, id="xy_bus_master"),
+        pytest.param(MASTER, 98, id="bus_master"),
         pytest.param(LOCK, 8, id="remote_controller_lock"),
         pytest.param(WINDOW, 6, id="window_contact"),
     ],

@@ -200,7 +200,7 @@ async def async_setup_entry(
             (node_data, vm_data)
             for node_data in status_coordinator.data.values()
             for vmid, vm_data in node_data.vms.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_vms
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
     _async_add_new_containers(
@@ -208,7 +208,7 @@ async def async_setup_entry(
             (node_data, container_data)
             for node_data in status_coordinator.data.values()
             for vmid, container_data in node_data.containers.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_containers
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
     _async_add_new_storages(
@@ -236,9 +236,14 @@ class ProxmoxNodeBinarySensor(ProxmoxNodeEntity, BinarySensorEntity):
     @override
     def available(self) -> bool:
         """Return if the binary sensor is available."""
-        return super().available and not (
-            self.entity_description.uses_node_resources
-            and self.device_name in self.coordinator.failed_nodes
+        if not self.entity_description.uses_node_resources:
+            return super().available
+        # The resources of an offline or failed node are not fetched
+        return (
+            super().available
+            and self.device_name not in self.coordinator.failed_nodes
+            and self.coordinator.data[self.device_name].node.status
+            == OperationalStatus.ONLINE
         )
 
 

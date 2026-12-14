@@ -2908,6 +2908,8 @@ def _validate_area_and_labels(
     Only new values are checked, so removing a label or an area still works
     when the entry refers to one that no longer exists.
     """
+    if "area_id" not in new_values and "labels" not in new_values:
+        return
     from . import label_registry as lr  # noqa: PLC0415
 
     if (area_id := new_values.get("area_id")) is not None and ar.async_get(
