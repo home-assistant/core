@@ -167,6 +167,20 @@ class RefossSensor(RefossEntity, SensorEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return if the device sent a valid reading.
+
+        Right after a reboot the device reports 0 for every value, voltage
+        included. Treat that frame as unavailable, so the monthly energy
+        counter is not read as a reset and counted twice.
+        """
+        device = self.coordinator.device
+        return super().available and any(
+            device.get_value(channel, "voltage") for channel in device.channels
+        )
+
+    @property
+    @override
     def native_value(self) -> StateType:
         """Return the native value."""
         value = self.coordinator.device.get_value(

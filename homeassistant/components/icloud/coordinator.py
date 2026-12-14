@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, tzinfo
 import logging
 from typing import override
 
-from pyicloud.exceptions import PyiCloudException
+from pyicloud.exceptions import PyiCloudAPIResponseException, PyiCloudException
 from pyicloud.services.calendar import CalendarService, EventObject
 from pyicloud.services.reminders.client import RemindersApiError, RemindersAuthError
 from pyicloud.services.reminders.service import RemindersService
@@ -18,7 +18,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .account import IcloudConfigEntry
+from .account import IcloudConfigEntry, is_auth_error
 from .const import CONF_INCLUDE_COMPLETED, DEFAULT_INCLUDE_COMPLETED, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -378,6 +378,10 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
             async with asyncio.timeout(FETCH_TIMEOUT):
                 data = await self.hass.async_add_executor_job(self._fetch)
         except REMINDERS_ERRORS as err:
+            if isinstance(err, PyiCloudAPIResponseException) and is_auth_error(err):
+                # A rejected session is not an outage: only logging in again
+                # recovers it, and the repair is raised from the reauth flow.
+                raise ConfigEntryAuthFailed from err
             if _is_zone_not_found_error(err):
                 self._handle_missing_zone()
                 # Keep the last snapshot: returning {} here would make
