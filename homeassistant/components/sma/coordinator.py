@@ -139,6 +139,13 @@ class SMAHomeManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
         )
         self.serial = serial
         self._timeout_handle: asyncio.TimerHandle | None = None
+        self._publish_handle: asyncio.TimerHandle | None = None
+        # Telegrams arrive about once per second. They are collected and published
+        # every DEFAULT_SCAN_INTERVAL seconds, like the Webconnect polling, so the
+        # recorder is not written once per second.
+        self._sums: dict[str, float] = {}
+        self._counts: dict[str, int] = {}
+        self._latest: dict[str, float] = {}
         # Unavailable until the first telegram from this device arrives, so a
         # meter that is offline at startup does not show unknown values as available.
         self.last_update_success = False
@@ -163,7 +170,42 @@ class SMAHomeManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
                 values[f"{phase}_power_net"] = imp - exp
 
         self._arm_timeout()
+        if self.data is None or not self.last_update_success:
+            # Show the first values after startup or an outage right away.
+            self._clear_window()
+            self.async_set_updated_data(values)
+            return
+
+        for key, value in values.items():
+            if "energy" in key:
+                # Counters: averaging makes no sense, keep the latest reading.
+                self._latest[key] = value
+            else:
+                self._sums[key] = self._sums.get(key, 0.0) + value
+                self._counts[key] = self._counts.get(key, 0) + 1
+        if self._publish_handle is None:
+            self._publish_handle = self.hass.loop.call_later(
+                DEFAULT_SCAN_INTERVAL, self._async_publish
+            )
+
+    @callback
+    def _async_publish(self) -> None:
+        """Publish the averages of the telegrams received since the last update."""
+        self._publish_handle = None
+        averages = {key: total / self._counts[key] for key, total in self._sums.items()}
+        values = {**(self.data or {}), **averages, **self._latest}
+        self._clear_window()
         self.async_set_updated_data(values)
+
+    @callback
+    def _clear_window(self) -> None:
+        """Drop collected values and any pending publish."""
+        if self._publish_handle is not None:
+            self._publish_handle.cancel()
+            self._publish_handle = None
+        self._sums.clear()
+        self._counts.clear()
+        self._latest.clear()
 
     @callback
     def _arm_timeout(self) -> None:
@@ -183,8 +225,9 @@ class SMAHomeManagerCoordinator(DataUpdateCoordinator[dict[str, float]]):
         self.async_update_listeners()
 
     @callback
-    def cancel_timeout(self) -> None:
-        """Cancel the pending availability timeout."""
+    def cancel_timers(self) -> None:
+        """Cancel the pending availability timeout and publish."""
         if self._timeout_handle is not None:
             self._timeout_handle.cancel()
             self._timeout_handle = None
+        self._clear_window()

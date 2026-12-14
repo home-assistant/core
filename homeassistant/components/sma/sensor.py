@@ -1038,12 +1038,6 @@ class SMAHomeManagerSensor(CoordinatorEntity[SMAHomeManagerCoordinator], SensorE
 
     @property
     @override
-    def available(self) -> bool:
-        """Return True if the Home Manager is sending telegrams."""
-        return super().available and self.coordinator.last_update_success
-
-    @property
-    @override
     def native_value(self) -> StateType:
         """Return the value of the sensor."""
         return (self.coordinator.data or {}).get(self.entity_description.key)

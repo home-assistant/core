@@ -10,8 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from pytest_homeassistant.plugins import MockConfigEntry
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
@@ -21,6 +22,7 @@ from homeassistant.components.sma import speedwire
 from homeassistant.components.sma.const import (
     CONF_DEVICE_TYPE,
     CONF_SERIAL,
+    DEFAULT_SCAN_INTERVAL,
     DEVICE_TYPE_HOMEMANAGER,
     DOMAIN,
 )
@@ -626,6 +628,13 @@ async def test_homemanager_stop_closes_listener(
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    push = mock_listener.call_args.args[1]
+    for timestamp in (1, 2):  # the second one leaves a publish pending
+        push(
+            HomeManagerTelegram(
+                serial=SERIAL, timestamp=timestamp, values={"power_import": 1.0}
+            )
+        )
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
@@ -664,3 +673,109 @@ async def test_homemanager_manual_update_keeps_state(
 
     assert hass.states.get(entity_id).state == "5.0"
     assert entry.runtime_data.last_update_success
+
+
+FULL_TELEGRAM = HomeManagerTelegram(
+    serial=SERIAL,
+    timestamp=1,
+    values={
+        "power_import": 676.1,
+        "power_export": 0.0,
+        "energy_import": 1234.0,
+        "energy_export": 567.0,
+        "frequency": 49.935,
+        **{
+            f"{phase}_{key}": value
+            for phase in ("L1", "L2", "L3")
+            for key, value in (
+                ("power_import", 200.0),
+                ("power_export", 0.0),
+                ("current", 0.9),
+                ("voltage", 230.0),
+            )
+        },
+    },
+)
+
+
+async def test_homemanager_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_listener: MagicMock,
+) -> None:
+    """Snapshot the Home Manager sensors after one full telegram."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: str(SERIAL)},
+        unique_id=str(SERIAL),
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_listener.call_args.args[1](FULL_TELEGRAM)
+    await hass.async_block_till_done()
+
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+
+async def test_homemanager_updates_are_averaged(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_listener: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Telegrams are published every 5 s, averaged, with the latest counters."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_DEVICE_TYPE: DEVICE_TYPE_HOMEMANAGER, CONF_SERIAL: str(SERIAL)},
+        unique_id=str(SERIAL),
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    def _state(key: str) -> str:
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{SERIAL}_{key}"
+        )
+        assert entity_id is not None
+        return hass.states.get(entity_id).state
+
+    push = mock_listener.call_args.args[1]
+
+    def _push(timestamp: int, power: float, energy: float) -> None:
+        push(
+            HomeManagerTelegram(
+                serial=SERIAL,
+                timestamp=timestamp,
+                values={"power_import": power, "energy_import": energy},
+            )
+        )
+
+    # The first telegram is shown right away.
+    _push(1, 1.0, 100.0)
+    await hass.async_block_till_done()
+    assert _state("power_import") == "1.0"
+
+    for timestamp, power, energy in ((2, 2.0, 101.0), (3, 4.0, 102.0), (4, 6.0, 103.0)):
+        _push(timestamp, power, energy)
+    await hass.async_block_till_done()
+    assert _state("power_import") == "1.0"
+
+    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert _state("power_import") == "4.0"
+    assert _state("energy_import") == "103.0"
+    assert _state("frequency") == "unknown"
+
+    # After an outage, the next telegram is shown right away again.
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert _state("power_import") == "unavailable"
+    _push(5, 8.0, 104.0)
+    await hass.async_block_till_done()
+    assert _state("power_import") == "8.0"

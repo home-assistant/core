@@ -109,7 +109,7 @@ async def async_setup_homemanager(
     @callback
     def _async_stop_listening(_event: Event | None = None) -> None:
         transport.close()
-        coordinator.cancel_timeout()
+        coordinator.cancel_timers()
 
     entry.async_on_unload(_async_stop_listening)
     # Shutdown does not unload config entries, so stop listening there too.

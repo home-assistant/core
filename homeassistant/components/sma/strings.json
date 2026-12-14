@@ -25,9 +25,6 @@
         "description": "Do you want to set up the discovered SMA device ({host})?",
         "title": "[%key:component::sma::config::step::webconnect::title%]"
       },
-      "homemanager": {
-        "title": "SMA Home Manager 2.0"
-      },
       "homemanager_select": {
         "data": {
           "serial": "Home Manager serial number"
