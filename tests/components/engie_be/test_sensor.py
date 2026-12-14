@@ -1659,18 +1659,9 @@ async def test_no_tou_ean_suffix_next_to_single_rate_meter(
         TouSchedulesResponse(
             items=(
                 *build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN).items,
-                TouScheduleItem(
-                    ean_with_suffix=SECOND_ELECTRICITY_EAN,
-                    grid_meter_schedules=(
-                        TouGridMeterSchedule(
-                            grid_meter_number="meter-2",
-                            supplier=TouSchedule(
-                                active_configuration_id="supplier-config-2",
-                                offtake=build_single_rate_tou_schedule(),
-                            ),
-                        ),
-                    ),
-                ),
+                *build_offtake_tou_schedules(
+                    SECOND_ELECTRICITY_EAN, offtake=build_single_rate_tou_schedule()
+                ).items,
             )
         )
     )
@@ -1713,6 +1704,29 @@ async def test_second_slot_meter_reloads_with_ean_suffix(
     )
     assert first_state.name.endswith(f"({bare_ean(OFFTAKE_INJECTION_EAN)[-4:]})")
     assert second_state.name.endswith(f"({bare_ean(SECOND_ELECTRICITY_EAN)[-4:]})")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_second_slot_meter_reloads_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a second slot meter schedules one reload, even across later updates."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN)
+    )
+    await setup_entry(hass, mock_config_entry)
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN)
+    )
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+        await advance_time(hass, freezer, TOU_SCAN_INTERVAL)
+
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
@@ -1829,27 +1843,17 @@ async def test_no_tou_slot_sensors_without_supplier_schedule(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
-async def test_tou_slot_sensors_appear_when_prices_recover(
+async def test_tou_slot_sensors_independent_of_prices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test slot sensors appear as soon as prices recover from a failed setup fetch."""
+    """Test slot sensors appear while the prices fetch fails."""
     mock_engie_client.return_value.async_get_prices.side_effect = (
         EngieBeCommunicationError("boom")
     )
     await setup_entry(hass, mock_config_entry)
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
-        )
-        is None
-    )
-
-    mock_engie_client.return_value.async_get_prices.side_effect = None
-    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
     assert state.state == "offpeak"

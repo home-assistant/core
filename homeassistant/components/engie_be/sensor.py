@@ -105,12 +105,17 @@ class EngieBeTouDirection(StrEnum):
         )
 
 
-def _tou_slot_keys(
-    tou_data: EngieBeTouData,
-) -> list[tuple[str, EngieBeTouDirection]]:
+class _TouSensorKey(NamedTuple):
+    """Identify one slot sensor within a household."""
+
+    ean: str
+    direction: EngieBeTouDirection
+
+
+def _tou_slot_keys(tou_data: EngieBeTouData) -> list[_TouSensorKey]:
     """Return the EAN and direction of each multi-rate supplier schedule."""
     return [
-        (ean, direction)
+        _TouSensorKey(ean, direction)
         for ean, meter in tou_data.meters.items()
         if (supplier := meter.supplier) is not None
         for direction in EngieBeTouDirection
@@ -119,32 +124,36 @@ def _tou_slot_keys(
     ]
 
 
+def _has_several_slot_meters(keys: Iterable[_TouSensorKey]) -> bool:
+    """Return True when the slot sensors belong to more than one meter."""
+    return len({key.ean for key in keys}) > 1
+
+
 def _new_household_tou_sensors(
     household: EngieBeHouseholdCoordinators,
-    known_sensors: set[tuple[str, EngieBeTouDirection]],
+    known_sensors: set[_TouSensorKey],
 ) -> list[EngieBeTouSlotSensor]:
     """Build the slot sensors of one household's EAN/direction combinations not yet known.
 
     Names get the last 4 EAN digits when more than one meter of the household has a slot sensor.
     """
     tou = household.tou
-    prices = household.prices
-    if tou is None or tou.data is None or prices.data is None:
+    if tou is None or tou.data is None:
         return []
     slot_keys = _tou_slot_keys(tou.data)
-    add_ean_suffix = len({ean for ean, _ in slot_keys}) > 1
+    add_ean_suffix = _has_several_slot_meters(slot_keys)
     new_entities: list[EngieBeTouSlotSensor] = []
-    for ean, direction in slot_keys:
-        if (ean, direction) in known_sensors:
+    for key in slot_keys:
+        if key in known_sensors:
             continue
-        known_sensors.add((ean, direction))
+        known_sensors.add(key)
         new_entities.append(
             EngieBeTouSlotSensor(
                 tou,
-                device_info=prices.device_info,
-                meter_ean=ean,
-                direction=direction,
-                ean_suffix=bare_ean(ean)[-4:] if add_ean_suffix else "",
+                device_info=household.prices.device_info,
+                meter_ean=key.ean,
+                direction=key.direction,
+                ean_suffix=bare_ean(key.ean)[-4:] if add_ean_suffix else "",
             )
         )
     return new_entities
@@ -152,12 +161,13 @@ def _new_household_tou_sensors(
 
 def _tou_names_outdated(
     households: Mapping[str, EngieBeHouseholdCoordinators],
-    known_sensors: Mapping[str, set[tuple[str, EngieBeTouDirection]]],
+    known_sensors: Mapping[str, set[_TouSensorKey]],
 ) -> bool:
     """Return True when a household got a second slot meter after its slot sensors were named without EAN digits."""
     return any(
-        len({ean for ean, _ in household_sensors}) == 1
-        and len({ean for ean, _ in _tou_slot_keys(tou.data)}) > 1
+        bool(household_sensors)
+        and not _has_several_slot_meters(household_sensors)
+        and _has_several_slot_meters(_tou_slot_keys(tou.data))
         for ban, household_sensors in known_sensors.items()
         if (household := households.get(ban)) is not None
         and (tou := household.tou) is not None
@@ -167,7 +177,7 @@ def _tou_names_outdated(
 
 def _new_tou_sensors(
     households: Mapping[str, EngieBeHouseholdCoordinators],
-    known_sensors: dict[str, set[tuple[str, EngieBeTouDirection]]],
+    known_sensors: dict[str, set[_TouSensorKey]],
 ) -> list[EngieBeTouSlotSensor]:
     """Build the slot sensors of any household/EAN/direction combination not yet known."""
     return [
@@ -271,14 +281,22 @@ async def async_setup_entry(
 
     runtime_data.async_add_epex_entities(_async_add_epex_sensors)
 
-    known_tou_sensors: dict[str, set[tuple[str, EngieBeTouDirection]]] = {}
+    known_tou_sensors: dict[str, set[_TouSensorKey]] = {}
+
+    @callback
+    def _async_reload_once_to_rename_tou_sensors() -> None:
+        """Reload the entry to rename the slot sensors.
+
+        Forgetting the known slot sensors stops later updates from scheduling a second reload.
+        """
+        known_tou_sensors.clear()
+        hass.config_entries.async_schedule_reload(entry.entry_id)
 
     @callback
     def _async_add_new_tou_sensors() -> None:
         """Add slot sensors for any household/EAN/direction combination not yet known."""
         if _tou_names_outdated(runtime_data.households, known_tou_sensors):
-            known_tou_sensors.clear()
-            hass.config_entries.async_schedule_reload(entry.entry_id)
+            _async_reload_once_to_rename_tou_sensors()
             return
         new_entities = _new_tou_sensors(runtime_data.households, known_tou_sensors)
         if new_entities:
@@ -294,9 +312,6 @@ async def async_setup_entry(
             known_tou_sensors[ban] = set()
             entry.async_on_unload(
                 household.tou.async_add_listener(_async_add_new_tou_sensors)
-            )
-            entry.async_on_unload(
-                household.prices.async_add_listener(_async_add_new_tou_sensors)
             )
         _async_add_new_tou_sensors()
 

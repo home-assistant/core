@@ -210,7 +210,7 @@ async def test_setup_prices_error(
         )
         is not None
     )
-    assert not without_capacity_tariff(
+    assert not price_sensors(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
 
@@ -277,7 +277,7 @@ async def test_all_households_loaded_despite_prices_failure(
         device_registry, mock_config_entry.entry_id
     )
     assert len(device_entries) == 2
-    assert not without_capacity_tariff(
+    assert not price_sensors(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
 
@@ -549,7 +549,7 @@ async def test_unexpected_service_point_error_does_not_prevent_setup(
         )
         is not None
     )
-    assert not without_capacity_tariff(
+    assert not price_sensors(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
 

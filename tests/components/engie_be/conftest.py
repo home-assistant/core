@@ -269,23 +269,27 @@ def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesR
     )
 
 
-def build_offtake_tou_schedules(*eans: str) -> TouSchedulesResponse:
-    """Build a ToU schedules response with a bi-horaire supplier offtake schedule on each EAN."""
+def build_offtake_tou_schedules(
+    *eans: str, offtake: TouDirectionSchedule | None = None
+) -> TouSchedulesResponse:
+    """Build a ToU schedules response with the given supplier offtake schedule on each EAN, bi-horaire by default."""
+    if offtake is None:
+        offtake = build_bi_horaire_tou_schedule()
     return TouSchedulesResponse(
         items=tuple(
             TouScheduleItem(
                 ean_with_suffix=ean,
                 grid_meter_schedules=(
                     TouGridMeterSchedule(
-                        grid_meter_number=f"meter-{index}",
+                        grid_meter_number=f"meter-{ean}",
                         supplier=TouSchedule(
                             active_configuration_id="supplier-config-1",
-                            offtake=build_bi_horaire_tou_schedule(),
+                            offtake=offtake,
                         ),
                     ),
                 ),
             )
-            for index, ean in enumerate(eans)
+            for ean in eans
         )
     )
 
