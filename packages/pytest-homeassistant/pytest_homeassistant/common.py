@@ -48,7 +48,7 @@ from homeassistant.components import device_automation, persistent_notification 
 from homeassistant.components.device_automation import (
     _async_get_device_automation_capabilities as async_get_device_automation_capabilities,
 )
-from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN, SERVICE_SET_LEVEL
+from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN, LoggerService
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.logger.helpers import _clear_logger_overwrites
@@ -1566,15 +1566,9 @@ async def flush_store(store: storage.Store) -> None:
 
 async def get_system_health_info(hass: HomeAssistant, domain: str) -> dict[str, Any]:
     """Get system health info."""
-    from homeassistant.components.system_health import (  # noqa: PLC0415
-        DATA_SYSTEM_HEALTH_PLATFORMS,
-        DOMAIN as SYSTEM_HEALTH_DOMAIN,
-    )
+    from homeassistant.components.system_health import DATA_SYSTEM_HEALTH_PLATFORMS  # noqa: PLC0415
 
-    platform_registrations = await hass.data[
-        DATA_SYSTEM_HEALTH_PLATFORMS
-    ].async_get_platforms()
-    registrations = {**hass.data[SYSTEM_HEALTH_DOMAIN], **platform_registrations}
+    registrations = await hass.data[DATA_SYSTEM_HEALTH_PLATFORMS].async_get_platforms()
     return await registrations[domain].info_callback(hass)
 
 
@@ -1765,7 +1759,7 @@ async def async_call_logger_set_level(
     with caplog.at_level(logging.NOTSET, logger):
         await hass.services.async_call(
             LOGGER_DOMAIN,
-            SERVICE_SET_LEVEL,
+            LoggerService.SET_LEVEL,
             {logger: level},
             blocking=True,
         )

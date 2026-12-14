@@ -22,7 +22,7 @@ from homeassistant.setup import async_setup_component
 
 from .conftest import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 ON = 1
 OFF = 0
@@ -102,7 +102,7 @@ async def test_zha_logbook_event_device_with_triggers(
         ("zha", ieee_address), hass.config_entries.async_entries("zha")[0].entry_id
     )
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -180,7 +180,7 @@ async def test_zha_logbook_event_device_no_triggers(
         ("zha", ieee_address), hass.config_entries.async_entries("zha")[0].entry_id
     )
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 
@@ -289,7 +289,7 @@ async def test_zha_logbook_event_device_no_device(
 ) -> None:
     """Test ZHA logbook events without device and without triggers."""
 
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()
 

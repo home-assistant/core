@@ -45,6 +45,18 @@
         }
       }
     },
+    "cover": {
+      "curtain": {
+        "state_attributes": {
+          "speed": {
+            "state": {
+              "normal": "Normal",
+              "silent": "Silent"
+            }
+          }
+        }
+      }
+    },
     "fan": {
       "air_purifier": {
         "state_attributes": {

@@ -1,7 +1,5 @@
 """Tests for the pylint config_flow menu_options checker."""
 
-from __future__ import annotations
-
 import astroid
 from astroid import nodes
 from pylint.testutils import MessageTest, UnittestLinter

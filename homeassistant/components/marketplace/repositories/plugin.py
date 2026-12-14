@@ -309,7 +309,7 @@ class PluginRepository(Repository):
                 issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_{self.ref}",
                 is_fixable=True,
                 severity=IssueSeverity.WARNING,
-                translation_key="restart_required",
+                translation_key=self.restart_issue_translation_key,
                 translation_placeholders={"name": self.display_name},
             )
 

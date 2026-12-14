@@ -32,6 +32,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import chat_session, device_registry as dr
 
 from .conftest import (
+    AUDIO_AGENT_ID,
     BYTES_ONE_SECOND,
     BYTES_PER_CHUNK,
     MockWakeWordEntity,
@@ -1392,6 +1393,37 @@ async def test_list_pipelines(
             }
         ],
         "preferred_pipeline": ANY,
+    }
+
+
+async def test_list_pipelines_conversation_entity(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, init_audio_agent: None
+) -> None:
+    """Test the list has a conversation entity that handles audio itself."""
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id({"type": "assist_pipeline/pipeline/list"})
+    msg = await client.receive_json()
+    assert msg["success"]
+
+    # The Home Assistant conversation entity has no pipeline of its own
+    stored_pipeline, entity_pipeline = msg["result"]["pipelines"]
+    assert stored_pipeline["name"] == "Home Assistant"
+    assert msg["result"]["preferred_pipeline"] == stored_pipeline["id"]
+    assert entity_pipeline == {
+        "conversation_engine": AUDIO_AGENT_ID,
+        "conversation_language": "en",
+        "id": AUDIO_AGENT_ID,
+        "language": "en",
+        "name": "Audio Agent",
+        "stt_engine": None,
+        "stt_language": None,
+        "tts_engine": None,
+        "tts_language": None,
+        "tts_voice": None,
+        "wake_word_entity": None,
+        "wake_word_id": None,
+        "prefer_local_intents": False,
     }
 
 
