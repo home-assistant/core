@@ -22,7 +22,7 @@ from homeassistant.components.evohome.const import (
     SCHEDULE_MAX_AGE,
 )
 from homeassistant.components.evohome.coordinator import EvoAccountCoordinator
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.water_heater import (
     DOMAIN as WATER_HEATER_DOMAIN,
     WaterHeaterService,
@@ -182,7 +182,7 @@ async def test_high_precision_temps_without_polling(
     ):
         await hass.services.async_call(
             HOMEASSISTANT_DOMAIN,
-            SERVICE_UPDATE_ENTITY,
+            HomeAssistantService.UPDATE_ENTITY,
             {ATTR_ENTITY_ID: zone_id},
             blocking=True,
         )
