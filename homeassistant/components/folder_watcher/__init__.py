@@ -2,13 +2,16 @@
 
 import logging
 import os
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import cast, override
 
 from watchdog.events import (
+    DirAttribEvent,
     DirCreatedEvent,
     DirDeletedEvent,
     DirModifiedEvent,
     DirMovedEvent,
+    FileAttribEvent,
     FileClosedEvent,
     FileCreatedEvent,
     FileDeletedEvent,
@@ -78,6 +81,13 @@ class EventHandler(PatternMatchingEventHandler):
         self.hass = hass
         self.entry_id = entry_id
 
+    @override
+    def is_included(self, path: str, *, base_path: str | None = None) -> bool:
+        """Match relative patterns against path suffixes, preserving anchors."""
+        path_cls = PurePosixPath if self.case_sensitive else PureWindowsPath
+        patterns = ["*"] if self.patterns is None else self.patterns
+        return any(path_cls(path).match(pattern) for pattern in patterns)
+
     def process(self, event: FileSystemEvent, moved: bool = False) -> None:
         """On Watcher event, fire HA event."""
         _LOGGER.debug("process(%s)", event)
@@ -111,6 +121,12 @@ class EventHandler(PatternMatchingEventHandler):
     def on_modified(self, event: DirModifiedEvent | FileModifiedEvent) -> None:
         """File modified."""
         self.process(event)
+
+    @override
+    def on_attrib(self, event: DirAttribEvent | FileAttribEvent) -> None:
+        """Report file attribute changes as modified events."""
+        if not event.is_directory:
+            self.process(FileModifiedEvent(event.src_path))
 
     @override
     def on_moved(self, event: DirMovedEvent | FileMovedEvent) -> None:

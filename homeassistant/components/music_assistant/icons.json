@@ -5,6 +5,11 @@
         "default": "mdi:heart-plus"
       }
     },
+    "number": {
+      "queue_playback_speed": {
+        "default": "mdi:play-speed"
+      }
+    },
     "switch": {
       "queue_autoplay": {
         "default": "mdi:infinity"
@@ -23,6 +28,6 @@
     "play_queue_item": { "service": "mdi:playlist-play" },
     "search": { "service": "mdi:magnify" },
     "set_sleep_timer": { "service": "mdi:sleep" },
-    "transfer_queue": { "service": "mdi:transfer" }
+    "transfer_queue": { "service": "mdi:arrow-collapse-right" }
   }
 }

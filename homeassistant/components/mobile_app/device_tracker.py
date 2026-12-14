@@ -8,10 +8,6 @@ from typing import Any, Self, override
 import probatio
 
 from homeassistant.components.device_tracker import (
-    ATTR_BATTERY,
-    ATTR_GPS,
-    ATTR_IN_ZONES,
-    ATTR_LOCATION_NAME,
     TrackerEntity,
     TrackerEntityStateAttribute,
 )
@@ -23,7 +19,6 @@ from homeassistant.components.zone import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     ATTR_DEVICE_ID,
     ATTR_GPS_ACCURACY,
     STATE_HOME,
@@ -36,19 +31,21 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import (
-    ATTR_ALTITUDE,
-    ATTR_COURSE,
-    ATTR_DEVICE_NAME,
-    ATTR_RAW_GPS,
-    ATTR_RAW_GPS_ACCURACY,
-    ATTR_SPEED,
-    ATTR_VERTICAL_ACCURACY,
-    SIGNAL_LOCATION_UPDATE,
-)
+from .const import ATTR_DEVICE_NAME, SIGNAL_LOCATION_UPDATE
 from .helpers import device_info
 
 _LOGGER = logging.getLogger(__name__)
+
+ATTR_BATTERY = "battery"
+ATTR_GPS = "gps"
+ATTR_LOCATION_NAME = "location_name"
+ATTR_SPEED = "speed"
+ATTR_ALTITUDE = "altitude"
+ATTR_COURSE = "course"
+ATTR_VERTICAL_ACCURACY = "vertical_accuracy"
+ATTR_RAW_GPS = "raw_gps"
+ATTR_RAW_GPS_ACCURACY = "raw_gps_accuracy"
+ATTR_IN_ZONES = "in_zones"
 
 ATTR_KEYS = (ATTR_ALTITUDE, ATTR_COURSE, ATTR_SPEED, ATTR_VERTICAL_ACCURACY)
 
@@ -122,12 +119,6 @@ class MobileAppEntity(TrackerEntity, RestoreEntity):
     def unique_id(self) -> str:
         """Return the unique ID."""
         return self._entry.data[ATTR_DEVICE_ID]
-
-    @property
-    @override
-    def battery_level(self) -> int | None:
-        """Return the battery level of the device."""
-        return self._data.get(ATTR_BATTERY)
 
     @property
     @override
@@ -248,7 +239,6 @@ class MobileAppEntity(TrackerEntity, RestoreEntity):
                 attr.get(EntityStateAttribute.LONGITUDE),
             ),
             ATTR_GPS_ACCURACY: attr.get(TrackerEntityStateAttribute.GPS_ACCURACY),
-            ATTR_BATTERY: attr.get(ATTR_BATTERY_LEVEL),
         }
         data.update({key: attr[key] for key in attr if key in ATTR_KEYS})
         self._data = data

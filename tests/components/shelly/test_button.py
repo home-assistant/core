@@ -1,6 +1,7 @@
 """Tests for Shelly button platform."""
 
 from copy import deepcopy
+from datetime import timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 from aioshelly.const import (
@@ -10,11 +11,13 @@ from aioshelly.const import (
     MODEL_WALL_DISPLAY,
 )
 from aioshelly.exceptions import DeviceConnectionError, InvalidAuthError, RpcCallError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.shelly.const import DOMAIN
+from homeassistant.components.shelly.const import DOMAIN, ENTRY_RELOAD_COOLDOWN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -38,11 +41,12 @@ IRCODE_CONFIG = {
     "irdevice:200": {"id": 200, "name": "Fan"},
     "irdevice:201": {"id": 201, "name": "Light"},
 }
+IRCODE_200_UID = "9985fb6e-d805-4ebe-a4fa-12af2541aee5"
 IRCODE_STATUS = {
-    "ircode:200": {"id": 200},
-    "ircode:201": {"id": 201},
-    "ircode:202": {"id": 202},
-    "ircode:203": {"id": 203},
+    "ircode:200": {"id": 200, "uid": IRCODE_200_UID},
+    "ircode:201": {"id": 201, "uid": "3f1c2a7e-5b4d-4c8a-9e60-1d2b7a9c4f01"},
+    "ircode:202": {"id": 202, "uid": "b7d04e12-8a3f-4f65-a1c9-6e5d2c8b3a02"},
+    "ircode:203": {"id": 203, "uid": "c21a9f48-e6b7-4d03-8f15-9a4e7b6d5c03"},
     "irdevice:200": {"id": 200},
     "irdevice:201": {"id": 201},
 }
@@ -349,6 +353,175 @@ async def test_rpc_remove_virtual_button_when_orphaned(
     assert not entry
 
 
+@pytest.mark.parametrize(
+    ("uid", "expected_unique_id"),
+    [
+        (IRCODE_200_UID, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"),
+        (None, "123456789ABC-ircode:200-ircode"),
+    ],
+)
+async def test_rpc_ircode_button_unique_id_migration(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    uid: str | None,
+    expected_unique_id: str,
+) -> None:
+    """Test IR code button unique_id migration to include the uid."""
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(
+        mock_rpc_device,
+        "status",
+        {**IRCODE_STATUS, "ircode:200": {"id": 200, "uid": uid}},
+    )
+
+    config_entry = await init_integration(hass, 4, skip_setup=True)
+    device_entry = register_device(device_registry, config_entry)
+    entity_id = register_entity(
+        hass,
+        BUTTON_DOMAIN,
+        "test_name_fan_speed_1",
+        "ircode:200-ircode",
+        config_entry,
+        device_id=device_entry.id,
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == expected_unique_id
+    ircode_entries = [
+        e for e in entity_registry.entities.values() if "-ircode:" in e.unique_id
+    ]
+    assert len(ircode_entries) == 4
+
+
+async def test_rpc_ircode_button_stale_uid_removed(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test IR code button with an outdated uid is removed."""
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(mock_rpc_device, "status", IRCODE_STATUS)
+
+    config_entry = await init_integration(hass, 4, skip_setup=True)
+    device_entry = register_device(device_registry, config_entry)
+    stale_entity_id = register_entity(
+        hass,
+        BUTTON_DOMAIN,
+        "test_name_fan_speed_1",
+        "ircode:200-ircode-5a8e3c91-2f7b-4d16-b0a4-7c9e1d3f8b04",
+        config_entry,
+        device_id=device_entry.id,
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN,
+            DOMAIN,
+            "123456789ABC-ircode:200-ircode-5a8e3c91-2f7b-4d16-b0a4-7c9e1d3f8b04",
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"
+        )
+        == stale_entity_id
+    )
+    ircode_entries = [
+        e for e in entity_registry.entities.values() if "-ircode:" in e.unique_id
+    ]
+    assert len(ircode_entries) == 4
+
+
+async def test_rpc_ircode_button_replaced_while_disconnected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: EntityRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test IR code replaced with the same id while disconnected is reconciled."""
+    new_uid = "5a8e3c91-2f7b-4d16-b0a4-7c9e1d3f8b04"
+    entity_id = "button.test_name_fan_speed_1"
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(
+        mock_rpc_device, "status", {**mock_rpc_device.status, **IRCODE_STATUS}
+    )
+    await init_integration(hass, 4)
+
+    mock_rpc_device.mock_disconnected()
+    await hass.async_block_till_done()
+    mutate_rpc_device_status(monkeypatch, mock_rpc_device, "ircode:200", "uid", new_uid)
+    mock_rpc_device.mock_initialized()
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNAVAILABLE
+    mock_rpc_device.ircode_emit.reset_mock()
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_rpc_device.ircode_emit.assert_not_called()
+
+    freezer.tick(timedelta(seconds=ENTRY_RELOAD_COOLDOWN))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{IRCODE_200_UID}"
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, f"123456789ABC-ircode:200-ircode-{new_uid}"
+        )
+        is not None
+    )
+    assert (state := hass.states.get(entity_id))
+    assert state.state != STATE_UNAVAILABLE
+
+
+async def test_rpc_ircode_reconnect_unsupported_firmware(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test reconnect with unsupported firmware that does not report the uid."""
+    monkeypatch.setattr(mock_rpc_device, "firmware_supported", False)
+    monkeypatch.setattr(mock_rpc_device, "config", IRCODE_CONFIG)
+    monkeypatch.setattr(
+        mock_rpc_device,
+        "status",
+        {**mock_rpc_device.status, "ircode:200": {"id": 200}},
+    )
+    config_entry = await init_integration(hass, 4)
+
+    mock_rpc_device.mock_disconnected()
+    await hass.async_block_till_done()
+    mock_rpc_device.mock_initialized()
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert "KeyError" not in caplog.text
+
+
 async def test_wall_display_virtual_button(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
@@ -549,7 +722,7 @@ async def test_rpc_ircode_button_no_custom_name(
         mock_rpc_device,
         "status",
         {
-            "ircode:20": {"id": 20},
+            "ircode:20": {"id": 20, "uid": "e4f6a0b2-7c1d-4e93-a5b8-3d2f9c6e1a05"},
             "irdevice:30": {"id": 30},
         },
     )
@@ -565,7 +738,10 @@ async def test_rpc_ircode_button_no_custom_name(
     assert state.state == STATE_UNKNOWN
 
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-ircode:20-ircode"
+    assert (
+        entry.unique_id
+        == "123456789ABC-ircode:20-ircode-e4f6a0b2-7c1d-4e93-a5b8-3d2f9c6e1a05"
+    )
 
     # Verify IR device with fallback name
     ir_device = device_registry.async_get_child_device_by_identifier(

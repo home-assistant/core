@@ -9,7 +9,10 @@ from boschshcpy.services_impl import OutdoorSirenPowerSupplyService, ValveTappet
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.sensor import ATTR_STATE_CLASS, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -187,7 +190,10 @@ async def test_room_thermostat_sensors(
     assert hass.states.get("sensor.room_thermostat_2_temperature").state == "22.5"
     humidity = hass.states.get("sensor.room_thermostat_2_humidity")
     assert humidity.state == "45.0"
-    assert humidity.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        humidity.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
     assert hass.states.get("sensor.room_thermostat_2_floor_temperature").state == "28.5"
 
 
@@ -295,7 +301,10 @@ async def test_twinguard_humidity_is_measurement(
     humidity = hass.states.get("sensor.twinguard_humidity")
     assert humidity is not None
     assert humidity.state == "48.0"
-    assert humidity.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        humidity.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 @pytest.mark.parametrize(

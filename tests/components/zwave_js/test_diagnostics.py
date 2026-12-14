@@ -2,7 +2,7 @@
 
 import copy
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -16,6 +16,7 @@ from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.diagnostics import (
     REDACTED,
     ZwaveValueMatcher,
@@ -148,6 +149,26 @@ async def test_device_diagnostics_error(
     )
     with pytest.raises(ValueError):
         await async_get_device_diagnostics(hass, integration, device)
+
+
+async def test_device_diagnostics_device_kept_after_node_replace(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test device diagnostics of a device kept after a node replace raises."""
+    # The device of the replaced node only keeps its hardware identifier.
+    kept_device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={
+            (DOMAIN, f"{get_device_id(client.driver, multisensor_6)[1]}-0:0:0")
+        },
+    )
+
+    with pytest.raises(ValueError, match="can't be found"):
+        await async_get_device_diagnostics(hass, integration, kept_device)
 
 
 async def test_empty_zwave_value_matcher() -> None:

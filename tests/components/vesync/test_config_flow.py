@@ -165,13 +165,20 @@ async def test_reauth_flow_invalid_auth(hass: HomeAssistant) -> None:
     assert result["reason"] == "reauth_successful"
 
 
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        pytest.param("Levoit-Purifier", id="levoit"),
+        pytest.param("Cosori-AirFryer", id="cosori"),
+    ],
+)
 async def test_dhcp_discovery(
-    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry, hostname: str
 ) -> None:
     """Test DHCP discovery flow."""
 
     service_info = DhcpServiceInfo(
-        hostname="Levoit-Purifier",
+        hostname=hostname,
         ip="1.2.3.4",
         macaddress="aabbccddeeff",
     )

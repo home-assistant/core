@@ -25,6 +25,7 @@ from homeassistant.components.zha import DOMAIN, device_action
 from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -361,6 +362,86 @@ async def test_inovelli_led_effect_rejects_unknown_effect(
 
     with pytest.raises(probatio.Invalid):
         await device_action.async_validate_action_config(hass, config)
+
+
+INOVELLI_ACTIONS = [
+    pytest.param("issue_all_led_effect", {}, id="all_leds"),
+    pytest.param("issue_individual_led_effect", {"led_number": 1}, id="individual_led"),
+]
+
+
+@pytest.mark.parametrize(("action_type", "extra_config"), INOVELLI_ACTIONS)
+async def test_inovelli_led_effect_device_not_found(
+    hass: HomeAssistant, action_type: str, extra_config: dict[str, int]
+) -> None:
+    """Test the LED effect actions fail for a device which is not a ZHA device."""
+    config = {
+        "device_id": "unknown",
+        "domain": DOMAIN,
+        "type": action_type,
+        "effect_type": "Clear",
+        "color": 200,
+        "level": 100,
+        "duration": 255,
+        **extra_config,
+    }
+
+    with pytest.raises(
+        HomeAssistantError, match="ZHA device unknown not found"
+    ) as exc_info:
+        await device_action.async_call_action_from_config(hass, config, {}, None)
+
+    assert type(exc_info.value) is HomeAssistantError
+
+
+@pytest.mark.parametrize(("action_type", "extra_config"), INOVELLI_ACTIONS)
+async def test_inovelli_led_effect_cluster_not_found(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    action_type: str,
+    extra_config: dict[str, int],
+) -> None:
+    """Test the LED effect actions fail for a device without the Inovelli cluster."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [general.Basic.cluster_id],
+                SIG_EP_OUTPUT: [general.OnOff.cluster_id],
+                SIG_EP_TYPE: zha.DeviceType.ON_OFF_SWITCH,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        }
+    )
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    reg_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(zigpy_device.ieee)), config_entry.entry_id
+    )
+    config = {
+        "device_id": reg_device.id,
+        "domain": DOMAIN,
+        "type": action_type,
+        "effect_type": "Clear",
+        "color": 200,
+        "level": 100,
+        "duration": 255,
+        **extra_config,
+    }
+
+    with pytest.raises(
+        HomeAssistantError, match="Device does not expose Inovelli cluster 0xfc31"
+    ) as exc_info:
+        await device_action.async_call_action_from_config(hass, config, {}, None)
+
+    assert type(exc_info.value) is HomeAssistantError
 
 
 async def test_action_without_type_is_invalid(hass: HomeAssistant) -> None:

@@ -19,20 +19,11 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_HUMIDITY,
-    ATTR_HVAC_ACTION,
-    ATTR_MAX_HUMIDITY,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_HUMIDITY,
-    ATTR_MIN_TEMP,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     SWING_BOTH,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
@@ -136,7 +127,7 @@ async def test_climate_entity_hvac_action(
     state = hass.states.get("climate.test_my_climate")
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_HVAC_ACTION] == hvac_action
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == hvac_action
 
 
 async def test_climate_entity_with_step_and_two_point(
@@ -439,10 +430,10 @@ async def test_climate_entity_with_humidity(
     assert state is not None
     assert state.state == HVACMode.AUTO
     attributes = state.attributes
-    assert attributes[ATTR_CURRENT_HUMIDITY] == 20
-    assert attributes[ATTR_HUMIDITY] == 26
-    assert attributes[ATTR_MAX_HUMIDITY] == 30
-    assert attributes[ATTR_MIN_HUMIDITY] == 10
+    assert attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 20
+    assert attributes[ClimateEntityStateAttribute.TARGET_HUMIDITY] == 26
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_HUMIDITY] == 30
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_HUMIDITY] == 10
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -728,12 +719,12 @@ async def test_climate_entity_with_inf_value(
     assert state is not None
     assert state.state == HVACMode.AUTO
     attributes = state.attributes
-    assert ATTR_CURRENT_HUMIDITY not in attributes
-    assert attributes[ATTR_HUMIDITY] == 26
-    assert attributes[ATTR_MAX_HUMIDITY] == 30
-    assert attributes[ATTR_MIN_HUMIDITY] == 10
-    assert attributes[ATTR_TEMPERATURE] is None
-    assert attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert ClimateEntityStateAttribute.CURRENT_HUMIDITY not in attributes
+    assert attributes[ClimateEntityStateAttribute.TARGET_HUMIDITY] == 26
+    assert attributes[ClimateEntityCapabilityAttribute.MAX_HUMIDITY] == 30
+    assert attributes[ClimateEntityCapabilityAttribute.MIN_HUMIDITY] == 10
+    assert attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+    assert attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
 
 
 async def test_climate_entity_attributes(
@@ -816,7 +807,7 @@ async def test_climate_entity_attribute_current_temperature_unsupported(
     )
     state = hass.states.get("climate.test_my_climate")
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
 
 
 async def test_climate_entity_single_setpoint_target_temp_in_auto_mode(
@@ -852,7 +843,7 @@ async def test_climate_entity_single_setpoint_target_temp_in_auto_mode(
     state = hass.states.get("climate.test_my_climate")
     assert state is not None
     assert state.state == HVACMode.AUTO
-    assert state.attributes[ATTR_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -910,9 +901,9 @@ async def test_climate_entity_two_point_target_temp_in_auto_mode(
     assert state.state == HVACMode.AUTO
     # The device uses both set points in auto mode, so the range is exposed
     # and no single set point is reported
-    assert state.attributes[ATTR_TEMPERATURE] is None
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 20.0
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 26.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 26.0
 
 
 async def test_climate_entity_two_point_target_temp_in_heat_mode(
@@ -955,7 +946,7 @@ async def test_climate_entity_two_point_target_temp_in_heat_mode(
     state = hass.states.get("climate.test_my_climate")
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
 
 async def test_climate_entity_requires_two_point_keeps_range(
@@ -994,9 +985,9 @@ async def test_climate_entity_requires_two_point_keeps_range(
     assert state is not None
     assert state.state == HVACMode.COOL
     # Devices that require two set points never expose a single one
-    assert ATTR_TEMPERATURE not in state.attributes
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 3.5
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 4.0
+    assert ClimateEntityStateAttribute.TARGET_TEMPERATURE not in state.attributes
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] == 3.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] == 4.0
 
 
 @pytest.mark.parametrize(
@@ -1032,7 +1023,10 @@ async def test_climate_entity_temperature_unit(
     )
     state = hass.states.get("climate.test_my_climate")
     assert state is not None
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
 
 async def test_climate_entity_fahrenheit_unit(
@@ -1060,10 +1054,10 @@ async def test_climate_entity_fahrenheit_unit(
     state = hass.states.get("climate.test_my_climate")
     assert state is not None
     # 32 °F and 212 °F displayed in the HA system unit (°C)
-    assert state.attributes[ATTR_MIN_TEMP] == 0.0
-    assert state.attributes[ATTR_MAX_TEMP] == 100.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 0.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 100.0
     # 32 °F target displayed in °C
-    assert state.attributes[ATTR_TEMPERATURE] == 0.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 0.0
 
     # set_temperature is called in °C; ESPHome must receive the °F equivalent
     await hass.services.async_call(
@@ -1106,9 +1100,9 @@ async def test_climate_entity_fahrenheit_unit_fahrenheit_system(
     state = hass.states.get("climate.test_my_climate")
     assert state is not None
     # No conversion — device and system are both °F
-    assert state.attributes[ATTR_MIN_TEMP] == 32.0
-    assert state.attributes[ATTR_MAX_TEMP] == 212.0
-    assert state.attributes[ATTR_TEMPERATURE] == 72.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 32.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 212.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 72.0
 
     # set_temperature is called in °F; ESPHome must receive the same value
     await hass.services.async_call(

@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import override
 
-from aiobambulab import BambuLabClient, PrinterState, PrintState
+from aiobambulab import (
+    BambuLabClient,
+    Extruder,
+    ExtruderPosition,
+    PrinterState,
+    PrintState,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -90,6 +96,58 @@ CHAMBER_TEMPERATURE_SENSOR = BambuLabSensorEntityDescription(
 )
 
 
+def _extruder_value(
+    position: ExtruderPosition, value_fn: Callable[[Extruder], StateType]
+) -> Callable[[PrinterState], StateType]:
+    """Return a function that reads a value of the extruder at a position."""
+    return lambda state: next(
+        (
+            value_fn(extruder)
+            for extruder in state.extruders
+            if extruder.position is position
+        ),
+        None,
+    )
+
+
+def _nozzle_temperature_sensor(
+    key: str, position: ExtruderPosition
+) -> BambuLabSensorEntityDescription:
+    """Return the description of the nozzle temperature sensor of an extruder."""
+    return BambuLabSensorEntityDescription(
+        key=key,
+        translation_key=key,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=_extruder_value(position, lambda extruder: extruder.temperature),
+    )
+
+
+# A printer with one extruder has the right one.
+NOZZLE_SENSORS = (
+    _nozzle_temperature_sensor("nozzle_temperature", ExtruderPosition.RIGHT),
+)
+
+DUAL_NOZZLE_SENSORS = (
+    *(
+        _nozzle_temperature_sensor(f"{position}_nozzle_temperature", position)
+        for position in ExtruderPosition
+    ),
+    BambuLabSensorEntityDescription(
+        key="active_nozzle",
+        translation_key="active_nozzle",
+        device_class=SensorDeviceClass.ENUM,
+        options=[position.value for position in ExtruderPosition],
+        value_fn=lambda state: next(
+            (extruder.position for extruder in state.extruders if extruder.active),
+            None,
+        ),
+    ),
+)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: BambuLabConfigEntry,
@@ -101,6 +159,10 @@ async def async_setup_entry(
     descriptions = list(SENSORS)
     if client.state.chamber_temperature is not None:
         descriptions.append(CHAMBER_TEMPERATURE_SENSOR)
+    if len(client.state.extruders) > 1:
+        descriptions.extend(DUAL_NOZZLE_SENSORS)
+    elif client.state.extruders:
+        descriptions.extend(NOZZLE_SENSORS)
 
     async_add_entities(
         [

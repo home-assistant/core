@@ -7,12 +7,6 @@
     },
     "step": {
       "user": {
-        "data": {
-          "host": "[%key:common::config_flow::data::host%]"
-        },
-        "data_description": {
-          "host": "Hostname or IP address of your Tempest WeatherFlow device."
-        },
         "description": "Unable to discover Tempest WeatherFlow devices. Select **Submit** to try again."
       }
     }

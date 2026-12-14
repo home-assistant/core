@@ -7,14 +7,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -57,8 +52,8 @@ async def test_switches(
 @pytest.mark.parametrize(
     ("service", "expected"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, False, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, True, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, id="turn_off"),
     ],
 )
 async def test_turn_on_and_off(
@@ -76,7 +71,7 @@ async def test_turn_on_and_off(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -95,8 +90,8 @@ async def test_turn_on_and_off(
 @pytest.mark.parametrize(
     "service",
     [
-        pytest.param(SERVICE_TURN_ON, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, id="turn_off"),
     ],
 )
 @pytest.mark.parametrize(
@@ -127,6 +122,6 @@ async def test_command_failure_raises(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )

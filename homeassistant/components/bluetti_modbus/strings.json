@@ -194,6 +194,9 @@
     "communication_error": {
       "message": "An error occurred while communicating with the BLUETTI power station."
     },
+    "device_unreachable": {
+      "message": "The BLUETTI power station cannot be reached."
+    },
     "link_settings_in_use": {
       "message": "The device cannot be set up with these link settings: {error}"
     },

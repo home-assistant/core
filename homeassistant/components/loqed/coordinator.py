@@ -99,6 +99,7 @@ class LoqedDataCoordinator(DataUpdateCoordinator[StatusMessage]):
         self.lock = lock
         self.device_name = config_entry.data[CONF_NAME]
         self._lock_online = lock.online
+        self._reconnect_refresh_pending = False
         if not self._lock_online:
             _LOGGER.info("LOQED lock %s is unavailable", self.device_name)
 
@@ -119,6 +120,9 @@ class LoqedDataCoordinator(DataUpdateCoordinator[StatusMessage]):
         # Lock.online reads raw_data. Replace it, like Lock.update() does, so a
         # lock_online flag set by an earlier webhook does not outlive this status.
         self.lock.raw_data = dict(data)
+        # A successful read ends a pending reconnect refresh, unless the lock is
+        # still offline, in which case the next reconnect needs one.
+        self._reconnect_refresh_pending = not self.lock.online
         self._async_log_lock_availability()
         return data
 
@@ -142,6 +146,12 @@ class LoqedDataCoordinator(DataUpdateCoordinator[StatusMessage]):
             return None
 
         self._async_log_lock_availability()
+        if not self.lock.online:
+            self._reconnect_refresh_pending = True
+        elif self._reconnect_refresh_pending:
+            # Cleared only by a successful status read, so a failed read is retried
+            # on the next message, even after an event_type webhook.
+            await self.async_request_refresh()
         self.async_update_listeners()
         return None
 
