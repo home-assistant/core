@@ -26,7 +26,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import ENTITY_ID, USER_ID
+from .conftest import ENTITY_ID, LIST_ID, USER_ID
 
 
 async def test_setup_and_unload(
@@ -51,18 +51,30 @@ async def test_setup_and_unload(
     mock_anylist_client.close.assert_awaited_once()
 
 
-async def test_service_device_without_lists(
+async def test_service_device_created_with_first_list(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_anylist_client: MagicMock,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Keep an account device even when it has no lists."""
-    mock_anylist_client.state.shopping_lists.clear()
-    mock_anylist_client.state.ordered_shopping_list_ids.clear()
+    """Create the account device when the first list is discovered."""
+    state = mock_anylist_client.state
+    shopping_list = state.shopping_lists.pop(LIST_ID)
+    state.ordered_shopping_list_ids.clear()
 
     await setup_integration(hass, mock_config_entry)
 
+    assert not dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert hass.states.get(ENTITY_ID) is None
+
+    state.shopping_lists[LIST_ID] = shopping_list
+    state.ordered_shopping_list_ids.append(LIST_ID)
+    await mock_anylist_client.sync_listener({Domain.SHOPPING_LISTS})
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is not None
     (device,) = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id
     )

@@ -45,8 +45,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     added_lists: set[str] = set()
     account_id = cast(str, entry.unique_id)
-    device = dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id,
+    device_info = dr.DeviceInfo(
         identifiers={(DOMAIN, account_id)},
         entry_type=dr.DeviceEntryType.SERVICE,
         name="AnyList",
@@ -78,7 +77,7 @@ async def async_setup_entry(
 
         if new_lists:
             async_add_entities(
-                AnyListTodoListEntity(coordinator, device, account_id, list_id)
+                AnyListTodoListEntity(coordinator, device_info, account_id, list_id)
                 for list_id in new_lists
             )
             added_lists.update(new_lists)
@@ -113,13 +112,13 @@ class AnyListTodoListEntity(
     def __init__(
         self,
         coordinator: AnyListDataUpdateCoordinator,
-        device: dr.DeviceEntry,
+        device_info: dr.DeviceInfo,
         account_id: str,
         list_id: str,
     ) -> None:
         """Initialize an AnyList todo entity."""
         super().__init__(coordinator)
-        self.device_entry = device
+        self._attr_device_info = device_info
         self._list_id = list_id
         self._attr_unique_id = f"{account_id}_{list_id}"
 
