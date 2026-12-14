@@ -2274,3 +2274,112 @@ async def test_beta_firmware_switch_on_during_failed_install(
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
         "999.999.999"
     )
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
+@pytest.mark.usefixtures(
+    "entity_registry_enabled_by_default",
+    "climate_radio_thermostat_ct100_plus_different_endpoints",
+    "integration",
+)
+async def test_beta_firmware_switch_checks_stop_on_removal(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test checks running or queued when the update entity is removed stop."""
+    # Run the first check
+    client.async_send_command.return_value = FIRMWARE_UPDATES
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    # Hold the checks for the node until release_check is set
+    release_check = asyncio.Event()
+    check_count = 0
+
+    async def send_command(message: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        nonlocal check_count
+        if message["nodeId"] == 26:
+            check_count += 1
+            await release_check.wait()
+        return FIRMWARE_UPDATES
+
+    client.async_send_command.side_effect = send_command
+
+    # Toggle the switch quickly, so one check runs and one is queued
+    for service in (SwitchService.TURN_ON, SwitchService.TURN_OFF):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
+            blocking=True,
+        )
+    await asyncio.sleep(0)
+    assert check_count == 1
+
+    # Remove the update entity while the first check waits
+    entity_registry.async_remove(NODE_UPDATE_ENTITY)
+    await asyncio.sleep(0)
+    assert hass.states.get(NODE_UPDATE_ENTITY) is None
+
+    # The queued check does not run
+    release_check.set()
+    await hass.async_block_till_done()
+
+    assert check_count == 1
+
+    # No daily check is scheduled for the removed entity
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(days=1, minutes=10))
+    await hass.async_block_till_done()
+
+    assert check_count == 1
+
+
+@pytest.mark.usefixtures("climate_radio_thermostat_ct100_plus_different_endpoints")
+async def test_beta_firmware_switch_off_restored_beta_offer_during_startup(
+    hass: HomeAssistant,
+    client: MagicMock,
+) -> None:
+    """Test a restored beta offer is dropped while the first check waits a day."""
+    # Restore a beta offer and set up the integration with the switch off
+    hass.set_state(CoreState.starting)
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    NODE_UPDATE_ENTITY,
+                    STATE_ON,
+                    {
+                        UpdateEntityStateAttribute.INSTALLED_VERSION: "10.7",
+                        UpdateEntityStateAttribute.LATEST_VERSION: "999.999.999",
+                        UpdateEntityStateAttribute.SKIPPED_VERSION: None,
+                    },
+                ),
+                {"latest_version_firmware": FIRMWARE_UPDATES["updates"][3]},
+            )
+        ],
+    )
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
+        "999.999.999"
+    )
+
+    # The first check waits a day because hass is starting
+    client.async_send_command.reset_mock()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done()
+
+    client.async_send_command.assert_not_called()
+
+    # The update entity offers no update
+    state = hass.states.get(NODE_UPDATE_ENTITY)
+    assert state
+    assert state.state == STATE_OFF
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "10.7"

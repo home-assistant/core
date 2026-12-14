@@ -258,6 +258,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         # Checks must run one at a time, so only one daily check is scheduled.
         # Toggling the beta firmware switch quickly starts overlapping checks.
         self._update_lock = asyncio.Lock()
+        self._removed = False
 
         # Entity class attributes
         self._attr_name = "Firmware"
@@ -311,6 +312,10 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
     async def _async_update(self, _: HomeAssistant | datetime | None = None) -> None:
         """Update the entity."""
         async with self._update_lock:
+            # Checks must not run once the entity is removed. This covers checks
+            # queued behind the lock and timers that fire after the removal.
+            if self._removed:
+                return
             await self._async_check_for_updates()
 
     async def _async_check_for_updates(self) -> None:
@@ -323,12 +328,14 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
         # between the nodes stay. Also skip it during an install, because the
         # offered firmware must not change until the install ends.
         if self.hass.state is not CoreState.running or self._attr_in_progress:
+            # Drop a restored beta offer now, because the check waits a day
+            if not self._attr_in_progress:
+                self._async_drop_beta_firmware()
             self._poll_unsub = async_call_later(
                 self.hass, timedelta(days=1), self._async_update
             )
             return
 
-        include_beta = self.node.node_id in self._beta_firmware_node_ids
         all_updates: list[NodeFirmwareUpdateInfo] | None = None
         try:
             # Request beta firmware too and drop it unless the beta firmware
@@ -345,24 +352,21 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                 err,
             )
         finally:
-            self._poll_unsub = async_call_later(
-                self.hass, timedelta(days=1), self._async_update
-            )
+            # Skip the daily check for an entity removed during the request
+            if not self._removed:
+                self._poll_unsub = async_call_later(
+                    self.hass, timedelta(days=1), self._async_update
+                )
 
         # Drop the result if an install started during the request
         if self.in_progress:
             return
 
         if all_updates is None:
-            if (
-                not include_beta
-                and self._latest_version_firmware is not None
-                and self._latest_version_firmware.channel != "stable"
-            ):
-                self._latest_version_firmware = None
-                self._attr_latest_version = self._attr_installed_version
-                self.async_write_ha_state()
+            self._async_drop_beta_firmware()
             return
+
+        include_beta = self.node.node_id in self._beta_firmware_node_ids
 
         # If we have an available firmware update that is a higher version than
         # what's on the node, we should advertise it, otherwise the installed
@@ -383,6 +387,18 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
             self._attr_latest_version = latest_firmware.version
             self.async_write_ha_state()
         elif self._attr_latest_version != self._attr_installed_version:
+            self._latest_version_firmware = None
+            self._attr_latest_version = self._attr_installed_version
+            self.async_write_ha_state()
+
+    @callback
+    def _async_drop_beta_firmware(self) -> None:
+        """Stop offering beta firmware unless the beta firmware switch is on."""
+        if (
+            self.node.node_id not in self._beta_firmware_node_ids
+            and self._latest_version_firmware is not None
+            and self._latest_version_firmware.channel != "stable"
+        ):
             self._latest_version_firmware = None
             self._attr_latest_version = self._attr_installed_version
             self.async_write_ha_state()
@@ -513,6 +529,7 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
     @override
     async def async_will_remove_from_hass(self) -> None:
         """Call when entity will be removed."""
+        self._removed = True
         if self._poll_unsub:
             self._poll_unsub()
             self._poll_unsub = None
