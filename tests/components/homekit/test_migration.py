@@ -845,6 +845,42 @@ async def test_accessory_entries_stay_as_they_were(
     assert _homekit_issues(issue_registry) == []
 
 
+async def test_accessory_entry_keeps_its_instance_ids(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entity paired on its own runs with the IDs Apple Home knows its controls by."""
+    _set_home(hass, entity_registry)
+    accessory = _legacy_accessory("lock.front_door", 21080)
+    accessory.add_to_hass(hass)
+    iids = {
+        "3E__14_": 22,
+        "3E__20_": 23,
+        "3E__21_": 24,
+        "3E__23_": 25,
+        "3E__30_": 26,
+        "3E__52_": 27,
+        "A2___": 28,
+        "A2__37_": 29,
+        "45___": 30,
+        "45__1D_": 31,
+        "45__1E_": 32,
+    }
+    key = f"{DOMAIN}.{accessory.entry_id}.iids"
+    hass_storage[key] = {
+        "version": 2,
+        "key": key,
+        "data": {"allocations": {str(STANDALONE_AID): iids}},
+    }
+
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+
+    assert _running_iids(accessory, STANDALONE_AID) == iids
+
+
 async def test_only_accessory_entries(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -1538,7 +1574,10 @@ async def test_restart_after_the_migration_changes_nothing(
 
 def _running_iids(entry: MockConfigEntry, aid: int) -> dict[str, int]:
     """Return the instance IDs a running accessory has, keyed as they are stored."""
-    acc = entry.runtime_data.homekit.bridge.accessories[aid]
+    homekit = entry.runtime_data.homekit
+    acc = (
+        homekit.bridge.accessories[aid] if homekit.bridge else homekit.driver.accessory
+    )
     iids: dict[str, int] = {}
     for service in acc.services:
         service_key = f"{uuid_to_hap_type(service.type_id)}_{service.unique_id or ''}"
