@@ -1,7 +1,9 @@
 """Test the Diagnostics integration."""
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from http import HTTPStatus
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import attr
@@ -11,26 +13,44 @@ from pytest_homeassistant.common import MockConfigEntry, mock_platform
 from pytest_homeassistant.components.diagnostics import (
     _get_diagnostics_for_config_entry,
     _get_diagnostics_for_device,
+    get_diagnostics_for_config_entry,
+    get_diagnostics_for_device,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
-from homeassistant.components.diagnostics import _DIAGNOSTICS_DATA, DOMAIN
+from homeassistant.components.diagnostics import _DIAGNOSTICS_DATA, DOMAIN, REDACTED
 from homeassistant.components.websocket_api import TYPE_RESULT
+from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.system_info import async_get_system_info
 from homeassistant.loader import async_get_integration
 from homeassistant.setup import async_setup_component
+from homeassistant.util.json import JsonObjectType
+
+
+@pytest.fixture
+def diagnostics_platform_attributes() -> dict[str, Any]:
+    """Return extra attributes of the mocked diagnostics platform."""
+    return {}
 
 
 @pytest.fixture(autouse=True)
-async def mock_diagnostics_integration(hass: HomeAssistant) -> None:
+async def mock_diagnostics_integration(
+    hass: HomeAssistant, diagnostics_platform_attributes: dict[str, Any]
+) -> None:
     """Mock a diagnostics integration."""
     hass.config.components.add("fake_integration")
     mock_platform(
         hass,
         "fake_integration.diagnostics",
         Mock(
+            spec=[
+                "async_get_config_entry_diagnostics",
+                "async_get_device_diagnostics",
+                *diagnostics_platform_attributes,
+            ],
+            **diagnostics_platform_attributes,
             async_get_config_entry_diagnostics=AsyncMock(
                 return_value={
                     "config_entry": "info",
@@ -337,6 +357,74 @@ async def test_download_diagnostics(
     }
 
 
+@pytest.mark.parametrize(
+    "ignore_missing_translations",
+    [
+        [
+            "component.fake_integration.issues.test_issue.title",
+            "component.fake_integration.issues.test_issue.description",
+        ]
+    ],
+)
+async def test_download_diagnostics_issues_scoped_to_config_entry(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test diagnostics only include issues of the config entry or the domain."""
+    config_entry = MockConfigEntry(
+        domain="fake_integration",
+        subentries_data=[
+            ConfigSubentryData(
+                data={},
+                subentry_id="subentry",
+                subentry_type="test",
+                title="Subentry",
+                unique_id=None,
+            )
+        ],
+    )
+    config_entry.add_to_hass(hass)
+    other_config_entry = MockConfigEntry(domain="fake_integration")
+    other_config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "test")}
+    )
+
+    for issue_id, config_entry_id, config_subentry_id in (
+        ("domain_issue", None, None),
+        ("entry_issue", config_entry.entry_id, None),
+        ("subentry_issue", config_entry.entry_id, "subentry"),
+        ("other_entry_issue", other_config_entry.entry_id, None),
+    ):
+        ir.async_create_issue(
+            hass,
+            "fake_integration",
+            issue_id,
+            config_entry_id=config_entry_id,
+            config_subentry_id=config_subentry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="test_issue",
+        )
+
+    expected_issue_ids = ["domain_issue", "entry_issue", "subentry_issue"]
+    response = await _get_diagnostics_for_config_entry(hass, hass_client, config_entry)
+    assert [issue["issue_id"] for issue in response["issues"]] == expected_issue_ids
+    response = await _get_diagnostics_for_device(
+        hass, hass_client, config_entry, device
+    )
+    assert [issue["issue_id"] for issue in response["issues"]] == expected_issue_ids
+
+    response = await _get_diagnostics_for_config_entry(
+        hass, hass_client, other_config_entry
+    )
+    assert [issue["issue_id"] for issue in response["issues"]] == [
+        "domain_issue",
+        "other_entry_issue",
+    ]
+
+
 async def test_download_diagnostics_requires_admin(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -481,3 +569,255 @@ async def test_download_diagnostics_composite_device_rejected(
     )
     assert response.status == HTTPStatus.NOT_FOUND
     handler.assert_not_called()
+
+
+SENSITIVE_ISSUE_DICT = {"password": "hunter2", "host": "192.168.1.2"}
+
+
+async def _get_config_entry_diagnostics(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+) -> JsonObjectType:
+    return await _get_diagnostics_for_config_entry(hass, hass_client, config_entry)
+
+
+async def _get_device_diagnostics(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+) -> JsonObjectType:
+    return await _get_diagnostics_for_device(hass, hass_client, config_entry, device)
+
+
+@pytest.mark.parametrize(
+    "ignore_missing_translations",
+    [
+        [
+            "component.fake_integration.issues.test_issue.title",
+            "component.fake_integration.issues.test_issue.description",
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("diagnostics_platform_attributes", "expected_issue_dict"),
+    [
+        pytest.param({}, SENSITIVE_ISSUE_DICT, id="no_redaction"),
+        pytest.param(
+            {"ISSUE_KEYS_TO_REDACT": {"password", "data", "domain"}},
+            {"password": REDACTED, "host": "192.168.1.2"},
+            id="redaction",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "get_diagnostics",
+    [
+        pytest.param(_get_config_entry_diagnostics, id="config_entry"),
+        pytest.param(_get_device_diagnostics, id="device"),
+    ],
+)
+async def test_download_diagnostics_issue_redaction(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    get_diagnostics: Callable[
+        [HomeAssistant, ClientSessionGenerator, MockConfigEntry, dr.DeviceEntry],
+        Awaitable[JsonObjectType],
+    ],
+    expected_issue_dict: dict[str, str],
+) -> None:
+    """Test the diagnostics platform can redact the data of exported issues.
+
+    Only the data and translation placeholders are redacted, not top level
+    fields of the issue, even when a top level field name is in the redact set.
+    """
+    config_entry = MockConfigEntry(domain="fake_integration")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "test")}
+    )
+
+    with freeze_time(datetime(2025, 7, 9, 14, 00, 00)):
+        issue_registry.async_get_or_create(
+            domain="fake_integration",
+            issue_id="test_issue",
+            data=SENSITIVE_ISSUE_DICT,
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="test_issue",
+            translation_placeholders=SENSITIVE_ISSUE_DICT,
+        )
+        issue_registry.async_get_or_create(
+            domain="fake_integration",
+            issue_id="non_persistent_issue",
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="test_issue",
+            translation_placeholders=SENSITIVE_ISSUE_DICT,
+        )
+
+    response = await get_diagnostics(hass, hass_client, config_entry, device)
+
+    assert response["issues"] == [
+        {
+            "breaks_in_ha_version": None,
+            "config_entry_id": None,
+            "config_subentry_id": None,
+            "created": "2025-07-09T14:00:00+00:00",
+            "data": expected_issue_dict,
+            "dismissed_version": None,
+            "domain": "fake_integration",
+            "is_fixable": True,
+            "is_persistent": True,
+            "issue_domain": None,
+            "issue_id": "test_issue",
+            "learn_more_url": None,
+            "severity": "warning",
+            "translation_key": "test_issue",
+            "translation_placeholders": expected_issue_dict,
+        },
+        {
+            "config_entry_id": None,
+            "config_subentry_id": None,
+            "created": "2025-07-09T14:00:00+00:00",
+            "dismissed_version": None,
+            "domain": "fake_integration",
+            "is_persistent": False,
+            "issue_id": "non_persistent_issue",
+        },
+    ]
+
+
+async def _get_config_entry_diagnostics_helper(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+    **kwargs: Any,
+) -> JsonObjectType:
+    return await get_diagnostics_for_config_entry(
+        hass, hass_client, config_entry, **kwargs
+    )
+
+
+async def _get_device_diagnostics_helper(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    device: dr.DeviceEntry,
+    **kwargs: Any,
+) -> JsonObjectType:
+    return await get_diagnostics_for_device(
+        hass, hass_client, config_entry, device, **kwargs
+    )
+
+
+@pytest.mark.parametrize(
+    "ignore_missing_translations",
+    [
+        [
+            "component.fake_integration.issues.test_issue.title",
+            "component.fake_integration.issues.test_issue.description",
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("get_diagnostics", "expected_data"),
+    [
+        pytest.param(
+            _get_config_entry_diagnostics_helper,
+            {"config_entry": "info"},
+            id="config_entry",
+        ),
+        pytest.param(_get_device_diagnostics_helper, {"device": "info"}, id="device"),
+    ],
+)
+async def test_diagnostics_test_helpers_issues(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    get_diagnostics: Callable[
+        ...,
+        Awaitable[JsonObjectType],
+    ],
+    expected_data: dict[str, str],
+) -> None:
+    """Test the diagnostics test helpers require asserting persistent issues."""
+    config_entry = MockConfigEntry(domain="fake_integration")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "test")}
+    )
+
+    with freeze_time(datetime(2025, 7, 9, 14, 00, 00)):
+        issue_registry.async_get_or_create(
+            domain="fake_integration",
+            issue_id="non_persistent_issue",
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="test_issue",
+        )
+
+    assert (
+        await get_diagnostics(hass, hass_client, config_entry, device) == expected_data
+    )
+
+    with freeze_time(datetime(2025, 7, 9, 14, 00, 00)):
+        issue_registry.async_get_or_create(
+            domain="fake_integration",
+            issue_id="test_issue",
+            data={"key": "value"},
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="test_issue",
+            translation_placeholders={"name": "value"},
+        )
+
+    with pytest.raises(
+        AssertionError,
+        match=r"contains persistent repair issues \['test_issue'\], pass include_issues=True",
+    ):
+        await get_diagnostics(hass, hass_client, config_entry, device)
+
+    assert await get_diagnostics(
+        hass, hass_client, config_entry, device, include_issues=True
+    ) == {
+        "data": expected_data,
+        "issues": [
+            {
+                "config_entry_id": None,
+                "config_subentry_id": None,
+                "created": "2025-07-09T14:00:00+00:00",
+                "dismissed_version": None,
+                "domain": "fake_integration",
+                "is_persistent": False,
+                "issue_id": "non_persistent_issue",
+            },
+            {
+                "breaks_in_ha_version": None,
+                "config_entry_id": None,
+                "config_subentry_id": None,
+                "created": "2025-07-09T14:00:00+00:00",
+                "data": {"key": "value"},
+                "dismissed_version": None,
+                "domain": "fake_integration",
+                "is_fixable": True,
+                "is_persistent": True,
+                "issue_domain": None,
+                "issue_id": "test_issue",
+                "learn_more_url": None,
+                "severity": "warning",
+                "translation_key": "test_issue",
+                "translation_placeholders": {"name": "value"},
+            },
+        ],
+    }

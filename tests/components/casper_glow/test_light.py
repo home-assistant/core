@@ -10,20 +10,13 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.casper_glow.const import DEFAULT_DIMMING_TIME_MINUTES
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -55,8 +48,8 @@ async def test_turn_on(
     """Test turning on the light."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -71,8 +64,8 @@ async def test_turn_off(
     """Test turning off the light."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -108,7 +101,7 @@ async def test_color_mode(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     # color_mode is None until the device reports its state
-    assert state.attributes.get(ATTR_COLOR_MODE) is None
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_MODE) is None
     # supported_color_modes is a static class attribute, always present
     assert ColorMode.BRIGHTNESS in state.attributes["supported_color_modes"]
 
@@ -134,8 +127,11 @@ async def test_brightness_snap_to_nearest(
     """Test that brightness values map correctly to device percentages."""
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_BRIGHTNESS: ha_brightness},
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            LightServiceArgument.BRIGHTNESS: ha_brightness,
+        },
         blocking=True,
     )
 
@@ -156,15 +152,15 @@ async def test_brightness_update_via_callback(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 153
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 153
 
 
 @pytest.mark.usefixtures("config_entry")
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "turn_on"),
-        (SERVICE_TURN_OFF, "turn_off"),
+        (LightService.TURN_ON, "turn_on"),
+        (LightService.TURN_OFF, "turn_off"),
     ],
 )
 async def test_command_error(
@@ -185,7 +181,7 @@ async def test_command_error(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -207,8 +203,8 @@ async def test_state_update_via_callback_after_command_failure(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 

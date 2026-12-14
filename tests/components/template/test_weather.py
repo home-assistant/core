@@ -14,7 +14,11 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import template
-from homeassistant.components.template.const import CONF_PICTURE, DOMAIN
+from homeassistant.components.template.const import (
+    CONF_PICTURE,
+    DOMAIN,
+    WEATHER_DEPRECATED_OPTIONS,
+)
 from homeassistant.components.template.weather import DEFAULT_NAME
 from homeassistant.components.weather import (
     DOMAIN as WEATHER_DOMAIN,
@@ -24,14 +28,13 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     CONF_ICON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -44,6 +47,7 @@ from .conftest import (
     assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
+    get_issues_with_prefix,
     make_test_trigger,
     setup_entity,
     setup_mock_template_entity_restore_state,
@@ -223,7 +227,7 @@ async def test_template_state_text(hass: HomeAssistant) -> None:
             WeatherEntityStateAttribute.APPARENT_TEMPERATURE,
             25,
         ),
-        ("sensor.attribution", ATTR_ATTRIBUTION, "Custom"),
+        ("sensor.attribution", EntityStateAttribute.ATTRIBUTION, "Custom"),
         ("sensor.cloud_coverage", WeatherEntityStateAttribute.CLOUD_COVERAGE, 75),
         ("sensor.dew_point", WeatherEntityStateAttribute.DEW_POINT, 2.2),
         ("sensor.humidity", WeatherEntityStateAttribute.HUMIDITY, 60),
@@ -937,7 +941,7 @@ async def test_trigger_entity_restore_state_fail(
                 ),
                 **TEST_LEGACY_REQUIRED,
             },
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:check",
         ),
         (
@@ -948,7 +952,7 @@ async def test_trigger_entity_restore_state_fail(
                 ),
                 **TEST_LEGACY_REQUIRED,
             },
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "check.jpg",
         ),
     ],
@@ -1118,3 +1122,28 @@ async def test_attributes_template_with_blocked_attributes(
 
     error = f"Unsupported attribute(s) found for {TEST_WEATHER.entity_id}: {attribute}"
     assert error in caplog.text
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(TEST_LEGACY_REQUIRED, id="deprecated"),
+        pytest.param(TEST_MODERN_REQUIRED, id="modern"),
+    ],
+)
+@pytest.mark.usefixtures("setup_weather")
+async def test_deprecated_template_options_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a repair issue is created only for deprecated *_template options."""
+    assert (
+        get_issues_with_prefix(
+            issue_registry, WEATHER_DEPRECATED_OPTIONS.translation_key
+        )
+        == snapshot
+    )

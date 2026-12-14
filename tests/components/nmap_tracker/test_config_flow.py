@@ -8,14 +8,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.device_tracker import (
-    CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
-)
+from homeassistant.components.device_tracker import CONF_CONSIDER_HOME
 from homeassistant.components.nmap_tracker.const import (
     CONF_HOME_INTERVAL,
     CONF_HOSTS_EXCLUDE,
     CONF_HOSTS_LIST,
+    CONF_INTERVAL_SECONDS,
     CONF_MAC_EXCLUDE,
     CONF_OPTIONS,
     DEFAULT_OPTIONS,
@@ -56,7 +54,7 @@ async def test_form(hass: HomeAssistant, hosts: str) -> None:
     assert result["errors"] == {}
 
     schema_defaults = result["data_schema"]({})
-    assert CONF_SCAN_INTERVAL not in schema_defaults
+    assert CONF_INTERVAL_SECONDS not in schema_defaults
 
     with patch(
         "homeassistant.components.nmap_tracker.async_setup_entry",
@@ -294,14 +292,20 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
 
+    for key in (CONF_HOSTS_EXCLUDE, CONF_MAC_EXCLUDE):
+        marker = next(
+            marker for marker in result["data_schema"].schema if marker == key
+        )
+        assert marker.description["suggested_value"] == config_entry.options[key]
+
     assert result["data_schema"]({}) == {
-        CONF_HOSTS_EXCLUDE: ["4.4.4.4"],
+        CONF_HOSTS_EXCLUDE: [],
         CONF_HOME_INTERVAL: 3,
         CONF_HOSTS_LIST: ["192.168.1.0/24"],
         CONF_CONSIDER_HOME: 180,
-        CONF_SCAN_INTERVAL: 120,
+        CONF_INTERVAL_SECONDS: 120,
         CONF_OPTIONS: "-n -sn -PR -T4 --min-rate 10 --host-timeout 5s",
-        CONF_MAC_EXCLUDE: ["00:00:00:00:00:00", "11:22:33:44:55:66"],
+        CONF_MAC_EXCLUDE: [],
     }
 
     with patch(
@@ -316,7 +320,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
                 CONF_CONSIDER_HOME: 500,
                 CONF_OPTIONS: "-sn",
                 CONF_HOSTS_EXCLUDE: ["4.4.4.4", "5.5.5.5"],
-                CONF_SCAN_INTERVAL: 10,
+                CONF_INTERVAL_SECONDS: 10,
                 CONF_MAC_EXCLUDE: ["00:00:00:00:00:00", "11:22:33:44:55:66"],
             },
         )
@@ -329,7 +333,75 @@ async def test_options_flow(hass: HomeAssistant) -> None:
         CONF_CONSIDER_HOME: 500,
         CONF_OPTIONS: "-sn",
         CONF_HOSTS_EXCLUDE: ["4.4.4.4", "5.5.5.5"],
-        CONF_SCAN_INTERVAL: 10,
+        CONF_INTERVAL_SECONDS: 10,
         CONF_MAC_EXCLUDE: ["00:00:00:00:00:00", "11:22:33:44:55:66"],
     }
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "excludes",
+    [
+        pytest.param({}, id="omitted"),
+        pytest.param({CONF_HOSTS_EXCLUDE: [], CONF_MAC_EXCLUDE: []}, id="empty_lists"),
+    ],
+)
+async def test_clear_excludes(
+    hass: HomeAssistant, excludes: dict[str, list[str]]
+) -> None:
+    """Test clearing exclusions persists when reopening the options form."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={},
+        options=USER_INPUT,
+        version=1,
+        minor_version=2,
+    )
+    config_entry.add_to_hass(hass)
+    hass.set_state(CoreState.stopped)
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+
+    user_input = {
+        CONF_HOSTS_LIST: USER_INPUT[CONF_HOSTS_LIST],
+        CONF_HOME_INTERVAL: 3,
+        CONF_OPTIONS: DEFAULT_OPTIONS,
+        **excludes,
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options[CONF_HOSTS_EXCLUDE] == []
+    assert config_entry.options[CONF_MAC_EXCLUDE] == []
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"]
+    assert schema({})[CONF_HOSTS_EXCLUDE] == []
+    assert schema({})[CONF_MAC_EXCLUDE] == []
+    for key in (CONF_HOSTS_EXCLUDE, CONF_MAC_EXCLUDE):
+        marker = next(marker for marker in schema.schema if marker == key)
+        assert marker.description["suggested_value"] == []
+
+
+async def test_form_without_excludes(hass: HomeAssistant) -> None:
+    """Test removing the suggested exclusion during initial configuration."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    user_input = {
+        CONF_HOSTS_LIST: ["192.168.1.0/24"],
+        CONF_HOME_INTERVAL: 0,
+        CONF_OPTIONS: DEFAULT_OPTIONS,
+    }
+    with _patch_setup_entry():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][CONF_HOSTS_EXCLUDE] == []
+    assert result["options"][CONF_MAC_EXCLUDE] == []

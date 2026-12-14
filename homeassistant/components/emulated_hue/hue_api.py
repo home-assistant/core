@@ -40,6 +40,7 @@ from homeassistant.components.fan import (
     FanEntityStateAttribute,
     FanServiceArgument,
 )
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.components.humidifier import (
     HumidifierEntityStateAttribute,
@@ -60,7 +61,6 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_CLOSED,
@@ -68,6 +68,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Event, EventStateChangedData, State
 from homeassistant.helpers.event import async_track_state_change_event
@@ -463,7 +464,9 @@ class HueOneLightChangeView(HomeAssistantView):
                 # Convert 0-254 to 0-100
                 level = (parsed[STATE_BRIGHTNESS] / HUE_API_STATE_BRI_MAX) * 100
                 parsed[STATE_BRIGHTNESS] = round(level)
-                parsed[STATE_ON] = True
+                parsed[STATE_ON] = (
+                    entity.domain != cover.DOMAIN or parsed[STATE_BRIGHTNESS] > 0
+                )
 
         # Choose general HA domain
         domain = core.DOMAIN
@@ -475,7 +478,7 @@ class HueOneLightChangeView(HomeAssistantView):
         service: str | None = SERVICE_TURN_ON if parsed[STATE_ON] else SERVICE_TURN_OFF
 
         # Construct what we need to send to the service
-        data: dict[str, Any] = {ATTR_ENTITY_ID: entity_id}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: entity_id}
 
         # If the requested entity is a light, set the brightness, hue,
         # saturation and color temp
@@ -607,8 +610,8 @@ class HueOneLightChangeView(HomeAssistantView):
         if turn_on_needed:
             await hass.services.async_call(
                 core.DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: entity_id},
+                HomeAssistantService.TURN_ON,
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=False,
             )
 
@@ -620,8 +623,13 @@ class HueOneLightChangeView(HomeAssistantView):
             if state_will_change:
                 # Wait for the state to change.
                 await wait_for_state_change_or_timeout(
-                    hass, entity_id, STATE_CACHED_TIMEOUT
+                    hass, entity_id, STATE_CHANGE_WAIT_TIMEOUT
                 )
+
+        # Cover positions use percentages internally, but Hue responses and the
+        # state cache must retain the original Hue brightness scale.
+        if entity.domain == cover.DOMAIN and parsed[STATE_BRIGHTNESS] is not None:
+            parsed[STATE_BRIGHTNESS] = int(request_json[HUE_API_STATE_BRI])
 
         # Create success responses for all received keys
         json_response = [
@@ -668,11 +676,14 @@ def get_entity_state_dict(config: Config, entity: State) -> dict[str, Any]:
             # Handle the case where the entity is listed
             # in config.off_maps_to_on_domains.
             cached_state = entry_state
-        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and entry_state[
-            STATE_ON
-        ] == _hass_to_hue_state(entity):
-            # We only want to use the cache if the actual state of the entity
-            # is in sync so that it can be detected as an error by Alexa.
+        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and (
+            entry_state[STATE_ON] == _hass_to_hue_state(entity)
+            or (
+                entity.domain == cover.DOMAIN and entity.state in ("opening", "closing")
+            )
+        ):
+            # Use the requested state while a cover is moving; otherwise
+            # require the actual on/off state to match the cached state.
             cached_state = entry_state
         else:
             # Remove the now stale cached entry.
@@ -952,7 +963,7 @@ async def wait_for_state_change_or_timeout(
     unsub = async_track_state_change_event(hass, [entity_id], _async_event_changed)
 
     try:
-        async with asyncio.timeout(STATE_CHANGE_WAIT_TIMEOUT):
+        async with asyncio.timeout(timeout):
             await ev.wait()
     except TimeoutError:
         pass

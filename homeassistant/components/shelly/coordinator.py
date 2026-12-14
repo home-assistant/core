@@ -2,13 +2,13 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast, override
 
 from aioshelly.ble import async_ensure_ble_enabled, async_stop_scanner
 from aioshelly.block_device import BlockDevice, BlockUpdateType
-from aioshelly.const import DEFAULT_HTTPS_PORT, MODEL_VALVE
+from aioshelly.const import MODEL_VALVE
 from aioshelly.exceptions import (
     DeviceConnectionError,
     InvalidAuthError,
@@ -20,11 +20,13 @@ from aioshelly.rpc_device.models import ShellyLedStripEffect
 from aioshelly.rpc_device.utils import bluetooth_mac_from_primary_mac
 from propcache.api import cached_property
 
-from homeassistant.components.bluetooth import async_remove_scanner
+from homeassistant.components.bluetooth import (
+    async_remote_scanner_enabled,
+    async_remove_scanner,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_ID,
-    CONF_HOST,
     CONF_MODEL,
     EVENT_HOMEASSISTANT_STOP,
     Platform,
@@ -75,11 +77,11 @@ from .const import (
 )
 from .repairs import async_create_issue_unsupported_firmware
 from .utils import (
+    async_get_stale_rpc_ircode_entries,
     async_manage_coiot_issues_task,
     get_block_device_sleep_period,
     get_device_entry_gen,
-    get_host,
-    get_http_port,
+    get_device_url,
     get_rpc_device_wakeup_period,
     get_rpc_key,
     get_rpc_ws_url,
@@ -88,6 +90,9 @@ from .utils import (
     is_rpc_ble_scanner_supported,
     update_device_fw_info,
 )
+
+# The camera accepts 6 connections, leave room for Home Assistant's own calls.
+MAX_STORAGE_REQUESTS = 4
 
 
 @dataclass
@@ -106,6 +111,9 @@ class ShellyEntryData:
     rpc_supports_scripts: bool | None = None
     rpc_zigbee_firmware: bool | None = None
     unsupported_firmware: bool = False
+    storage_semaphore: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(MAX_STORAGE_REQUESTS)
+    )
 
 
 type ShellyConfigEntry = ConfigEntry[ShellyEntryData]
@@ -119,6 +127,7 @@ RPC_CONFIG_STATE_KEYS: dict[str, frozenset[str] | None] = {
     "ui": None,
     "switch": frozenset({"in_locked"}),
     "cover": frozenset({"in_locked"}),
+    "thermostat": frozenset({"enable", "target_C", "target_F"}),
 }
 
 
@@ -172,9 +181,7 @@ class ShellyCoordinatorBase[_DeviceT: BlockDevice | RpcDevice](
     @cached_property
     def configuration_url(self) -> str:
         """Return the configuration URL for the device."""
-        port = get_http_port(self.config_entry.data)
-        scheme = "https" if port == DEFAULT_HTTPS_PORT else "http"
-        return f"{scheme}://{get_host(self.config_entry.data[CONF_HOST])}:{port}"
+        return get_device_url(self.config_entry.data)
 
     @cached_property
     def model(self) -> str:
@@ -319,6 +326,8 @@ class ShellyBlockCoordinator(ShellyCoordinatorBase[BlockDevice]):
         self._last_input_events_count: dict = {}
         self._last_target_temp: float | None = None
         self._push_update_failures: int = 0
+        # Repairs survive a reload, but the failure counter does not
+        self._push_update_received: bool = False
         self._input_event_listeners: list[Callable[[dict[str, Any]], None]] = []
 
         entry.async_on_unload(
@@ -465,7 +474,10 @@ class ShellyBlockCoordinator(ShellyCoordinatorBase[BlockDevice]):
                 eager_start=True,
             )
         elif update_type is BlockUpdateType.COAP_PERIODIC:
-            if self._push_update_failures >= MAX_PUSH_UPDATE_FAILURES:
+            if (
+                not self._push_update_received
+                or self._push_update_failures >= MAX_PUSH_UPDATE_FAILURES
+            ):
                 ir.async_delete_issue(
                     self.hass,
                     DOMAIN,
@@ -476,6 +488,7 @@ class ShellyBlockCoordinator(ShellyCoordinatorBase[BlockDevice]):
                     DOMAIN,
                     COIOT_UNCONFIGURED_ISSUE_ID.format(unique=self.mac),
                 )
+            self._push_update_received = True
             self._push_update_failures = 0
         elif update_type is BlockUpdateType.COAP_REPLY:
             self._push_update_failures += 1
@@ -839,11 +852,20 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             self.connected = True
             try:
                 await self._async_run_connected_events()
-            except DeviceConnectionError as err:
+            except (DeviceConnectionError, RpcCallError) as err:
                 LOGGER.error(
                     "Error running connected events for device %s: %s", self.name, err
                 )
                 self.last_update_success = False
+        if (
+            not self.sleep_period
+            and self.device.firmware_supported
+            and self.config_entry.state is ConfigEntryState.LOADED
+            and async_get_stale_rpc_ircode_entries(
+                self.hass, self.config_entry.entry_id, self.mac, self.device.status
+            )
+        ):
+            self._async_schedule_reload()
 
     async def _async_run_connected_events(self) -> None:
         """Run connected events.
@@ -879,6 +901,10 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
             if ble_scanner_mode == BLEScannerMode.DISABLED and self.connected:
                 await async_stop_scanner(self.device)
                 async_remove_scanner(self.hass, self.bluetooth_source)
+                return
+            if not async_remote_scanner_enabled(
+                self.hass, self.bluetooth_source, self.config_entry.entry_id
+            ):
                 return
             if await async_ensure_ble_enabled(self.device):
                 # BLE enable required a reboot, don't bother connecting
@@ -968,7 +994,15 @@ class ShellyRpcCoordinator(ShellyCoordinatorBase[RpcDevice]):
                 if not self.sleep_period and is_rpc_ble_scanner_supported(
                     self.config_entry
                 ):
-                    await async_stop_scanner(self.device)
+                    try:
+                        await async_stop_scanner(self.device)
+                    except RpcCallError as err:
+                        # The device rejects calls while it is rebooting
+                        LOGGER.debug(
+                            "Error stopping BLE scanner for device %s: %s",
+                            self.name,
+                            err,
+                        )
                 await super().shutdown()
             except InvalidAuthError:
                 self.config_entry.async_start_reauth(self.hass)

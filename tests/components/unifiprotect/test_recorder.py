@@ -14,7 +14,7 @@ from homeassistant.components.unifiprotect.const import (
     ATTR_SMART_DETECT_TYPES,
 )
 from homeassistant.components.unifiprotect.event import EVENT_DESCRIPTIONS
-from homeassistant.const import ATTR_FRIENDLY_NAME, Platform
+from homeassistant.const import EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 
 from .utils import (
@@ -79,4 +79,4 @@ async def test_exclude_attributes(
         for state in entity_states:
             assert ATTR_EVENT_ID not in state.attributes
             assert ATTR_SMART_DETECT_TYPES not in state.attributes
-            assert ATTR_FRIENDLY_NAME in state.attributes
+            assert EntityStateAttribute.FRIENDLY_NAME in state.attributes

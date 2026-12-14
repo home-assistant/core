@@ -14,10 +14,8 @@ from yarl import URL
 
 from homeassistant.components.unifi.const import CONF_SITE_ID, DOMAIN
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import (
@@ -123,7 +121,7 @@ async def test_device_updates(
 
     device_1_state = hass.states.get("update.device_1_firmware")
     assert device_1_state.state == STATE_ON
-    assert device_1_state.attributes[ATTR_IN_PROGRESS] is False
+    assert device_1_state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
 
     # Simulate start of update
 
@@ -133,9 +131,15 @@ async def test_device_updates(
 
     device_1_state = hass.states.get("update.device_1_firmware")
     assert device_1_state.state == STATE_ON
-    assert device_1_state.attributes[ATTR_INSTALLED_VERSION] == "4.0.42.10433"
-    assert device_1_state.attributes[ATTR_LATEST_VERSION] == "4.3.17.11279"
-    assert device_1_state.attributes[ATTR_IN_PROGRESS] is True
+    assert (
+        device_1_state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "4.0.42.10433"
+    )
+    assert (
+        device_1_state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == "4.3.17.11279"
+    )
+    assert device_1_state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is True
 
     # Simulate update finished
 
@@ -147,9 +151,15 @@ async def test_device_updates(
 
     device_1_state = hass.states.get("update.device_1_firmware")
     assert device_1_state.state == STATE_OFF
-    assert device_1_state.attributes[ATTR_INSTALLED_VERSION] == "4.3.17.11279"
-    assert device_1_state.attributes[ATTR_LATEST_VERSION] == "4.3.17.11279"
-    assert device_1_state.attributes[ATTR_IN_PROGRESS] is False
+    assert (
+        device_1_state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == "4.3.17.11279"
+    )
+    assert (
+        device_1_state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
+        == "4.3.17.11279"
+    )
+    assert device_1_state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
     updated_device_entry = device_registry.async_get(device_entry.id)
     assert updated_device_entry is not None
     assert updated_device_entry.sw_version == "4.3.17.11279"
@@ -362,8 +372,8 @@ async def test_ips_engine_updates(
 
     state = hass.states.get(IPS_ENGINE_ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "6"
-    assert state.attributes[ATTR_LATEST_VERSION] == "6"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "6"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "6"
 
     # Queued engine upgrade applied
     gateway["suricata_version"] = 8
@@ -371,8 +381,8 @@ async def test_ips_engine_updates(
 
     state = hass.states.get(IPS_ENGINE_ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "8"
-    assert state.attributes[ATTR_LATEST_VERSION] == "8"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "8"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "8"
 
     # Engine no longer reported, the entity is removed
     del gateway["suricata_version"]

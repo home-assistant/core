@@ -7,20 +7,8 @@ import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SwitchService,
-)
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    EntityCategory,
-    Platform,
-    TargetKey,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -67,9 +55,12 @@ async def test_on_off_commands(
     state = hass.states.get(entity_id)
     assert state
 
-    data = {ATTR_ENTITY_ID: entity_id}
+    data = {TargetKey.ENTITY_ID: entity_id}
 
-    services = ((SERVICE_TURN_ON, STATE_ON, "1"), (SERVICE_TURN_OFF, STATE_OFF, "0"))
+    services = (
+        (SwitchService.TURN_ON, STATE_ON, "1"),
+        (SwitchService.TURN_OFF, STATE_OFF, "0"),
+    )
     for count, (service, new_state, new_value) in enumerate(services):
         await hass.services.async_call(SWITCH_DOMAIN, service, data, blocking=True)
         robot._update_data({updated_field: new_value}, partial=True)
@@ -91,9 +82,12 @@ async def test_feeder_robot_switch(
     switch = hass.states.get(gravity_mode_switch)
     assert switch.state == STATE_OFF
 
-    data = {ATTR_ENTITY_ID: gravity_mode_switch}
+    data = {TargetKey.ENTITY_ID: gravity_mode_switch}
 
-    services = ((SERVICE_TURN_ON, STATE_ON, True), (SERVICE_TURN_OFF, STATE_OFF, False))
+    services = (
+        (SwitchService.TURN_ON, STATE_ON, True),
+        (SwitchService.TURN_OFF, STATE_OFF, False),
+    )
     for count, (service, new_state, new_value) in enumerate(services):
         await hass.services.async_call(SWITCH_DOMAIN, service, data, blocking=True)
         robot._update_data({"state": {"info": {"gravity": new_value}}}, partial=True)
@@ -139,7 +133,7 @@ async def test_litter_robot_5_all_entities(
         pytest.param(
             "switch.test_sunday_sleep_mode",
             STATE_ON,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             False,
             0,
             id="sunday_turn_off",
@@ -147,7 +141,7 @@ async def test_litter_robot_5_all_entities(
         pytest.param(
             "switch.test_friday_sleep_mode",
             STATE_OFF,
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             True,
             5,
             id="friday_turn_on",
@@ -174,7 +168,7 @@ async def test_litter_robot_5_sleep_mode_switches(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     robot.set_sleep_mode.assert_awaited_once_with(

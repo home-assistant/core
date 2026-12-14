@@ -13,15 +13,11 @@ from PyViCare.PyViCareUtils import (
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_TENTHS,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_TENTHS, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -113,7 +109,7 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = VICARE_TEMP_HEATING_MIN
     _attr_max_temp = VICARE_TEMP_HEATING_MAX
-    _attr_target_temperature_step = PRECISION_WHOLE
+    _attr_target_temperature_step: float = PRECISION_WHOLE
     _attr_translation_key = "heating"
     _current_action: HVACAction | None = None
     _current_mode: str | None = None
@@ -164,6 +160,13 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
                 self._attr_native_target_temperature = (
                     self._api.getActiveProgramTemperature()
                 )
+
+            stepping: float | None = None
+            with suppress(PyViCareNotSupportedFeatureError):
+                stepping = self._api.getActiveProgramStepping()
+            self._attr_target_temperature_step = (
+                stepping if stepping is not None else PRECISION_WHOLE
+            )
 
             with suppress(PyViCareNotSupportedFeatureError):
                 self._attributes["active_vicare_mode"] = self._current_mode = (
@@ -276,7 +279,7 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             self._api.setProgramTemperature(self._current_program, temp)
             self._attr_native_target_temperature = temp
 

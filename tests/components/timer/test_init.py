@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -13,9 +14,11 @@ from pytest_homeassistant.common import (
     MockUser,
     async_capture_events,
     async_fire_time_changed,
+    import_and_test_deprecated_constant_enum,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import timer
 from homeassistant.components.timer import (
     CONF_DURATION,
     CONF_ICON,
@@ -464,17 +467,6 @@ async def test_start_service(hass: HomeAssistant) -> None:
 
     with pytest.raises(
         ServiceValidationError,
-        match="Cannot change timer timer.test1 beyond its duration",
-    ):
-        await hass.services.async_call(
-            DOMAIN,
-            TimerService.CHANGE,
-            {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 20},
-            blocking=True,
-        )
-
-    with pytest.raises(
-        ServiceValidationError,
         match="Cannot change timer timer.test1 to a negative remaining time",
     ):
         await hass.services.async_call(
@@ -525,6 +517,29 @@ async def test_start_service(hass: HomeAssistant) -> None:
             ).isoformat(),
             TimerEntityStateAttribute.LAST_TRANSITION: "started",  # Change does not set last_transition
             TimerEntityStateAttribute.REMAINING: "0:00:14",
+        }
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        TimerService.CHANGE,
+        {TargetKey.ENTITY_ID: "timer.test1", TimerServiceArgument.DURATION: 20},
+        blocking=True,
+    )
+    state = hass.states.get("timer.test1")
+    assert state
+    assert state.state == STATUS_ACTIVE
+    # Extending beyond the duration grows the duration to the new remaining time
+    assert (
+        state.attributes
+        == {
+            TimerEntityStateAttribute.EDITABLE: False,
+            TimerEntityStateAttribute.DURATION: "0:00:34",
+            TimerEntityStateAttribute.FINISHES_AT: (
+                utcnow() + timedelta(seconds=34)
+            ).isoformat(),
+            TimerEntityStateAttribute.LAST_TRANSITION: "started",  # Change does not set last_transition
+            TimerEntityStateAttribute.REMAINING: "0:00:34",
         }
     )
 
@@ -1637,3 +1652,40 @@ async def test_change_does_not_orphan_the_expiry_callback(
         await hass.async_block_till_done()
 
     assert len(expiries) == 1
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(timer, id="timer"),
+        pytest.param(timer.const, id="timer.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(TimerService.CANCEL, id="SERVICE_CANCEL"),
+        pytest.param(TimerService.CHANGE, id="SERVICE_CHANGE"),
+        pytest.param(TimerService.FINISH, id="SERVICE_FINISH"),
+        pytest.param(TimerService.PAUSE, id="SERVICE_PAUSE"),
+        pytest.param(TimerService.START, id="SERVICE_START"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: TimerService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, timer, TimerService.RELOAD, "SERVICE_", "2028.2.0"
+    )

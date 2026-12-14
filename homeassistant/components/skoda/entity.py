@@ -1,6 +1,7 @@
 """Entity base for the Škoda integration."""
 
 from collections.abc import Awaitable
+from dataclasses import dataclass
 from typing import Any
 
 from skoda_public_api.api_layer.exceptions import OpenApiError, OpenApiTimeoutError
@@ -9,10 +10,12 @@ from skoda_public_api.models.air_conditioning import AirConditioning
 from skoda_public_api.models.auxiliary_heating import AuxiliaryHeating
 from skoda_public_api.models.charging import Charging
 from skoda_public_api.models.driving_range import FuelStatus
-from skoda_public_api.models.vehicle import Odometer, VehicleObject
+from skoda_public_api.models.enums import VehicleCapability, VehicleOperationName
+from skoda_public_api.models.vehicle import Odometer, VehicleObject, VehicleResponse
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -23,6 +26,25 @@ _COMMAND_ERRORS: dict[int | None, str] = {
     429: "rate_limit_exceeded",
     504: "vehicle_not_responding",
 }
+
+
+@dataclass(frozen=True, kw_only=True)
+class SkodaEntityDescription(EntityDescription):
+    """Describes a Škoda entity that controls the vehicle."""
+
+    required_capabilities: frozenset[VehicleCapability]
+    required_operations: frozenset[VehicleOperationName]
+
+    def is_supported(self, vehicle_response: VehicleResponse) -> bool:
+        """Return whether the vehicle supports this entity.
+
+        The operations list can be temporarily unavailable, in which case only
+        the capabilities are checked so a transient error does not hide the entity.
+        """
+        if not self.required_capabilities <= vehicle_response.supported_capabilities():
+            return False
+        operations = vehicle_response.supported_operations()
+        return operations is None or self.required_operations <= operations
 
 
 class SkodaEntity(CoordinatorEntity[SkodaUpdateCoordinator]):
