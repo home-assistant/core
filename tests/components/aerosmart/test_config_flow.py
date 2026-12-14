@@ -24,6 +24,7 @@ from homeassistant.components.modbus import async_get_temporary_unit
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 
 from .conftest import MockModbusApi
 
@@ -238,6 +239,27 @@ async def test_cannot_connect(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     mock_setup_entry.assert_called_once()
+
+
+@pytest.mark.usefixtures("mock_modbus_unit_ventilation", "mock_modbus_unit_heat_pump")
+async def test_unrelated_error_is_not_cannot_connect(
+    hass: HomeAssistant,
+    mock_modbus_api: MockModbusApi,
+) -> None:
+    """An error that is not about the connection is not shown as cannot_connect."""
+    mock_modbus_api.temporary_unit.side_effect = HomeAssistantError("other")
+
+    flow_id = await _start_flow(hass, TYPE_TCP)
+    with pytest.raises(HomeAssistantError, match="other"):
+        await hass.config_entries.flow.async_configure(
+            flow_id,
+            {
+                CONF_HOST: "1.2.3.4",
+                CONF_PORT: 502,
+                CONF_UNIT_VENTILATION: 1,
+                CONF_UNIT_HEAT_PUMP: 2,
+            },
+        )
 
 
 @pytest.mark.parametrize(
