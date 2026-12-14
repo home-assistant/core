@@ -27,7 +27,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_SSL, TargetKey
 from homeassistant.core import HomeAssistant
 
-from .const import MOCK_USER_DATA
+from .const import MOCK_FB_SERVICES, MOCK_USER_DATA
 
 
 async def test_setup(
@@ -138,30 +138,17 @@ async def test_setup_fail(hass: HomeAssistant, error) -> None:
     assert entry.error_reason_translation_key == "error_connecting"
 
 
-@pytest.mark.parametrize(
-    "target",
-    [
-        pytest.param(
-            "homeassistant.components.fritz.coordinator.FritzConnectionCached",
-            id="loading_descriptions",
-        ),
-        pytest.param(
-            "homeassistant.components.fritz.coordinator.AvmWrapper.async_get_upnp_configuration",
-            id="upnp_check",
-        ),
-    ],
-)
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
-async def test_setup_retry_after_timeout(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, target: str
+async def test_setup_retry_after_timeout_loading_descriptions(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test setup is retried and recovers when the box answers too slowly."""
+    """Test setup is retried and recovers when loading the descriptions times out."""
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
     with patch(
-        target,
+        "homeassistant.components.fritz.coordinator.FritzConnectionCached",
         side_effect=ReadTimeout("Read timed out. (read timeout=60.0)"),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
@@ -170,6 +157,37 @@ async def test_setup_retry_after_timeout(
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert entry.error_reason_translation_key == "error_connecting"
 
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
+async def test_setup_retry_after_timeout_upnp_check(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, fc_class_mock
+) -> None:
+    """Test a timeout in the UPnP service call is retried and recovers."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    fc_class_mock().override_services(
+        {
+            **MOCK_FB_SERVICES,
+            "X_AVM-DE_UPnP1": {
+                "GetInfo": ReadTimeout("Read timed out. (read timeout=60.0)")
+            },
+        }
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "error_connecting"
+
+    fc_class_mock().override_services(MOCK_FB_SERVICES)
     freezer.tick(timedelta(seconds=10))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
