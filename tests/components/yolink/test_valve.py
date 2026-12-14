@@ -12,9 +12,9 @@ from yolink.devices import create_device
 from yolink.http_client import YoLinkHttpClient
 from yolink.model import BRDP
 
-from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN, SERVICE_OPEN_VALVE
+from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN, ValveService
 from homeassistant.components.yolink.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -78,7 +78,10 @@ async def test_open_valve_sends_one_command(
     client.execute.reset_mock()
 
     await hass.services.async_call(
-        VALVE_DOMAIN, SERVICE_OPEN_VALVE, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        VALVE_DOMAIN,
+        ValveService.OPEN,
+        target={TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
     )
 
     client.execute.assert_awaited_once()
