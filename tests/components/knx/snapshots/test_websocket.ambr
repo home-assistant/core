@@ -2019,6 +2019,24 @@
           'state': dict({
             'required': True,
           }),
+          'validDPTs': list([
+            dict({
+              'main': 20,
+              'sub': 102,
+            }),
+            dict({
+              'main': 20,
+              'sub': 105,
+            }),
+            dict({
+              'main': 20,
+              'sub': 107,
+            }),
+            dict({
+              'main': 20,
+              'sub': 116,
+            }),
+          ]),
           'write': False,
         }),
         'required': True,

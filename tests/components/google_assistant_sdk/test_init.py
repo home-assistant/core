@@ -1,13 +1,16 @@
 """Tests for Google Assistant SDK."""
 
 import asyncio
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 import http
 import time
-from unittest.mock import call, patch
+from typing import Any
+from unittest.mock import MagicMock, call, patch
 
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
+from gassist_text import AssistEvent, DialogStateEvent, MicrophoneMode
 from grpc import RpcError
 import pytest
 from pytest_homeassistant.common import (
@@ -21,6 +24,9 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from homeassistant.components import conversation
 from homeassistant.components.google_assistant_sdk import DOMAIN
 from homeassistant.components.google_assistant_sdk.const import SUPPORTED_LANGUAGE_CODES
+from homeassistant.components.google_assistant_sdk.conversation import (
+    UNLOAD_CLOSE_TIMEOUT,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant
@@ -31,7 +37,12 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.setup import async_setup_component
 
-from .conftest import ComponentSetup, ExpectedCredentials
+from .conftest import (
+    ACCESS_TOKEN,
+    ComponentSetup,
+    ExpectedCredentials,
+    MockAssistantClient,
+)
 
 
 async def fetch_api_url(hass_client, url):
@@ -390,6 +401,8 @@ async def test_conversation_agent(
     hass: HomeAssistant,
     setup_integration: ComponentSetup,
     config_entry: MockConfigEntry,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
     """Test the Google Assistant SDK conversation agent."""
     await setup_integration()
@@ -400,26 +413,44 @@ async def test_conversation_agent(
     assert config_entry.state is ConfigEntryState.LOADED
 
     agent = conversation.get_agent_manager(hass).async_get_agent(config_entry.entry_id)
+    assert agent is not None
     assert agent.supported_languages == SUPPORTED_LANGUAGE_CODES
 
     text1 = "tell me a joke"
     text2 = "tell me another one"
-    with patch(
-        "homeassistant.components.google_assistant_sdk.conversation.TextAssistantAsync",
-        autospec=True,
-    ) as mock_text_assistant:
-        await conversation.async_converse(
-            hass, text1, None, Context(), "en-US", config_entry.entry_id
-        )
-        await conversation.async_converse(
-            hass, text2, None, Context(), "en-US", config_entry.entry_id
-        )
+    mock_assistant.steps.extend(
+        [
+            [
+                DialogStateEvent(
+                    text="Joke 1",
+                    conversation_state=b"state-1",
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+            [
+                DialogStateEvent(
+                    text="Joke 2",
+                    conversation_state=b"state-2",
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+        ]
+    )
+    await conversation.async_converse(
+        hass, text1, None, Context(), "en-US", config_entry.entry_id
+    )
+    await conversation.async_converse(
+        hass, text2, None, Context(), "en-US", config_entry.entry_id
+    )
 
     # Assert constructor is called only once since it's reused across requests
-    assert mock_text_assistant.call_count == 1
-    mock_text_assistant.assert_called_once_with(ExpectedCredentials(), "en-US")
-    mock_text_assistant.assert_has_calls([call().assist(text1)])
-    mock_text_assistant.assert_has_calls([call().assist(text2)])
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [ACCESS_TOKEN, ACCESS_TOKEN]
+    assert [c["text_query"] for c in mock_assistant_clients[0].calls] == [text1, text2]
+    assert [c["language_code"] for c in mock_assistant_clients[0].calls] == [
+        "en-US",
+        "en-US",
+    ]
 
 
 async def test_conversation_entity_chat_log(
@@ -427,6 +458,7 @@ async def test_conversation_entity_chat_log(
     setup_integration: ComponentSetup,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    mock_assistant: MagicMock,
 ) -> None:
     """Test the conversation entity stores the answer in the chat log."""
     await setup_integration()
@@ -436,14 +468,18 @@ async def test_conversation_entity_chat_log(
     )
     assert entity_id is not None
 
-    with patch(
-        "homeassistant.components.google_assistant_sdk.conversation.TextAssistantAsync",
-        autospec=True,
-    ) as mock_text_assistant:
-        mock_text_assistant.return_value.assist.return_value = ("A joke", None, None)
-        result = await conversation.async_converse(
-            hass, "tell me a joke", None, Context(), "en-US", entity_id
-        )
+    mock_assistant.steps.append(
+        [
+            DialogStateEvent(
+                text="A joke",
+                conversation_state=b"state-1",
+                microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+            )
+        ]
+    )
+    result = await conversation.async_converse(
+        hass, "tell me a joke", None, Context(), "en-US", entity_id
+    )
 
     assert result.response.speech["plain"]["speech"] == "A joke"
     with (
@@ -463,6 +499,8 @@ async def test_conversation_agent_refresh_token(
     config_entry: MockConfigEntry,
     setup_integration: ComponentSetup,
     aioclient_mock: AiohttpClientMocker,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
     """Test the Google Assistant SDK conversation agent when token is expired."""
     await setup_integration()
@@ -474,49 +512,63 @@ async def test_conversation_agent_refresh_token(
 
     text1 = "tell me a joke"
     text2 = "tell me another one"
-    with patch(
-        "homeassistant.components.google_assistant_sdk.conversation.TextAssistantAsync",
-        autospec=True,
-    ) as mock_text_assistant:
-        await conversation.async_converse(
-            hass, text1, None, Context(), "en-US", config_entry.entry_id
-        )
-
-        # Expire the token between requests
-        config_entry.data["token"]["expires_at"] = time.time() - 3600
-        updated_access_token = "updated-access-token"
-        aioclient_mock.post(
-            "https://oauth2.googleapis.com/token",
-            json={
-                "access_token": updated_access_token,
-                "refresh_token": "updated-refresh-token",
-                "expires_at": time.time() + 3600,
-                "expires_in": 3600,
-            },
-        )
-
-        await conversation.async_converse(
-            hass, text2, None, Context(), "en-US", config_entry.entry_id
-        )
-
-    # Assert constructor is called twice since the token was expired
-    assert mock_text_assistant.call_count == 2
-    mock_text_assistant.assert_has_calls([call(ExpectedCredentials(), "en-US")])
-    mock_text_assistant.assert_has_calls(
-        [call(ExpectedCredentials(updated_access_token), "en-US")]
+    mock_assistant.steps.extend(
+        [
+            [
+                DialogStateEvent(
+                    text="Joke 1",
+                    conversation_state=None,
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+            [
+                DialogStateEvent(
+                    text="Joke 2",
+                    conversation_state=None,
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+        ]
     )
-    mock_text_assistant.assert_has_calls([call().assist(text1)])
-    mock_text_assistant.assert_has_calls([call().assist(text2)])
-    # The replaced assistant is closed rather than left holding its gRPC channel
-    mock_text_assistant.return_value.close.assert_awaited_once()
+    await conversation.async_converse(
+        hass, text1, None, Context(), "en-US", config_entry.entry_id
+    )
+
+    # Expire the token between requests
+    config_entry.data["token"]["expires_at"] = time.time() - 3600
+    updated_access_token = "updated-access-token"
+    aioclient_mock.post(
+        "https://oauth2.googleapis.com/token",
+        json={
+            "access_token": updated_access_token,
+            "refresh_token": "updated-refresh-token",
+            "expires_at": time.time() + 3600,
+            "expires_in": 3600,
+        },
+    )
+
+    await conversation.async_converse(
+        hass, text2, None, Context(), "en-US", config_entry.entry_id
+    )
+
+    # The single client is reused across token refreshes via access_token_provider
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [
+        ACCESS_TOKEN,
+        updated_access_token,
+    ]
+    assert [c["text_query"] for c in mock_assistant_clients[0].calls] == [text1, text2]
+    mock_assistant_clients[0].close.assert_not_awaited()
 
 
 async def test_conversation_agent_language_changed(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     setup_integration: ComponentSetup,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
-    """Test the Google Assistant SDK conversation agent when language is changed."""
+    """Test the conversation agent reuses one client across languages."""
     await setup_integration()
 
     assert await async_setup_component(hass, "homeassistant", {})
@@ -526,38 +578,50 @@ async def test_conversation_agent_language_changed(
 
     text1 = "tell me a joke"
     text2 = "cuéntame un chiste"
-    with patch(
-        "homeassistant.components.google_assistant_sdk.conversation.TextAssistantAsync",
-        autospec=True,
-    ) as mock_text_assistant:
-        await conversation.async_converse(
-            hass, text1, None, Context(), "en-US", config_entry.entry_id
-        )
-        await conversation.async_converse(
-            hass, text2, None, Context(), "es-ES", config_entry.entry_id
-        )
+    mock_assistant.steps.extend(
+        [
+            [
+                DialogStateEvent(
+                    text="Joke",
+                    conversation_state=None,
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+            [
+                DialogStateEvent(
+                    text="Chiste",
+                    conversation_state=None,
+                    microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+                )
+            ],
+        ]
+    )
+    await conversation.async_converse(
+        hass, text1, None, Context(), "en-US", config_entry.entry_id
+    )
+    await conversation.async_converse(
+        hass, text2, None, Context(), "es-ES", config_entry.entry_id
+    )
 
-    # Assert constructor is called twice since the language was changed
-    assert mock_text_assistant.call_count == 2
-    mock_text_assistant.assert_has_calls([call(ExpectedCredentials(), "en-US")])
-    mock_text_assistant.assert_has_calls([call(ExpectedCredentials(), "es-ES")])
-    mock_text_assistant.assert_has_calls([call().assist(text1)])
-    mock_text_assistant.assert_has_calls([call().assist(text2)])
-    # The replaced assistant is closed rather than left holding its gRPC channel
-    mock_text_assistant.return_value.close.assert_awaited_once()
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [ACCESS_TOKEN, ACCESS_TOKEN]
+    assert [
+        (c["language_code"], c["text_query"]) for c in mock_assistant_clients[0].calls
+    ] == [
+        ("en-US", text1),
+        ("es-ES", text2),
+    ]
+    mock_assistant_clients[0].close.assert_not_awaited()
 
 
-async def test_conversation_agent_serializes_requests(
+async def test_conversation_agent_concurrent_requests(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     setup_integration: ComponentSetup,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
-    """Test concurrent conversations do not overlap on the shared assistant.
-
-    The assistant holds the state of a single conversation, and it is closed
-    when it is replaced, so a request must not start while another one is still
-    waiting for its response.
-    """
+    """Test concurrent conversations share the multiplexed channel without blocking."""
     await setup_integration()
 
     assert await async_setup_component(hass, "homeassistant", {})
@@ -565,47 +629,43 @@ async def test_conversation_agent_serializes_requests(
 
     assert config_entry.state is ConfigEntryState.LOADED
 
-    events: list[str] = []
+    both_started = asyncio.Event()
+    in_flight = 0
 
-    async def assist(text: str) -> tuple[str, None, None]:
-        events.append(f"start {text}")
-        await asyncio.sleep(0)
-        events.append(f"end {text}")
-        return (text, None, None)
-
-    async def close() -> None:
-        events.append("close")
-
-    with patch(
-        "homeassistant.components.google_assistant_sdk.conversation.TextAssistantAsync",
-        autospec=True,
-    ) as mock_text_assistant:
-        mock_text_assistant.return_value.assist.side_effect = assist
-        mock_text_assistant.return_value.close.side_effect = close
-        # Different languages, so the second request replaces the assistant
-        await asyncio.gather(
-            conversation.async_converse(
-                hass, "one", None, Context(), "en-US", config_entry.entry_id
-            ),
-            conversation.async_converse(
-                hass, "two", None, Context(), "es-ES", config_entry.entry_id
-            ),
+    async def concurrent_stream(**kwargs: Any) -> AsyncGenerator[AssistEvent]:
+        nonlocal in_flight
+        in_flight += 1
+        if in_flight == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=2)
+        yield DialogStateEvent(
+            text=kwargs["text_query"],
+            conversation_state=None,
+            microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
         )
 
-    # Whichever request runs first creates the assistant, and the other one
-    # changes the language, so it replaces and closes that one. Either order is
-    # valid, but a request has to finish before the next one starts, and the
-    # close has to land between them rather than during a request.
-    assert events in (
-        ["start one", "end one", "close", "start two", "end two"],
-        ["start two", "end two", "close", "start one", "end one"],
+    mock_assistant.stream_handler = concurrent_stream
+    result1, result2 = await asyncio.gather(
+        conversation.async_converse(
+            hass, "one", None, Context(), "en-US", config_entry.entry_id
+        ),
+        conversation.async_converse(
+            hass, "two", None, Context(), "es-ES", config_entry.entry_id
+        ),
     )
+
+    mock_assistant.assert_called_once()
+    assert mock_assistant_clients[0].received_tokens == [ACCESS_TOKEN, ACCESS_TOKEN]
+    assert result1.response.speech["plain"]["speech"] == "one"
+    assert result2.response.speech["plain"]["speech"] == "two"
 
 
 async def test_conversation_agent_closed_on_unload(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     setup_integration: ComponentSetup,
+    mock_assistant: MagicMock,
+    mock_assistant_clients: list[MockAssistantClient],
 ) -> None:
     """Test unloading the entry closes the assistant the agent was holding."""
     await setup_integration()
@@ -615,20 +675,25 @@ async def test_conversation_agent_closed_on_unload(
 
     assert config_entry.state is ConfigEntryState.LOADED
 
-    with patch(
-        "homeassistant.components.google_assistant_sdk.conversation.TextAssistantAsync",
-        autospec=True,
-    ) as mock_text_assistant:
-        await conversation.async_converse(
-            hass, "tell me a joke", None, Context(), "en-US", config_entry.entry_id
-        )
-        mock_text_assistant.return_value.close.assert_not_awaited()
+    mock_assistant.steps.append(
+        [
+            DialogStateEvent(
+                text="A joke",
+                conversation_state=None,
+                microphone_mode=MicrophoneMode.CLOSE_MICROPHONE,
+            )
+        ]
+    )
+    await conversation.async_converse(
+        hass, "tell me a joke", None, Context(), "en-US", config_entry.entry_id
+    )
+    mock_assistant_clients[0].close.assert_not_awaited()
 
-        await hass.config_entries.async_unload(config_entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.NOT_LOADED
-    mock_text_assistant.return_value.close.assert_awaited_once()
+    mock_assistant_clients[0].close.assert_awaited_once_with(grace=UNLOAD_CLOSE_TIMEOUT)
 
 
 async def test_oauth_implementation_not_available(

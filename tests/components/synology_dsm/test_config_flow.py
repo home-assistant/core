@@ -27,6 +27,7 @@ from homeassistant.components.synology_dsm.const import (
     CONF_BACKUP_PATH,
     CONF_BACKUP_SHARE,
     CONF_DEVICE_TOKEN,
+    CONF_MONITOR_EXTERNAL_USB,
     CONF_SNAPSHOT_QUALITY,
     CONF_VOLUMES,
     DEFAULT_VERIFY_SSL,
@@ -323,6 +324,42 @@ async def test_user_2sa(
     assert result["result"].unique_id == SERIAL
     assert result["title"] == HOST
     assert result["data"] == snapshot
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_2sa_form_reopened(hass: HomeAssistant, service_2sa: MagicMock) -> None:
+    """Test the 2SA form can be shown again without losing the input."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    with _patch_dsm(service_2sa):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_HOST: HOST,
+                CONF_USERNAME: USERNAME,
+                CONF_PASSWORD: PASSWORD,
+            },
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "2sa"
+
+        # The dialog is closed and reopened before the code is entered
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "2sa"
+
+        service_2sa.login = AsyncMock(return_value=True)
+        service_2sa.device_token = DEVICE_TOKEN
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_OTP_CODE: "123456"}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == SERIAL
+    assert result["data"][CONF_HOST] == HOST
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -1469,12 +1506,14 @@ async def test_options_flow(
         result["flow_id"],
         user_input={
             CONF_SNAPSHOT_QUALITY: 0,
+            CONF_MONITOR_EXTERNAL_USB: False,
             CONF_BACKUP_PATH: "my_nackup_path",
             CONF_BACKUP_SHARE: "/ha_backup",
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options[CONF_SNAPSHOT_QUALITY] == 0
+    assert config_entry.options[CONF_MONITOR_EXTERNAL_USB] is False
     assert config_entry.options[CONF_BACKUP_PATH] == "my_nackup_path"
     assert config_entry.options[CONF_BACKUP_SHARE] == "/ha_backup"
 

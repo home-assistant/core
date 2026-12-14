@@ -251,3 +251,31 @@ async def test_sensor_power_factor(
     state = hass.states.get("sensor.my_pf_sensor")
     assert state is not None
     assert state.state == expected_state
+
+
+async def test_sensor_recreated_after_temporary_removal(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_iotawatt: MagicMock,
+    entry: MockConfigEntry,
+) -> None:
+    """Test a removed sensor is recreated if it reappears in later updates."""
+    mock_iotawatt.getSensors.return_value["sensors"]["my_sensor_key"] = INPUT_SENSOR
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_device_my_sensor") is not None
+
+    mock_iotawatt.getSensors.return_value["sensors"].pop("my_sensor_key")
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_device_my_sensor") is None
+
+    mock_iotawatt.getSensors.return_value["sensors"]["my_sensor_key"] = INPUT_SENSOR
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.test_device_my_sensor") is not None

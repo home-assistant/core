@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from functools import partial
 import logging
 from operator import attrgetter
 import sys
@@ -20,7 +21,6 @@ from homeassistant.const import (
     CONF_RADIUS,
     DEFAULT_RADIUS,
     EVENT_CORE_CONFIG_UPDATE,
-    SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
 )
@@ -38,13 +38,18 @@ from homeassistant.helpers import (
     event,
     storage,
 )
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.typing import ConfigType, VolDictType
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.location import distance
 
 from .const import (
-    ATTR_PASSIVE,
-    ATTR_RADIUS,
+    _DEPRECATED_ATTR_PASSIVE as _DEPRECATED_ATTR_PASSIVE,
+    _DEPRECATED_ATTR_RADIUS as _DEPRECATED_ATTR_RADIUS,
     CONF_PASSIVE,
     DATA_ZONE,
     DOMAIN,
@@ -53,7 +58,9 @@ from .const import (
     ZoneEntityStateAttribute,
     ZoneRelation,
 )
-from .services import async_setup_services
+from .services import ZoneService, async_setup_services
+
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(ZoneService.RELOAD, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +112,7 @@ __all__ = [
     "Zone",
     "ZoneEntityStateAttribute",
     "ZoneRelation",
+    "ZoneService",
     "ZoneStorageCollection",
     "async_active_zone",
     "async_get_enclosing_zones",
@@ -661,3 +669,9 @@ class Zone(collection.CollectionEntity):
             and self.entity_id
             in state.attributes[DeviceTrackerEntityStateAttribute.IN_ZONES]
         )
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
