@@ -78,6 +78,18 @@ FIRMWARE_UPDATE_INTERVAL = timedelta(hours=24)
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 
+# Binary sensor keys with the corresponding capability, which moved from
+# the channel as a whole (sub channel None) to sub channel 1 of the camera
+SUB_CHANNEL_MIGRATION = {
+    "motion": "motion_detection",
+    "face": "ai_face",
+    "person": "ai_people",
+    "vehicle": "ai_vehicle",
+    "pet": "ai_dog_cat",
+    "package": "ai_package",
+}
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Reolink shared code."""
 
@@ -474,6 +486,41 @@ async def async_remove_config_entry_device(
     return False
 
 
+def _migrate_sub_channel_entity(
+    entity_reg: er.EntityRegistry, entity: er.RegistryEntry, host: ReolinkHost
+) -> er.RegistryEntry:
+    """Migrate motion and AI event entities to sub channel 1 if needed.
+
+    These moved from the channel as a whole to sub channel 1 of the camera.
+    Can be removed in HA 2027.7
+    """
+    id_parts = entity.unique_id.split("_", 2)
+    if (
+        entity.domain != Platform.BINARY_SENSOR
+        or len(id_parts) < 3
+        or (capability := SUB_CHANNEL_MIGRATION.get(id_parts[2])) is None
+    ):
+        return entity
+
+    if id_parts[1].isdigit():
+        ch = int(id_parts[1])
+    else:
+        ch = host.api.channel_for_uid(id_parts[1])
+    if not host.api.supported(ch, capability, 1) or host.api.supported(ch, capability):
+        return entity
+
+    new_id = f"{id_parts[0]}_{id_parts[1]}_sub01_{id_parts[2]}"
+    _LOGGER.debug(
+        "Updating Reolink entity unique_id from %s to %s", entity.unique_id, new_id
+    )
+    existing_entity = entity_reg.async_get_entity_id(
+        entity.domain, entity.platform, new_id
+    )
+    if existing_entity is not None:
+        entity_reg.async_remove(existing_entity)
+    return entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+
 def migrate_entity_ids(
     hass: HomeAssistant, config_entry_id: str, host: ReolinkHost
 ) -> None:
@@ -622,6 +669,8 @@ def migrate_entity_ids(
                 if existing_entity is not None:
                     entity_reg.async_remove(existing_entity)
                 entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_id)
+
+        entity = _migrate_sub_channel_entity(entity_reg, entity, host)
 
         if entity.device_id in ch_device_ids:
             ch = ch_device_ids[entity.device_id]
