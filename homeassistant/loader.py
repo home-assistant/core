@@ -527,12 +527,13 @@ async def async_get_integration_descriptions(
             flows = core_flows[integration_type]
             if (entry := flows.get(integration.domain)) is None:
                 continue
-            if "integrations" in entry:
-                # Brand group: only remove the overridden member, keep the rest
-                entry["integrations"].pop(integration.domain, None)
-                if not entry["integrations"]:
-                    del flows[integration.domain]
-            else:
+            if "integration_type" in entry:
+                del flows[integration.domain]
+                continue
+            # Brand: only remove the overridden member, keep the rest of the brand
+            if members := entry.get("integrations"):
+                members.pop(integration.domain, None)
+            if not entry.get("integrations") and not entry.get("iot_standards"):
                 del flows[integration.domain]
         if integration.domain in core_flows["translated_name"]:
             core_flows["translated_name"].remove(integration.domain)

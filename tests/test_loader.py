@@ -968,6 +968,33 @@ async def test_integration_descriptions_custom_overrides_brand_member(
     assert descriptions["custom"]["integration"]["nad"]["name"] == "NAD"
 
 
+async def test_integration_descriptions_custom_keeps_iot_standards_brand(
+    hass: HomeAssistant,
+) -> None:
+    """Test a custom integration using the domain of a protocol-only brand."""
+    # "aqara" is a brand in the generated data with only iot_standards
+    custom_components = {
+        "aqara": loader.Integration(
+            hass,
+            "custom_components.aqara",
+            None,
+            {"domain": "aqara", "name": "Aqara", "config_flow": True},
+        )
+    }
+
+    with patch(
+        "homeassistant.loader.async_get_custom_components",
+        return_value=custom_components,
+    ):
+        descriptions = await loader.async_get_integration_descriptions(hass)
+
+    assert descriptions["core"]["integration"]["aqara"]["iot_standards"] == [
+        "matter",
+        "zigbee",
+    ]
+    assert descriptions["custom"]["integration"]["aqara"]["name"] == "Aqara"
+
+
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_get_custom_components_concurrent_load_cancelled(
     hass: HomeAssistant,
