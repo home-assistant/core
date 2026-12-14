@@ -23,9 +23,10 @@ from homeassistant.const import (
     CONF_REGION,
     CONF_USERNAME,
     STATE_UNAVAILABLE,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import aiohttp_client
+from homeassistant.helpers import aiohttp_client, entity_registry as er
 
 from . import entity_id, setup_integration
 from .conftest import TEST_PASSWORD, TEST_USERNAME
@@ -185,3 +186,97 @@ async def test_startup_exception(
     await setup_integration(hass, mock_config_entry)
 
     assert len(hass.states.async_all()) == 0
+
+
+async def test_devices_offline_at_startup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_ayla_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_devices: list[AsyncMock],
+) -> None:
+    """Test devices offline during setup are added once they come online."""
+    for device in mock_devices:
+        device.is_online.return_value = False
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(entity_id(mock_devices[0])) is None
+    assert hass.states.get(entity_id(mock_devices[1])) is None
+
+    for device in mock_devices:
+        device.is_online.return_value = True
+
+    freezer.tick(API_REFRESH)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id(mock_devices[0])).state == HVACMode.COOL
+    assert hass.states.get(entity_id(mock_devices[1])).state == HVACMode.COOL
+
+
+async def test_device_offline_at_startup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_ayla_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_devices: list[AsyncMock],
+) -> None:
+    """Test a device offline during setup is added once it comes online."""
+    mock_devices[0].is_online.return_value = False
+    sensor_id = (
+        f"{Platform.SENSOR}.{mock_devices[0].device_serial_number}_outside_temperature"
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(entity_id(mock_devices[0])) is None
+    assert hass.states.get(sensor_id) is None
+    assert hass.states.get(entity_id(mock_devices[1])).state == HVACMode.COOL
+
+    mock_devices[0].is_online.return_value = True
+
+    freezer.tick(API_REFRESH)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id(mock_devices[0])).state == HVACMode.COOL
+    assert hass.states.get(sensor_id).state == "5.0"
+    assert hass.states.get(entity_id(mock_devices[1])).state == HVACMode.COOL
+
+
+async def test_disabled_device_not_polled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    mock_ayla_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_devices: list[AsyncMock],
+) -> None:
+    """Test a device whose entities are all disabled is not polled after setup."""
+    mock_config_entry.add_to_hass(hass)
+    serial = mock_devices[1].device_serial_number
+    for domain, unique_id in (
+        (Platform.CLIMATE, serial),
+        (Platform.SENSOR, f"{serial}_outside_temperature"),
+    ):
+        entity_registry.async_get_or_create(
+            domain,
+            DOMAIN,
+            unique_id,
+            config_entry=mock_config_entry,
+            disabled_by=er.RegistryEntryDisabler.USER,
+        )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_devices[0].async_update.call_count == 1
+    assert mock_devices[1].async_update.call_count == 1
+
+    freezer.tick(API_REFRESH)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_devices[0].async_update.call_count == 2
+    assert mock_devices[1].async_update.call_count == 1
