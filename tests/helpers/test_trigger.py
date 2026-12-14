@@ -923,6 +923,44 @@ async def test_pluggable_action(
     assert not plug_2
 
 
+@pytest.mark.parametrize(
+    ("detach", "expected_calls"),
+    [
+        pytest.param("itself", ["1", "2"], id="itself"),
+        pytest.param("all", ["1"], id="all"),
+    ],
+)
+async def test_pluggable_action_detach_while_running(
+    hass: HomeAssistant, detach: str, expected_calls: list[str]
+) -> None:
+    """Test an action can detach while the plug runs the actions.
+
+    An automation on the trigger may turn itself or another automation off
+    from its own actions, which detaches them while the plug runs them.
+    """
+    trigger = {"domain": "test", "device": "1"}
+    plug = PluggableAction()
+    plug.async_register(hass, trigger)
+    calls: list[str] = []
+    removes: list[CALLBACK_TYPE] = []
+
+    async def action_1(variables: dict[str, Any], context: Context | None) -> None:
+        calls.append("1")
+        for remove in removes if detach == "all" else removes[:1]:
+            remove()
+
+    async def action_2(variables: dict[str, Any], context: Context | None) -> None:
+        calls.append("2")
+
+    removes.append(PluggableAction.async_attach_trigger(hass, trigger, action_1, {}))
+    removes.append(PluggableAction.async_attach_trigger(hass, trigger, action_2, {}))
+
+    await plug.async_run(hass)
+
+    assert calls == expected_calls
+    assert bool(plug) is (detach == "itself")
+
+
 class TriggerActionFunctionTypeHelper:
     """Helper for testing different trigger action function types."""
 
