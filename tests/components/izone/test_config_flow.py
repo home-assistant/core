@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, _Call, call, patch
 
 import pizone
-from pizone import ControllerEndpoint
+from pizone import ControllerEndpoint, DiscoveredEndpoints, DiscoveryService
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -54,16 +54,10 @@ async def _async_submit_reachable_host(
 
 @pytest.fixture(autouse=True)
 def mock_izone_timeouts() -> Generator[None]:
-    """Mock iZone discovery waits so tests do not sleep for real scan timeouts."""
-    with (
-        patch(
-            "homeassistant.components.izone.discovery.DISCOVERY_IDLE_SECONDS",
-            0.04,
-        ),
-        patch(
-            "homeassistant.components.izone.config_flow.USER_SCAN_WAIT_SECONDS",
-            0,
-        ),
+    """Shorten the discovery idle stop so tests do not wait for it."""
+    with patch(
+        "homeassistant.components.izone.discovery.DISCOVERY_IDLE_SECONDS",
+        0.04,
     ):
         yield
 
@@ -497,7 +491,7 @@ async def test_import_aborts_when_discovery_bind_fails(hass: HomeAssistant) -> N
 async def test_user_flow_aborts_when_discovery_bind_fails(hass: HomeAssistant) -> None:
     """User flow aborts when discovery cannot bind the UDP socket."""
     with patch(
-        "homeassistant.components.izone.discovery.async_scan",
+        "homeassistant.components.izone.discovery.async_search",
         new=AsyncMock(side_effect=OSError("bind failed")),
     ):
         result = await hass.config_entries.flow.async_init(
@@ -516,12 +510,12 @@ async def test_user_discover_reshows_progress_while_scan_running(
     """Re-entering discover while the scan task is pending keeps SHOW_PROGRESS."""
     release = asyncio.Event()
 
-    async def _blocked_scan(_hass: HomeAssistant) -> None:
+    async def _blocked_search(_hass: HomeAssistant) -> None:
         await release.wait()
 
     with patch(
-        "homeassistant.components.izone.discovery.async_scan",
-        new=AsyncMock(side_effect=_blocked_scan),
+        "homeassistant.components.izone.discovery.async_search",
+        new=AsyncMock(side_effect=_blocked_search),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -547,6 +541,40 @@ async def test_user_discover_reshows_progress_while_scan_running(
     await _async_submit_reachable_host(
         hass, result, create_mock_controller("000000001", "192.0.2.1")
     )
+
+
+@pytest.mark.usefixtures("mock_entry_setup")
+async def test_user_search_offers_controller_discovery_already_knows(
+    hass: HomeAssistant,
+) -> None:
+    """Search finds a controller that only discover_all offers again.
+
+    pizone ignores later replies from a controller it knows, so after its entry
+    or Ignore is removed, a broadcast alone doesn't offer it.
+    """
+    service = Mock(spec=DiscoveryService)
+
+    async def _discover_all() -> DiscoveredEndpoints:
+        endpoint = ControllerEndpoint("000000001", "192.0.2.1")
+        mock_create.await_args.kwargs["on_endpoint_discovered"](endpoint)
+        return DiscoveredEndpoints([endpoint])
+
+    service.discover_all.side_effect = _discover_all
+    service.discover_by_uid.return_value = ControllerEndpoint("000000001", "192.0.2.1")
+    with patch(
+        "homeassistant.components.izone.discovery.pizone.create_discovery",
+        new=AsyncMock(return_value=service),
+    ) as mock_create:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await async_finish_user_discover(hass, result)
+        result = await async_follow_user_handoff(hass, result)
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "000000001"
 
 
 async def test_user_search_skips_peer_user_flow_when_building_candidates(

@@ -338,6 +338,8 @@ async def test_zooz_zen72(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
+    assert state.attributes["min"] == 0
+    assert state.attributes["max"] == 255
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -360,6 +362,28 @@ async def test_zooz_zen72(
     assert args["value"] == 5
 
     client.async_send_command.reset_mock()
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": switch_zooz_zen72.node_id,
+            "args": {
+                "commandClassName": "Indicator",
+                "commandClass": 135,
+                "endpoint": 0,
+                "property": "value",
+                "newValue": 5,
+                "prevValue": 0,
+                "propertyName": "value",
+            },
+        },
+    )
+    switch_zooz_zen72.receive_event(event)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "5.0"
 
     entity_id = "button.z_wave_plus_700_series_dimmer_switch_identify"
     entity_entry = entity_registry.async_get(entity_id)
@@ -385,9 +409,7 @@ async def test_zooz_zen72(
     assert args["value"] is True
 
 
-@pytest.mark.parametrize(
-    "platforms", [[Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]]
-)
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR, Platform.SWITCH]])
 async def test_indicator_test(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -401,19 +423,15 @@ async def test_indicator_test(
     This test covers indicators that we don't already have device fixtures for.
     """
     binary_sensor_entity_id = "binary_sensor.this_is_a_fake_device_binary_sensor"
-    sensor_entity_id = "sensor.this_is_a_fake_device_sensor"
     switch_entity_id = "switch.this_is_a_fake_device_switch"
 
-    for entity_id in (
-        binary_sensor_entity_id,
-        sensor_entity_id,
-    ):
-        entity_entry = entity_registry.async_get(entity_id)
-        assert entity_entry
-        assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
-        assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-        assert hass.states.get(entity_id) is None  # disabled by default
-        entity_registry.async_update_entity(entity_id, disabled_by=None)
+    entity_id = binary_sensor_entity_id
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get(entity_id) is None  # disabled by default
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
 
     entity_id = switch_entity_id
     entity_entry = entity_registry.async_get(entity_id)
@@ -434,11 +452,6 @@ async def test_indicator_test(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-
-    entity_id = sensor_entity_id
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "0.0"
 
     entity_id = switch_entity_id
     state = hass.states.get(entity_id)

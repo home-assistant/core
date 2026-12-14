@@ -178,8 +178,17 @@ class EmbyDevice(MediaPlayerEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Register callback."""
+        """Register callbacks."""
         self.emby.add_update_callback(self.async_update_callback, self.device_id)
+        self.emby.add_connection_callback(self.async_connection_callback)
+        self.async_on_remove(
+            lambda: self.emby.remove_connection_callback(self.async_connection_callback)
+        )
+
+    @callback
+    def async_connection_callback(self, connected: bool) -> None:
+        """Handle the server connection being made or lost."""
+        self.async_write_ha_state()
 
     @callback
     def async_update_callback(self, msg):
@@ -199,6 +208,12 @@ class EmbyDevice(MediaPlayerEntity):
     def set_available(self, value: bool) -> None:
         """Set available property."""
         self._attr_available = value
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the server connection is live and the session is active."""
+        return self.emby.connected and self._attr_available
 
     @property
     def supports_remote_control(self):
