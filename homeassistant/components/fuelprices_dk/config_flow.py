@@ -194,7 +194,9 @@ class FuelpricesDkConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._show_api_key_form()
 
         self._async_abort_entries_match(user_input)
-        self.api = Braendstofpriser(user_input[CONF_API_KEY], user_agent=SERVER_SOFTWARE)
+        self.api = Braendstofpriser(
+            user_input[CONF_API_KEY], user_agent=SERVER_SOFTWARE
+        )
         self.user_input = dict(user_input)
         return await self.async_step_station_category()
 

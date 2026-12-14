@@ -98,7 +98,9 @@ async def test_full_user_flow(
     assert result["step_id"] == "station_category"
     mock_braendstofpriser.list_companies.assert_not_awaited()
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], selection)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], selection
+    )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "company_selection"
 
