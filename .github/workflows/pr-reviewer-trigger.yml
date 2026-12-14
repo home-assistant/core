@@ -9,6 +9,10 @@ run-name: "#${{ github.event.pull_request.number }}"
 # permissions, so nothing it does is trusted: stage 2 checks the pull request
 # number in the run name against the run's head commit.
 
+# GitHub runs no `pull_request` workflow for a pull request with merge
+# conflicts, so a conflicted pull request is not reviewed. This is intended: the
+# Home Assistant bot keeps it in draft until the conflicts are resolved, and
+# marking it ready then triggers the review through `ready_for_review`.
 # yamllint disable-line rule:truthy
 on:
   pull_request:
@@ -28,7 +32,7 @@ jobs:
   trigger:
     name: Trigger the PR review
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Report the pull request
