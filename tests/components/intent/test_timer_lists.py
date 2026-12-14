@@ -32,11 +32,13 @@ from homeassistant.components.intent.timers import (
     MultipleTimersMatchedError,
     TimerManager,
     TimerNotFoundError,
+    TimersNotSupportedError,
 )
 from homeassistant.components.timer_list import (
     DOMAIN as TIMER_LIST_DOMAIN,
     InMemoryTimerListEntity,
     TimerListEntity,
+    TimerListEntityFeature,
     TimerStatus,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
@@ -73,6 +75,20 @@ class DeviceTimerList(InMemoryTimerListEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(TEST_DOMAIN, device)}, name=device
         )
+
+
+class NoCreateTimerList(DeviceTimerList):
+    """Timer list of a device that cannot create timers, like a cloud device."""
+
+    _attr_supported_features = (
+        TimerListEntityFeature.PAUSE_TIMER
+        | TimerListEntityFeature.CANCEL_TIMER
+        | TimerListEntityFeature.ADD_TIME
+    )
+
+    async def async_create_timer(self, *, name: str | None, duration: timedelta) -> str:
+        """Fail if a start-timer intent is routed to this backend."""
+        raise NotImplementedError
 
 
 @dataclass
@@ -264,6 +280,27 @@ async def test_timer_list_preferred_over_handler(
     assert events == []
     assert len(kitchen.timer_list.timers) == 1
     assert not hass.data[TIMER_DATA].timers
+
+
+async def test_start_timer_skips_list_without_create_feature(
+    hass: HomeAssistant,
+    init_components: None,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a device whose timer list cannot create reports unsupported timers."""
+    timer_list = NoCreateTimerList(KITCHEN)
+    await _async_setup_timer_lists(hass, [timer_list])
+    entity_entry = entity_registry.async_get(timer_list.entity_id)
+    assert entity_entry is not None
+    assert entity_entry.device_id is not None
+
+    with pytest.raises(TimersNotSupportedError):
+        await _handle(
+            hass, intent.INTENT_START_TIMER, entity_entry.device_id, minutes=5
+        )
+
+    assert timer_list.timers == []
 
 
 async def test_cancel_timer(
