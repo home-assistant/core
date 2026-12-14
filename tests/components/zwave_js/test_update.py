@@ -1534,10 +1534,13 @@ async def test_beta_firmware_switch(
 ) -> None:
     """Test the beta firmware switch adds beta firmware to the update entity."""
     ws_client = await hass_ws_client(hass)
+
+    # The switch starts off
     state = hass.states.get(switch_entity_id)
     assert state
     assert state.state == STATE_OFF
 
+    # The first check offers only stable firmware
     client.async_send_command.return_value = FIRMWARE_UPDATES
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
     await hass.async_block_till_done()
@@ -1562,6 +1565,7 @@ async def test_beta_firmware_switch(
     assert args["nodeId"] == node_id
     assert args["includePrereleases"] is True
 
+    # The update entity offers the beta firmware
     state = hass.states.get(switch_entity_id)
     assert state
     assert state.state == STATE_ON
@@ -1582,6 +1586,7 @@ async def test_beta_firmware_switch(
         "999.999.999"
     )
 
+    # Turning the switch off offers the stable firmware again
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
@@ -1624,6 +1629,7 @@ async def test_beta_firmware_switch(
     )
     await hass.async_block_till_done()
 
+    # The update entity offers no update
     state = hass.states.get(update_entity_id)
     assert state
     assert state.state == STATE_OFF
@@ -1632,6 +1638,7 @@ async def test_beta_firmware_switch(
         installed_version
     )
 
+    # The dropped beta firmware leaves no release notes
     await ws_client.send_json(
         {
             "id": 1,
@@ -1661,6 +1668,7 @@ async def test_beta_firmware_switch_restore_state(
     switch_entity_id: str,
 ) -> None:
     """Test the restored beta firmware switch state applies to the first check."""
+    # Set up the integration with the switch restored as on
     mock_restore_cache(hass, [State(switch_entity_id, STATE_ON)])
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
@@ -1671,6 +1679,7 @@ async def test_beta_firmware_switch_restore_state(
     assert state
     assert state.state == STATE_ON
 
+    # The first check offers the beta firmware
     client.async_send_command.return_value = FIRMWARE_UPDATES
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
     await hass.async_block_till_done()
@@ -1695,6 +1704,7 @@ async def test_beta_firmware_switch_disabled_while_on(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test disabling the beta firmware switch while on drops beta firmware."""
+    # Turn the switch on
     client.async_send_command.return_value = FIRMWARE_UPDATES
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1704,17 +1714,20 @@ async def test_beta_firmware_switch_disabled_while_on(
     )
     await hass.async_block_till_done()
 
+    # The update entity offers the beta firmware
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
         "999.999.999"
     )
 
+    # Disable the switch
     entity_registry.async_update_entity(
         NODE_BETA_FIRMWARE_SWITCH, disabled_by=er.RegistryEntryDisabler.USER
     )
     await hass.async_block_till_done()
 
+    # The update entity offers the stable firmware again
     assert hass.states.get(NODE_BETA_FIRMWARE_SWITCH) is None
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
@@ -1732,10 +1745,12 @@ async def test_beta_firmware_switch_checks_run_one_at_a_time(
     client: MagicMock,
 ) -> None:
     """Test checks started by the beta firmware switch do not overlap."""
+    # Run the first check
     client.async_send_command.return_value = FIRMWARE_UPDATES
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
     await hass.async_block_till_done()
 
+    # Hold the checks for the node until release_check is set
     release_check = asyncio.Event()
     check_count = 0
 
@@ -1748,6 +1763,7 @@ async def test_beta_firmware_switch_checks_run_one_at_a_time(
 
     client.async_send_command.side_effect = send_command
 
+    # Toggle the switch quickly, which starts two checks
     for service in (SwitchService.TURN_ON, SwitchService.TURN_OFF):
         await hass.services.async_call(
             SWITCH_DOMAIN,
@@ -1760,6 +1776,7 @@ async def test_beta_firmware_switch_checks_run_one_at_a_time(
     # The second check waits until the first one is done
     assert check_count == 1
 
+    # The second check runs once the first one is done
     release_check.set()
     await hass.async_block_till_done()
 
@@ -1786,6 +1803,7 @@ async def test_beta_firmware_switch_off_failed_check(
     client: MagicMock,
 ) -> None:
     """Test turning the switch off drops beta firmware when the check fails."""
+    # Turn the switch on
     client.async_send_command.return_value = FIRMWARE_UPDATES
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1795,12 +1813,14 @@ async def test_beta_firmware_switch_off_failed_check(
     )
     await hass.async_block_till_done()
 
+    # The update entity offers the beta firmware
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
         "999.999.999"
     )
 
+    # Turn the switch off while the check fails
     client.async_send_command.side_effect = FailedZWaveCommand("test", 12, "test")
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1810,6 +1830,7 @@ async def test_beta_firmware_switch_off_failed_check(
     )
     await hass.async_block_till_done()
 
+    # The update entity offers no update
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.state == STATE_OFF
@@ -1827,6 +1848,7 @@ async def test_beta_firmware_switch_off_during_install(
     client: MagicMock,
 ) -> None:
     """Test turning the switch off during a beta install keeps the install going."""
+    # Turn the switch on with only beta firmware available
     client.async_send_command.return_value = {
         "updates": [FIRMWARE_UPDATES["updates"][3]]
     }
@@ -1838,6 +1860,7 @@ async def test_beta_firmware_switch_off_during_install(
     )
     await hass.async_block_till_done()
 
+    # Start installing the beta firmware
     install_started = _mock_install_command(
         client, {"status": 254, "success": True, "reInterview": False}
     )
@@ -1851,6 +1874,7 @@ async def test_beta_firmware_switch_off_during_install(
     )
     await install_started.wait()
 
+    # Turn the switch off during the install
     client.async_send_command.reset_mock()
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1863,6 +1887,7 @@ async def test_beta_firmware_switch_off_during_install(
     # The check is skipped during the install
     client.async_send_command.assert_not_called()
 
+    # Send a progress event
     client.driver.receive_event(
         Event(
             type="firmware update progress",
@@ -1881,6 +1906,7 @@ async def test_beta_firmware_switch_off_during_install(
         )
     )
 
+    # The install goes on with the beta firmware
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     attrs = state.attributes
@@ -1888,6 +1914,7 @@ async def test_beta_firmware_switch_off_during_install(
     assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 5
     assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "999.999.999"
 
+    # Finish the install
     client.driver.receive_event(
         Event(
             type="firmware update finished",
@@ -1905,6 +1932,7 @@ async def test_beta_firmware_switch_off_during_install(
     )
     await install_task
 
+    # The beta firmware is installed
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == (
@@ -1924,6 +1952,7 @@ async def test_beta_firmware_switch_deleted_while_on(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test deleting the beta firmware switch while on drops beta firmware."""
+    # Turn the switch on
     client.async_send_command.return_value = FIRMWARE_UPDATES
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1933,15 +1962,18 @@ async def test_beta_firmware_switch_deleted_while_on(
     )
     await hass.async_block_till_done()
 
+    # The update entity offers the beta firmware
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
         "999.999.999"
     )
 
+    # Delete the switch
     entity_registry.async_remove(NODE_BETA_FIRMWARE_SWITCH)
     await hass.async_block_till_done()
 
+    # The update entity offers the stable firmware again
     assert hass.states.get(NODE_BETA_FIRMWARE_SWITCH) is None
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
@@ -1961,6 +1993,7 @@ async def test_beta_firmware_switch_on_device_deleted(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test deleting the device skips the check for the deleted update entity."""
+    # Turn the switch on
     client.async_send_command.return_value = FIRMWARE_UPDATES
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1970,6 +2003,7 @@ async def test_beta_firmware_switch_on_device_deleted(
     )
     await hass.async_block_till_done()
 
+    # Delete the device of the switch
     switch_entry = entity_registry.async_get(NODE_BETA_FIRMWARE_SWITCH)
     assert switch_entry
     assert switch_entry.device_id
@@ -1977,6 +2011,7 @@ async def test_beta_firmware_switch_on_device_deleted(
     device_registry.async_remove_device(switch_entry.device_id)
     await hass.async_block_till_done()
 
+    # Both entities are gone and no check ran
     assert hass.states.get(NODE_BETA_FIRMWARE_SWITCH) is None
     assert hass.states.get(NODE_UPDATE_ENTITY) is None
     client.async_send_command.assert_not_called()
@@ -1993,6 +2028,7 @@ async def test_beta_firmware_switch_off_during_failed_install(
     client: MagicMock,
 ) -> None:
     """Test a failed install runs the check skipped during the install."""
+    # Turn the switch on with only beta firmware available
     client.async_send_command.return_value = {
         "updates": [FIRMWARE_UPDATES["updates"][3]]
     }
@@ -2004,6 +2040,7 @@ async def test_beta_firmware_switch_off_during_failed_install(
     )
     await hass.async_block_till_done()
 
+    # Start installing the beta firmware
     install_started = _mock_install_command(
         client, {"status": 254, "success": True, "reInterview": False}
     )
@@ -2017,6 +2054,7 @@ async def test_beta_firmware_switch_off_during_failed_install(
     )
     await install_started.wait()
 
+    # Turn the switch off during the install
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
@@ -2025,6 +2063,7 @@ async def test_beta_firmware_switch_off_during_failed_install(
     )
     await asyncio.sleep(0)
 
+    # Fail the install
     client.driver.receive_event(
         Event(
             type="firmware update finished",
@@ -2044,6 +2083,7 @@ async def test_beta_firmware_switch_off_during_failed_install(
         await install_task
     await hass.async_block_till_done()
 
+    # The check after the failed install drops the beta firmware
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.state == STATE_OFF
@@ -2061,6 +2101,7 @@ async def test_beta_firmware_switch_off_check_during_install_start(
     client: MagicMock,
 ) -> None:
     """Test a check that ends after an install started keeps the offer."""
+    # Turn the switch on with only beta firmware available
     beta_only = {"updates": [FIRMWARE_UPDATES["updates"][3]]}
     client.async_send_command.return_value = beta_only
     await hass.services.async_call(
@@ -2071,6 +2112,7 @@ async def test_beta_firmware_switch_off_check_during_install_start(
     )
     await hass.async_block_till_done()
 
+    # Hold the checks until release_check is set
     check_started = asyncio.Event()
     release_check = asyncio.Event()
     install_started = asyncio.Event()
@@ -2085,6 +2127,7 @@ async def test_beta_firmware_switch_off_check_during_install_start(
 
     client.async_send_command.side_effect = send_command
 
+    # Turn the switch off, which starts a check
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
@@ -2093,6 +2136,7 @@ async def test_beta_firmware_switch_off_check_during_install_start(
     )
     await check_started.wait()
 
+    # Start installing the beta firmware while the check waits
     install_task = hass.async_create_task(
         hass.services.async_call(
             UPDATE_DOMAIN,
@@ -2103,10 +2147,12 @@ async def test_beta_firmware_switch_off_check_during_install_start(
     )
     await install_started.wait()
 
+    # Let the check finish during the install
     release_check.set()
     for _ in range(5):
         await asyncio.sleep(0)
 
+    # Send a progress event
     client.driver.receive_event(
         Event(
             type="firmware update progress",
@@ -2125,6 +2171,7 @@ async def test_beta_firmware_switch_off_check_during_install_start(
         )
     )
 
+    # The install goes on with the beta firmware
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     attrs = state.attributes
@@ -2132,6 +2179,7 @@ async def test_beta_firmware_switch_off_check_during_install_start(
     assert attrs[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] == 5
     assert attrs[UpdateEntityStateAttribute.LATEST_VERSION] == "999.999.999"
 
+    # Finish the install
     client.driver.receive_event(
         Event(
             type="firmware update finished",
@@ -2149,6 +2197,7 @@ async def test_beta_firmware_switch_off_check_during_install_start(
     )
     await install_task
 
+    # The beta firmware is installed
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == (
@@ -2167,6 +2216,7 @@ async def test_beta_firmware_switch_on_during_failed_install(
     client: MagicMock,
 ) -> None:
     """Test a failed stable install offers beta firmware turned on meanwhile."""
+    # The first check offers only stable firmware
     client.async_send_command.return_value = FIRMWARE_UPDATES
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
     await hass.async_block_till_done()
@@ -2175,6 +2225,7 @@ async def test_beta_firmware_switch_on_during_failed_install(
     assert state
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
 
+    # Start installing the stable firmware
     install_started = _mock_install_command(
         client, {"status": 254, "success": True, "reInterview": False}
     )
@@ -2188,6 +2239,7 @@ async def test_beta_firmware_switch_on_during_failed_install(
     )
     await install_started.wait()
 
+    # Turn the switch on during the install
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_ON,
@@ -2196,6 +2248,7 @@ async def test_beta_firmware_switch_on_during_failed_install(
     )
     await asyncio.sleep(0)
 
+    # Fail the install
     client.driver.receive_event(
         Event(
             type="firmware update finished",
@@ -2215,6 +2268,7 @@ async def test_beta_firmware_switch_on_during_failed_install(
         await install_task
     await hass.async_block_till_done()
 
+    # The check after the failed install offers the beta firmware
     state = hass.states.get(NODE_UPDATE_ENTITY)
     assert state
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
