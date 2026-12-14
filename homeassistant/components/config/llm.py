@@ -235,9 +235,7 @@ def _iter_searchable_matches(
             sources.extend(
                 (dom, overrides.get(dom, meta), brand) for dom, meta in sub.items()
             )
-    sources.extend(
-        (key, info, "") for key, info in custom.items() if "integration_type" in info
-    )
+    sources.extend((key, info, "") for key, info in custom.items())
     sources.extend(
         (dom, meta, "")
         for dom, meta in (
