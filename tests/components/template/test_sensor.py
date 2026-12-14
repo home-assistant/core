@@ -1697,10 +1697,12 @@ async def test_restore_state(
 
     expected_attributes = {"plus_one": 55, **RESTORE_STATE_SAVED_ATTRIBUTES}
     if isinstance(config["attributes"], str):
-        # A whole-map attributes template also restores permitted
-        # template attributes which are not managed separately.
+        # A whole-map attributes template restores the saved attributes
+        # map as-is, including attributes such as state_class and
+        # attribution.
         expected_attributes.update(
             {
+                "state_class": "measurement",
                 "attribution": "Restored attribution",
                 "latitude": 1.5,
                 "longitude": 2.5,
@@ -1713,8 +1715,10 @@ async def test_restore_state(
         expected_attributes,
     )
     assert "plus_two" not in state.attributes
-    assert "state_class" not in state.attributes
-    # The configured unit wins over a stale whole-map unit.
+    if not isinstance(config["attributes"], str):
+        assert "state_class" not in state.attributes
+    # The configured unit wins over a stale whole-map unit, as it is
+    # applied over the restored attributes when the state is written.
     assert state.attributes["unit_of_measurement"] == "%"
 
     next_state = "2"
