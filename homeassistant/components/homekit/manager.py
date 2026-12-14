@@ -241,6 +241,8 @@ class AppleHomeManager:
         self._aid_renames: dict[str, list[tuple[str, str]]] = {}
         # Legacy bridges that failed to convert, which do not start
         self._not_converted: set[str] = set()
+        # Bridges whose entities were lost with the store, found again at start
+        self._lost: set[str] = set()
         # Entities removed from the registry since the last reconcile
         self._removed_entities: set[str] = set()
         # One standalone accessory per entity, also for requests at once
@@ -275,6 +277,17 @@ class AppleHomeManager:
         bridges = sorted(self._bridge_entries(), key=lambda entry: entry.created_at)
         new_bridges = [entry for entry in bridges if entry.entry_id not in data.bridges]
         self._async_take_bridges(bridges)
+        if not self._store.loaded_from_disk and (
+            lost := [entry.entry_id for entry in bridges if CONF_RULES in entry.options]
+        ):
+            _LOGGER.warning(
+                "The Apple Home data is missing, so the HomeKit bridges keep"
+                " what they paired, are managed by you, and use the default"
+                " options for every entity"
+            )
+            # Each bridge keeps its own rules, which manage_manually would replace
+            data.management = MANAGEMENT_MANUAL
+            self._lost = set(lost)
         # Existing setups keep their bridges as they are, also ones that come
         # back next to Apple Home, like from a backup; one Home Assistant
         # took over already, and could not convert yet, does not undo that
@@ -721,7 +734,16 @@ class AppleHomeManager:
         """Convert legacy bridges once every entity had the chance to load."""
         try:
             for entry in self._bridge_entries():
-                await self._async_convert(entry)
+                try:
+                    if entry.entry_id in self._lost:
+                        await self._async_recover(entry)
+                    else:
+                        await self._async_convert(entry)
+                except asyncio.CancelledError:
+                    # Removing an entry cancels loading its accessory IDs; the
+                    # other bridges still convert
+                    if (task := asyncio.current_task()) and task.cancelling():
+                        raise
         finally:
             # Bridges wait for this, also when a conversion was cut short
             self._converted.set()
@@ -733,7 +755,9 @@ class AppleHomeManager:
         await self._converted.wait()
         if tasks := self._pending.get(entry_id):
             await asyncio.gather(*tasks, return_exceptions=True)
-        return entry_id not in self._not_converted
+        # Also false for one whose conversion never ran
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        return entry is not None and CONF_RULES in entry.options
 
     async def _async_convert(self, entry: HomeKitConfigEntry) -> None:
         """Give a legacy bridge rules, unless it has them already."""
@@ -810,10 +834,42 @@ class AppleHomeManager:
             self._not_converted.discard(entry.entry_id)
             async_delete_not_converted_issue(self.hass, entry.entry_id)
 
+    async def _async_recover(self, entry: HomeKitConfigEntry) -> None:
+        """Give a bridge back what it paired that its rules pick."""
+        async with self._lock:
+            try:
+                allocated = await self._async_allocated(entry.entry_id)
+            except Exception:
+                _LOGGER.exception(
+                    "Could not find what HomeKit bridge %s paired", entry.title
+                )
+                return
+            rules = self.bridge_rules(entry.entry_id)
+            lookup = LocationLookup(self.hass)
+            # One without a state yet is judged once it has one
+            self.data.bridges[entry.entry_id] = [
+                entity_id
+                for entity_id in allocated
+                if (state := self.hass.states.get(entity_id)) is None
+                or async_match_state(rules, state, lookup)
+            ]
+            self._store.async_schedule_save()
+
     async def _async_paired(self, entry: HomeKitConfigEntry) -> list[str]:
         """Return the entities a legacy bridge had accessories for."""
-        aid_storage = await self.async_aid_storage(entry.entry_id)
         entity_filter = FILTER_SCHEMA(entry_config(entry).get(CONF_FILTER, {}))
+        ent_reg = er.async_get(self.hass)
+        return [
+            entity_id
+            for entity_id in await self._async_allocated(entry.entry_id)
+            if legacy_filter_shares(
+                entity_filter, entity_id, ent_reg.async_get(entity_id)
+            )
+        ]
+
+    async def _async_allocated(self, entry_id: str) -> list[str]:
+        """Return the entities a bridge has accessory IDs for."""
+        aid_storage = await self.async_aid_storage(entry_id)
         ent_reg = er.async_get(self.hass)
         entity_ids = {
             *(
@@ -829,10 +885,7 @@ class AppleHomeManager:
         return sorted(
             entity_id
             for entity_id in entity_ids
-            if legacy_filter_shares(
-                entity_filter, entity_id, ent_reg.async_get(entity_id)
-            )
-            and aid_storage.entity_is_allocated(entity_id)
+            if aid_storage.entity_is_allocated(entity_id)
         )
 
     @callback
@@ -964,6 +1017,25 @@ class AppleHomeManager:
         if (rules_entry := self._rules_entry(entry_id)) is None:
             return self.data.rules
         return self.bridge_rules(rules_entry)
+
+    @callback
+    def _async_check_converted(self, entry_ids: Iterable[str | None]) -> None:
+        """Raise when rules would go to a bridge that is not converted yet.
+
+        Its conversion is skipped once it has rules, so it would start
+        without what it paired.
+        """
+        for entry_id in entry_ids:
+            if (
+                (rules_entry := self._rules_entry(entry_id)) is not None
+                and (entry := self.hass.config_entries.async_get_entry(rules_entry))
+                and CONF_RULES not in entry.options
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="bridge_not_converted",
+                    translation_placeholders={"bridge": entry.title},
+                )
 
     @callback
     def _async_store_rules(self, entry_id: str | None, rules: Rules) -> None:
@@ -1293,8 +1365,9 @@ class AppleHomeManager:
     @callback
     def _async_update_issues(self) -> None:
         """Raise and clear the repairs about what the bridges share."""
-        # Which entities a legacy bridge shares is known once it is converted
-        if self._converted.is_set():
+        # Which entities a legacy bridge shares is known once it is converted;
+        # one that failed still has its options at stake
+        if self._converted.is_set() and not self._not_converted:
             self._async_settle_option_conflicts()
         async_update_bridge_issues(self.hass, self)
         pending, cleared = self._async_track_new_accessories()
@@ -1636,6 +1709,23 @@ class AppleHomeManager:
         await self.async_reconcile(bridged_on)
 
     @callback
+    def async_entry_removed(self, entry: HomeKitConfigEntry) -> None:
+        """Forget a bridge or accessory whose entry was deleted.
+
+        With nothing left, setting Apple Home up again starts it switched on.
+        """
+        if self.data.paused and not any(
+            other.entry_id != entry.entry_id
+            for other in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False
+            )
+        ):
+            self.data.paused = False
+            self._store.async_schedule_save()
+        if not entry_is_accessory(entry):
+            self.async_remove_bridge(entry)
+
+    @callback
     def async_remove_bridge(self, entry: HomeKitConfigEntry) -> None:
         """Forget a bridge whose entry was deleted."""
         self.async_drop_bridge(entry.entry_id)
@@ -1652,6 +1742,9 @@ class AppleHomeManager:
         self._rules_cache.pop(entry_id, None)
         if self.data.main_bridge == entry_id:
             self.data.main_bridge = next(iter(self.data.bridges), None)
+        # Like a new setup, the first bridge added again is managed for the user
+        if not self.data.bridges:
+            self.data.management = MANAGEMENT_AUTO
 
     @callback
     def async_set_main_bridge(self, entry_id: str) -> None:
@@ -1696,11 +1789,13 @@ class AppleHomeManager:
         """Save the rules of a bridge, or Apple Home, deciding on paired entities.
 
         Raises ChangeNotApplied when the bridge is gone, or the preview the
-        user confirmed is no longer what saving does.
+        user confirmed is no longer what saving does, and HomeAssistantError
+        when the bridge is not converted yet.
         """
         async with self._lock:
             if entry_id is not None and entry_id not in self.data.bridges:
                 raise ChangeNotApplied("not_found")
+            self._async_check_converted([entry_id])
             # The main bridge's rules stand for Apple Home while the user
             # manages them
             entry_id = self._rules_entry(entry_id)
@@ -1742,9 +1837,12 @@ class AppleHomeManager:
             if entity_ids is not None:
                 entities = entities.intersection(entity_ids)
             if unmatched == Unmatched.KEEP:
-                self._async_store_rules(
-                    entry_id, self.rules_for(entry_id).with_always(sorted(entities))
-                )
+                # A bridge not converted yet has none, and gets no rules here
+                if entities:
+                    self._async_store_rules(
+                        entry_id,
+                        self.rules_for(entry_id).with_always(sorted(entities)),
+                    )
             else:
                 self._async_unassign(entities, [entry_id])
                 self._async_keep_off_bridges(entities, [entry_id])
@@ -1922,6 +2020,7 @@ class AppleHomeManager:
         """Add the exception that shares an entity, or keeps it off the bridges."""
         lookup = LocationLookup(self.hass)
         if share:
+            self._async_check_converted([None])
             rules = self.rules_for(None).without_exception(entity_id)
             if state is None or not async_match_state(rules, state, lookup):
                 rules = rules.with_always([entity_id])
@@ -1936,7 +2035,9 @@ class AppleHomeManager:
                 if entry_id not in bridged_on
                 and async_match_state(self.bridge_rules(entry_id), state, lookup)
             )
-        for target in targets or [None]:
+        targets = targets or [None]
+        self._async_check_converted(targets)
+        for target in targets:
             rules = self.rules_for(target).without_exception(entity_id)
             if state is None or async_match_state(rules, state, lookup):
                 rules = rules.with_never([entity_id])
