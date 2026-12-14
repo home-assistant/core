@@ -36,6 +36,7 @@ from homeassistant.components.zha.helpers import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    EVENT_HOMEASSISTANT_FINAL_WRITE,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     MAJOR_VERSION,
@@ -467,6 +468,69 @@ async def test_device_path_migration_to_unique_path(
         == "/dev/serial/by-id/coordinator-symlink"
     )
     assert config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_device_path_migration_is_saved(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_zigpy_connect: ControllerApplication,
+    hass_storage: dict[str, typing.Any],
+) -> None:
+    """Test that the migrated device path is saved to the config entry store."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry,
+        # Already migrated, so setup has nothing else to update
+        unique_id="epid=00:00:00:00:00:00:00:01",
+        minor_version=2,
+        data={
+            **config_entry.data,
+            CONF_DEVICE: {
+                **config_entry.data[CONF_DEVICE],
+                CONF_DEVICE_PATH: "/dev/ttyACM1",
+            },
+        },
+    )
+
+    # Write the pending save, so only a save scheduled by the setup can store the path
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done()
+
+    def stored_path() -> str:
+        (entry,) = (
+            entry
+            for entry in hass_storage["core.config_entries"]["data"]["entries"]
+            if entry["entry_id"] == config_entry.entry_id
+        )
+        return entry["data"][CONF_DEVICE][CONF_DEVICE_PATH]
+
+    assert stored_path() == "/dev/ttyACM1"
+    old_data = config_entry.data
+
+    mock_usb_device = USBDevice(
+        device="/dev/serial/by-id/coordinator-symlink",
+        vid="1234",
+        pid="5678",
+        serial_number="12345678",
+        manufacturer="Test",
+        description="Test Device",
+    )
+
+    with patch(
+        "homeassistant.components.zha.usb_device_from_path",
+        return_value=mock_usb_device,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    # Write what is pending, as Home Assistant does when it stops
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert stored_path() == "/dev/serial/by-id/coordinator-symlink"
+    # The previous data was replaced, not modified in place
+    assert old_data[CONF_DEVICE][CONF_DEVICE_PATH] == "/dev/ttyACM1"
 
 
 @pytest.mark.usefixtures("force_usb_polling_watcher")
