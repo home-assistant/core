@@ -142,7 +142,20 @@ async def test_player_sensor_added_after_failed_setup_update(
     )
 
     # Later polls don't add the same player's sensors again.
+    entity_count = len(
+        er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
+    )
+    mock_nintendo_device.update.side_effect = None
     freezer.tick(60)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    assert "already exists" not in caplog.text
+    assert mock_config_entry.runtime_data.last_update_success
+    assert (
+        len(
+            er.async_entries_for_config_entry(
+                entity_registry, mock_config_entry.entry_id
+            )
+        )
+        == entity_count
+    )
+    assert "does not generate unique IDs" not in caplog.text
