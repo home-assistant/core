@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
 import math
-from typing import Any, Final, Literal, Self, cast, override
+from typing import Any, Final, Self, cast, override
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -19,14 +19,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.components.sensor.recorder import reset_detected  # pylint: disable=home-assistant-component-root-import
-from homeassistant.const import (
-    EVENT_CORE_CONFIG_UPDATE,
-    EntityStateAttribute,
-    Platform,
-    UnitOfEnergy,
-    UnitOfPower,
-    UnitOfVolume,
-)
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, EntityStateAttribute, Platform
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -44,35 +37,22 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.util import dt as dt_util, slugify, unit_conversion
-from homeassistant.util.unit_system import METRIC_SYSTEM
+from homeassistant.util import dt as dt_util, slugify
 
 from .const import BATTERY_CHARGE_DIRECTIONS, BATTERY_DIRECTIONS, DOMAIN
 from .data import EnergyManager, FixedCostType, PowerConfig, async_get_manager
 from .helpers import generate_power_sensor_entity_id, generate_power_sensor_unique_id
+from .resources import (
+    ENERGY_RESOURCES,
+    SOURCE_TYPE_TO_RESOURCE,
+    SourceAdapter,
+    UnitClassSpec,
+)
 
 SUPPORTED_STATE_CLASSES = {
     SensorStateClass.MEASUREMENT,
     SensorStateClass.TOTAL,
     SensorStateClass.TOTAL_INCREASING,
-}
-VALID_ENERGY_UNITS: set[str] = set(UnitOfEnergy)
-
-VALID_ENERGY_UNITS_GAS = {
-    UnitOfVolume.CENTUM_CUBIC_FEET,
-    UnitOfVolume.CUBIC_FEET,
-    UnitOfVolume.CUBIC_METERS,
-    UnitOfVolume.LITERS,
-    UnitOfVolume.MILLE_CUBIC_FEET,
-    *VALID_ENERGY_UNITS,
-}
-VALID_VOLUME_UNITS_WATER: set[str] = {
-    UnitOfVolume.CENTUM_CUBIC_FEET,
-    UnitOfVolume.CUBIC_FEET,
-    UnitOfVolume.CUBIC_METERS,
-    UnitOfVolume.GALLONS,
-    UnitOfVolume.LITERS,
-    UnitOfVolume.MILLE_CUBIC_FEET,
 }
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,62 +70,10 @@ async def async_setup_platform(
     await sensor_manager.async_start()
 
 
-@dataclass(slots=True)
-class SourceAdapter:
-    """Adapter to allow sources and their flows to be used as sensors."""
-
-    source_type: Literal["grid", "gas", "water", "heat"]
-    flow_type: Literal["flow_from", "flow_to"] | None
-    stat_energy_key: Literal["stat_energy_from", "stat_energy_to"]
-    total_money_key: Literal["stat_cost", "stat_compensation"]
-    translation_key: str
-    entity_id_suffix: str
-
-
-SOURCE_ADAPTERS: Final = (
-    # Grid import cost (unified format)
-    SourceAdapter(
-        "grid",
-        None,  # No flow_type - unified format
-        "stat_energy_from",
-        "stat_cost",
-        "cost",
-        "cost",
-    ),
-    SourceAdapter(
-        "gas",
-        None,
-        "stat_energy_from",
-        "stat_cost",
-        "cost",
-        "cost",
-    ),
-    SourceAdapter(
-        "water",
-        None,
-        "stat_energy_from",
-        "stat_cost",
-        "cost",
-        "cost",
-    ),
-    SourceAdapter(
-        "heat",
-        None,
-        "stat_energy_from",
-        "stat_cost",
-        "cost",
-        "cost",
-    ),
-)
-
-# Separate adapter for grid export compensation (needs different price field)
-GRID_EXPORT_ADAPTER: Final = SourceAdapter(
-    "grid",
-    None,  # No flow_type - unified format
-    "stat_energy_to",
-    "stat_compensation",
-    "compensation",
-    "compensation",
+SOURCE_ADAPTERS: Final = tuple(
+    adapter
+    for resource in ENERGY_RESOURCES.values()
+    for adapter in resource.cost_adapters()
 )
 
 
@@ -171,7 +99,7 @@ class SensorManager:
         self.manager = manager
         self.async_add_entities = async_add_entities
         self.current_entities: dict[tuple[str, str | None, str], EnergyCostSensor] = {}
-        self.current_power_entities: dict[str, EnergyPowerSensor] = {}
+        self.current_rate_entities: dict[str, EnergyRateSensor] = {}
         self.current_fixed_cost_entities: dict[str, EnergyFixedCostSensor] = {}
 
     async def async_start(self) -> None:
@@ -185,7 +113,7 @@ class SensorManager:
         """Process manager data."""
         to_add: list[_ManagedSensor] = []
         to_remove = dict(self.current_entities)
-        power_to_remove = dict(self.current_power_entities)
+        rate_to_remove = dict(self.current_rate_entities)
         fixed_cost_to_remove = dict(self.current_fixed_cost_entities)
 
         async def finish() -> None:
@@ -197,9 +125,9 @@ class SensorManager:
                 self.current_entities.pop(key)
                 await _async_remove_if_added(entity)
 
-            for power_key, power_entity in power_to_remove.items():
-                self.current_power_entities.pop(power_key)
-                await _async_remove_if_added(power_entity)
+            for rate_key, rate_entity in rate_to_remove.items():
+                self.current_rate_entities.pop(rate_key)
+                await _async_remove_if_added(rate_entity)
 
             for fixed_cost_id, fixed_cost_entity in fixed_cost_to_remove.items():
                 self.current_fixed_cost_entities.pop(fixed_cost_id)
@@ -217,28 +145,9 @@ class SensorManager:
                 if adapter.source_type != energy_source["type"]:
                     continue
 
-                self._process_sensor_data(
-                    adapter,
-                    energy_source,
-                    to_add,
-                    to_remove,
-                )
+                self._process_sensor_data(adapter, energy_source, to_add, to_remove)
 
-            # Handle grid export compensation
-            # (unified format uses different price fields)
-            if energy_source["type"] == "grid":
-                self._process_grid_export_sensor(
-                    energy_source,
-                    to_add,
-                    to_remove,
-                )
-
-            # Process power sensors for battery and grid sources
-            self._process_power_sensor_data(
-                energy_source,
-                to_add,
-                power_to_remove,
-            )
+            self._process_rate_sensor_data(energy_source, to_add, rate_to_remove)
 
         for fixed_cost in self.manager.data.get("fixed_costs", []):
             if (sensor := fixed_cost_to_remove.pop(fixed_cost["id"], None)) is not None:
@@ -274,8 +183,8 @@ class SensorManager:
         # Make sure the right data is there
         # If the entity existed, we don't pop it from to_remove so it's removed
         if not valid_entity_id(stat_energy) or (
-            config.get("entity_energy_price") is None
-            and config.get("number_energy_price") is None
+            config.get(adapter.entity_price_key) is None
+            and config.get(adapter.number_price_key) is None
         ):
             return
 
@@ -290,73 +199,20 @@ class SensorManager:
         to_add.append(self.current_entities[key])
 
     @callback
-    def _process_grid_export_sensor(
-        self,
-        config: Mapping[str, Any],
-        to_add: list[_ManagedSensor],
-        to_remove: dict[tuple[str, str | None, str], EnergyCostSensor],
-    ) -> None:
-        """Process grid export compensation sensor (unified format).
-
-        The unified grid format uses different field names for export pricing:
-        - entity_energy_price_export instead of entity_energy_price
-        - number_energy_price_export instead of number_energy_price
-        """
-        # No export meter configured
-        stat_energy_to = config.get("stat_energy_to")
-        if stat_energy_to is None:
-            return
-
-        # Already have a compensation stat
-        if config.get("stat_compensation") is not None:
-            return
-
-        key = ("grid", None, stat_energy_to)
-
-        # Check for export pricing fields (different names in unified format)
-        if not valid_entity_id(stat_energy_to) or (
-            config.get("entity_energy_price_export") is None
-            and config.get("number_energy_price_export") is None
-        ):
-            return
-
-        # Create a config wrapper that maps the sell price fields to standard names
-        # so EnergyCostSensor can use them
-        export_config: dict[str, Any] = {
-            "stat_energy_to": stat_energy_to,
-            "stat_compensation": config.get("stat_compensation"),
-            "entity_energy_price": config.get("entity_energy_price_export"),
-            "number_energy_price": config.get("number_energy_price_export"),
-        }
-
-        if current_entity := to_remove.pop(key, None):
-            current_entity.update_config(export_config)
-            return
-
-        self.current_entities[key] = EnergyCostSensor(
-            GRID_EXPORT_ADAPTER,
-            export_config,
-        )
-        to_add.append(self.current_entities[key])
-
-    @callback
-    def _process_power_sensor_data(
+    def _process_rate_sensor_data(
         self,
         energy_source: Mapping[str, Any],
         to_add: list[_ManagedSensor],
-        to_remove: dict[str, EnergyPowerSensor],
+        to_remove: dict[str, EnergyRateSensor],
     ) -> None:
-        """Process power sensor data for battery and grid sources."""
-        source_type = energy_source.get("type")
-
-        if source_type in ("battery", "grid"):
-            # Both battery and grid now use unified format
-            # with power_config at top level
-            power_config = energy_source.get("power_config")
-            if power_config and self._needs_power_sensor(power_config):
-                self._create_or_keep_power_sensor(
-                    source_type, power_config, to_add, to_remove
-                )
+        """Process the rate transform sensor of a source."""
+        source_type: str = energy_source["type"]
+        rate_spec = SOURCE_TYPE_TO_RESOURCE[source_type].rate_unit_class
+        power_config = energy_source.get("power_config")
+        if rate_spec and power_config and self._needs_power_sensor(power_config):
+            self._create_or_keep_rate_sensor(
+                source_type, rate_spec, power_config, to_add, to_remove
+            )
 
     @staticmethod
     def _needs_power_sensor(power_config: PowerConfig) -> bool:
@@ -382,14 +238,15 @@ class SensorManager:
         if entity.hass is not None:
             await entity.async_remove(force_remove=True)
 
-    def _create_or_keep_power_sensor(
+    def _create_or_keep_rate_sensor(
         self,
         source_type: str,
+        rate_spec: UnitClassSpec,
         power_config: PowerConfig,
         to_add: list[_ManagedSensor],
-        to_remove: dict[str, EnergyPowerSensor],
+        to_remove: dict[str, EnergyRateSensor],
     ) -> None:
-        """Create a power sensor or keep an existing one."""
+        """Create a rate sensor or keep an existing one."""
         unique_id = generate_power_sensor_unique_id(source_type, power_config)
 
         # If entity already exists, keep it
@@ -397,26 +254,20 @@ class SensorManager:
             to_remove.pop(unique_id)
             return
 
-        sensor = EnergyPowerSensor(
+        sensor = EnergyRateSensor(
             source_type,
+            rate_spec,
             power_config,
             unique_id,
             generate_power_sensor_entity_id(source_type, power_config),
         )
-        self.current_power_entities[unique_id] = sensor
+        self.current_rate_entities[unique_id] = sensor
         to_add.append(sensor)
 
 
 def _name_from_entity_id(entity_id: str) -> str:
     """Return a name for an entity that has none."""
     return split_entity_id(entity_id)[1].replace("_", " ").capitalize()
-
-
-def _unit_converter(unit: str) -> type[unit_conversion.BaseUnitConverter]:
-    """Return the converter for an energy or volume unit."""
-    if unit in VALID_ENERGY_UNITS:
-        return unit_conversion.EnergyConverter
-    return unit_conversion.VolumeConverter
 
 
 def _set_result_unless_done(future: asyncio.Future[None]) -> None:
@@ -470,18 +321,8 @@ class EnergyCostSensor(RestoreSensor):
     This is intended as a fallback for when no specific cost sensor is available for the
     utility.
 
-    Expected config fields (from adapter or export_config wrapper):
-    - stat_energy_key (via adapter): Key to get the energy statistic ID
-    - total_money_key (via adapter): Key to get the existing cost/compensation stat
-    - entity_energy_price: Entity ID providing price per unit (e.g., $/kWh)
-    - number_energy_price: Fixed price per unit
-
-    Note: For grid export compensation, the unified format uses
-    different field names (entity_energy_price_export,
-    number_energy_price_export). The _process_grid_export_sensor
-    method in SensorManager creates a wrapper config that maps
-    these to the standard field names (entity_energy_price,
-    number_energy_price) so this class can use them.
+    The adapter names the config fields of the energy statistic, the existing
+    cost statistic, and the price entity or number.
     """
 
     _attr_entity_registry_visible_default = False
@@ -501,6 +342,7 @@ class EnergyCostSensor(RestoreSensor):
         super().__init__()
 
         self._adapter = adapter
+        self._resource = SOURCE_TYPE_TO_RESOURCE[adapter.source_type]
         self.entity_id = f"{config[adapter.stat_energy_key]}_{adapter.entity_id_suffix}"
         self._attr_translation_key = adapter.translation_key
         self._attr_device_class = SensorDeviceClass.MONETARY
@@ -535,22 +377,8 @@ class EnergyCostSensor(RestoreSensor):
     @callback
     def _update_cost(self) -> None:
         """Update incurred costs."""
-        if self._adapter.source_type in ("grid", "heat"):
-            valid_units = VALID_ENERGY_UNITS
-            default_price_unit: str | None = UnitOfEnergy.KILO_WATT_HOUR
-
-        elif self._adapter.source_type == "gas":
-            valid_units = VALID_ENERGY_UNITS_GAS
-            # No conversion for gas.
-            default_price_unit = None
-
-        elif self._adapter.source_type == "water":
-            valid_units = VALID_VOLUME_UNITS_WATER
-            if self.hass.config.units is METRIC_SYSTEM:
-                default_price_unit = UnitOfVolume.CUBIC_METERS
-            else:
-                default_price_unit = UnitOfVolume.GALLONS
-
+        valid_units = self._resource.usage_units
+        default_price_unit = self._resource.default_price_unit(self.hass.config.units)
         energy_state = self.hass.states.get(
             cast(str, self._config[self._adapter.stat_energy_key])
         )
@@ -631,7 +459,7 @@ class EnergyCostSensor(RestoreSensor):
                     energy_state.entity_id,
                     energy_unit,
                     energy_price_unit,
-                    self._config["entity_energy_price"],
+                    self._config[self._adapter.entity_price_key],
                 )
             return
 
@@ -641,7 +469,7 @@ class EnergyCostSensor(RestoreSensor):
         )
         if last_energy_unit != energy_unit:
             try:
-                last_energy = _unit_converter(energy_unit).convert(
+                last_energy = self._resource.usage_converter(energy_unit).convert(
                     last_energy, last_energy_unit, energy_unit
                 )
             except HomeAssistantError:
@@ -685,7 +513,7 @@ class EnergyCostSensor(RestoreSensor):
         self._last_energy_sensor_state = energy_state
 
     def _get_energy_price(
-        self, valid_units: set[str], default_unit: str | None
+        self, valid_units: tuple[str, ...], default_unit: str | None
     ) -> tuple[float, str | None]:
         """Get the energy price.
 
@@ -695,8 +523,12 @@ class EnergyCostSensor(RestoreSensor):
 
         """
 
-        if (entity_energy_price := self._config.get("entity_energy_price")) is None:
-            return cast(float, self._config["number_energy_price"]), default_unit
+        if (
+            entity_energy_price := self._config.get(self._adapter.entity_price_key)
+        ) is None:
+            return cast(
+                float, self._config[self._adapter.number_price_key]
+            ), default_unit
 
         energy_price_state = self.hass.states.get(entity_energy_price)
         if energy_price_state is None:
@@ -728,7 +560,7 @@ class EnergyCostSensor(RestoreSensor):
         if energy_price_unit is None:
             return energy_price
 
-        converter = _unit_converter(energy_unit)
+        converter = self._resource.usage_converter(energy_unit)
         if energy_price_unit not in converter.VALID_UNITS:
             raise PriceUnitMismatchError
 
@@ -838,15 +670,14 @@ class EnergyCostSensor(RestoreSensor):
         return f"{prefix}_{self._adapter.source_type}_{self._adapter.entity_id_suffix}"
 
 
-class EnergyPowerSensor(SensorEntity):
-    """Transform power sensor values (invert or combine sensors).
+class EnergyRateSensor(SensorEntity):
+    """Transform rate sensor values, like power (invert or combine sensors).
 
-    This sensor handles non-standard power sensor configurations for the energy
+    This sensor handles non-standard rate sensor configurations for the energy
     dashboard by either inverting polarity or combining positive sensors.
     """
 
     _attr_should_poll = False
-    _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_has_entity_name = True
     _wrong_unit_reported = False
@@ -854,6 +685,7 @@ class EnergyPowerSensor(SensorEntity):
     def __init__(
         self,
         source_type: str,
+        rate_spec: UnitClassSpec,
         config: PowerConfig,
         unique_id: str,
         entity_id: str,
@@ -861,6 +693,8 @@ class EnergyPowerSensor(SensorEntity):
         """Initialize the sensor."""
         super().__init__()
         self._source_type = source_type
+        self._rate_spec = rate_spec
+        self._attr_device_class = rate_spec.device_classes[0]
         self._config: PowerConfig = config
         self._attr_unique_id = unique_id
         self.entity_id = entity_id
@@ -878,12 +712,12 @@ class EnergyPowerSensor(SensorEntity):
             ]
         self._is_combined = bool(self._terms)
 
-        # Combined mode always emits Watts because _update_state converts
-        # heterogeneous source units to W internally. Inverted mode copies
-        # the source unit in _update_state to track source changes.
+        # Combined mode always emits the combined rate unit because _update_state
+        # converts heterogeneous source units to it. Inverted mode copies the
+        # source unit in _update_state to track source changes.
         if self._is_combined:
-            self._attr_native_unit_of_measurement = UnitOfPower.WATT
-            self._attr_translation_key = f"{source_type}_power"
+            self._attr_native_unit_of_measurement = rate_spec.combined_rate_unit
+            self._attr_translation_key = f"{source_type}_{rate_spec.unit_class}"
 
         # Determine source sensors
         if self._is_inverted:
@@ -968,8 +802,7 @@ class EnergyPowerSensor(SensorEntity):
                 self._attr_native_value = None
                 return
 
-            # Convert to Watts if units are present
-            net_power = 0.0
+            net_rate = 0.0
             try:
                 for source_state, value, (_, sign) in zip(
                     source_states, values, self._terms, strict=True
@@ -977,10 +810,10 @@ class EnergyPowerSensor(SensorEntity):
                     if unit := source_state.attributes.get(
                         EntityStateAttribute.UNIT_OF_MEASUREMENT
                     ):
-                        value = unit_conversion.PowerConverter.convert(
-                            value, unit, UnitOfPower.WATT
+                        value = self._rate_spec.converter.convert(
+                            value, unit, self._rate_spec.combined_rate_unit
                         )
-                    net_power += sign * value
+                    net_rate += sign * value
             except HomeAssistantError as err:
                 if not self._wrong_unit_reported:
                     self._wrong_unit_reported = True
@@ -992,14 +825,14 @@ class EnergyPowerSensor(SensorEntity):
                 self._attr_native_value = None
                 return
 
-            self._attr_native_value = net_power
+            self._attr_native_value = net_rate
 
     @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
         if self._source_sensors:
             entity_reg = er.async_get(self.hass)
-            # Assign power sensor to the device of the first source sensor
+            # Assign rate sensor to the device of the first source sensor
             # that has one
             # Note: We use manual entity registry update instead of _attr_device_info
             # because device assignment depends on runtime information from the entity
@@ -1017,9 +850,9 @@ class EnergyPowerSensor(SensorEntity):
                 None,
             )
             # Update entity registry entry with device_id
-            if device_id and (power_entry := entity_reg.async_get(self.entity_id)):
+            if device_id and (rate_entry := entity_reg.async_get(self.entity_id)):
                 entity_reg.async_update_entity(
-                    power_entry.entity_id, device_id=device_id
+                    rate_entry.entity_id, device_id=device_id
                 )
         self._update_state()
 
@@ -1336,4 +1169,4 @@ class EnergyFixedCostSensor(RestoreSensor):
         return self.hass.config.currency
 
 
-type _ManagedSensor = EnergyCostSensor | EnergyPowerSensor | EnergyFixedCostSensor
+type _ManagedSensor = EnergyCostSensor | EnergyRateSensor | EnergyFixedCostSensor

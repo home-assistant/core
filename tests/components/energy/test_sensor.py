@@ -17,9 +17,10 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.energy import DOMAIN, async_get_manager, data
 from homeassistant.components.energy.data import HEAT_SOURCE_SCHEMA
+from homeassistant.components.energy.resources import POWER_UNITS
 from homeassistant.components.energy.sensor import (
     EnergyCostSensor,
-    EnergyPowerSensor,
+    EnergyRateSensor,
     SensorManager,
     SourceAdapter,
 )
@@ -3585,10 +3586,11 @@ def _make_cost_sensor() -> EnergyCostSensor:
     )
 
 
-def _make_power_sensor() -> EnergyPowerSensor:
-    """Build an EnergyPowerSensor for the abort test."""
-    return EnergyPowerSensor(
+def _make_power_sensor() -> EnergyRateSensor:
+    """Build an EnergyRateSensor for the abort test."""
+    return EnergyRateSensor(
         source_type="battery",
+        rate_spec=POWER_UNITS,
         config={"stat_rate_inverted": "sensor.battery_power"},
         unique_id="test_unique_id",
         entity_id="sensor.test_power",
@@ -3604,7 +3606,7 @@ def _make_power_sensor() -> EnergyPowerSensor:
     ],
 )
 async def test_add_finished_resolved_on_abort(
-    make_sensor: Callable[[], EnergyCostSensor | EnergyPowerSensor],
+    make_sensor: Callable[[], EnergyCostSensor | EnergyRateSensor],
 ) -> None:
     """Test an aborted add resolves add_finished so SensorManager does not hang."""
     sensor = make_sensor()

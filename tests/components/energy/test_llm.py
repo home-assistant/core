@@ -8,7 +8,7 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
 
-from homeassistant.components.energy import DOMAIN, data
+from homeassistant.components.energy import DOMAIN, data, resources
 from homeassistant.components.energy.data import async_get_manager
 from homeassistant.components.energy.llm import async_get_tools
 from homeassistant.components.recorder import Recorder
@@ -167,7 +167,7 @@ def _fields(schema: Any) -> set[str]:
         ("water_sources", data.WATER_SOURCE_SCHEMA, None),
         ("heat_sources", data.HEAT_SOURCE_SCHEMA, None),
         ("home_sources", data.HOME_SOURCE_SCHEMA, None),
-        ("fixed_costs", data.FIXED_COST_SCHEMA, None),
+        ("fixed_costs", resources.FIXED_COST_SCHEMA, None),
     ],
 )
 async def test_update_parameters_declare_all_fields(

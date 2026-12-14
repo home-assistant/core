@@ -4,7 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
 import math
-from typing import Any, Literal, NotRequired, TypedDict, override
+from typing import Any, Literal, NotRequired, TypedDict, cast, override
 
 import probatio
 
@@ -223,70 +223,24 @@ class BatterySourceType(TypedDict):
     name: NotRequired[str]
 
 
-class GasSourceType(TypedDict):
-    """Dictionary holding the source of gas consumption."""
+class MeterSourceType(TypedDict):
+    """Dictionary holding a meter of a resource, like gas, water or heat."""
 
-    type: Literal["gas"]
+    type: Literal["gas", "water", "heat"]
 
     stat_energy_from: str
 
-    # Instantaneous flow rate: m³/h, L/min, etc.
+    # Instantaneous rate: m³/h, L/min or kW, depending on the resource
     stat_rate: NotRequired[str]
 
-    # statistic_id of costs ($) incurred from the gas meter
+    # statistic_id of costs ($) incurred from the meter
     # If set to None and entity_energy_price or number_energy_price are configured,
     # an EnergyCostSensor will be automatically created
     stat_cost: str | None
 
     # Used to generate costs if stat_cost is set to None
     entity_energy_price: str | None  # entity_id of an entity providing price ($/m³)
-    number_energy_price: float | None  # Price for energy ($/m³)
-
-    # An optional custom name for display in energy graphs
-    name: NotRequired[str]
-
-
-class HeatSourceType(TypedDict):
-    """Dictionary holding the source of heat consumption."""
-
-    type: Literal["heat"]
-
-    stat_energy_from: str
-
-    # Instantaneous heat power
-    stat_rate: NotRequired[str]
-
-    # statistic_id of costs ($) incurred from the heat meter
-    # If set to None and entity_energy_price or number_energy_price are configured,
-    # an EnergyCostSensor will be automatically created
-    stat_cost: str | None
-
-    # Used to generate costs if stat_cost is set to None
-    entity_energy_price: str | None  # entity_id of an entity providing price ($/kWh)
-    number_energy_price: float | None  # Price for energy ($/kWh)
-
-    # An optional custom name for display in energy graphs
-    name: NotRequired[str]
-
-
-class WaterSourceType(TypedDict):
-    """Dictionary holding the source of water consumption."""
-
-    type: Literal["water"]
-
-    stat_energy_from: str
-
-    # Instantaneous flow rate: L/min, gal/min, m³/h, etc.
-    stat_rate: NotRequired[str]
-
-    # statistic_id of costs ($) incurred from the water meter
-    # If set to None and entity_energy_price or number_energy_price are configured,
-    # an EnergyCostSensor will be automatically created
-    stat_cost: str | None
-
-    # Used to generate costs if stat_cost is set to None
-    entity_energy_price: str | None  # entity_id of an entity providing price ($/m³)
-    number_energy_price: float | None  # Price for energy ($/m³)
+    number_energy_price: float | None  # Price per meter unit ($/m³)
 
     # An optional custom name for display in energy graphs
     name: NotRequired[str]
@@ -297,9 +251,7 @@ type SourceType = (
     | SolarSourceType
     | HomeSourceType
     | BatterySourceType
-    | GasSourceType
-    | WaterSourceType
-    | HeatSourceType
+    | MeterSourceType
 )
 
 
@@ -514,7 +466,7 @@ GRID_POWER_SOURCE_SCHEMA = probatio.All(
 )
 
 
-def _generate_unique_value_validator(key: str) -> Callable[[list[dict]], list[dict]]:
+def generate_unique_value_validator(key: str) -> Callable[[list[dict]], list[dict]]:
     """Generate a validator that ensures a value is only used once."""
 
     def validate_uniqueness(
@@ -717,62 +669,33 @@ BATTERY_SOURCE_SCHEMA = probatio.All(
 )
 
 
-GAS_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("type"): "gas",
-            probatio.Required("stat_energy_from"): str,
-            probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
-            # entity_energy_from was removed in HA Core 2022.10
-            probatio.Remove("entity_energy_from"): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price", default=None): probatio.Any(
-                str, None
-            ),
-            probatio.Optional("number_energy_price", default=None): probatio.Any(
-                probatio.Coerce(float), None
-            ),
-            probatio.Optional("name"): str,
-        }
-    ),
-    _reject_price_for_external_stat(stat_key="stat_energy_from"),
-)
-WATER_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("type"): "water",
-            probatio.Required("stat_energy_from"): str,
-            probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price", default=None): probatio.Any(
-                str, None
-            ),
-            probatio.Optional("number_energy_price", default=None): probatio.Any(
-                probatio.Coerce(float), None
-            ),
-            probatio.Optional("name"): str,
-        }
-    ),
-    _reject_price_for_external_stat(stat_key="stat_energy_from"),
-)
-HEAT_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("type"): "heat",
-            probatio.Required("stat_energy_from"): str,
-            probatio.Optional("stat_rate"): str,
-            probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
-            probatio.Optional("entity_energy_price", default=None): probatio.Any(
-                str, None
-            ),
-            probatio.Optional("number_energy_price", default=None): probatio.Any(
-                probatio.Coerce(float), None
-            ),
-            probatio.Optional("name"): str,
-        }
-    ),
-    _reject_price_for_external_stat(stat_key="stat_energy_from"),
-)
+def build_meter_source_schema(source_type: str) -> probatio.All:
+    """Return the schema of a meter source of a resource."""
+    return probatio.All(
+        probatio.Schema(
+            {
+                probatio.Required("type"): source_type,
+                probatio.Required("stat_energy_from"): str,
+                probatio.Optional("stat_rate"): str,
+                probatio.Optional("stat_cost", default=None): probatio.Any(str, None),
+                # entity_energy_from was removed in HA Core 2022.10
+                probatio.Remove("entity_energy_from"): probatio.Any(str, None),
+                probatio.Optional("entity_energy_price", default=None): probatio.Any(
+                    str, None
+                ),
+                probatio.Optional("number_energy_price", default=None): probatio.Any(
+                    probatio.Coerce(float), None
+                ),
+                probatio.Optional("name"): str,
+            }
+        ),
+        _reject_price_for_external_stat(stat_key="stat_energy_from"),
+    )
+
+
+GAS_SOURCE_SCHEMA = build_meter_source_schema("gas")
+WATER_SOURCE_SCHEMA = build_meter_source_schema("water")
+HEAT_SOURCE_SCHEMA = build_meter_source_schema("heat")
 
 
 def check_type_limits(value: list[SourceType]) -> list[SourceType]:
@@ -782,7 +705,7 @@ def check_type_limits(value: list[SourceType]) -> list[SourceType]:
     return value
 
 
-def _validate_grid_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
+def validate_grid_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
     """Validate that grid statistics are unique across all sources."""
     seen_import: set[str] = set()
     seen_export: set[str] = set()
@@ -852,7 +775,7 @@ def _battery_stats(source: BatterySourceType) -> set[str]:
     return stats | _battery_direction_stats(source)
 
 
-def _validate_battery_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
+def validate_battery_stat_uniqueness(value: list[SourceType]) -> list[SourceType]:
     """Validate that battery direction statistics are not used by other batteries.
 
     Only direction statistics are checked, so existing configurations still save.
@@ -868,28 +791,6 @@ def _validate_battery_stat_uniqueness(value: list[SourceType]) -> list[SourceTyp
                 )
     return value
 
-
-ENERGY_SOURCE_SCHEMA = probatio.All(
-    probatio.Schema(
-        [
-            probatio.TaggedUnion(
-                "type",
-                {
-                    "grid": GRID_SOURCE_SCHEMA,
-                    "solar": SOLAR_SOURCE_SCHEMA,
-                    "home": HOME_SOURCE_SCHEMA,
-                    "battery": BATTERY_SOURCE_SCHEMA,
-                    "gas": GAS_SOURCE_SCHEMA,
-                    "water": WATER_SOURCE_SCHEMA,
-                    "heat": HEAT_SOURCE_SCHEMA,
-                },
-            )
-        ]
-    ),
-    check_type_limits,
-    _validate_grid_stat_uniqueness,
-    _validate_battery_stat_uniqueness,
-)
 
 DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
     {
@@ -924,27 +825,26 @@ def _fixed_cost_ensure_single_amount(val: dict[str, Any]) -> dict[str, Any]:
     return val
 
 
-FIXED_COST_SCHEMA = probatio.All(
-    probatio.Schema(
-        {
-            probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
-            probatio.Required("type"): probatio.In(("grid", "gas", "water", "heat")),
-            probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
-            probatio.Optional("number_amount", default=None): probatio.Any(
-                None, probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount)
-            ),
-            probatio.Optional("entity_amount", default=None): probatio.Any(
-                None, probatio.All(str, _fixed_cost_entity_id)
-            ),
-            probatio.Required("period"): probatio.In(("day", "month", "year")),
-        }
-    ),
-    _fixed_cost_ensure_single_amount,
-)
-
-FIXED_COSTS_SCHEMA = probatio.All(
-    [FIXED_COST_SCHEMA], _generate_unique_value_validator("id")
-)
+def build_fixed_cost_schema(types: tuple[str, ...]) -> probatio.All:
+    """Return the schema of a fixed cost of one of the given types."""
+    return probatio.All(
+        probatio.Schema(
+            {
+                probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
+                probatio.Required("type"): probatio.In(types),
+                probatio.Required("name"): probatio.All(str, probatio.Length(min=1)),
+                probatio.Optional("number_amount", default=None): probatio.Any(
+                    None,
+                    probatio.All(probatio.Coerce(float), _fixed_cost_finite_amount),
+                ),
+                probatio.Optional("entity_amount", default=None): probatio.Any(
+                    None, probatio.All(str, _fixed_cost_entity_id)
+                ),
+                probatio.Required("period"): probatio.In(("day", "month", "year")),
+            }
+        ),
+        _fixed_cost_ensure_single_amount,
+    )
 
 
 def _migrate_legacy_grid_to_unified(
@@ -1201,52 +1101,18 @@ class EnergyManager:
 
     def _process_energy_sources(self, sources: list[SourceType]) -> list[SourceType]:
         """Process energy sources and set stat_rate for power configs."""
-        processed: list[SourceType] = []
-        for source in sources:
-            if source["type"] == "battery":
-                source = self._process_battery_power(
-                    source, self._power_sensor_entity_id
-                )
-            elif source["type"] == "grid":
-                source = self._process_grid_power(source, self._power_sensor_entity_id)
-            processed.append(source)
-        return processed
+        return [self._process_source_rate(source) for source in sources]
 
-    def _process_battery_power(
-        self,
-        source: BatterySourceType,
-        generate_entity_id: Callable[[str, PowerConfig], str],
-    ) -> BatterySourceType:
-        """Set stat_rate for battery if power_config is specified."""
-        if "power_config" not in source:
+    def _process_source_rate(self, source: SourceType) -> SourceType:
+        """Set stat_rate of a source with a power_config."""
+        if (config := cast(PowerConfig | None, source.get("power_config"))) is None:
             return source
-
-        config = source["power_config"]
-
-        # If power_config has stat_rate (standard), just use it directly
-        if "stat_rate" in config:
-            return {**source, "stat_rate": config["stat_rate"]}
-
-        # For inverted or two-sensor config, set stat_rate to the power sensor
-        return {**source, "stat_rate": generate_entity_id("battery", config)}
-
-    def _process_grid_power(
-        self,
-        source: GridSourceType,
-        generate_entity_id: Callable[[str, PowerConfig], str],
-    ) -> GridSourceType:
-        """Set stat_rate for grid if power_config is specified."""
-        if "power_config" not in source:
-            return source
-
-        config = source["power_config"]
-
-        # If power_config has stat_rate (standard), just use it directly
-        if "stat_rate" in config:
-            return {**source, "stat_rate": config["stat_rate"]}
-
-        # For inverted or two-sensor config, set stat_rate to the power sensor
-        return {**source, "stat_rate": generate_entity_id("grid", config)}
+        stat_rate = (
+            config["stat_rate"]
+            if "stat_rate" in config
+            else self._power_sensor_entity_id(source["type"], config)
+        )
+        return cast(SourceType, {**source, "stat_rate": stat_rate})
 
     @callback
     def async_listen_updates(self, update_listener: Callable[[], Awaitable]) -> None:
