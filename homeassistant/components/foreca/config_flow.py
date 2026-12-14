@@ -17,6 +17,7 @@ from pyforeca import (
 from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentry,
     ConfigSubentryData,
     ConfigSubentryFlow,
     SubentryFlowResult,
@@ -30,6 +31,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     LocationSelector,
     SelectOptionDict,
     SelectSelector,
@@ -37,7 +39,14 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import CONF_STATION, DOMAIN, STATION_CHOICES, SUBENTRY_TYPE_LOCATION
+from .const import (
+    CONF_STATION,
+    CONF_TRACK_HOME,
+    DOMAIN,
+    HOME_UNIQUE_ID,
+    STATION_CHOICES,
+    SUBENTRY_TYPE_LOCATION,
+)
 from .coordinator import ForecaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -166,6 +175,17 @@ class ForecaConfigFlow(ConfigFlow, domain=DOMAIN):
         return {SUBENTRY_TYPE_LOCATION: LocationSubentryFlowHandler}
 
 
+def _has_location(
+    entry: ForecaConfigEntry, subentry: ConfigSubentry, unique_id: str
+) -> bool:
+    """Return whether another location of the entry has the unique ID."""
+    return any(
+        other.unique_id == unique_id
+        for other in entry.get_subentries_of_type(SUBENTRY_TYPE_LOCATION)
+        if other.subentry_id != subentry.subentry_id
+    )
+
+
 class LocationSubentryFlowHandler(ConfigSubentryFlow):
     """Handle adding a location to an existing Foreca entry, and changing one."""
 
@@ -218,11 +238,16 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Ask which station the observation sensors read."""
+        """Ask which station to read, and whether the location follows home."""
         entry = self._get_entry()
         subentry = self._get_reconfigure_subentry()
-        latitude = subentry.data[CONF_LATITUDE]
-        longitude = subentry.data[CONF_LONGITUDE]
+        follows_home = subentry.data.get(CONF_TRACK_HOME, False)
+        if follows_home:
+            latitude = self.hass.config.latitude
+            longitude = self.hass.config.longitude
+        else:
+            latitude = subentry.data[CONF_LATITUDE]
+            longitude = subentry.data[CONF_LONGITUDE]
 
         if self._stations is None:
             client = ForecaApiClient(
@@ -243,11 +268,45 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 if observation.station
             }
 
+        errors: dict[str, str] = {}
         if user_input is not None:
-            data: dict[str, Any] = {CONF_LATITUDE: latitude, CONF_LONGITUDE: longitude}
-            if (station := user_input[CONF_STATION]) != STATION_NEAREST:
-                data[CONF_STATION] = station
-            return self.async_update_and_abort(entry, subentry, data=data)
+            station = user_input[CONF_STATION]
+            if user_input[CONF_TRACK_HOME]:
+                if station != STATION_NEAREST:
+                    errors[CONF_STATION] = "station_with_track_home"
+                elif _has_location(entry, subentry, HOME_UNIQUE_ID):
+                    errors[CONF_TRACK_HOME] = "already_tracking_home"
+                else:
+                    return self.async_update_and_abort(
+                        entry,
+                        subentry,
+                        data={CONF_TRACK_HOME: True},
+                        title=self.hass.config.location_name,
+                        unique_id=HOME_UNIQUE_ID,
+                    )
+            else:
+                data: dict[str, Any] = {
+                    CONF_LATITUDE: latitude,
+                    CONF_LONGITUDE: longitude,
+                }
+                if station != STATION_NEAREST:
+                    data[CONF_STATION] = station
+                if not follows_home:
+                    return self.async_update_and_abort(entry, subentry, data=data)
+                unique = f"{latitude}-{longitude}"
+                if _has_location(entry, subentry, unique):
+                    return self.async_abort(reason="already_configured")
+                errors, info = await _async_check_location(
+                    self.hass, entry.data[CONF_API_KEY], latitude, longitude
+                )
+                if not errors:
+                    return self.async_update_and_abort(
+                        entry,
+                        subentry,
+                        data=data,
+                        title=(info.name if info else None) or "Foreca Weather",
+                        unique_id=unique,
+                    )
 
         chosen = subentry.data.get(CONF_STATION)
         options = [SelectOptionDict(value=STATION_NEAREST, label="Nearest station")]
@@ -264,6 +323,7 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(
                     {
+                        probatio.Required(CONF_TRACK_HOME): BooleanSelector(),
                         probatio.Required(CONF_STATION): SelectSelector(
                             SelectSelectorConfig(
                                 options=options,
@@ -273,6 +333,11 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                         ),
                     }
                 ),
-                {CONF_STATION: chosen or STATION_NEAREST},
+                user_input
+                or {
+                    CONF_TRACK_HOME: follows_home,
+                    CONF_STATION: chosen or STATION_NEAREST,
+                },
             ),
+            errors=errors,
         )

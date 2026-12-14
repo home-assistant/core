@@ -14,13 +14,16 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.foreca.const import (
     CONF_STATION,
+    CONF_TRACK_HOME,
     DOMAIN,
+    HOME_UNIQUE_ID,
     STATION_CHOICES,
     SUBENTRY_TYPE_LOCATION,
 )
 from homeassistant.config_entries import (
     SOURCE_USER,
     ConfigEntryState,
+    ConfigSubentryData,
     SubentryFlowResult,
 )
 from homeassistant.const import (
@@ -362,6 +365,24 @@ def _station_field(result: SubentryFlowResult) -> tuple[Any, list[dict[str, str]
     raise AssertionError("The form has no station field")
 
 
+def _entry_with(*locations: ConfigSubentryData) -> MockConfigEntry:
+    """Return a config entry with the given locations."""
+    return MockConfigEntry(
+        domain=DOMAIN, data={CONF_API_KEY: "test-key"}, subentries_data=locations
+    )
+
+
+def _home_location(subentry_id: str = "home") -> ConfigSubentryData:
+    """Return a location that follows the home location."""
+    return ConfigSubentryData(
+        data={CONF_TRACK_HOME: True},
+        subentry_id=subentry_id,
+        subentry_type=SUBENTRY_TYPE_LOCATION,
+        title="Home",
+        unique_id=HOME_UNIQUE_ID,
+    )
+
+
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_lists_the_stations(
     hass: HomeAssistant,
@@ -398,7 +419,7 @@ async def test_reconfigure_station(
 
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_STATION: "Helsinki Kumpula"}
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "Helsinki Kumpula"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -409,7 +430,7 @@ async def test_reconfigure_station(
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
     assert _station_field(result)[0] == "Helsinki Kumpula"
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_STATION: "nearest"}
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "nearest"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
@@ -425,7 +446,7 @@ async def test_reconfigure_station_reloads_the_sensors(
 
     result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
     await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_STATION: "Espoo Tapiola"}
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "Espoo Tapiola"}
     )
     await hass.async_block_till_done()
 
@@ -495,3 +516,156 @@ async def test_reconfigure_aborts_without_the_stations(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
     assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_follow_home(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+) -> None:
+    """Test a location set to follow home takes the home's place and name.
+
+    A station cannot be kept, because it would not move with the home.
+    """
+    mock_config_entry.add_to_hass(hass)
+
+    result = await mock_config_entry.start_subentry_reconfigure_flow(hass, SUBENTRY_ID)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "Helsinki Kumpula"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_STATION: "station_with_track_home"}
+    assert _station_field(result)[0] == "Helsinki Kumpula"
+    assert mock_config_entry.subentries[SUBENTRY_ID].data == HELSINKI
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "nearest"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = mock_config_entry.subentries[SUBENTRY_ID]
+    assert subentry.data == {CONF_TRACK_HOME: True}
+    assert (subentry.title, subentry.unique_id) == (
+        hass.config.location_name,
+        HOME_UNIQUE_ID,
+    )
+    # The stations are fetched once per flow, not on every submit
+    mock_foreca_client.observations_latest.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
+async def test_reconfigure_only_one_location_follows_home(
+    hass: HomeAssistant,
+) -> None:
+    """Test a second location cannot follow home as well."""
+    entry = _entry_with(
+        _home_location(),
+        ConfigSubentryData(
+            data=HELSINKI,
+            subentry_id="helsinki",
+            subentry_type=SUBENTRY_TYPE_LOCATION,
+            title="Helsinki",
+            unique_id="60.17-24.94",
+        ),
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_subentry_reconfigure_flow(hass, "helsinki")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "nearest"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_TRACK_HOME: "already_tracking_home"}
+    assert entry.subentries["helsinki"].data == HELSINKI
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_location_that_follows_home(
+    hass: HomeAssistant, mock_foreca_client: MagicMock
+) -> None:
+    """Test a location following home lists the stations around the home.
+
+    Saving it unchanged keeps it following.
+    """
+    entry = _entry_with(_home_location())
+    entry.add_to_hass(hass)
+
+    result = await entry.start_subentry_reconfigure_flow(hass, "home")
+    mock_foreca_client.observations_latest.assert_awaited_once_with(
+        f"{hass.config.longitude},{hass.config.latitude}", stations=STATION_CHOICES
+    )
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: True, CONF_STATION: "nearest"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.subentries["home"].data == {CONF_TRACK_HOME: True}
+    assert entry.subentries["home"].unique_id == HOME_UNIQUE_ID
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_stop_following_home(
+    hass: HomeAssistant, mock_foreca_client: MagicMock
+) -> None:
+    """Test a location that stops following stays where the home is now.
+
+    It is named after the place, which takes a request that can fail.
+    """
+    entry = _entry_with(_home_location())
+    entry.add_to_hass(hass)
+    mock_foreca_client.location_info.side_effect = ForecaConnectionError
+
+    result = await entry.start_subentry_reconfigure_flow(hass, "home")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "Helsinki Kumpula"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_foreca_client.location_info.side_effect = None
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "Helsinki Kumpula"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    subentry = entry.subentries["home"]
+    assert subentry.data == {
+        CONF_LATITUDE: hass.config.latitude,
+        CONF_LONGITUDE: hass.config.longitude,
+        CONF_STATION: "Helsinki Kumpula",
+    }
+    assert subentry.title == "Helsinki"
+    assert subentry.unique_id == f"{hass.config.latitude}-{hass.config.longitude}"
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_foreca_client")
+async def test_reconfigure_stop_following_home_at_a_configured_location(
+    hass: HomeAssistant,
+) -> None:
+    """Test a location cannot stop following home where another one already is."""
+    entry = _entry_with(
+        _home_location(),
+        ConfigSubentryData(
+            data={
+                CONF_LATITUDE: hass.config.latitude,
+                CONF_LONGITUDE: hass.config.longitude,
+            },
+            subentry_id="fixed",
+            subentry_type=SUBENTRY_TYPE_LOCATION,
+            title="San Diego",
+            unique_id=f"{hass.config.latitude}-{hass.config.longitude}",
+        ),
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_subentry_reconfigure_flow(hass, "home")
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_TRACK_HOME: False, CONF_STATION: "nearest"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.subentries["home"].data[CONF_TRACK_HOME] is True
