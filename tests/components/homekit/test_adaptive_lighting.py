@@ -74,6 +74,7 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_NAME,
     CONF_PORT,
     STATE_OFF,
@@ -3579,3 +3580,94 @@ async def test_the_curve_is_written_again_once_the_abandoned_call_returns(
     await _write_a_curve_point(hass, acc)
 
     assert len(started) == 2
+
+
+def _report_a_group(
+    hass: HomeAssistant, entity_id: str, state: str, members: list[str]
+) -> None:
+    """Report a light that is made of other lights."""
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+            ATTR_ENTITY_ID: members,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param(["light.kitchen", "light.porch"], id="member"),
+        pytest.param(["light.kitchen", "light.outside"], id="nested_group"),
+    ],
+)
+async def test_the_curve_does_not_switch_on_a_member_of_a_group(
+    hass: HomeAssistant, hk_driver: HomeDriver, members: list[str]
+) -> None:
+    """A group reports on with any member on, and a write reaches all of them."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set("light.kitchen", STATE_ON)
+    hass.states.async_set("light.porch", STATE_OFF)
+    _report_a_group(hass, "light.outside", STATE_ON, ["light.porch"])
+    _report_a_group(hass, "light.demo", STATE_ON, members)
+    await asyncio.sleep(0)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_a_curve_point(hass, acc)
+
+    assert not call_turn_on
+
+
+async def test_the_curve_is_written_to_a_group_with_every_member_on(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Groups keep adaptive lighting while nothing in them is off."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set("light.kitchen", STATE_ON)
+    hass.states.async_set("light.porch", STATE_UNAVAILABLE)
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen", "light.porch"])
+    await asyncio.sleep(0)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_a_curve_point(hass, acc)
+
+    assert len(call_turn_on) == 1
+
+
+async def test_a_curve_point_waiting_is_dropped_when_a_member_is_switched_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The member is checked again when the point is finally sent."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set("light.kitchen", STATE_ON)
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    await asyncio.sleep(0)
+    started, release = await _hang_every_turn_on(hass, acc)
+    await _write_a_curve_point(hass, acc)
+
+    hass.states.async_set("light.kitchen", STATE_OFF)
+    release.set()
+    await hass.async_block_till_done()
+
+    assert len(started) == 1
+
+
+async def test_a_brightness_of_the_person_still_reaches_a_group(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Only the curve is held back, not what a person asks of the group."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set("light.kitchen", STATE_OFF)
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    await asyncio.sleep(0)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_chars(hass, hk_driver, acc, {"brightness": 50})
+
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 50

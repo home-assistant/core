@@ -22,6 +22,7 @@ from homeassistant.components.light import (
     color_temp_supported,
 )
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -984,6 +985,9 @@ class Light(HomeAccessory):
             or char_values.keys() - COLOR_ONLY_CHARS
         ):
             return False
+        if curve and self._has_a_member_off():
+            # A group reads on with any member on, and a write reaches them all.
+            return True
         state = self.hass.states.get(self.entity_id)
         entity_on = state is not None and state.state == STATE_ON
         turn_off_blocks = (
@@ -994,6 +998,22 @@ class Light(HomeAccessory):
         return turn_off_blocks or (
             not entity_on and not self._light_commands.pending_turn_on
         )
+
+    def _has_a_member_off(self) -> bool:
+        """Whether the light is a group with a light that is off in it."""
+        pending = [self.entity_id]
+        checked: set[str] = set()
+        while pending:
+            entity_id = pending.pop()
+            if entity_id in checked:
+                continue
+            checked.add(entity_id)
+            if (state := self.hass.states.get(entity_id)) is None:
+                continue
+            if state.state == STATE_OFF:
+                return True
+            pending.extend(state.attributes.get(ATTR_ENTITY_ID, ()))
+        return False
 
     @callback
     def _async_dispatch(self, command: _LightCommand) -> None:
