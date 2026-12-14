@@ -285,6 +285,32 @@ async def test_restore_unlisted_clients(
 
 @pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_restore_tracker_without_device(
+    hass: HomeAssistant,
+    mock_meraki_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test an unlisted client's tracker without a device gets one named by MAC."""
+    mock_config_entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "device_tracker",
+        DOMAIN,
+        f"{ORGANIZATION_ID}_aa:bb:cc:00:00:01",
+        config_entry=mock_config_entry,
+        suggested_object_id="pixel_9",
+    )
+    mock_meraki_client.networks.getNetworkClients.return_value = []
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(PHONE).state == STATE_NOT_HOME
+    device = device_registry.async_get(entity_registry.async_get(PHONE).device_id)
+    assert device.name == "aa:bb:cc:00:00:01"
+
+
+@pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_client_in_several_networks(
     hass: HomeAssistant,
     mock_meraki_client: MagicMock,

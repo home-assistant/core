@@ -9,8 +9,8 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -60,7 +60,7 @@ async def test_cover(
     await light_ws_data({"state": {"lift": 0, "open": True}})
     cover = hass.states.get("cover.window_covering_device")
     assert cover.state == CoverState.OPEN
-    assert cover.attributes[ATTR_CURRENT_POSITION] == 100
+    assert cover.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     # Verify service calls for cover
 

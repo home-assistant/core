@@ -7,14 +7,10 @@ from pathlib import Path
 from typing import Any, override
 
 from homeassistant.components.remote import (
-    ATTR_ACTIVITY,
-    ATTR_DELAY_SECS,
-    ATTR_DEVICE,
-    ATTR_HOLD_SECS,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     RemoteEntity,
     RemoteEntityFeature,
+    RemoteServiceArgument,
 )
 from homeassistant.core import HassJob, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -202,7 +198,7 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
         """Start an activity from the Harmony device."""
         _LOGGER.debug("%s: Turn On", self._data.name)
 
-        activity = kwargs.get(ATTR_ACTIVITY, self.default_activity)
+        activity = kwargs.get(RemoteServiceArgument.ACTIVITY, self.default_activity)
 
         if not activity or activity == PREVIOUS_ACTIVE_ACTIVITY:
             if self._last_activity:
@@ -226,13 +222,13 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a list of commands to one device."""
         _LOGGER.debug("%s: Send Command", self._data.name)
-        if (device := kwargs.get(ATTR_DEVICE)) is None:
+        if (device := kwargs.get(RemoteServiceArgument.DEVICE)) is None:
             _LOGGER.error("%s: Missing required argument: device", self._data.name)
             return
 
-        num_repeats = kwargs[ATTR_NUM_REPEATS]
-        delay_secs = kwargs.get(ATTR_DELAY_SECS, self.delay_secs)
-        hold_secs = kwargs[ATTR_HOLD_SECS]
+        num_repeats = kwargs[RemoteServiceArgument.NUM_REPEATS]
+        delay_secs = kwargs.get(RemoteServiceArgument.DELAY_SECS, self.delay_secs)
+        hold_secs = kwargs[RemoteServiceArgument.HOLD_SECS]
         await self._data.async_send_command(
             command, device, num_repeats, delay_secs, hold_secs
         )

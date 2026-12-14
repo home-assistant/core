@@ -11,7 +11,7 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, async_round
 from homeassistant.components.tomorrowio.const import ATTRIBUTION
 from homeassistant.components.tomorrowio.sensor import TomorrowioSensorEntityDescription
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
-from homeassistant.const import ATTR_ATTRIBUTION
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -125,7 +125,7 @@ def check_sensor_state(hass: HomeAssistant, entity_name: str, value: str):
     state = hass.states.get(entity_id)
     assert state
     assert async_rounded_state(hass, entity_id, state) == value
-    assert state.attributes[ATTR_ATTRIBUTION] == ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == ATTRIBUTION
 
 
 async def test_v4_sensor(hass: HomeAssistant) -> None:

@@ -6,15 +6,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 
 ENTITY_ID = "switch.tolo_sauna_aroma_therapy"
@@ -30,8 +23,8 @@ def switch_platform_only() -> Generator[None]:
 @pytest.mark.parametrize(
     ("initial_value", "service", "expected_value", "expected_state"),
     [
-        pytest.param(False, SERVICE_TURN_ON, True, STATE_ON, id="turn_on"),
-        pytest.param(True, SERVICE_TURN_OFF, False, STATE_OFF, id="turn_off"),
+        pytest.param(False, SwitchService.TURN_ON, True, STATE_ON, id="turn_on"),
+        pytest.param(True, SwitchService.TURN_OFF, False, STATE_OFF, id="turn_off"),
     ],
 )
 async def test_switch_state_updated_after_action(
@@ -52,7 +45,7 @@ async def test_switch_state_updated_after_action(
     # The device reports the new state once the command has been sent.
     mock_tolo_client.get_status.return_value.aroma_therapy_on = expected_value
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     mock_tolo_client.set_aroma_therapy_on.assert_called_once_with(expected_value)

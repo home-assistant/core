@@ -16,6 +16,7 @@ from .const import CONF_DEVICE_TYPE, CONF_INFRARED_ENTITY_ID, DOMAIN, SonyDevice
 
 DEVICE_TYPE_NAMES: dict[SonyDeviceType, str] = {
     SonyDeviceType.TV: "TV",
+    SonyDeviceType.BLURAY: "Blu-ray",
 }
 
 

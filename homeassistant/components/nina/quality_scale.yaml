@@ -83,6 +83,6 @@ rules:
       This integration does not use issues.
   stale-devices: done
   # Platinum
-  async-dependency: todo
-  inject-websession: todo
-  strict-typing: todo
+  async-dependency: done
+  inject-websession: done
+  strict-typing: done

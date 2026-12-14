@@ -127,7 +127,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.outlet",
             SwitchService.TURN_ON,
             "pyvesync.devices.vesyncoutlet.VeSyncOutlet.turn_on",
-            "Device does not support toggling power.",
+            "Device does not support toggling power",
             id="power_on",
         ),
         pytest.param(
@@ -135,7 +135,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.outlet",
             SwitchService.TURN_OFF,
             "pyvesync.devices.vesyncoutlet.VeSyncOutlet.turn_off",
-            "Device does not support toggling power.",
+            "Device does not support toggling power",
             id="power_off",
         ),
         pytest.param(
@@ -143,7 +143,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.humidifier_200s_display",
             SwitchService.TURN_ON,
             "pyvesync.devices.vesynchumidifier.VeSyncHumid200S.toggle_display",
-            "Device does not support toggling display.",
+            "Device does not support toggling display",
             id="display",
         ),
         pytest.param(
@@ -151,7 +151,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.humidifier_6000s_child_lock",
             SwitchService.TURN_ON,
             "pyvesync.devices.vesynchumidifier.VeSyncSuperior6000S.toggle_child_lock",
-            "Device does not support toggling child lock.",
+            "Device does not support toggling child lock",
             id="child_lock",
         ),
         pytest.param(
@@ -159,7 +159,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.humidifier_200s_auto_off",
             SwitchService.TURN_ON,
             "pyvesync.devices.vesynchumidifier.VeSyncHumid200S.toggle_automatic_stop",
-            "Device does not support toggling automatic stop.",
+            "Device does not support toggling automatic stop",
             id="auto_stop",
         ),
         pytest.param(
@@ -167,7 +167,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.humidifier_6000s_enable_drying_mode_while_power_is_off",
             SwitchService.TURN_ON,
             "pyvesync.devices.vesynchumidifier.VeSyncSuperior6000S.toggle_drying_mode",
-            "Device does not support toggling drying mode.",
+            "Device does not support toggling drying mode",
             id="drying_mode",
         ),
         pytest.param(
@@ -175,7 +175,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.air_purifier_vital_200s_light_detection",
             SwitchService.TURN_ON,
             "pyvesync.devices.vesyncpurifier.VeSyncAirBaseV2.toggle_light_detection",
-            "Device does not support toggling light detection.",
+            "Device does not support toggling light detection",
             id="light_detection",
         ),
         pytest.param(
@@ -183,7 +183,7 @@ async def test_turn_on_off_display_raises_error(
             "switch.smarttowerfan_mute",
             SwitchService.TURN_ON,
             "pyvesync.devices.vesyncfan.VeSyncTowerFan.toggle_mute",
-            "Device does not support toggling mute.",
+            "Device does not support toggling mute",
             id="mute",
         ),
     ],

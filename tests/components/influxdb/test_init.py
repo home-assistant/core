@@ -30,7 +30,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, split_entity_id
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.setup import async_setup_component
 
 from . import (
     BASE_OPTIONS,
@@ -332,7 +331,7 @@ async def test_removed_connection_keys(
     mock_entry = MockConfigEntry(domain=DOMAIN, data=config_base)
     mock_entry.add_to_hass(hass)
 
-    assert await async_setup_component(hass, DOMAIN, hass_config)
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_entry.state is ConfigEntryState.LOADED

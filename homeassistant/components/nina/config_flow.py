@@ -6,7 +6,6 @@ import probatio
 from pynina import ApiError, Nina
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -242,7 +241,7 @@ class NinaConfigFlow(ConfigFlow, domain=DOMAIN):
         return None
 
     async def _remove_unused_devices(
-        self, config_entry: ConfigEntry, regions_data: dict[str, Any]
+        self, config_entry: NinaConfigEntry, regions_data: dict[str, Any]
     ) -> None:
         """Remove devices from regions that are not selected."""
         device_registry = dr.async_get(self.hass)

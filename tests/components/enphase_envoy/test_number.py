@@ -15,13 +15,11 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.enphase_envoy.const import Platform
 from homeassistant.components.enphase_envoy.coordinator import SCAN_INTERVAL
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -311,10 +309,10 @@ async def test_number_operation_generator_schedule(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: test_entity,
-            ATTR_VALUE: test_value,
+            TargetKey.ENTITY_ID: test_entity,
+            NumberServiceArgument.VALUE: test_value,
         },
         blocking=True,
     )
@@ -360,10 +358,10 @@ async def test_number_operation_generator_schedule_with_error(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: test_entity,
-                ATTR_VALUE: test_value,
+                TargetKey.ENTITY_ID: test_entity,
+                NumberServiceArgument.VALUE: test_value,
             },
             blocking=True,
         )
@@ -417,10 +415,10 @@ async def test_number_operation_generator_schedule_with_step_size_error(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: test_entity,
-                ATTR_VALUE: test_value,
+                TargetKey.ENTITY_ID: test_entity,
+                NumberServiceArgument.VALUE: test_value,
             },
             blocking=True,
         )

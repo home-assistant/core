@@ -17,6 +17,10 @@
           "region_device_tracker": "Device tracker entity",
           "region_identifier": "Warncell ID or name"
         },
+        "data_description": {
+          "region_device_tracker": "A device tracker with Latitude and Longitude attributes.",
+          "region_identifier": "The ID or name of the region to monitor."
+        },
         "description": "To identify the desired region, either the warncell ID / name or device tracker is required. The provided device tracker has to contain the attributes 'Latitude' and 'Longitude'."
       }
     }

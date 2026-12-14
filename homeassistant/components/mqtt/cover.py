@@ -82,6 +82,7 @@ from .const import (
     DEFAULT_TILT_MIN,
     DEFAULT_TILT_OPEN_POSITION,
     DEFAULT_TILT_OPTIMISTIC,
+    DEPRECATED_TILT_VALUES_ISSUE_PREFIX,
     DOMAIN,
     PAYLOAD_NONE,
 )
@@ -440,7 +441,7 @@ class MqttCover(MqttEntity, CoverEntity):
         self._deprecated_tilt_values = any(
             option in config for option in LEGACY_TILT_OPTIONS
         )
-        # Without the new options, keep sending the raw tilt values as before
+        # Legacy mode sends the raw tilt_opened_value and tilt_closed_value
         self._legacy_tilt = not any(
             option in config for option in TILT_POSITION_OPTIONS
         )
@@ -508,7 +509,7 @@ class MqttCover(MqttEntity, CoverEntity):
             and self.registry_entry.config_subentry_id is not None
         ):
             return
-        issue_id = f"deprecated_tilt_values_{self.entity_id}"
+        issue_id = f"{DEPRECATED_TILT_VALUES_ISSUE_PREFIX}{self.entity_id}"
         if not self._deprecated_tilt_values:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             return
@@ -517,6 +518,7 @@ class MqttCover(MqttEntity, CoverEntity):
             DOMAIN,
             issue_id,
             breaks_in_ha_version=DEPRECATED_TILT_VALUES_BREAKS_IN_HA_VERSION,
+            config_entry_id=self._config_entry.entry_id,
             is_fixable=False,
             issue_domain=cover.DOMAIN,
             learn_more_url=learn_more_url(cover.DOMAIN),

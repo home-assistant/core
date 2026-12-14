@@ -47,7 +47,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import DeviceEntryDisabler
 from homeassistant.helpers.entity_registry import RegistryEntryDisabler
-from homeassistant.setup import async_setup_component
 
 from . import create_content_block, model_list
 
@@ -366,7 +365,7 @@ async def test_model_repair_retained_for_other_subentries(
             mock_config_entry, subentry, data={CONF_CHAT_MODEL: deprecated_model.id}
         )
     mock_model_list.side_effect = partial(_model_page, [deprecated_model, active_model])
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert (
         issue_registry.async_get_issue(
@@ -507,7 +506,7 @@ async def _setup_deprecated_and_healthy_entries(
             mock_config_entry, subentry, data={CONF_CHAT_MODEL: deprecated_model.id}
         )
     mock_model_list.side_effect = partial(_model_page, [deprecated_model, active_model])
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     healthy_entry = MockConfigEntry(

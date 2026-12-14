@@ -12,12 +12,11 @@ from matter_server.common.helpers.util import create_attribute_path
 from matter_server.common.models import EventType
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityDescription,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -312,7 +311,7 @@ class MatterCover(MatterEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Set the cover to a specific position."""
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
         await self.send_device_command(
             clusters.WindowCovering.Commands.GoToLiftPercentage(
                 _ha_position_to_percent100ths(position)
@@ -322,7 +321,7 @@ class MatterCover(MatterEntity, CoverEntity):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Set the cover tilt to a specific position."""
-        position = kwargs[ATTR_TILT_POSITION]
+        position = kwargs[CoverServiceArgument.TILT_POSITION]
         await self.send_device_command(
             clusters.WindowCovering.Commands.GoToTiltPercentage(
                 _ha_position_to_percent100ths(position)
@@ -784,7 +783,7 @@ class MatterClosure(MatterEntity, CoverEntity):
                 translation_key="closure_no_position_panel",
             )
         await self._set_panel_target(
-            panel, kwargs[ATTR_POSITION], ClosurePanelRole.POSITION
+            panel, kwargs[CoverServiceArgument.POSITION], ClosurePanelRole.POSITION
         )
 
     @override
@@ -797,7 +796,7 @@ class MatterClosure(MatterEntity, CoverEntity):
                 translation_key="closure_no_tilt_panel",
             )
         await self._set_panel_target(
-            panel, kwargs[ATTR_TILT_POSITION], ClosurePanelRole.TILT
+            panel, kwargs[CoverServiceArgument.TILT_POSITION], ClosurePanelRole.TILT
         )
 
     async def _set_panel_target(

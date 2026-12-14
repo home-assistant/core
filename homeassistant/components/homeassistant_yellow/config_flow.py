@@ -309,15 +309,6 @@ class HomeAssistantYellowMultiPanOptionsFlowHandler(
         )
 
     @override
-    async def _async_zha_physical_discovery(self) -> dict[str, Any]:
-        """Return ZHA discovery data when multiprotocol FW is not used.
-
-        Passed to ZHA do determine if the ZHA config entry is connected to the radio
-        being migrated.
-        """
-        return {"hw": ZHA_HW_DISCOVERY_DATA}
-
-    @override
     def _zha_name(self) -> str:
         """Return the ZHA name."""
         return "Yellow Multiprotocol"
