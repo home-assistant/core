@@ -1,5 +1,6 @@
 """Backup platform for the ZHA integration."""
 
+import asyncio
 import logging
 
 from homeassistant.core import HomeAssistant
@@ -7,6 +8,10 @@ from homeassistant.core import HomeAssistant
 from .helpers import get_zha_gateway
 
 _LOGGER = logging.getLogger(__name__)
+
+# Bounds reading the network state from the coordinator, the backup waits for
+# all pre-backup actions before it starts
+COORDINATOR_BACKUP_TIMEOUT = 30
 
 
 async def async_pre_backup(hass: HomeAssistant) -> None:
@@ -20,7 +25,17 @@ async def async_pre_backup(hass: HomeAssistant) -> None:
         _LOGGER.warning("No ZHA gateway exists, skipping coordinator backup")
         return
 
-    await zha_gateway.application_controller.backups.create_backup(load_devices=True)
+    try:
+        async with asyncio.timeout(COORDINATOR_BACKUP_TIMEOUT):
+            await zha_gateway.application_controller.backups.create_backup(
+                load_devices=True
+            )
+    except TimeoutError:
+        _LOGGER.warning(
+            "Coordinator backup did not finish within %s seconds, "
+            "the backup will contain the most recent earlier coordinator backup",
+            COORDINATOR_BACKUP_TIMEOUT,
+        )
 
 
 async def async_post_backup(hass: HomeAssistant) -> None:
