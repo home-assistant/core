@@ -343,7 +343,6 @@ async def test_import_yaml(
     assert issue is not None
     assert issue.breaks_in_ha_version == "2027.7.0"
     assert issue_registry.async_get_issue(DOMAIN, "location_idx_ignored")
-    assert issue_registry.async_get_issue(DOMAIN, "scan_interval_ignored") is None
 
 
 async def test_import_yaml_keeps_registry_entries(
@@ -426,18 +425,16 @@ async def test_import_yaml_already_in_progress(
     )
 
 
-async def test_import_yaml_scan_interval_ignored(
+async def test_import_yaml_scan_interval_dropped(
     hass: HomeAssistant,
     config: ConfigType,
-    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a scan_interval other than the default is dropped, with an issue."""
+    """Test a scan_interval in the YAML is accepted, but not imported."""
 
     await _async_setup_yaml(hass, config | {CONF_SCAN_INTERVAL: 600})
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert entries[0].data == config
-    assert issue_registry.async_get_issue(DOMAIN, "scan_interval_ignored")
 
 
 @pytest.mark.parametrize(

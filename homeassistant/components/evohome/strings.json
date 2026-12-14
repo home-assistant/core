@@ -112,10 +112,6 @@
     "location_idx_ignored": {
       "description": "The `location_idx` option of evohome is no longer used, even if it is not in your `configuration.yaml` file. Instead of one location (by default, the first), every location of your account that has a heating system is now set up. If your account has more than one location, check for new entities, and disable any you don't want. If you set up another location some other way, such as with a custom integration, remove that setup, or its entities will be duplicated. Once you have checked, you can ignore this message.",
       "title": "Every evohome location with a heating system is now set up"
-    },
-    "scan_interval_ignored": {
-      "description": "Your evohome configuration in your `configuration.yaml` file sets `scan_interval`. It is ignored: the integration now polls every 5 minutes. To poll at another interval, disable polling for the integration and call the `homeassistant.update_entity` action from an automation. To clear this message, remove `scan_interval` from your `configuration.yaml` file and restart Home Assistant.",
-      "title": "The evohome `scan_interval` option is no longer used"
     }
   },
   "services": {

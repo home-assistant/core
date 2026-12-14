@@ -90,15 +90,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return True
 
     conf = config[DOMAIN]
-    if conf[CONF_SCAN_INTERVAL] != SCAN_INTERVAL_DEFAULT:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            "scan_interval_ignored",
-            is_fixable=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key="scan_interval_ignored",
-        )
 
     # even if location_idx is 0 (or omitted), more locations than before may be set up
     ir.async_create_issue(
