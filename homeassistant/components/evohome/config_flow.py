@@ -4,7 +4,6 @@ import logging
 from typing import Any, Final, override
 
 import evohomeasync2 as ec2
-from evohomeasync2.const import SZ_USER_ID
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
@@ -90,7 +89,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected exception")
             return None, "unknown"
-        return self._client.user_account[SZ_USER_ID], None
+        return self._client.user_id, None
 
     @override
     async def async_step_user(
