@@ -2885,3 +2885,50 @@ async def test_a_call_given_up_on_that_ends_late_does_not_release_the_slot_again
     await hass.async_block_till_done()
     assert len(landed) == 2
     assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 50
+
+
+@pytest.mark.parametrize("new_state", [STATE_UNAVAILABLE, None])
+async def test_a_queued_curve_point_is_dropped_when_the_light_stops_being_available(
+    hass: HomeAssistant, hk_driver: HomeDriver, new_state: str | None
+) -> None:
+    """The brightness of the person still goes out, without the curve's temperature."""
+    acc = await _setup_light(hass, hk_driver)
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, acc, [curve_gate, next_gate])
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    acc.async_set_adaptive_color_temperature(400)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    if new_state is None:
+        hass.states.async_remove("light.demo")
+    else:
+        hass.states.async_set("light.demo", new_state)
+    await asyncio.sleep(0)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert len(landed) == 2
+    assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in landed[1].data
+
+
+async def test_a_curve_point_still_coalescing_is_dropped_when_the_light_goes_off(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A point not sent yet does not ride along with a brightness of the person."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    acc.async_set_adaptive_color_temperature(400)
+
+    await _switch_the_light_off_elsewhere(hass)
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert call_turn_on[0].data[LightServiceArgument.BRIGHTNESS_PCT] == 30
+    assert LightServiceArgument.COLOR_TEMP_KELVIN not in call_turn_on[0].data

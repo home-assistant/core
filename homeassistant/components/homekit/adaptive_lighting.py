@@ -144,7 +144,8 @@ class AdaptiveLightingController:
         if new_state is None or new_state.state != STATE_ON:
             # A bulb keeps its own colour while it is off, so the curve has
             # to be written again on the way back even if the point has not
-            # moved.
+            # moved. A point not sent yet must not reach it either.
+            self.accessory.async_forget_curve()
             self._lib.discard_applied()
             return
         old_state = event.data["old_state"]
