@@ -214,6 +214,14 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
                 vevent.dtstart.value = normalized_start
                 if hasattr(vevent, "dtend"):
                     vevent.dtend.value = normalized_end
+                for prop_name in ("exdate", "rdate"):
+                    for prop in getattr(vevent, f"{prop_name}_list", []):
+                        prop.value = [
+                            _prefer_iana_timezone(dt)
+                            if isinstance(dt, datetime)
+                            else dt
+                            for dt in prop.value
+                        ]
 
                 duration = normalized_end - normalized_start
 
