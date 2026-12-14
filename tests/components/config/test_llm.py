@@ -988,6 +988,40 @@ async def test_search_integrations_custom_overrides_brand_members(
     assert "nad_infrared" not in found
 
 
+async def test_search_integrations_custom_helper_overrides_brand_member(
+    hass: HomeAssistant,
+    llm_context: llm.LLMContext,
+) -> None:
+    """Test a custom helper replacing a brand member is searched instead."""
+    custom_components = {
+        "nad_infrared": loader.Integration(
+            hass,
+            "custom_components.nad_infrared",
+            None,
+            {
+                "domain": "nad_infrared",
+                "name": "Custom NAD Infrared",
+                "integration_type": "helper",
+            },
+        )
+    }
+    tool = SearchIntegrationsTool()
+    with patch(
+        "homeassistant.loader.async_get_custom_components",
+        return_value=custom_components,
+    ):
+        res = await tool.async_call(
+            hass, llm.ToolInput(tool.name, {"query": "nad"}), llm_context
+        )
+
+    assert res.error is False
+    assert isinstance(items := res.data["result"], list)
+    # The custom helper has no config flow, so the built-in one is not offered
+    assert "nad_infrared" not in {
+        item["domain"] for item in items if isinstance(item, dict)
+    }
+
+
 async def test_search_integrations_pagination(
     hass: HomeAssistant,
     llm_context: llm.LLMContext,
