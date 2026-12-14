@@ -79,7 +79,7 @@ async def async_setup_platform(
 
     _LOGGER.debug("Setting up Emby server at: %s:%s", host, port)
 
-    emby = EmbyServer(host, key, port, ssl, hass.loop)
+    emby = EmbyServer(host, key, port, ssl)
 
     active_emby_devices: dict[str, EmbyDevice] = {}
     inactive_emby_devices: dict[str, EmbyDevice] = {}
