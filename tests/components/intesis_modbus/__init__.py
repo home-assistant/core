@@ -1,5 +1,6 @@
 """Tests for the Intesis Modbus integration."""
 
+from intesis_gw_modbus import MODELS
 from modbus_connection.mock import MockModbusUnit
 
 from homeassistant.components.intesis_modbus.const import (
@@ -66,8 +67,86 @@ SINGLE_UNIT_REGISTERS: dict[int, int] = {
     98: 0,  # slave
 }
 
+# A healthy INMBSDAI001R000, DIP switches on x1 °C: only the registers the
+# Daikin manual documents.
+DAIKIN_REGISTERS: dict[int, int] = {
+    0: 1,  # on
+    1: 4,  # cool
+    2: 3,  # high
+    3: 5,  # position 5
+    4: 22,  # setpoint 22 °C
+    5: 24,  # ambient 24 °C
+    6: 0,  # window contact closed
+    7: 0,  # gateway enabled
+    8: 0,  # remote control enabled
+    9: 321,  # operation hours
+    10: 0,  # no alarm
+    11: 0,  # no error
+    13: 30,  # window timeout
+    14: 2,  # baud rate code
+    15: 1,  # slave address
+    21: 3,  # three fan speeds
+    22: INIT_VALUE,  # no external temperature
+    23: 22,  # real setpoint
+    26: 0,  # left/right vane auto
+    48: 0x0012,  # switch value
+    49: 0x0801,  # Daikin device id
+    50: 0x000F,  # software version 15
+    55: 3,  # undervoltage hours
+    81: 0,  # error address
+    97: 0,  # periodic sendings not blocked
+}
+
+# A healthy INMBSHIT001R000, DIP switches on x10 °C: only the readable
+# registers the Hitachi manual documents.
+HITACHI_REGISTERS: dict[int, int] = {
+    0: 1,  # on
+    1: 1,  # heat
+    2: 4,  # super-high
+    3: 7,  # position 7
+    4: 215,  # setpoint 21.5 °C
+    5: 203,  # ambient 20.3 °C
+    6: 0,  # window contact closed
+    7: 0,  # gateway enabled
+    8: 0,  # remote control enabled
+    9: 4321,  # operation hours
+    10: 0,  # no alarm
+    11: 0,  # no error
+    13: 30,  # window timeout
+    14: 2,  # baud rate code
+    15: 1,  # slave address
+    21: 4,  # four fan speeds
+    22: INIT_VALUE,  # no external temperature
+    23: 215,  # real setpoint
+    24: 320,  # max setpoint
+    25: 170,  # min setpoint
+    31: 0,  # window closed
+    48: 0x0012,  # switch value
+    49: 0x1400,  # Hitachi device id
+    50: 0x0010,  # software version 16
+    66: 240,  # return path 24.0 °C
+    81: 0,  # error address
+    98: 1,  # master
+}
+
 # The same gateway during the two minutes after it powers up, as read off an
 # INMBSMHI001R000: only the temperatures hold the initialisation value.
+
+
+def brand_registers(model: str) -> dict[int, int]:
+    """Return a healthy gateway of a model, with only its brand's registers.
+
+    The values are those of the MHI gateway where the brand has the register,
+    and 0 in the registers only other brands have.
+    """
+    brand = MODELS[model].brand
+    assert brand.device_id is not None
+    return {
+        int(register): SINGLE_UNIT_REGISTERS.get(register, 0)
+        for register in brand.registers
+    } | {49: brand.device_id}
+
+
 INITIALISING_REGISTERS: dict[int, int] = SINGLE_UNIT_REGISTERS | {
     0: 0,  # reads off
     1: 0,  # reads auto

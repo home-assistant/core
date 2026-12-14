@@ -136,7 +136,7 @@ adax==0.4.0
 adb-shell[async]==0.4.4
 
 # homeassistant.components.alarmdecoder
-adext==0.4.7
+adext==0.4.9
 
 # homeassistant.components.adguard
 adguardhome==1.0.0
@@ -276,7 +276,7 @@ aioelectricitymaps==1.2.1
 aioemonitor==1.0.5
 
 # homeassistant.components.engie_be
-aioengiebelgium==0.14.0
+aioengiebelgium==0.16.0
 
 # homeassistant.components.esphome
 aioesphomeapi==46.34.0
@@ -565,6 +565,9 @@ airtouch4pyapi==1.0.5
 
 # homeassistant.components.airtouch5
 airtouch5py==0.5.1
+
+# homeassistant.components.alarmdecoder
+alarmdecoder==1.14.0
 
 # homeassistant.components.alpha_vantage
 alpha-vantage==2.3.1
@@ -1009,7 +1012,7 @@ energyid-webhooks==0.0.18
 energyzero==5.1.1
 
 # homeassistant.components.enocean
-enocean-async==0.20.2
+enocean-async==0.20.7
 
 # homeassistant.components.entur_public_transport
 enturclient==0.2.4
@@ -3217,7 +3220,7 @@ snapcast==2.3.8
 soco==0.32.6
 
 # homeassistant.components.sofar
-sofar-modbus==0.33.1
+sofar-modbus==0.33.2
 
 # homeassistant.components.solaredge
 solaredge-web==0.5.1
@@ -3339,7 +3342,7 @@ temperusb==1.6.1
 # homeassistant.components.tesla_fleet
 # homeassistant.components.teslemetry
 # homeassistant.components.tessie
-tesla-fleet-api==1.25.0
+tesla-fleet-api==1.26.0
 
 # homeassistant.components.powerwall
 tesla-powerwall==0.5.3
@@ -3482,7 +3485,7 @@ vegehub==0.1.26
 vehicle==3.0.0
 
 # homeassistant.components.velbus
-velbus-aio==2026.11.4
+velbus-aio==2026.12.1
 
 # homeassistant.components.venstar
 venstarcolortouch==0.22

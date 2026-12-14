@@ -49,7 +49,7 @@ from homeassistant.components.mqtt.discovery import (
     async_start,
 )
 from homeassistant.components.mqtt.entity import MqttEntity, async_removed_from_device
-from homeassistant.components.mqtt.models import ReceiveMessage
+from homeassistant.components.mqtt.models import DATA_MQTT, ReceiveMessage
 from homeassistant.components.mqtt.schemas import (
     DEVICE_DISCOVERY_SCHEMA,
     SHARED_OPTIONS,
@@ -2184,8 +2184,6 @@ async def test_cleanup_device_mqtt_device_discovery(
         '  "name": "sensor1",'
         '  "state_topic": "foobar/sensor1",'
         '  "unique_id": "unique1"'
-        ' },"sens2": {'
-        '  "p": "sensor"'
         "}}}"
     )
     async_fire_mqtt_message(hass, discovery_topic, discovery_payload_update1)
@@ -2205,13 +2203,7 @@ async def test_cleanup_device_mqtt_device_discovery(
 
     # Removing last sensor
     discovery_payload_update2 = (
-        '{ "device":{"identifiers":["0AFFD2"]},'
-        '  "o": {"name": "foobar"},'
-        '  "cmps": {"sens1": {'
-        '  "p": "sensor"'
-        ' },"sens2": {'
-        '  "p": "sensor"'
-        "}}}"
+        '{ "device":{"identifiers":["0AFFD2"]},  "o": {"name": "foobar"},  "cmps": {}}'
     )
     async_fire_mqtt_message(hass, discovery_topic, discovery_payload_update2)
     await hass.async_block_till_done()
@@ -2235,6 +2227,299 @@ async def test_cleanup_device_mqtt_device_discovery(
     async_fire_mqtt_message(hass, discovery_topic, "")
     await hass.async_block_till_done()
     assert "No device components to cleanup" in caplog.text
+
+
+DESIRED_STATE_DEVICE_TOPIC = "homeassistant/device/parent/config"
+DESIRED_STATE_SWITCH_1 = {
+    "p": "switch",
+    "name": "Switch 1",
+    "cmd_t": "sw1/set",
+    "uniq_id": "sw1",
+}
+DESIRED_STATE_SWITCH_2 = {
+    "p": "switch",
+    "name": "Switch 2",
+    "cmd_t": "sw2/set",
+    "uniq_id": "sw2",
+}
+DESIRED_STATE_TRIGGER = {
+    "p": "device_automation",
+    "automation_type": "trigger",
+    "topic": "button1",
+    "type": "button_short_press",
+    "subtype": "button_1",
+}
+
+
+def _desired_state_payload(
+    components: dict[str, Any], device: dict[str, Any] | None = None
+) -> str:
+    """Return a device discovery payload with the components."""
+    return json.dumps(
+        {
+            "dev": device or {"ids": ["parent"], "name": "Parent"},
+            "o": {"name": "Foo2Mqtt"},
+            "cmps": components,
+        }
+    )
+
+
+def _desired_state_device_id(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> str | None:
+    """Return the ID of the device of the device discovery payload."""
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "parent"), hass.config_entries.async_entries(DOMAIN)[0].entry_id
+    )
+    return None if device is None else device.id
+
+
+@pytest.mark.parametrize(
+    "switch_1",
+    [
+        pytest.param(DESIRED_STATE_SWITCH_1, id="enabled"),
+        pytest.param({**DESIRED_STATE_SWITCH_1, "en": False}, id="disabled"),
+    ],
+)
+async def test_device_discovery_replace_all_components(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    switch_1: dict[str, Any],
+) -> None:
+    """Test replacing all components, including a device trigger, keeps the device.
+
+    The device is kept while the platform of the new component is set up. It is
+    identified by its MAC address, which is sent in another notation.
+    """
+    mqtt_mock = await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload(
+            {"trigger": DESIRED_STATE_TRIGGER, "sw1": switch_1},
+            {"cns": [["mac", "AA:BB:CC:DD:EE:FF"]], "name": "Parent"},
+        ),
+    )
+    await hass.async_block_till_done()
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff"),
+        hass.config_entries.async_entries(DOMAIN)[0].entry_id,
+    )
+    assert device is not None
+    device_id = device.id
+    assert await mqtt.device_trigger.async_get_triggers(hass, device_id)
+    assert entity_registry.async_is_registered("switch.parent_switch_1")
+    mqtt_mock.async_publish.reset_mock()
+
+    setup_started = asyncio.Event()
+    switch_removed = asyncio.Event()
+    platform_setup = asyncio.Event()
+    forward_entry_setup = mqtt.discovery.async_forward_entry_setup_and_setup_discovery
+
+    async def _wait_for_platform_setup(*args: Any) -> None:
+        setup_started.set()
+        await platform_setup.wait()
+        await forward_entry_setup(*args)
+
+    @callback
+    def _entity_registry_updated(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        if event.data["action"] == "remove":
+            switch_removed.set()
+
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _entity_registry_updated)
+
+    with patch(
+        "homeassistant.components.mqtt.discovery.async_forward_entry_setup_and_setup_discovery",
+        side_effect=_wait_for_platform_setup,
+    ):
+        async_fire_mqtt_message(
+            hass,
+            DESIRED_STATE_DEVICE_TOPIC,
+            _desired_state_payload(
+                {
+                    "sensor": {
+                        "p": "sensor",
+                        "name": "Sensor",
+                        "stat_t": "sensor/state",
+                        "uniq_id": "sensor",
+                    }
+                },
+                {"cns": [["mac", "aabbccddeeff"]], "name": "Parent"},
+            ),
+        )
+        # The omitted components are removed before the sensor platform is set up
+        await setup_started.wait()
+        await switch_removed.wait()
+        assert not entity_registry.async_is_registered("switch.parent_switch_1")
+        assert not await mqtt.device_trigger.async_get_triggers(hass, device_id)
+        assert device_registry.async_get(device_id) is not None
+        platform_setup.set()
+        await hass.async_block_till_done()
+    entity_entry = entity_registry.async_get("sensor.parent_sensor")
+    assert entity_entry is not None
+    assert entity_entry.device_id == device_id
+    assert (
+        "Removing switch 'parent sw1', omitted from the MQTT device discovery "
+        f"payload on topic {DESIRED_STATE_DEVICE_TOPIC} from external application "
+        "Foo2Mqtt" in caplog.text
+    )
+    # Clearing the device discovery topic would remove all device components
+    mqtt_mock.async_publish.assert_not_called()
+
+
+async def test_device_discovery_omitted_pending_component(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a component omitted while its platform is set up is removed."""
+    await mqtt_mock_entry()
+    setup_started = asyncio.Event()
+    platform_setup = asyncio.Event()
+    forward_entry_setup = mqtt.discovery.async_forward_entry_setup_and_setup_discovery
+
+    async def _wait_for_platform_setup(*args: Any) -> None:
+        setup_started.set()
+        await platform_setup.wait()
+        await forward_entry_setup(*args)
+
+    with patch(
+        "homeassistant.components.mqtt.discovery.async_forward_entry_setup_and_setup_discovery",
+        side_effect=_wait_for_platform_setup,
+    ):
+        async_fire_mqtt_message(
+            hass,
+            DESIRED_STATE_DEVICE_TOPIC,
+            _desired_state_payload(
+                {"sw1": DESIRED_STATE_SWITCH_1, "sw2": DESIRED_STATE_SWITCH_2}
+            ),
+        )
+        await setup_started.wait()
+        mqtt_data = hass.data[DATA_MQTT]
+        assert ("switch", "parent sw2") in mqtt_data.discovery_pending_discovered
+        assert ("switch", "parent sw2") not in mqtt_data.discovery_already_discovered
+        async_fire_mqtt_message(
+            hass,
+            DESIRED_STATE_DEVICE_TOPIC,
+            _desired_state_payload({"sw1": DESIRED_STATE_SWITCH_1}),
+        )
+        platform_setup.set()
+        await hass.async_block_till_done()
+    assert entity_registry.async_is_registered("switch.parent_switch_1")
+    assert not entity_registry.async_is_registered("switch.parent_switch_2")
+    assert _desired_state_device_id(hass, device_registry) is not None
+    assert not hass.data[DATA_MQTT].discovery_pending_discovered
+
+
+@pytest.mark.parametrize(
+    ("components", "removed_entity_ids", "entity_id"),
+    [
+        pytest.param(
+            {"sw1": DESIRED_STATE_SWITCH_1, "sw_renamed": DESIRED_STATE_SWITCH_2},
+            [],
+            "switch.parent_switch_2",
+            id="rename",
+        ),
+        pytest.param(
+            {
+                "sw1": DESIRED_STATE_SWITCH_1,
+                "sw2": {
+                    "p": "binary_sensor",
+                    "name": "Switch 2",
+                    "stat_t": "sw2/state",
+                    "uniq_id": "sw2",
+                },
+            },
+            ["switch.parent_switch_2"],
+            "binary_sensor.parent_switch_2",
+            id="platform_change",
+        ),
+    ],
+)
+async def test_device_discovery_replace_component(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    components: dict[str, Any],
+    removed_entity_ids: list[str],
+    entity_id: str,
+) -> None:
+    """Test replacing a component with another component ID or platform."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload(
+            {"sw1": DESIRED_STATE_SWITCH_1, "sw2": DESIRED_STATE_SWITCH_2}
+        ),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+
+    async_fire_mqtt_message(
+        hass, DESIRED_STATE_DEVICE_TOPIC, _desired_state_payload(components)
+    )
+    await hass.async_block_till_done()
+    for removed_entity_id in removed_entity_ids:
+        assert not entity_registry.async_is_registered(removed_entity_id)
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry is not None
+    assert entity_entry.device_id == device_id
+    assert hass.states.get(entity_id) is not None
+    assert _desired_state_device_id(hass, device_registry) == device_id
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param("{", id="invalid_json"),
+        pytest.param(
+            json.dumps(
+                {
+                    "dev": {"ids": ["parent"], "name": "Parent"},
+                    "cmps": {"sw1": DESIRED_STATE_SWITCH_1},
+                }
+            ),
+            id="invalid_schema",
+        ),
+        pytest.param('{"migrate_discovery": true}', id="migrate_discovery"),
+    ],
+)
+async def test_device_discovery_payload_without_desired_state(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    payload: str,
+) -> None:
+    """Test an invalid payload or a migration request does not remove anything."""
+    await mqtt_mock_entry()
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload(
+            {"sw1": DESIRED_STATE_SWITCH_1, "sw2": DESIRED_STATE_SWITCH_2}
+        ),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+
+    async_fire_mqtt_message(hass, DESIRED_STATE_DEVICE_TOPIC, payload)
+    await hass.async_block_till_done()
+    assert entity_registry.async_is_registered("switch.parent_switch_1")
+    assert entity_registry.async_is_registered("switch.parent_switch_2")
+    assert _desired_state_device_id(hass, device_registry) == device_id
+    assert "omitted from the MQTT device discovery payload" not in caplog.text
 
 
 async def test_cleanup_device_multiple_config_entries(
@@ -3205,10 +3490,8 @@ IGNORED_DISABLED_COMPONENT_REMOVAL_WARNING = (
     "was discovered on topic homeassistant/device/bla/config from external "
     "application bla2mqtt, version: 1.0; after migration to device discovery, "
     "a component cannot be removed by publishing an empty payload to its "
-    "old single component discovery topic; to remove the component, publish the "
-    "device discovery payload to homeassistant/device/bla/config with only "
-    "the `platform` option for this component, then omit the component from "
-    "the device discovery payload"
+    "old single component discovery topic; to remove the component, omit it "
+    "from the device discovery payload published to homeassistant/device/bla/config"
 )
 
 
@@ -3240,7 +3523,7 @@ async def test_disabled_device_component_removal(
     mqtt_mock.async_publish.assert_not_called()
 
     # Remove the disabled component through the device discovery payload
-    device_config["cmps"]["sens2"] = {"platform": "sensor"}
+    del device_config["cmps"]["sens2"]
     async_fire_mqtt_message(
         hass, "homeassistant/device/bla/config", json.dumps(device_config)
     )
@@ -3250,7 +3533,7 @@ async def test_disabled_device_component_removal(
     mqtt_mock.async_publish.assert_not_called()
 
     # Remove the enabled component through the device discovery payload
-    device_config["cmps"]["sens1"] = {"platform": "sensor"}
+    del device_config["cmps"]["sens1"]
     async_fire_mqtt_message(
         hass, "homeassistant/device/bla/config", json.dumps(device_config)
     )
@@ -3259,6 +3542,46 @@ async def test_disabled_device_component_removal(
     mqtt_mock.async_publish.assert_not_called()
     # Only removing an entity from the entity registry warns it will be added again
     assert "will be added again" not in caplog.text
+
+
+async def test_omitting_deleted_disabled_component_keeps_replacement(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a deleted disabled component is no longer known to its device topic."""
+    await mqtt_mock_entry()
+    device_config = copy.deepcopy(DISABLED_COMPONENT_DEVICE_CONFIG)
+    async_fire_mqtt_message(
+        hass, "homeassistant/device/bla/config", json.dumps(device_config)
+    )
+    await hass.async_block_till_done()
+    entity_registry.async_remove("sensor.bla_disabled")
+    await hass.async_block_till_done()
+
+    # A new entity takes over the unique ID of the deleted entity
+    config = {
+        "name": "Replacement",
+        "state_topic": "test-topic",
+        "unique_id": "very_unique2",
+    }
+    async_fire_mqtt_message(
+        hass, "homeassistant/sensor/other/config", json.dumps(config)
+    )
+    await hass.async_block_till_done()
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, "very_unique2")
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.name == "Replacement"
+
+    del device_config["cmps"]["sens2"]
+    async_fire_mqtt_message(
+        hass, "homeassistant/device/bla/config", json.dumps(device_config)
+    )
+    await hass.async_block_till_done()
+    assert entity_registry.async_is_registered(entity_id)
+    assert hass.states.get("sensor.bla_enabled") is not None
 
 
 @patch("homeassistant.components.mqtt.client.DISCOVERY_COOLDOWN", 0.0)
@@ -3310,7 +3633,7 @@ async def test_disabled_device_component_removal_after_entry_reload(
     assert IGNORED_DISABLED_COMPONENT_REMOVAL_WARNING in caplog.text
 
     # Remove the disabled component through the device discovery payload
-    device_config["cmps"]["sens2"] = {"platform": "sensor"}
+    del device_config["cmps"]["sens2"]
     async_fire_mqtt_message(
         hass, "homeassistant/device/bla/config", json.dumps(device_config)
     )
@@ -3343,8 +3666,8 @@ async def test_disabled_single_component_not_removed_via_device_topic(
     assert entity_registry.async_is_registered("sensor.bla_disabled")
     mqtt_mock.async_publish.reset_mock()
 
-    # A device discovery payload removing a component with the same
-    # discovery hash must not remove the disabled component
+    # A device discovery payload only removes the components of its own topic,
+    # a component with the same discovery hash and only a platform is omitted
     device_config = {
         "dev": {"identifiers": ["bla"], "name": "bla"},
         "o": {"name": "bla2mqtt"},
@@ -3355,13 +3678,7 @@ async def test_disabled_single_component_not_removed_via_device_topic(
     )
     await hass.async_block_till_done()
     assert entity_registry.async_is_registered("sensor.bla_disabled")
-    assert (
-        "Ignoring empty MQTT discovery payload for disabled sensor 'bla sens2' "
-        "received on topic homeassistant/device/bla/config, the component was "
-        "discovered on topic homeassistant/sensor/bla/sens2/config; to remove "
-        "the component, publish an empty payload to "
-        "homeassistant/sensor/bla/sens2/config" in caplog.text
-    )
+    assert "Removing sensor 'bla sens2'" not in caplog.text
     mqtt_mock.async_publish.assert_not_called()
 
 
@@ -3474,7 +3791,7 @@ async def test_remove_device_component_keeps_disabled_components(
     mqtt_mock.async_publish.reset_mock()
 
     # Only disabled components remain after removing sens1
-    device_config["cmps"]["sens1"] = {"platform": "sensor"}
+    del device_config["cmps"]["sens1"]
     async_fire_mqtt_message(
         hass, "homeassistant/device/bla/config", json.dumps(device_config)
     )
@@ -3652,7 +3969,7 @@ async def test_user_disabled_device_component(
     mqtt_mock.async_publish.reset_mock()
 
     # Only the component disabled by the user remains after removing sens1
-    device_config["cmps"]["sens1"] = {"platform": "sensor"}
+    del device_config["cmps"]["sens1"]
     async_fire_mqtt_message(
         hass, "homeassistant/device/bla/config", json.dumps(device_config)
     )
