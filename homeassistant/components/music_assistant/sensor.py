@@ -53,19 +53,26 @@ class MusicAssistantSleepTimerSensor(MusicAssistantEntity, SensorEntity):
         )
 
     async def _on_sleep_timer_updated(self, event: MassEvent) -> None:
+        # the player can leave the client before its entity is removed
+        if self.mass.players.get(self.player_id) is None:
+            return
         # the server updates the player before it signals its sleep timer
-        if event.object_id in (self.player_id, self.player.active_source):
+        if event.object_id in (self.player_id, self._timer_player.player_id):
             await self.async_on_update()
             self.async_write_ha_state()
 
     @property
     def _timer_player(self) -> Player:
-        # a player playing along with another one shares that player's sleep timer
-        if (source := self.player.active_source) and (
-            owner := self.mass.players.get(source)
+        # the server keeps the sleep timer on the player that owns the playback:
+        # the sync leader, or the group that holds that leader or the player
+        owner = self.player
+        if owner.synced_to and (leader := self.mass.players.get(owner.synced_to)):
+            owner = leader
+        if (group_id := owner.active_group or self.player.active_group) and (
+            group := self.mass.players.get(group_id)
         ):
-            return owner
-        return self.player
+            owner = group
+        return owner
 
     @override
     async def async_on_update(self) -> None:

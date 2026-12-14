@@ -88,15 +88,48 @@ async def test_sleep_timer_sensor(
     assert state.attributes["mode"] == expected_mode
 
 
+@pytest.mark.parametrize(
+    ("synced_to", "active_group", "active_source", "owner_id"),
+    [
+        pytest.param(
+            "00:00:00:00:00:02",
+            None,
+            "00:00:00:00:00:02",
+            "00:00:00:00:00:02",
+            id="synced_to_leader",
+        ),
+        pytest.param(
+            "00:00:00:00:00:02",
+            None,
+            "linein",
+            "00:00:00:00:00:02",
+            id="synced_to_leader_on_external_source",
+        ),
+        pytest.param(
+            None,
+            "test_group_player_1",
+            "test_group_player_1",
+            "test_group_player_1",
+            id="group_member",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_sleep_timer_sensor_follows_active_source(
+async def test_sleep_timer_sensor_follows_playback_owner(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    synced_to: str | None,
+    active_group: str | None,
+    active_source: str,
+    owner_id: str,
 ) -> None:
     """Test a player playing along with another one shows that player's sleep timer."""
     await setup_integration_from_fixtures(hass, music_assistant_client)
     players = music_assistant_client.players._players
-    players["00:00:00:00:00:01"].active_source = "test_group_player_1"
+    player = players["00:00:00:00:00:01"]
+    player.synced_to = synced_to
+    player.active_group = active_group
+    player.active_source = active_source
     await trigger_subscription_callback(
         hass, music_assistant_client, EventType.PLAYER_UPDATED, "00:00:00:00:00:01"
     )
@@ -104,20 +137,37 @@ async def test_sleep_timer_sensor_follows_active_source(
     assert state
     assert state.attributes["mode"] == "off"
 
-    # the timer is set on the player that owns the playback
-    group_player = players["test_group_player_1"]
-    group_player.sleep_timer_expires_at = 1767225600.0
-    group_player.sleep_timer_mode = SleepTimerMode.DURATION
+    # the server keeps the timer on the player that owns the playback
+    owner = players[owner_id]
+    owner.sleep_timer_expires_at = 1767225600.0
+    owner.sleep_timer_mode = SleepTimerMode.DURATION
     await trigger_subscription_callback(
-        hass,
-        music_assistant_client,
-        EventType.PLAYER_SLEEP_TIMER_UPDATED,
-        "test_group_player_1",
+        hass, music_assistant_client, EventType.PLAYER_SLEEP_TIMER_UPDATED, owner_id
     )
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == "2026-01-01T00:00:00+00:00"
     assert state.attributes["mode"] == "duration"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sleep_timer_sensor_of_removed_player(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test a player that left the client ignores sleep timer events."""
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    players = music_assistant_client.players._players
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    del players["00:00:00:00:00:01"]
+    await trigger_subscription_callback(
+        hass,
+        music_assistant_client,
+        EventType.PLAYER_SLEEP_TIMER_UPDATED,
+        "00:00:00:00:00:02",
+    )
+    assert hass.states.get(ENTITY_ID) == state
 
 
 async def test_sleep_timer_sensor_disabled_by_default(
