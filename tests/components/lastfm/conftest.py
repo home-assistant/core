@@ -10,7 +10,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.lastfm.const import CONF_MAIN_USER, CONF_USERS, DOMAIN
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from . import (
     API_KEY,
@@ -89,7 +88,7 @@ async def mock_setup_integration(
     async def func(mock_config_entry: MockConfigEntry, mock_user: MockUser) -> None:
         mock_config_entry.add_to_hass(hass)
         with patch("pylast.User", return_value=mock_user):
-            assert await async_setup_component(hass, DOMAIN, {})
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
             await hass.async_block_till_done()
 
     return func

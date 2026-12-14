@@ -3098,6 +3098,7 @@ async def test_options_flow_change_device(
             **extra_input,
         },
     )
+    await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
         "template_type": template_type,
@@ -3128,6 +3129,7 @@ async def test_options_flow_change_device(
             **extra_input,
         },
     )
+    await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
         "template_type": template_type,
@@ -3157,6 +3159,7 @@ async def test_options_flow_change_device(
             **extra_input,
         },
     )
+    await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
         "template_type": template_type,

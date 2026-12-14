@@ -8,7 +8,7 @@ from keba_kecontact.connection import KebaKeContact
 import probatio
 
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.typing import ConfigType
 
@@ -56,7 +56,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DOMAIN] = keba
 
     # Wait for KebaHandler setup complete (initial values loaded)
-    if not await keba.setup():
+    try:
+        found = await keba.setup()
+    except ConnectionError:
+        found = False
+    if not found:
         _LOGGER.error("Could not find a charging station at %s", host)
         return False
 
@@ -102,7 +106,7 @@ class KebaHandler(KebaKeContact):
         # Ensure at least MAX_POLLING_INTERVAL seconds delay
         self._refresh_interval = max(MAX_POLLING_INTERVAL, refresh_interval)
         self._fast_polling_count = MAX_FAST_POLLING_COUNT
-        self._polling_task = None
+        self._polling_task: asyncio.Task[None] | None = None
 
     def start_periodic_request(self):
         """Start periodic data polling."""
@@ -157,12 +161,19 @@ class KebaHandler(KebaKeContact):
         self._polling_task.cancel()
         self._polling_task = self._hass.loop.create_task(self._periodic_request())
 
-    def add_update_listener(self, listener):
-        """Add a listener for update notifications."""
+    @callback
+    def add_update_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Add a listener for update notifications, and return its remover."""
         self._update_listeners.append(listener)
 
         # initial data is already loaded, thus update the component
         listener()
+
+        @callback
+        def remove_listener() -> None:
+            self._update_listeners.remove(listener)
+
+        return remove_listener
 
     async def async_request_data(self, param):
         """Request new data in async way."""
@@ -171,21 +182,13 @@ class KebaHandler(KebaKeContact):
 
     async def async_set_energy(self, param):
         """Set energy target in async way."""
-        try:
-            energy = param[KebaServiceArgument.ENERGY]
-            await self.set_energy(float(energy))
-            self._set_fast_polling()
-        except (KeyError, ValueError) as ex:
-            _LOGGER.warning("Energy value is not correct. %s", ex)
+        await self.set_energy(param[KebaServiceArgument.ENERGY])
+        self._set_fast_polling()
 
     async def async_set_current(self, param):
         """Set current maximum in async way."""
-        try:
-            current = param[KebaServiceArgument.CURRENT]
-            await self.set_current(float(current))
-            # No fast polling as this function might be called regularly
-        except (KeyError, ValueError) as ex:
-            _LOGGER.warning("Current value is not correct. %s", ex)
+        await self.set_current(param[KebaServiceArgument.CURRENT])
+        # No fast polling as this function might be called regularly
 
     async def async_start(self, param=None):
         """Authorize EV in async way."""
@@ -209,17 +212,9 @@ class KebaHandler(KebaKeContact):
 
     async def async_set_failsafe(self, param=None):
         """Set failsafe mode in async way."""
-        try:
-            timeout = param[KebaServiceArgument.FAILSAFE_TIMEOUT]
-            fallback = param[KebaServiceArgument.FAILSAFE_FALLBACK]
-            persist = param[KebaServiceArgument.FAILSAFE_PERSIST]
-            await self.set_failsafe(int(timeout), float(fallback), int(persist))
-            self._set_fast_polling()
-        except (KeyError, ValueError) as ex:
-            _LOGGER.warning(
-                (
-                    "Values are not correct for: failsafe_timeout, failsafe_fallback"
-                    " and/or failsafe_persist: %s"
-                ),
-                ex,
-            )
+        await self.set_failsafe(
+            param[KebaServiceArgument.FAILSAFE_TIMEOUT],
+            param[KebaServiceArgument.FAILSAFE_FALLBACK],
+            param[KebaServiceArgument.FAILSAFE_PERSIST],
+        )
+        self._set_fast_polling()

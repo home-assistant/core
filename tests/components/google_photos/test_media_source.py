@@ -75,8 +75,8 @@ async def test_no_read_scopes(
         (
             "list_mediaitems.json",
             [
-                (f"{CONFIG_ENTRY_ID}/p/id1", "example1.jpg"),
-                (f"{CONFIG_ENTRY_ID}/p/id2", "example2.mp4"),
+                (f"{CONFIG_ENTRY_ID}/p/id1", "example1.jpg", "image/jpeg"),
+                (f"{CONFIG_ENTRY_ID}/p/id2", "example2.mp4", "video/mp4"),
             ],
             [
                 ("http://img.example.com/id1=h2160", "image/jpeg"),
@@ -89,7 +89,7 @@ async def test_browse_albums(
     hass: HomeAssistant,
     album_path: str,
     expected_album_title: str,
-    expected_results: list[tuple[str, str]],
+    expected_results: list[tuple[str, str, str]],
     expected_medias: list[tuple[str, str]],
 ) -> None:
     """Test a media source with no eligible camera devices."""
@@ -114,7 +114,8 @@ async def test_browse_albums(
     assert browse.identifier == album_path
     assert browse.title == "Account Name"
     assert [
-        (child.identifier, child.title) for child in browse.children
+        (child.identifier, child.title, child.media_content_type)
+        for child in browse.children
     ] == expected_results
 
     media = [

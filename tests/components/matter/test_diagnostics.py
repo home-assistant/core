@@ -7,14 +7,18 @@ from matter_server.client.models.node import MatterNode
 from matter_server.common.helpers.util import dataclass_from_dict
 from matter_server.common.models import ServerDiagnostics
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_load_json_object_fixture,
+    load_json_object_fixture,
+)
 from pytest_homeassistant.components.diagnostics import (
     get_diagnostics_for_config_entry,
     get_diagnostics_for_device,
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.components.matter.const import DOMAIN
 from homeassistant.components.matter.diagnostics import (
     SERVER_INFO_TO_REDACT,
@@ -42,18 +46,95 @@ def device_diagnostics_fixture() -> dict[str, Any]:
     return load_json_object_fixture("nodes/device_diagnostics.json", DOMAIN)
 
 
-async def test_matter_attribute_redact(device_diagnostics: dict[str, Any]) -> None:
-    """Test the matter attribute redact helper."""
-    assert device_diagnostics["attributes"]["0/40/6"] == "XX"
+@pytest.mark.parametrize(
+    ("fixture", "redacted_paths"),
+    [
+        pytest.param(
+            "device_diagnostics",
+            {"0/40/6", "0/40/15", "0/40/18", "0/49/6", "0/51/0", "0/54/0"},
+            id="wifi",
+        ),
+        pytest.param(
+            "mock_fan",
+            {"0/40/5", "0/40/6", "0/49/1", "0/49/6", "0/53/2", "0/53/3", "0/53/4"},
+            id="thread",
+        ),
+        pytest.param(
+            "mock_closure_covering_lift",
+            {
+                "0/40/6",
+                "0/40/18",
+                "0/49/1",
+                "0/49/6",
+                "0/51/0",
+                "0/53/2",
+                "0/53/3",
+                "0/53/4",
+                "0/53/5",
+            },
+            id="thread_mesh_local_prefix",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            {
+                "0/40/5",
+                "0/40/6",
+                "0/40/15",
+                "0/40/18",
+                "0/49/1",
+                "0/51/0",
+                "2/57/5",
+                "2/57/15",
+                "2/57/18",
+            },
+            id="composed_bridge",
+        ),
+        pytest.param(
+            "mock_meter_identification",
+            {"0/40/5", "0/40/6", "0/40/15", "0/40/18", "1/2822/1", "1/2822/2"},
+            id="meter_identification",
+        ),
+        pytest.param(
+            "mock_bridge_rooms",
+            {
+                "0/40/5",
+                "0/40/6",
+                "0/40/15",
+                "0/40/18",
+                *(
+                    f"{endpoint}/57/{attribute}"
+                    for endpoint in range(2, 9)
+                    for attribute in (5, 15)
+                ),
+            },
+            id="bridge",
+        ),
+    ],
+)
+async def test_matter_attribute_redact(
+    hass: HomeAssistant, fixture: str, redacted_paths: set[str]
+) -> None:
+    """Test that only non-empty attributes identifying the user are redacted."""
+    node_data = await async_load_json_object_fixture(
+        hass, f"nodes/{fixture}.json", DOMAIN
+    )
 
-    redacted_device_diagnostics = redact_matter_attributes(device_diagnostics)
+    redacted_node_data = redact_matter_attributes(node_data)
 
-    # Check that the correct attribute value is redacted.
-    assert redacted_device_diagnostics["attributes"]["0/40/6"] == "**REDACTED**"
-
-    # Check that the other attribute values are not redacted.
-    redacted_device_diagnostics["attributes"]["0/40/6"] = "XX"
-    assert redacted_device_diagnostics == device_diagnostics
+    assert {
+        path
+        for path, value in redacted_node_data["attributes"].items()
+        if value == REDACTED
+    } == redacted_paths
+    assert {
+        path: value
+        for path, value in redacted_node_data["attributes"].items()
+        if path not in redacted_paths
+    } == {
+        path: value
+        for path, value in node_data["attributes"].items()
+        if path not in redacted_paths
+    }
 
 
 async def test_config_entry_diagnostics(

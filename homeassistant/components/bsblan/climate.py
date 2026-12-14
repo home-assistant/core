@@ -5,15 +5,14 @@ from typing import Any, Final, override
 from bsblan import get_hvac_action_category
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     PRESET_COMFORT,
     PRESET_ECO,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -220,8 +219,12 @@ class BSBLANClimate(BSBLanCircuitEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the setpoint of the comfort level currently in effect."""
-        temperature = kwargs[ATTR_TEMPERATURE]
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) == self.hvac_mode == HVACMode.HEAT:
+        temperature = kwargs[ClimateServiceArgument.TEMPERATURE]
+        if (
+            (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE))
+            == self.hvac_mode
+            == HVACMode.HEAT
+        ):
             hvac_mode = None
         if (hvac_mode or self.hvac_mode) in (HVACMode.AUTO, HVACMode.OFF):
             # BSB-LAN can't override the setpoint the controller applies in these modes

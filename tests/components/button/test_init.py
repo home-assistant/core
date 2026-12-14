@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from types import ModuleType
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -10,12 +11,14 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
     MockPlatform,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
     mock_restore_cache,
 )
 
+from homeassistant.components import button
 from homeassistant.components.button import (
     DOMAIN,
     ButtonDeviceClass,
@@ -207,3 +210,14 @@ async def test_name(hass: HomeAssistant) -> None:
     state = hass.states.get(entity4.entity_id)
     assert state
     assert state.attributes == {"device_class": "restart", "friendly_name": "Restart"}
+
+
+@pytest.mark.parametrize("module", [button, button.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, ButtonService.PRESS, "SERVICE_", "2028.2.0"
+    )

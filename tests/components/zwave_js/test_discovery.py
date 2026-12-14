@@ -14,7 +14,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.cover import CoverDeviceClass
-from homeassistant.components.light import ATTR_SUPPORTED_COLOR_MODES, ColorMode
+from homeassistant.components.light import ColorMode, LightEntityCapabilityAttribute
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
@@ -33,10 +33,10 @@ from homeassistant.components.zwave_js.discovery_data_template import (
 from homeassistant.components.zwave_js.helpers import get_device_id
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     STATE_OFF,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -93,7 +93,7 @@ async def test_zvidar_state(hass: HomeAssistant, client, zvidar, integration) ->
 
     state = hass.states.get("cover.window_blind_controller")
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.SHADE
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.SHADE
 
 
 async def test_simon_io_700_roller_blind(
@@ -111,7 +111,10 @@ async def test_simon_io_700_roller_blind(
 
     state = hass.states.get("cover.simon_io_700_roller_blind")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == CoverDeviceClass.SHUTTER
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == CoverDeviceClass.SHUTTER
+    )
 
 
 async def test_ge_12730(hass: HomeAssistant, client, ge_12730, integration) -> None:
@@ -335,6 +338,8 @@ async def test_zooz_zen72(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
+    assert state.attributes["min"] == 0
+    assert state.attributes["max"] == 255
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -357,6 +362,28 @@ async def test_zooz_zen72(
     assert args["value"] == 5
 
     client.async_send_command.reset_mock()
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": switch_zooz_zen72.node_id,
+            "args": {
+                "commandClassName": "Indicator",
+                "commandClass": 135,
+                "endpoint": 0,
+                "property": "value",
+                "newValue": 5,
+                "prevValue": 0,
+                "propertyName": "value",
+            },
+        },
+    )
+    switch_zooz_zen72.receive_event(event)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "5.0"
 
     entity_id = "button.z_wave_plus_700_series_dimmer_switch_identify"
     entity_entry = entity_registry.async_get(entity_id)
@@ -382,9 +409,7 @@ async def test_zooz_zen72(
     assert args["value"] is True
 
 
-@pytest.mark.parametrize(
-    "platforms", [[Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]]
-)
+@pytest.mark.parametrize("platforms", [[Platform.BINARY_SENSOR, Platform.SWITCH]])
 async def test_indicator_test(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -398,19 +423,15 @@ async def test_indicator_test(
     This test covers indicators that we don't already have device fixtures for.
     """
     binary_sensor_entity_id = "binary_sensor.this_is_a_fake_device_binary_sensor"
-    sensor_entity_id = "sensor.this_is_a_fake_device_sensor"
     switch_entity_id = "switch.this_is_a_fake_device_switch"
 
-    for entity_id in (
-        binary_sensor_entity_id,
-        sensor_entity_id,
-    ):
-        entity_entry = entity_registry.async_get(entity_id)
-        assert entity_entry
-        assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
-        assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-        assert hass.states.get(entity_id) is None  # disabled by default
-        entity_registry.async_update_entity(entity_id, disabled_by=None)
+    entity_id = binary_sensor_entity_id
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category == EntityCategory.DIAGNOSTIC
+    assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get(entity_id) is None  # disabled by default
+    entity_registry.async_update_entity(entity_id, disabled_by=None)
 
     entity_id = switch_entity_id
     entity_entry = entity_registry.async_get(entity_id)
@@ -431,11 +452,6 @@ async def test_indicator_test(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-
-    entity_id = sensor_entity_id
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "0.0"
 
     entity_id = switch_entity_id
     state = hass.states.get(entity_id)
@@ -544,7 +560,7 @@ async def test_aeotec_smart_switch_7(
     """Test Smart Switch 7 discovery."""
     state = hass.states.get("light.smart_switch_7")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.HS,
     ]
 
@@ -571,7 +587,9 @@ async def test_nabu_casa_zwa2(
     entry = entity_registry.async_get(state.entity_id)
     assert entry, "Entity for the LED indicator not found"
 
-    assert entry.capabilities.get(ATTR_SUPPORTED_COLOR_MODES) == [
+    assert entry.capabilities.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [
         ColorMode.ONOFF,
     ], "The LED indicator should be an ON/OFF light"
 
@@ -681,7 +699,9 @@ async def test_nabu_casa_zwa2_legacy(
     entry = entity_registry.async_get(state.entity_id)
     assert entry, "Entity for the LED indicator not found"
 
-    assert entry.capabilities.get(ATTR_SUPPORTED_COLOR_MODES) == [
+    assert entry.capabilities.get(
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ) == [
         ColorMode.HS,
     ], "The LED indicator should be a color light"
 
@@ -770,10 +790,14 @@ async def test_fibaro_fgms001_v2_8_motion_discovery(
     assert len(motion_entries) == 1
     motion_entry = motion_entries[0]
     assert motion_entry.disabled_by is None
+    assert motion_entry.entity_id == "binary_sensor.motion_sensor"
 
     state = hass.states.get(motion_entry.entity_id)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.MOTION
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.MOTION
+    )
 
     assert not [entry for entry in entries if entry.domain == Platform.LIGHT]

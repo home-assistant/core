@@ -2522,6 +2522,64 @@ async def test_oauth_session_reauth_error_starts_reauth_when_caller_recovers(
     start_reauth.assert_called_once_with(hass)
 
 
+async def test_oauth_session_reauth_error_in_migration_does_not_start_reauth(
+    hass: HomeAssistant,
+    flow_handler: type[config_entry_oauth2_flow.AbstractOAuth2FlowHandler],
+    local_impl: config_entry_oauth2_flow.LocalOAuth2Implementation,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a token refresh reauth error in a migration does not start reauth."""
+    aioclient_mock.post(TOKEN_URL, status=HTTPStatus.BAD_REQUEST, json={})
+
+    class ReauthFlowHandler(flow_handler):
+        """Handler with a reauth step and a version requiring a migration."""
+
+        VERSION = 2
+
+        async def async_step_reauth(
+            self, entry_data: dict[str, Any]
+        ) -> config_entries.ConfigFlowResult:
+            """Perform reauth."""
+            return self.async_show_form(step_id="reauth")
+
+    config_entry = MockConfigEntry(
+        domain=TEST_DOMAIN,
+        version=1,
+        data={
+            "auth_implementation": TEST_DOMAIN,
+            "token": {
+                "refresh_token": REFRESH_TOKEN,
+                "access_token": ACCESS_TOKEN_1,
+                "expires_at": 0,
+            },
+        },
+    )
+    config_entry.add_to_hass(hass)
+
+    async def async_migrate_entry(
+        hass: HomeAssistant, entry: config_entries.ConfigEntry
+    ) -> None:
+        """Refresh the token in the migration."""
+        session = config_entry_oauth2_flow.OAuth2Session(hass, entry, local_impl)
+        await session.async_ensure_token_valid()
+
+    mock_integration(
+        hass,
+        MockModule(
+            TEST_DOMAIN,
+            async_setup_entry=AsyncMock(return_value=None),
+            async_migrate_entry=async_migrate_entry,
+        ),
+    )
+
+    with patch.dict(config_entries.HANDLERS, {TEST_DOMAIN: ReauthFlowHandler}):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is config_entries.ConfigEntryState.MIGRATION_ERROR
+    assert hass.config_entries.flow.async_progress() == []
+
+
 @pytest.mark.parametrize(
     "status_code",
     [

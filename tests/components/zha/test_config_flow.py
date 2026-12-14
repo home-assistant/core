@@ -1857,7 +1857,7 @@ def advanced_pick_radio(hass: HomeAssistant) -> Generator[RadioPicker]:
 
         return advanced_strategy_result
 
-    with patch("homeassistant.components.zha.async_setup_entry"):
+    with patch("homeassistant.components.zha.async_setup_entry", return_value=None):
         yield wrapper
 
 

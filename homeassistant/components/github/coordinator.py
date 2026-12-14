@@ -6,6 +6,7 @@ from typing import Any, override
 from aiogithubapi import (
     GitHubAPI,
     GitHubAuthenticatedUserModel,
+    GitHubAuthenticationException,
     GitHubConnectionException,
     GitHubEventModel,
     GitHubException,
@@ -16,9 +17,10 @@ from aiogithubapi import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import FALLBACK_UPDATE_INTERVAL, LOGGER, REFRESH_EVENT_TYPES
+from .const import DOMAIN, FALLBACK_UPDATE_INTERVAL, LOGGER, REFRESH_EVENT_TYPES
 
 GRAPHQL_REPOSITORY_QUERY = """
 query ($owner: String!, $repository: String!) {
@@ -150,6 +152,10 @@ class GitHubUserDataUpdateCoordinator(
         """Update data."""
         try:
             response = await self._client.user.get()
+        except GitHubAuthenticationException as exception:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from exception
         except (GitHubConnectionException, GitHubRatelimitException) as exception:
             raise UpdateFailed(exception) from exception
         except GitHubException as exception:
@@ -196,6 +202,10 @@ class GitHubDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 query=GRAPHQL_REPOSITORY_QUERY,
                 variables={"owner": owner, "repository": repository},
             )
+        except GitHubAuthenticationException as exception:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from exception
         except (GitHubConnectionException, GitHubRatelimitException) as exception:
             # These are expected and we dont log anything extra
             raise UpdateFailed(exception) from exception
@@ -213,10 +223,11 @@ class GitHubDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if event.type in REFRESH_EVENT_TYPES:
             await self.async_request_refresh()
 
-    @staticmethod
-    async def _handle_error(error: GitHubException) -> None:
+    async def _handle_error(self, error: GitHubException) -> None:
         """Handle an error."""
         LOGGER.error("An error occurred while processing new events - %s", error)
+        if isinstance(error, GitHubAuthenticationException):
+            self.config_entry.async_start_reauth(self.hass)
 
     async def subscribe(self) -> None:
         """Subscribe to repository events."""

@@ -20,7 +20,7 @@ from deebot_client.exceptions import (
 from deebot_client.models import AccountCredentials
 from deebot_client.mqtt_client import MqttClient, create_mqtt_config
 from deebot_client.util import md5
-from deebot_client.util.continents import get_continent
+from deebot_client.util.continents import get_continent, get_continent_url_postfix
 from sucks import EcoVacsAPI, VacBot
 
 from homeassistant.config_entries import ConfigEntry
@@ -59,14 +59,14 @@ class EcovacsController:
         self._unsubscribe_device_events: list[Callable[[], None]] = []
         rest_url = config.get(CONF_OVERRIDE_REST_URL)
         self._device_id = config[CONF_DEVICE_ID]
-        country = config[CONF_COUNTRY]
-        self._continent = get_continent(country)
+        self._country = config[CONF_COUNTRY]
+        self._continent = get_continent(self._country)
 
         self._authenticator = Authenticator(
             create_rest_config(
                 aiohttp_client.async_get_clientsession(self._hass),
                 device_id=self._device_id,
-                alpha_2_country=country,
+                alpha_2_country=self._country,
                 override_rest_url=rest_url,
             ),
             config[CONF_USERNAME],
@@ -94,7 +94,7 @@ class EcovacsController:
         self._mqtt_config_fn = partial(
             create_mqtt_config,
             device_id=self._device_id,
-            country=country,
+            country=self._country,
             override_mqtt_url=mqtt_url,
             ssl_context=ssl_context,
         )
@@ -124,6 +124,10 @@ class EcovacsController:
                     for device in mqtt_devices:
                         tg.create_task(_init(device))
 
+            server_address = (
+                f"msg{get_continent_url_postfix(self._country.upper())}.ecouser.net",
+                "5223",
+            )
             for device_config in devices.xmpp:
                 bot = VacBot(
                     credentials.user_id,
@@ -133,6 +137,7 @@ class EcovacsController:
                     device_config,
                     self._continent,
                     monitor=True,
+                    server_address=server_address,
                 )
                 self._legacy_devices.append(bot)
             for device_config in devices.not_supported:

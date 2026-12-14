@@ -6,8 +6,6 @@ re-parse the multi-megabyte file. Whether the full project is held in memory is
 left to whoever asks for it, so setup does not populate the cache.
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable
 from typing import Any

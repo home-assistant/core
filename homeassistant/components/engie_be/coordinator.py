@@ -36,6 +36,7 @@ from .const import (
     LOGGER,
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
+    RELATIONS_SCAN_INTERVAL,
 )
 
 if TYPE_CHECKING:
@@ -111,7 +112,7 @@ class EngieBePricesData:
 
 
 class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreement]]):
-    """Coordinator that tracks the account's active business agreements."""
+    """Coordinator that tracks the active business agreements and whether the account lists any."""
 
     config_entry: EngieBeConfigEntry
 
@@ -127,8 +128,10 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
             LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_relations",
+            update_interval=RELATIONS_SCAN_INTERVAL,
         )
         self.client = client
+        self.any_agreements = False
 
     @override
     async def _async_update_data(self) -> dict[str, BusinessAgreement]:
@@ -136,10 +139,15 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
         with _raise_update_errors():
             relations = await self.client.async_get_customer_account_relations()
 
-        agreements = {
-            agreement.business_agreement_number: agreement
+        all_agreements = [
+            agreement
             for account in relations.accounts
             for agreement in account.customer_account.business_agreements
+        ]
+        self.any_agreements = bool(all_agreements)
+        agreements = {
+            agreement.business_agreement_number: agreement
+            for agreement in all_agreements
             if agreement.active
         }
         if not agreements:
@@ -413,7 +421,12 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
         )
         self.client = client
         self.data = EngieBeEpexData(by_granularity=dict.fromkeys(EpexGranularity, ()))
-        self._listener_unsub: Callable[[], None] | None = None
+        self._listener_unsub: Callable[[], None] | None = async_track_utc_time_change(
+            hass,
+            self._async_quarter_hour_tick,
+            minute=(0, 15, 30, 45),
+            second=0,
+        )
 
     @callback
     def _async_quarter_hour_tick(self, _now: datetime) -> None:
@@ -427,16 +440,6 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
             self._listener_unsub()
             self._listener_unsub = None
         await super().async_shutdown()
-
-    @override
-    async def _async_setup(self) -> None:
-        """Start the quarter-hour listener timer."""
-        self._listener_unsub = async_track_utc_time_change(
-            self.hass,
-            self._async_quarter_hour_tick,
-            minute=(0, 15, 30, 45),
-            second=0,
-        )
 
     @override
     async def _async_update_data(self) -> EngieBeEpexData:

@@ -28,6 +28,11 @@
     }
   },
   "entity": {
+    "number": {
+      "limited_heating_power": {
+        "name": "Heating power limit"
+      }
+    },
     "sensor": {
       "control_signal": {
         "name": "Control signal"
@@ -50,6 +55,17 @@
       "year_consumption": {
         "name": "Year consumption"
       }
+    }
+  },
+  "exceptions": {
+    "non_integer_power_limit": {
+      "message": "The heating power limit must be a whole percentage."
+    },
+    "power_limit_not_confirmed": {
+      "message": "The heater did not confirm the requested power limit."
+    },
+    "set_power_limit_failed": {
+      "message": "Could not set the heating power limit."
     }
   },
   "services": {

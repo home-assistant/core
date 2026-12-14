@@ -263,7 +263,8 @@
         "auto": "[%key:common::state::auto%]",
         "default": "Standard",
         "flex": "Flex",
-        "priority": "Priority"
+        "priority": "Priority",
+        "ultrafast": "Ultrafast"
       }
     },
     "verbosity": {

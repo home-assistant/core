@@ -150,6 +150,7 @@ class AudioRun:
     ) -> None:
         """Start relaying the audio and reading the app's answers."""
         self.wake_word: WakeWordAccepted | WakeWordRejected | None = None
+        self.wake_word_timed_out = False
         self.speech_started_ms: int | None = None
         """Milliseconds from the first audio of the run."""
         self.speech_ended_ms: int | None = None
@@ -179,6 +180,7 @@ class AudioRun:
             async with asyncio.timeout(WAKE_WORD_VERDICT_SECONDS):
                 await self._wake_word_known.wait()
         except TimeoutError:
+            self.wake_word_timed_out = True
             _LOGGER.debug("No wake word verdict within %ss", WAKE_WORD_VERDICT_SECONDS)
         return self.wake_word
 
@@ -357,7 +359,7 @@ class VoiceSupportClient:
         # Only a wake word that is in the audio can be verified
         verifies_wake_word = (
             (request.wake_word_phrase is not None)
-            and (request.wake_word_audio_ms is not None)
+            and bool(request.wake_word_audio_ms)
             and self.supports_wake_word(request.wake_word_phrase)
         )
         if (not verifies_wake_word) and (request.silence_seconds is None):
@@ -381,7 +383,10 @@ class VoiceSupportClient:
                     {
                         "type": "run-start",
                         "satellite_id": request.satellite_id,
-                        "wake_word_phrase": request.wake_word_phrase,
+                        # Don't send the wake word phrase if we can't verify it
+                        "wake_word_phrase": (
+                            request.wake_word_phrase if verifies_wake_word else None
+                        ),
                         "wake_word_audio_ms": request.wake_word_audio_ms or 0,
                         "silence_seconds": request.silence_seconds,
                     }
