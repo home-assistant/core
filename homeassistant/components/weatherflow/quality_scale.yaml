@@ -49,13 +49,7 @@ rules:
     status: exempt
     comment: |
       This integration does not require any parameters during installation.
-  entity-unavailable:
-    status: todo
-    comment: |
-      The integration does not use a DataUpdateCoordinator. Entity availability
-      is set per-entity via _attr_available in _async_update_state(), but there
-      is no mechanism to mark all entities unavailable when the UDP listener
-      fails after initial setup (e.g. network goes away mid-session).
+  entity-unavailable: done
   integration-owner: done
   log-when-unavailable:
     status: todo
