@@ -489,7 +489,11 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
             await self._update_v2_schedules()
             # without polling, the account (high-precision temps) is never refreshed
             if self.config_entry.pref_disable_polling:
-                await self.account.async_request_refresh()
+                self.config_entry.async_create_background_task(
+                    self.hass,
+                    self.account.async_request_refresh(),
+                    name=f"{DOMAIN}_account_refresh",
+                )
         else:
             self._first_refresh_done = True
 
