@@ -42,6 +42,7 @@
   "options": {
     "error": {
       "invalid_keyterm": "Each keyterm must be shorter than 50 characters, have at most 5 words, and contain no angle brackets, curly brackets, square brackets or backslashes.",
+      "keyterms_not_supported": "Keyterms are not available with Scribe v1 models. Choose a newer speech-to-text model or remove the keyterms.",
       "too_many_keyterms": "You can add at most 1000 keyterms."
     },
     "step": {

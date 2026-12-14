@@ -45,6 +45,7 @@ from .const import (
     MAX_STT_KEYTERMS,
     STT_KEYTERM_INVALID_CHARS,
     STT_MODELS,
+    STT_MODELS_WITHOUT_KEYTERMS,
 )
 
 USER_STEP_SCHEMA = probatio.Schema(
@@ -207,6 +208,12 @@ class ElevenLabsOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             keyterms, error = _clean_keyterms(user_input.get(CONF_STT_KEYTERMS, []))
+            if (
+                not error
+                and keyterms
+                and (user_input[CONF_STT_MODEL] in STT_MODELS_WITHOUT_KEYTERMS)
+            ):
+                error = "keyterms_not_supported"
             if error:
                 errors[CONF_STT_KEYTERMS] = error
             else:

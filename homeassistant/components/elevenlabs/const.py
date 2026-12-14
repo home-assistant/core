@@ -22,6 +22,8 @@ MAX_STT_KEYTERMS = 1000
 MAX_STT_KEYTERM_LENGTH = 50
 MAX_STT_KEYTERM_WORDS = 5
 STT_KEYTERM_INVALID_CHARS = frozenset("<>{}[]\\")
+# Keyterm prompting is not available with the Scribe v1 models.
+STT_MODELS_WITHOUT_KEYTERMS = frozenset({"scribe_v1", "scribe_v1_experimental"})
 DEFAULT_STYLE = 0
 DEFAULT_USE_SPEAKER_BOOST = True
 

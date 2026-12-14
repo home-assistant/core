@@ -375,7 +375,7 @@ async def test_options_flow_stt_keyterms(
         user_input={
             CONF_MODEL: "model1",
             CONF_VOICE: "voice1",
-            CONF_STT_MODEL: "scribe_v1_experimental",
+            CONF_STT_MODEL: "scribe_v2",
             CONF_STT_AUTO_LANGUAGE: True,
             CONF_STT_KEYTERMS: ["  Orion ", "Wala  Kang Katulad", "", "Orion"],
             CONF_CONFIGURE_VOICE: True,
@@ -415,7 +415,7 @@ async def test_options_flow_stt_keyterms_errors(
     user_input = {
         CONF_MODEL: "model1",
         CONF_VOICE: "voice1",
-        CONF_STT_MODEL: "scribe_v1_experimental",
+        CONF_STT_MODEL: "scribe_v2",
         CONF_STT_AUTO_LANGUAGE: True,
         CONF_CONFIGURE_VOICE: False,
     }
@@ -432,6 +432,41 @@ async def test_options_flow_stt_keyterms_errors(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_entry.options[CONF_STT_KEYTERMS] == ["Orion"]
+
+
+@pytest.mark.parametrize("stt_model", ["scribe_v1", "scribe_v1_experimental"])
+@pytest.mark.usefixtures("mock_setup_entry", "mock_async_client")
+async def test_options_flow_stt_keyterms_old_model(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    stt_model: str,
+) -> None:
+    """Test the options flow rejects keyterms with Scribe v1 models."""
+    mock_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+
+    user_input = {
+        CONF_MODEL: "model1",
+        CONF_VOICE: "voice1",
+        CONF_STT_MODEL: stt_model,
+        CONF_STT_AUTO_LANGUAGE: True,
+        CONF_CONFIGURE_VOICE: False,
+    }
+    result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={**user_input, CONF_STT_KEYTERMS: ["Orion"]}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert result["errors"] == {CONF_STT_KEYTERMS: "keyterms_not_supported"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={**user_input, CONF_STT_KEYTERMS: []}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_entry.options[CONF_STT_MODEL] == stt_model
+    assert mock_entry.options[CONF_STT_KEYTERMS] == []
 
 
 @pytest.mark.usefixtures("mock_setup_entry", "mock_async_client")
