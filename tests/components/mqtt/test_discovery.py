@@ -4202,10 +4202,11 @@ async def test_removed_disabled_entity_stops_tracking_its_entity_id(
     )
     mqtt_mock.async_publish.reset_mock()
 
-    entity_registry.async_get_or_create(
+    replacement = entity_registry.async_get_or_create(
         "sensor", "test", "other", suggested_object_id="disabled"
     )
-    entity_registry.async_remove("sensor.disabled")
+    assert replacement.entity_id == "sensor.disabled"
+    entity_registry.async_remove(replacement.entity_id)
     await hass.async_block_till_done()
     mqtt_mock.async_publish.assert_not_called()
 
