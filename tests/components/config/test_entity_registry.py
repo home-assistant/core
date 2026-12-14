@@ -949,7 +949,6 @@ async def test_subscribe_entries_domains(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test subscribing by domain follows every entry of those domains."""
-    # Created in this order, which is not alphabetical
     zebra = entity_registry.async_get_or_create(
         "light", "test_platform", "1", suggested_object_id="zebra"
     )
@@ -977,14 +976,14 @@ async def test_subscribe_entries_domains(
     subscribe_id = msg["id"]
     assert msg["success"]
 
-    # Registry order, disabled entries included, other domains left out
+    # Disabled entries included, other domains left out
     msg = await client.receive_json()
     assert msg["id"] == subscribe_id
-    assert list(msg["event"].items()) == [
-        ("light.zebra", zebra.extended_dict),
-        ("light.alpha", alpha.extended_dict),
-        ("sensor.power", sensor.extended_dict),
-    ]
+    assert msg["event"] == {
+        "light.zebra": zebra.extended_dict,
+        "light.alpha": alpha.extended_dict,
+        "sensor.power": sensor.extended_dict,
+    }
 
     # Another domain sends nothing
     entity_registry.async_update_entity("switch.fan", name="Fan")

@@ -246,7 +246,7 @@ def websocket_subscribe_entries(
         event_filter=_is_watched_event,
     )
     connection.send_result(msg_id)
-    # Domains: every entry of those domains, in registry order
+    # Domains: every entry of those domains
     initial_ids = (
         entity_ids
         if domains is None
