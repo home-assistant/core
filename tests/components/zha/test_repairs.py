@@ -119,11 +119,11 @@ def test_detect_radio_hardware_failure(hass: HomeAssistant) -> None:
         assert _detect_radio_hardware(hass, SKYCONNECT_DEVICE) == HardwareType.OTHER
 
 
-@pytest.mark.usefixtures("mock_zigpy_connect")
 @pytest.mark.parametrize(
     ("detected_hardware"),
     [HardwareType.SKYCONNECT, HardwareType.YELLOW, HardwareType.OTHER],
 )
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_multipan_firmware_repair(
     hass: HomeAssistant,
     detected_hardware: HardwareType,

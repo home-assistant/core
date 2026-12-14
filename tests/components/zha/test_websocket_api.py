@@ -1456,8 +1456,8 @@ async def test_restore_network_backup_failure(
     assert msg["error"]["code"] == ERR_INVALID_FORMAT
 
 
-@pytest.mark.usefixtures("app_controller")
 @pytest.mark.parametrize("new_channel", ["auto", 15])
+@pytest.mark.usefixtures("app_controller")
 async def test_websocket_change_channel(new_channel: int | str, zha_client) -> None:
     """Test websocket API to migrate the network to a new channel."""
 
@@ -1481,11 +1481,11 @@ async def test_websocket_change_channel(new_channel: int | str, zha_client) -> N
     change_channel_mock.assert_has_calls([call(ANY, new_channel)])
 
 
-@pytest.mark.usefixtures("app_controller")
 @pytest.mark.parametrize(
     "operation",
     [("bind", zdo_types.ZDOCmd.Bind_req), ("unbind", zdo_types.ZDOCmd.Unbind_req)],
 )
+@pytest.mark.usefixtures("app_controller")
 async def test_websocket_bind_unbind_devices(
     operation: tuple[str, zdo_types.ZDOCmd],
     hass: HomeAssistant,
@@ -1574,7 +1574,6 @@ async def test_websocket_bind_unbind_devices_invalid_device(
     assert binding_operation_mock.call_count == 0
 
 
-@pytest.mark.usefixtures("app_controller")
 @pytest.mark.parametrize(
     ("command_type", "method"),
     [
@@ -1582,6 +1581,7 @@ async def test_websocket_bind_unbind_devices_invalid_device(
         ("unbind", "async_unbind_from_group"),
     ],
 )
+@pytest.mark.usefixtures("app_controller")
 async def test_websocket_bind_unbind_group(
     command_type: str,
     method: str,

@@ -94,8 +94,8 @@ def mock_create_zigpy_app() -> Generator[MagicMock]:
         yield mock_connect_app
 
 
-@pytest.mark.usefixtures("mock_create_zigpy_app")
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+@pytest.mark.usefixtures("mock_create_zigpy_app")
 async def test_migrate_matching_port(
     hass: HomeAssistant,
 ) -> None:
@@ -150,12 +150,12 @@ async def test_migrate_matching_port(
     await migration_helper.async_finish_migration()
 
 
-@pytest.mark.usefixtures("mock_create_zigpy_app")
 @patch(
     "homeassistant.components.zha.radio_manager.ZhaRadioManager.detect_radio_type",
     mock_detect_radio_type(),
 )
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+@pytest.mark.usefixtures("mock_create_zigpy_app")
 async def test_migrate_matching_port_usb(
     hass: HomeAssistant,
 ) -> None:
@@ -257,11 +257,11 @@ async def test_migrate_matching_port_config_entry_not_loaded(
     await migration_helper.async_finish_migration()
 
 
-@pytest.mark.usefixtures("mock_create_zigpy_app")
 @patch(
     "homeassistant.components.zha.radio_manager.ZhaRadioManager.restore_backup",
     side_effect=OSError,
 )
+@pytest.mark.usefixtures("mock_create_zigpy_app")
 async def test_migrate_matching_port_retry(
     mock_restore_backup_step_1,
     hass: HomeAssistant,
