@@ -10,6 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DEVICE, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.dispatcher import dispatcher_send
 
 from .const import (
     CONF_BAUD,
@@ -18,6 +19,7 @@ from .const import (
     CONF_JEELINK_LED,
     CONF_TOGGLE_INTERVAL,
     CONF_TOGGLE_MASK,
+    SIGNAL_READING,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,7 +32,9 @@ type LaCrosseConfigEntry = ConfigEntry[pylacrosse.LaCrosse]
 async def async_setup_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> None:
     """Set up LaCrosse from a config entry."""
     try:
-        lacrosse = await hass.async_add_executor_job(_create_lacrosse, dict(entry.data))
+        lacrosse = await hass.async_add_executor_job(
+            _create_lacrosse, hass, entry.entry_id, dict(entry.data)
+        )
     except SerialException as exc:
         raise ConfigEntryNotReady(f"Unable to open serial port: {exc}") from exc
 
@@ -57,7 +61,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) ->
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-def _create_lacrosse(config: dict[str, Any]) -> pylacrosse.LaCrosse:
+def _create_lacrosse(
+    hass: HomeAssistant, entry_id: str, config: dict[str, Any]
+) -> pylacrosse.LaCrosse:
     """Open and configure a LaCrosse receiver."""
     usb_device: str = config[CONF_DEVICE]
     baud: int = config[CONF_BAUD]
@@ -79,6 +85,15 @@ def _create_lacrosse(config: dict[str, Any]) -> pylacrosse.LaCrosse:
         if (toggle_mask := config.get(CONF_TOGGLE_MASK)) is not None:
             lacrosse.set_toggle_mask(toggle_mask)
 
+        # register_callback uses a registry shared by all receivers.
+        def _dispatch_reading(
+            sensor: pylacrosse.LaCrosseSensor, user_data: None
+        ) -> None:
+            dispatcher_send(
+                hass, SIGNAL_READING.format(entry_id, sensor.sensorid), sensor
+            )
+
+        lacrosse.register_all(_dispatch_reading)
         lacrosse.start_scan()
     except SerialException:
         lacrosse.close()

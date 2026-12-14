@@ -33,6 +33,7 @@ from homeassistant.core import (
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import async_generate_entity_id
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
@@ -58,6 +59,7 @@ from .const import (
     DEFAULT_BAUD,
     DEFAULT_DEVICE,
     DOMAIN,
+    SIGNAL_READING,
     TYPES,
     LaCrosseSensorType,
     sensor_entity_key,
@@ -121,7 +123,6 @@ async def async_setup_entry(
         }
         _add_sensors(
             hass,
-            entry.runtime_data,
             entry.entry_id,
             {**entry.data, **subentry.data, CONF_SENSORS: sensors},
             lambda entities, subentry_id=subentry.subentry_id: async_add_entities(
@@ -177,7 +178,6 @@ async def async_setup_platform(
 
 def _add_sensors(
     hass: HomeAssistant,
-    lacrosse: pylacrosse.LaCrosse,
     receiver_entry_id: str,
     config: ConfigType,
     add_entities: AddEntitiesCallback,
@@ -193,7 +193,6 @@ def _add_sensors(
         sensors.append(
             sensor_class(
                 hass,
-                lacrosse,
                 receiver_entry_id,
                 config[CONF_DEVICE],
                 device,
@@ -225,7 +224,6 @@ class LaCrosseSensor(SensorEntity):
     def __init__(
         self,
         hass: HomeAssistant,
-        lacrosse: pylacrosse.LaCrosse,
         receiver_entry_id: str,
         receiver_device: str,
         device_id: str,
@@ -238,7 +236,6 @@ class LaCrosseSensor(SensorEntity):
         self.entity_id = async_generate_entity_id(
             ENTITY_ID_FORMAT, device_id, hass=hass
         )
-        self._config = config
         self._attr_entity_registry_enabled_default = not config.get(
             CONF_DISABLED_BY_DEFAULT, False
         )
@@ -254,8 +251,13 @@ class LaCrosseSensor(SensorEntity):
             name=sensor_device_name(config),
         )
 
-        lacrosse.register_callback(
-            int(self._config[CONF_ID]), self._callback_lacrosse, None
+        self._signal = SIGNAL_READING.format(receiver_entry_id, int(config[CONF_ID]))
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to readings from this receiver."""
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._signal, self._callback_lacrosse)
         )
 
     @override
@@ -275,10 +277,9 @@ class LaCrosseSensor(SensorEntity):
             "new_battery": self._new_battery,
         }
 
-    def _callback_lacrosse(
-        self, lacrosse_sensor: pylacrosse.LaCrosseSensor, user_data: None
-    ) -> None:
-        """Handle a function that is called from pylacrosse with new values."""
+    @callback
+    def _callback_lacrosse(self, lacrosse_sensor: pylacrosse.LaCrosseSensor) -> None:
+        """Handle a reading from the receiver."""
         if self._expire_after is not None and self._expire_after > 0:
             # Reset old trigger
             if self._expiration_trigger:

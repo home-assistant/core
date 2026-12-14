@@ -23,6 +23,8 @@ DEFAULT_BAUD = 57600
 DEFAULT_DEVICE = "/dev/ttyUSB0"
 DEFAULT_EXPIRE_AFTER = 300
 
+SIGNAL_READING = "lacrosse_reading_{}_{}"
+
 
 class LaCrosseSensorType(IntFlag):
     """Value types a LaCrosse sensor can report."""
