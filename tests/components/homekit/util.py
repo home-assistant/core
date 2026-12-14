@@ -197,6 +197,19 @@ def apple_home_matcher(hass: HomeAssistant) -> PropertyMatcher:
     return _matcher
 
 
+def store_aids(
+    hass_storage: dict[str, Any], entry: MockConfigEntry, allocations: dict[str, int]
+) -> None:
+    """Store the accessory IDs a bridge allocated."""
+    key = f"{DOMAIN}.{entry.entry_id}.aids"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"allocations": allocations},
+    }
+
+
 def stored_apple_home(
     main_bridge: str, bridges: dict[str, list[str]], **data: Any
 ) -> dict[str, Any]:
