@@ -1,9 +1,0 @@
-{
-  "domain": "ios",
-  "name": "Home Assistant iOS",
-  "codeowners": [],
-  "documentation": "https://www.home-assistant.io/integrations/ios",
-  "integration_type": "system",
-  "iot_class": "cloud_push",
-  "requirements": []
-}
