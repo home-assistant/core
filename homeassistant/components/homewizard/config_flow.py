@@ -2,6 +2,8 @@
 
 import asyncio
 from collections.abc import Mapping
+from contextlib import suppress
+import ipaddress
 from typing import TYPE_CHECKING, Any, override
 
 from homewizard_energy import (
@@ -183,15 +185,23 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
         ):
             return self.async_abort(reason="invalid_discovery_parameters")
 
-        self.ip_address = discovery_info.host
         self.product_type = discovery_info.properties[CONF_PRODUCT_TYPE]
         self.product_name = discovery_info.properties[CONF_PRODUCT_NAME]
         self.serial = discovery_info.properties[CONF_SERIAL]
 
-        await self.async_set_unique_id(f"{self.product_type}_{self.serial}")
-        self._abort_if_unique_id_configured(
-            updates={CONF_IP_ADDRESS: discovery_info.host}
+        unique_id = f"{self.product_type}_{self.serial}"
+        await self.async_set_unique_id(unique_id)
+
+        current_ip_address: str | None = None
+        if entry := self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, unique_id
+        ):
+            current_ip_address = entry.data.get(CONF_IP_ADDRESS)
+
+        self.ip_address = _select_discovery_ip_address(
+            discovery_info, current_ip_address
         )
+        self._abort_if_unique_id_configured(updates={CONF_IP_ADDRESS: self.ip_address})
 
         return await self.async_step_discovery_confirm()
 
@@ -348,6 +358,31 @@ class HomeWizardConfigFlow(ConfigFlow, domain=DOMAIN):
             },
             errors=errors,
         )
+
+
+def _select_discovery_ip_address(
+    discovery_info: ZeroconfServiceInfo, current_ip_address: str | None
+) -> str:
+    """Select the IP address to use for a device found with zeroconf.
+
+    Devices can advertise both an IPv4 and an IPv6 address. Keep the configured
+    address while the device still advertises it, so the entry isn't updated
+    and reloaded on every discovery. Otherwise prefer IPv4, which is also the
+    address DHCP discovery updates the entry with.
+    """
+    addresses = [
+        address
+        for address in discovery_info.ip_addresses
+        if not address.is_link_local and not address.is_unspecified
+    ]
+    if current_ip_address is not None:
+        with suppress(ValueError):
+            if ipaddress.ip_address(current_ip_address) in addresses:
+                return current_ip_address
+    return next(
+        (str(address) for address in addresses if address.version == 4),
+        discovery_info.host,
+    )
 
 
 async def async_try_connect(ip_address: str, token: str | None = None) -> Device:

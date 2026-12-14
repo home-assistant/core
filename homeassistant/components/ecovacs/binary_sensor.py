@@ -22,6 +22,7 @@ from .controller import EcovacsConfigEntry
 from .entity import (
     EcovacsCapabilityEntityDescription,
     EcovacsDescriptionEntity,
+    EcovacsEntity,
     EcovacsLegacyEntity,
 )
 from .util import get_supported_entities
@@ -56,20 +57,16 @@ async def async_setup_entry(
     """Add entities for passed config_entry in HA."""
     controller = config_entry.runtime_data
 
-    async_add_entities(
-        get_supported_entities(
-            config_entry.runtime_data, EcovacsBinarySensor, ENTITY_DESCRIPTIONS
-        )
-    )
+    entities: list[EcovacsEntity | EcovacsLegacyEntity] = [
+        *get_supported_entities(controller, EcovacsBinarySensor, ENTITY_DESCRIPTIONS)
+    ]
 
-    legacy_entities = []
     for device in controller.legacy_devices:
         if not controller.legacy_entity_is_added(device, "battery_charging"):
             controller.add_legacy_entity(device, "battery_charging")
-            legacy_entities.append(EcovacsLegacyBatteryChargingSensor(device))
+            entities.append(EcovacsLegacyBatteryChargingSensor(device))
 
-    if legacy_entities:
-        async_add_entities(legacy_entities)
+    async_add_entities(entities)
 
 
 class EcovacsBinarySensor[EventT: Event](

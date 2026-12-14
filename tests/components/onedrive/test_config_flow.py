@@ -4,7 +4,7 @@ from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock
 
 from onedrive_personal_sdk.exceptions import OneDriveException
-from onedrive_personal_sdk.models.items import AppRoot, ItemUpdate
+from onedrive_personal_sdk.models.items import AppRoot, IdentitySet, ItemUpdate
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -104,6 +104,13 @@ async def test_full_flow(
 
 
 @pytest.mark.usefixtures("current_request_with_host")
+@pytest.mark.parametrize(
+    "created_by",
+    [
+        pytest.param(IdentitySet(user=None), id="no_user"),
+        pytest.param(None, id="no_created_by"),
+    ],
+)
 async def test_full_flow_with_owner_not_found(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
@@ -111,10 +118,11 @@ async def test_full_flow_with_owner_not_found(
     mock_setup_entry: AsyncMock,
     mock_onedrive_client: MagicMock,
     mock_approot: MagicMock,
+    created_by: IdentitySet | None,
 ) -> None:
     """Ensure we get a default title if the drive's owner can't be read."""
 
-    mock_approot.created_by.user = None
+    mock_approot.created_by = created_by
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}

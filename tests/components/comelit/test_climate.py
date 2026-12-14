@@ -15,8 +15,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -26,7 +26,7 @@ from homeassistant.components.comelit.const import (
     PRESET_MODE_MANUAL,
     SCAN_INTERVAL,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -100,7 +100,7 @@ async def test_climate_data_update(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
 
     mock_serial_bridge.get_all_devices.return_value[CLIMATE] = {
         0: ComelitDeviceObject(
@@ -123,7 +123,7 @@ async def test_climate_data_update(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == mode
-    assert state.attributes[ATTR_TEMPERATURE] == temp
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == temp
 
 
 async def test_climate_set_temperature(
@@ -137,7 +137,7 @@ async def test_climate_set_temperature(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
 
     # Test set temperature
     await hass.services.async_call(
@@ -150,7 +150,7 @@ async def test_climate_set_temperature(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 23.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 23.0
 
 
 async def test_climate_set_temperature_when_off(
@@ -164,7 +164,7 @@ async def test_climate_set_temperature_when_off(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
 
     # Switch climate off
     await hass.services.async_call(
@@ -205,7 +205,7 @@ async def test_climate_hvac_mode(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -233,7 +233,7 @@ async def test_climate_hvac_mode_when_off(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -275,8 +275,10 @@ async def test_climate_preset_mode(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_MODE_MANUAL
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_MODE_MANUAL
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -291,8 +293,8 @@ async def test_climate_preset_mode(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_MODE_AUTO
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_MODE_AUTO
 
 
 async def test_climate_preset_mode_when_off(
@@ -306,8 +308,10 @@ async def test_climate_preset_mode_when_off(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_MODE_MANUAL
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_MODE_MANUAL
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -346,7 +350,7 @@ async def test_climate_remove_stale(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_TEMPERATURE] == 5.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 5.0
 
     mock_serial_bridge.get_all_devices.return_value[CLIMATE] = {
         0: ComelitDeviceObject(

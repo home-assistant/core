@@ -61,6 +61,42 @@
         }
       }
     },
+    "light": {
+      "light": {
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "alarm": "mdi:alarm-light",
+              "cherry_blossom": "mdi:flower-outline",
+              "christmas": "mdi:string-lights",
+              "dream": "mdi:sleep",
+              "dynamic": "mdi:palette",
+              "film": "mdi:popcorn",
+              "fireworks": "mdi:firework",
+              "game": "mdi:gamepad-variant-outline",
+              "halloween": "mdi:halloween",
+              "heartthrob": "mdi:heart-pulse",
+              "lightning": "mdi:flash-outline",
+              "meditation": "mdi:meditation",
+              "mystery": "mdi:alien-outline",
+              "new_year": "mdi:glass-wine",
+              "party": "mdi:party-popper",
+              "rainbow": "mdi:looks",
+              "rock": "mdi:guitar-electric",
+              "romance": "mdi:heart-outline",
+              "sleep": "mdi:power-sleep",
+              "starlight": "mdi:creation",
+              "starlit_sky": "mdi:weather-night",
+              "sunrise": "mdi:weather-sunset-up",
+              "sunset": "mdi:weather-sunset",
+              "valentine_day": "mdi:emoticon-kiss-outline",
+              "vitality": "mdi:parachute",
+              "waves": "mdi:waves"
+            }
+          }
+        }
+      }
+    },
     "select": {
       "night_light_control": {
         "default": "mdi:lightbulb-night"

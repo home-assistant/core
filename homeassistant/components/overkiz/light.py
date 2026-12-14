@@ -4,12 +4,7 @@ from typing import Any, cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -89,13 +84,13 @@ class OverkizLight(OverkizEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        rgb_color = kwargs.get(ATTR_RGB_COLOR)
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        rgb_color = kwargs.get(LightServiceArgument.RGB_COLOR)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
 
         if rgb_color is not None:
             await self.executor.async_execute_command(
                 OverkizCommand.SET_RGB,
-                *[round(float(c)) for c in kwargs[ATTR_RGB_COLOR]],
+                *[round(float(c)) for c in kwargs[LightServiceArgument.RGB_COLOR]],
             )
             return
 

@@ -41,7 +41,7 @@ async def test_send_receive(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test the receiver picks up commands sent by the emitter via dispatcher."""
-    signal_callback = Mock()
+    signal_callback = Mock(return_value=True)
     async_subscribe_receiver(hass, ENTITY_IR_RECEIVER, signal_callback)
 
     now = dt_util.parse_datetime("2021-01-09 12:00:00+00:00")

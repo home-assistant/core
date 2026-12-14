@@ -7,14 +7,13 @@ from propcache.api import cached_property
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     PRESET_NONE,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES
+from homeassistant.const import PRECISION_HALVES
 
 from ..coordinator import OverkizDataUpdateCoordinator
 from ..executor import OverkizExecutor
@@ -380,9 +379,9 @@ class AtlanticPassAPCZoneControlZone(AtlanticPassAPCHeatingZone):
             await super().async_set_temperature(**kwargs)
             return
 
-        target_temperature = kwargs.get(ATTR_TEMPERATURE)
-        target_temp_low = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        target_temp_high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        target_temperature = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+        target_temp_low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        target_temp_high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
         hvac_mode = self.hvac_mode
 
         if hvac_mode == HVACMode.HEAT_COOL:

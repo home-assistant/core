@@ -231,15 +231,6 @@ class HomeAssistantSkyConnectMultiPanOptionsFlowHandler(
             flow_control=True,
         )
 
-    @override
-    async def _async_zha_physical_discovery(self) -> dict[str, Any]:
-        """Return ZHA discovery data when multiprotocol FW is not used.
-
-        Passed to ZHA do determine if the ZHA config entry is connected to the radio
-        being migrated.
-        """
-        return {"usb": get_usb_service_info(self.config_entry)}
-
     @property
     def _hw_variant(self) -> HardwareVariant:
         """Return the hardware variant."""

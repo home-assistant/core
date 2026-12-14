@@ -1,9 +1,11 @@
 """Tests for Microsoft text-to-speech."""
 
+from datetime import timedelta
 from http import HTTPStatus
 from typing import Any
 from unittest.mock import MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -11,10 +13,16 @@ from requests.exceptions import ConnectionError as RequestsConnectionError, HTTP
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import tts
-from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
+from homeassistant.components.media_player import MediaPlayerServiceArgument
 from homeassistant.components.microsoft.const import DOMAIN
 from homeassistant.components.microsoft.tts import SUPPORTED_LANGUAGES
-from homeassistant.const import ATTR_ENTITY_ID, CONF_API_KEY, CONF_PLATFORM
+from homeassistant.components.tts import TextToSpeechServiceArgument
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_PLATFORM,
+    CommonServiceArgument,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
 from homeassistant.helpers import (
@@ -55,6 +63,13 @@ ENTITY_SPEAK_KWARGS = {
     "contour": "(0%,+20Hz)",
     "text": MESSAGE,
 }
+
+
+async def async_synthesize(hass: HomeAssistant, message: str) -> bytes:
+    """Synthesize a message with the entity and return the audio."""
+    stream = tts.async_create_stream(hass, ENTITY_ID)
+    stream.async_set_message(message)
+    return b"".join([chunk async for chunk in stream.async_stream_result()])
 
 
 async def setup_legacy_platform(hass: HomeAssistant, config: dict[str, Any]) -> None:
@@ -102,8 +117,11 @@ async def test_entities(
         pytest.param({}, ENTITY_SPEAK_KWARGS, id="entry_options"),
         pytest.param(
             {
-                tts.ATTR_LANGUAGE: "de-de",
-                tts.ATTR_OPTIONS: {"gender": "Male", "type": "ConradNeural"},
+                TextToSpeechServiceArgument.LANGUAGE: "de-de",
+                TextToSpeechServiceArgument.OPTIONS: {
+                    "gender": "Male",
+                    "type": "ConradNeural",
+                },
             },
             ENTITY_SPEAK_KWARGS
             | {"language": "de-de", "gender": "Male", "voiceType": "ConradNeural"},
@@ -124,9 +142,9 @@ async def test_tts_speak(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            tts.ATTR_MESSAGE: MESSAGE,
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
         },
         blocking=True,
@@ -135,7 +153,9 @@ async def test_tts_speak(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -183,13 +203,54 @@ async def test_tts_speak_error(
     mock_tts_translator.return_value.speak.side_effect = speak_side_effect
     mock_tts_translator.return_value.speak.return_value = speak_return_value
 
-    stream = tts.async_create_stream(hass, ENTITY_ID)
-    stream.async_set_message(MESSAGE)
-
     with pytest.raises(HomeAssistantError) as exc_info:
-        b"".join([chunk async for chunk in stream.async_stream_result()])
+        await async_synthesize(hass, MESSAGE)
 
     assert exc_info.value.translation_key == translation_key
+
+
+@pytest.mark.usefixtures("setup_entry")
+@pytest.mark.parametrize(
+    ("elapsed", "expected_translators"),
+    [
+        pytest.param(timedelta(minutes=8, seconds=59), 1, id="token_valid"),
+        pytest.param(timedelta(minutes=9), 2, id="token_expired"),
+    ],
+)
+async def test_tts_translator_reuse(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_tts_translator: MagicMock,
+    elapsed: timedelta,
+    expected_translators: int,
+) -> None:
+    """Test the translator is reused until its access token expires."""
+    # Ignore the translator the setup builds to check the credentials
+    mock_tts_translator.reset_mock()
+
+    assert await async_synthesize(hass, "First message") == b"audio"
+    freezer.tick(elapsed)
+    assert await async_synthesize(hass, "Second message") == b"audio"
+
+    assert mock_tts_translator.call_count == expected_translators
+    assert mock_tts_translator.return_value.speak.call_count == 2
+
+
+@pytest.mark.usefixtures("setup_entry")
+async def test_tts_translator_renewed_after_failed_synthesis(
+    hass: HomeAssistant, mock_tts_translator: MagicMock
+) -> None:
+    """Test a new translator is built after the synthesis failed."""
+    mock_tts_translator.reset_mock()
+    mock_tts_translator.return_value.speak.return_value = None
+
+    with pytest.raises(HomeAssistantError):
+        await async_synthesize(hass, "First message")
+
+    mock_tts_translator.return_value.speak.return_value = b"audio"
+    assert await async_synthesize(hass, "Second message") == b"audio"
+
+    assert mock_tts_translator.call_count == 2
 
 
 @pytest.mark.usefixtures("mock_tts_translator")
@@ -277,7 +338,10 @@ async def test_yaml_import_failed(
         ),
         pytest.param(
             {},
-            {tts.ATTR_LANGUAGE: "en-gb", tts.ATTR_OPTIONS: {"type": "AbbiNeural"}},
+            {
+                TextToSpeechServiceArgument.LANGUAGE: "en-gb",
+                TextToSpeechServiceArgument.OPTIONS: {"type": "AbbiNeural"},
+            },
             None,
             HTTPStatus.OK,
             LEGACY_SPEAK_KWARGS | {"language": "en-gb", "voiceType": "AbbiNeural"},
@@ -293,7 +357,10 @@ async def test_yaml_import_failed(
         ),
         pytest.param(
             {"service_name": "microsoft_say"},
-            {tts.ATTR_LANGUAGE: "fa-ir", tts.ATTR_OPTIONS: {"type": "DilaraNeural"}},
+            {
+                TextToSpeechServiceArgument.LANGUAGE: "fa-ir",
+                TextToSpeechServiceArgument.OPTIONS: {"type": "DilaraNeural"},
+            },
             None,
             HTTPStatus.OK,
             LEGACY_SPEAK_KWARGS | {"language": "fa-ir", "voiceType": "DilaraNeural"},
@@ -328,8 +395,8 @@ async def test_legacy_service_say(
         tts.DOMAIN,
         "microsoft_say",
         {
-            ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
-            tts.ATTR_MESSAGE: MESSAGE,
+            CommonServiceArgument.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+            TextToSpeechServiceArgument.MESSAGE: MESSAGE,
             **service_data,
         },
         blocking=True,
@@ -338,7 +405,9 @@ async def test_legacy_service_say(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == expected_status
     )
@@ -374,7 +443,10 @@ async def test_legacy_invalid_language(
         await hass.services.async_call(
             tts.DOMAIN,
             "microsoft_say",
-            {ATTR_ENTITY_ID: MEDIA_PLAYER_ENTITY_ID, tts.ATTR_MESSAGE: MESSAGE},
+            {
+                CommonServiceArgument.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID,
+                TextToSpeechServiceArgument.MESSAGE: MESSAGE,
+            },
             blocking=True,
         )
 

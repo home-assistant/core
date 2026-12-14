@@ -24,6 +24,7 @@
         },
         "data_description": {
           "host": "The hostname or IP address of the Axis device.",
+          "port": "Leave empty to use 80 for HTTP or 443 for HTTPS.",
           "username": "The user name you set up on your Axis device. It is recommended to create a user specifically for Home Assistant."
         },
         "description": "Set up an Axis device"

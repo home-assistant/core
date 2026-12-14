@@ -1,10 +1,13 @@
 """Tests for myuplink update module."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 
@@ -13,10 +16,11 @@ async def test_update_states(
     hass: HomeAssistant,
     mock_myuplink_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test update state."""
-    await setup_integration(hass, mock_config_entry)
+    with patch("homeassistant.components.myuplink.PLATFORMS", [Platform.UPDATE]):
+        await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("update.gotham_city_firmware")
-    assert state is not None
-    assert state.state == "off"
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)

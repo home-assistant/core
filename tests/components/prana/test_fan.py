@@ -247,3 +247,20 @@ async def test_fans_set_preset_mode(
         blocking=True,
     )
     mock_prana_api.set_switch.assert_called_with("night", True)
+
+
+async def test_fan_percentage_clamped_above_max_speed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_prana_api: AsyncMock,
+) -> None:
+    """Test a motor reporting a speed above its max is shown as 100%."""
+    state = mock_prana_api.get_state.return_value
+    state.bound = False
+    state.supply.speed = state.supply.max_speed + 1
+
+    with patch("homeassistant.components.prana.PLATFORMS", [Platform.FAN]):
+        await async_init_integration(hass, mock_config_entry)
+
+    supply_fan = hass.states.get("fan.prana_recuperator_supply_fan")
+    assert supply_fan.attributes["percentage"] == 100

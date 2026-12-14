@@ -11,8 +11,8 @@ from homeassistant.components.shelly.const import (
     MODEL_NEO_WATER_VALVE,
 )
 from homeassistant.components.valve import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as VALVE_DOMAIN,
+    ValveEntityStateAttribute,
     ValveService,
     ValveServiceArgument,
     ValveState,
@@ -171,7 +171,7 @@ async def test_rpc_water_valve(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == ValveState.OPEN
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 50
+    assert state.attributes.get(ValveEntityStateAttribute.CURRENT_POSITION) == 50
 
 
 async def test_rpc_neo_water_valve(

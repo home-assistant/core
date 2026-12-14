@@ -6,8 +6,8 @@ from bond_async import Action, DeviceType
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -270,7 +270,7 @@ async def test_set_position_cover(hass: HomeAssistant) -> None:
     mock_hold.assert_called_once_with("test-device-id", Action.set_position(0))
     entity_state = hass.states.get("cover.name_1")
     assert entity_state.state == CoverState.OPEN
-    assert entity_state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
     with (
         patch_bond_action() as mock_hold,
@@ -288,7 +288,7 @@ async def test_set_position_cover(hass: HomeAssistant) -> None:
     mock_hold.assert_called_once_with("test-device-id", Action.set_position(100))
     entity_state = hass.states.get("cover.name_1")
     assert entity_state.state == CoverState.CLOSED
-    assert entity_state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     with (
         patch_bond_action() as mock_hold,
@@ -306,4 +306,4 @@ async def test_set_position_cover(hass: HomeAssistant) -> None:
     mock_hold.assert_called_once_with("test-device-id", Action.set_position(40))
     entity_state = hass.states.get("cover.name_1")
     assert entity_state.state == CoverState.OPEN
-    assert entity_state.attributes[ATTR_CURRENT_POSITION] == 60
+    assert entity_state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60

@@ -75,7 +75,7 @@ async def test_user_flow_errors(
     error: str,
 ) -> None:
     """Test the form shows an error when the feed can't be fetched, then recovers."""
-    mock_meteoalert.return_value.get_alert.side_effect = side_effect
+    mock_meteoalert.return_value.async_get_alert.side_effect = side_effect
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -86,7 +86,7 @@ async def test_user_flow_errors(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
 
-    mock_meteoalert.return_value.get_alert.side_effect = None
+    mock_meteoalert.return_value.async_get_alert.side_effect = None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], USER_INPUT
     )
@@ -144,7 +144,7 @@ async def test_import_flow_errors(
     reason: str,
 ) -> None:
     """Test the import aborts when the feed can't be fetched."""
-    mock_meteoalert.return_value.get_alert.side_effect = side_effect
+    mock_meteoalert.return_value.async_get_alert.side_effect = side_effect
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_IMPORT},

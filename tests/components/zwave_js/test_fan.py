@@ -9,23 +9,21 @@ from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PERCENTAGE_STEP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as FAN_DOMAIN,
+    FanEntityCapabilityAttribute,
     FanEntityFeature,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
     NotValidPresetModeError,
 )
 from homeassistant.components.zwave_js.fan import ATTR_FAN_STATE
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -154,7 +152,7 @@ async def test_generic_fan(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 100
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 100
 
     client.async_send_command.reset_mock()
 
@@ -179,7 +177,7 @@ async def test_generic_fan(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
 
     client.async_send_command.reset_mock()
 
@@ -272,7 +270,7 @@ async def test_configurable_speeds_fan(
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # In 3-speed mode, the speeds are:
     # low = 1-33, med=34-66, high=67-99
@@ -292,8 +290,10 @@ async def test_configurable_speeds_fan(
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(33.3333, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        33.3333, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
 
 
 async def test_configurable_speeds_fan_with_missing_config_value(
@@ -398,7 +398,7 @@ async def test_ge_12730_fan(hass: HomeAssistant, client, ge_12730, integration) 
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the speeds:
     # low = 1-33, med = 34-67, high = 68-99
@@ -418,8 +418,10 @@ async def test_ge_12730_fan(hass: HomeAssistant, client, ge_12730, integration) 
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(33.3333, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        33.3333, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
 
     # Test value is None
     event = Event(
@@ -491,7 +493,7 @@ async def test_jasco_14314_fan(
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the speeds:
     # low = 1-32, med = 33-66, high = 67-99
@@ -511,8 +513,10 @@ async def test_jasco_14314_fan(
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(33.3333, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        33.3333, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
 
     # Test value is None
     event = Event(
@@ -588,7 +592,7 @@ async def test_inovelli_lzw36(
         """Set the underlying device speed and get the resulting percentage."""
         await set_zwave_speed(zwave_speed)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the speeds:
     # low = 2-33, med = 34-66, high = 67-99
@@ -609,15 +613,17 @@ async def test_inovelli_lzw36(
 
     # Check static entity properties
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(33.3333, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == ["breeze"]
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        33.3333, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == ["breeze"]
 
     # This device has one preset, where a device level of "1" is the
     # "breeze" mode
     await set_zwave_speed(1)
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PRESET_MODE] == "breeze"
-    assert state.attributes[ATTR_PERCENTAGE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == "breeze"
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] is None
 
     client.async_send_command.reset_mock()
 
@@ -692,7 +698,7 @@ async def test_leviton_zw4sf_fan(
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the speeds:
     # 1 = 1-25, 2 = 26-49, 3 = 50-74, 4 = 75-99
@@ -713,8 +719,10 @@ async def test_leviton_zw4sf_fan(
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(25, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        25, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
 
 
 async def test_leviton_vrf01_fan(
@@ -763,7 +771,7 @@ async def test_leviton_vrf01_fan(
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the speeds:
     # 1 = 1-32, 2 = 33-66, 3 = 67-99
@@ -783,8 +791,10 @@ async def test_leviton_vrf01_fan(
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(100 / 3, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        100 / 3, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
 
 
 async def test_enbrighten_55258_zw4002_fan(
@@ -833,7 +843,7 @@ async def test_enbrighten_55258_zw4002_fan(
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the following speeds in Z-Wave JS:
     # 1 = 1-33, 2 = 34-66, 3 = 67-99
@@ -853,8 +863,10 @@ async def test_enbrighten_55258_zw4002_fan(
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(33.3333, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        33.3333, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
 
 
 async def test_enbrighten_58446_zwa4013_fan(
@@ -903,7 +915,7 @@ async def test_enbrighten_58446_zwa4013_fan(
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the speeds:
     # 1 = 1-25, 2 = 26-50, 3 = 51-75, 4 = 76-99
@@ -924,8 +936,10 @@ async def test_enbrighten_58446_zwa4013_fan(
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(25, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        25, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
 
 
 async def test_thermostat_fan(
@@ -961,9 +975,9 @@ async def test_thermostat_fan(
     assert state
     assert state.state == STATE_ON
     assert state.attributes.get(ATTR_FAN_STATE) == "Idle / off"
-    assert state.attributes.get(ATTR_PRESET_MODE) == "Auto low"
+    assert state.attributes.get(FanEntityStateAttribute.PRESET_MODE) == "Auto low"
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         == FanEntityFeature.PRESET_MODE
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.TURN_ON
@@ -1115,7 +1129,7 @@ async def test_thermostat_fan(
     node.receive_event(event)
 
     state = hass.states.get(entity_id)
-    assert state.attributes.get(ATTR_PRESET_MODE) == "Low"
+    assert state.attributes.get(FanEntityStateAttribute.PRESET_MODE) == "Low"
 
     client.async_send_command.reset_mock()
 
@@ -1140,7 +1154,7 @@ async def test_thermostat_fan(
     node.receive_event(event)
 
     state = hass.states.get(entity_id)
-    assert not state.attributes.get(ATTR_PRESET_MODE)
+    assert not state.attributes.get(FanEntityStateAttribute.PRESET_MODE)
 
     client.async_send_command.reset_mock()
 
@@ -1258,8 +1272,8 @@ async def test_thermostat_fan_without_preset_modes(
     state = hass.states.get(entity_id)
     assert state
 
-    assert not state.attributes.get(ATTR_PRESET_MODE)
-    assert not state.attributes.get(ATTR_PRESET_MODES)
+    assert not state.attributes.get(FanEntityStateAttribute.PRESET_MODE)
+    assert not state.attributes.get(FanEntityCapabilityAttribute.PRESET_MODES)
 
 
 async def test_honeywell_39358_fan(
@@ -1308,7 +1322,7 @@ async def test_honeywell_39358_fan(
         )
         node.receive_event(event)
         state = hass.states.get(entity_id)
-        return state.attributes[ATTR_PERCENTAGE]
+        return state.attributes[FanEntityStateAttribute.PERCENTAGE]
 
     # This device has the speeds:
     # low = 1-32, med = 33-66, high = 67-99
@@ -1328,5 +1342,7 @@ async def test_honeywell_39358_fan(
             assert actual_percentage in percentages
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_PERCENTAGE_STEP] == pytest.approx(33.3333, rel=1e-3)
-    assert state.attributes[ATTR_PRESET_MODES] == []
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE_STEP] == pytest.approx(
+        33.3333, rel=1e-3
+    )
+    assert state.attributes[FanEntityCapabilityAttribute.PRESET_MODES] == []
