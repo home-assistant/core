@@ -67,8 +67,7 @@ def _base_schema(user_input: dict[str, Any]) -> VolDictType:
 class ProximityConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a proximity config flow."""
 
-    VERSION = 2
-    MINOR_VERSION = 2
+    VERSION = 3
 
     def _user_form_schema(
         self, user_input: dict[str, Any] | None = None

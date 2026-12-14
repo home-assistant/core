@@ -34,6 +34,7 @@ from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
     EventStateChangedData,
+    EventStateReportedData,
     HomeAssistant,
     State,
     callback,
@@ -138,6 +139,10 @@ STATIONARY_JUMP_FACTOR: float = 3.0
 stationary rule ends the stationary state at once.  GPS noise does not do that;
 an entity that drives away does, even when it reports only once a minute."""
 
+RECENT_INTERVAL_S: float = 3.0
+"""Raw positions reported closer together than this replace each other, so that
+a tracker reporting every second still covers STATIONARY_WINDOW_S."""
+
 RECENT_MAX_SAMPLES: int = 120
 """Upper bound on the raw positions kept for the stationary rule."""
 
@@ -187,6 +192,7 @@ class EntityMovementState:
     # Set from the moment the entity leaves the zone until its direction can be
     # computed from its movement, or it stops.
     departing: bool = False
+    departed_at: datetime | None = None
     in_ignored_zone: bool = False
 
 
@@ -322,35 +328,41 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         self,
         event: Event[EventStateChangedData],
     ) -> None:
-        """Handle a state-changed event for a tracked entity.
+        """Handle a state change of a tracked entity."""
+        new_state = event.data["new_state"]
+        await self._async_handle_position(
+            event.data["entity_id"],
+            new_state,
+            new_state.last_updated if new_state else None,
+        )
 
-        Sequence
+    async def async_check_proximity_state_reported(
+        self,
+        event: Event[EventStateReportedData],
+    ) -> None:
+        """Handle a tracked entity reporting an unchanged position."""
+        await self._async_handle_position(
+            event.data["entity_id"],
+            event.data["new_state"],
+            event.data["last_reported"],
+        )
 
-        1. Cancel any pending decay timer - a real GPS fix just arrived.
-        2. If the new state carries coordinates, record the position.
-        3. Refresh all sensors.
-        4. If the entity is still moving, schedule the next decay timer.
-        """
-        data = event.data
-        entity_id: str = data["entity_id"]
-        new_state: State | None = data["new_state"]
-
-        # A position arrived - the decay timer is no longer needed; it is
-        # rescheduled below if there is still speed to decay.
+    async def _async_handle_position(
+        self, entity_id: str, state: State | None, timestamp: datetime | None
+    ) -> None:
+        """Record the position reported by a tracked entity and refresh."""
+        # The decay timer is rescheduled below if there is still speed to decay.
         self._cancel_decay(entity_id)
 
-        if new_state is not None:
-            lat = new_state.attributes.get(EntityStateAttribute.LATITUDE)
-            lon = new_state.attributes.get(EntityStateAttribute.LONGITUDE)
+        if state is not None and timestamp is not None:
+            lat = state.attributes.get(EntityStateAttribute.LATITUDE)
+            lon = state.attributes.get(EntityStateAttribute.LONGITUDE)
             if lat is not None and lon is not None:
-                self._add_position_sample(
-                    entity_id, float(lat), float(lon), new_state.last_updated
-                )
+                self._add_position_sample(entity_id, float(lat), float(lon), timestamp)
 
         await self.async_refresh()
 
-        # Schedule decay only while there is speed left to decay, so timers
-        # never pile up for stationary or unavailable entities.
+        # Only entities with speed left to decay get a timer.
         if self._has_speed_to_decay(entity_id):
             self._schedule_decay(entity_id)
 
@@ -399,6 +411,8 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         only one timer per entity is ever live.
         """
         self._cancel_decay(entity_id)
+        if self._shutdown_requested:
+            return
 
         @callback
         def _on_decay(_now: datetime) -> None:
@@ -507,11 +521,23 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         latest known position.
         """
         mov.samples_seen += 1
-        mov.recent.append(sample)
 
+        # The newest position always replaces the last one until it is at least
+        # RECENT_INTERVAL_S after the one before.
+        if (
+            len(mov.recent) > 1
+            and (sample.timestamp - mov.recent[-2].timestamp).total_seconds()
+            < RECENT_INTERVAL_S
+        ):
+            mov.recent[-1] = sample
+        else:
+            mov.recent.append(sample)
+
+        # The first two positions are kept apart even within the same interval:
+        # the first one is the reference of the movement to come.
         interval = int(sample.timestamp.timestamp() // SAMPLE_INTERVAL_S)
         if (
-            mov.samples
+            len(mov.samples) > 1
             and int(mov.samples[-1].timestamp.timestamp() // SAMPLE_INTERVAL_S)
             == interval
         ):
@@ -650,8 +676,8 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         True when STATIONARY_QUANTILE of the positions reported during the last
         STATIONARY_WINDOW_S seconds lie within *radius* of their median, at
         least one of the two newest ones is too, the newest is not further than
-        STATIONARY_JUMP_FACTOR * *radius*, and they cover at least
-        STATIONARY_MIN_HISTORY_S seconds.
+        STATIONARY_JUMP_FACTOR * *radius*, and the first and the last of them
+        are at least STATIONARY_MIN_HISTORY_S seconds apart.
         """
         points = [
             sample
@@ -660,7 +686,8 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         ]
         if (
             len(points) < 2
-            or (now - points[0].timestamp).total_seconds() < STATIONARY_MIN_HISTORY_S
+            or (points[-1].timestamp - points[0].timestamp).total_seconds()
+            < STATIONARY_MIN_HISTORY_S
         ):
             return False
 
@@ -681,11 +708,10 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         newest_distances = [
             math.hypot(x - centre_x, y - centre_y) for x, y in offsets[-2:]
         ]
+        # Nearest-rank quantile; the epsilon keeps 0.8 * 5 from rounding up.
+        rank = math.ceil(STATIONARY_QUANTILE * len(distances) - 1e-9)
         return (
-            distances[
-                min(len(distances) - 1, int(STATIONARY_QUANTILE * len(distances)))
-            ]
-            <= radius
+            distances[rank - 1] <= radius
             and min(newest_distances) <= radius
             and newest_distances[-1] <= STATIONARY_JUMP_FACTOR * radius
         )
@@ -702,7 +728,9 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
         distances (< ~100 km) typical of proximity zones.
         """
         cos_ref = math.cos(math.radians(ref_lat))
-        x = math.radians(lon - ref_lon) * cos_ref * _EARTH_RADIUS_M
+        # Shortest signed difference, so that it is small across the antimeridian.
+        longitude_delta = (lon - ref_lon + 180.0) % 360.0 - 180.0
+        x = math.radians(longitude_delta) * cos_ref * _EARTH_RADIUS_M
         y = math.radians(lat - ref_lat) * _EARTH_RADIUS_M
         return x, y
 
@@ -817,6 +845,9 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
                 self.name,
                 self.proximity_zone_id,
             )
+            for entity_id in list(self._decay_timers):
+                self._cancel_decay(entity_id)
+            self._movement.clear()
             return ProximityData(dict(DEFAULT_PROXIMITY_DATA), {})
 
         zone_lat: float = zone_state.attributes[EntityStateAttribute.LATITUDE]
@@ -844,7 +875,7 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
                     self._record_sample(
                         self._movement[entity_id],
                         PositionSample(
-                            timestamp=tracked_state.last_updated,
+                            timestamp=tracked_state.last_reported,
                             latitude=float(lat),
                             longitude=float(lon),
                         ),
@@ -872,6 +903,9 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
             )
             if in_small_area:
                 mov.speed = 0.0
+                # The movement before the stop must not come back when its
+                # recent positions expire: keep the last one as the reference.
+                mov.samples = mov.samples[-1:]
 
             # Direction
             if dist == 0:
@@ -881,10 +915,42 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
                 mov.last_valid_direction = None
                 mov.was_in_zone = True
                 mov.departing = False
-            elif dist is None or mov.speed is None:
+            elif dist is None:
                 direction = None
             else:
-                if mov.speed < self.speed_threshold:
+                # An entity that leaves the zone is moving away from it, even
+                # when its speed is not known yet or what it did before it
+                # arrived points elsewhere.
+                if mov.was_in_zone and not in_small_area:
+                    mov.departing = True
+                    mov.was_in_zone = False
+                    mov.departed_at = mov.samples[-1].timestamp if mov.samples else now
+                # The speed is 0 when the entity stopped (see above) or when the
+                # history is empty: the departure is over.
+                if mov.departing and mov.speed == 0.0:
+                    mov.departing = False
+
+                if mov.departing:
+                    direction = "away_from"
+                    # Only the movement since the exit can tell otherwise.
+                    movement = self._calc_direction(
+                        mov.name,
+                        [
+                            sample
+                            for sample in mov.samples
+                            if sample.timestamp >= (mov.departed_at or now)
+                        ],
+                        now,
+                        zone_lat,
+                        zone_lon,
+                        None,
+                    )
+                    if movement is not None:
+                        mov.departing = False
+                        mov.last_valid_direction = direction = movement
+                elif mov.speed is None:
+                    direction = None
+                elif mov.speed < self.speed_threshold:
                     direction = "stationary"
                 else:
                     direction = self._calc_direction(
@@ -895,26 +961,9 @@ class ProximityDataUpdateCoordinator(DataUpdateCoordinator[ProximityData]):
                         zone_lon,
                         mov.last_valid_direction,
                     )
-                    if direction not in (None, "stationary"):
+                    if direction is not None:
                         mov.last_valid_direction = direction
-
-                # An entity that leaves the zone is moving away from it.  Its
-                # speed is still averaged with the time it spent in the zone
-                # and its recent positions are still mostly there, so the
-                # movement alone would not show it yet.
-                if mov.was_in_zone and not in_small_area:
-                    mov.departing = True
-                    mov.was_in_zone = False
-                # The speed is 0 when the entity stopped (see above) or when the
-                # history is empty: the departure is over.
-                if mov.departing and mov.speed == 0.0:
-                    mov.departing = False
-                if mov.departing:
-                    if direction in ("towards", "away_from"):
-                        mov.departing = False
-                    else:
-                        direction = "away_from"
-                elif direction in ("towards", "away_from"):
+                if not mov.departing and direction in ("towards", "away_from"):
                     mov.was_in_zone = False
 
             mov.direction = direction

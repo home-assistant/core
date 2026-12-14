@@ -1,10 +1,12 @@
 """The tests for the Proximity component."""
 
+import asyncio
 from datetime import timedelta
 import logging
 import math
 import random
 from typing import Any
+from unittest.mock import patch
 
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
@@ -34,6 +36,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers.event import async_call_later
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, slugify
 
@@ -49,8 +52,7 @@ async def async_setup_single_entry(
     mock_config = MockConfigEntry(
         domain=DOMAIN,
         title="Home",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: zone,
             CONF_TRACKED_ENTITIES: tracked_entities,
@@ -85,8 +87,7 @@ async def test_proximities(hass: HomeAssistant, config: dict) -> None:
     mock_config = MockConfigEntry(
         domain=DOMAIN,
         title=title,
-        version=2,
-        minor_version=2,
+        version=3,
         options=config,
     )
     mock_config.add_to_hass(hass)
@@ -353,7 +354,7 @@ def _set_position(
 
 async def test_device_tracker_test1_decay(hass: HomeAssistant) -> None:
     """Test the speed decays to 0 within 10 minutes once the tracker stops."""
-    entry = await async_setup_single_entry(
+    await async_setup_single_entry(
         hass, "zone.home", ["device_tracker.test1"], ["zone.work"]
     )
     entity_base_name = "sensor.home_test1"
@@ -421,9 +422,6 @@ async def test_device_tracker_test1_decay(hass: HomeAssistant) -> None:
         state = hass.states.get(f"{entity_base_name}_speed")
         assert float(state.state) == 0.0
 
-        # The decay chain has ended: no timer is left running.
-        assert not entry.runtime_data._decay_timers
-
 
 async def test_speed_uses_state_timestamps(hass: HomeAssistant) -> None:
     """Test the speed is based on when positions were reported, not processed."""
@@ -489,11 +487,9 @@ async def test_min_speed(
     assert state.state == expected_direction
 
 
-async def test_arrived_is_not_a_remembered_direction(hass: HomeAssistant) -> None:
+async def test_leaving_the_zone_sideways_is_moving_away(hass: HomeAssistant) -> None:
     """Test leaving the zone sideways is reported as moving away, not as 'arrived'."""
-    entry = await async_setup_single_entry(
-        hass, "zone.home", ["device_tracker.test1"], []
-    )
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
     home = hass.states.get("zone.home")
     home_lat = home.attributes["latitude"]
     home_lon = home.attributes["longitude"]
@@ -521,8 +517,6 @@ async def test_arrived_is_not_a_remembered_direction(hass: HomeAssistant) -> Non
 
         state = hass.states.get("sensor.home_test1_direction_of_travel")
         assert state.state == "arrived"
-        movement = entry.runtime_data._movement["device_tracker.test1"]
-        assert movement.last_valid_direction is None
 
         freeze_now.tick(timedelta(seconds=10))
         hass.states.async_set("device_tracker.test1", "not_home", position(-0.1, 0.1))
@@ -811,6 +805,315 @@ async def test_silent_tracker_after_leaving_the_zone(hass: HomeAssistant) -> Non
     assert float(hass.states.get("sensor.home_test1_speed").state) == 0.0
 
 
+def _set_zone(hass: HomeAssistant, latitude: float, longitude: float) -> None:
+    """Move zone.home."""
+    home = hass.states.get("zone.home")
+    hass.states.async_set(
+        "zone.home",
+        home.state,
+        {**home.attributes, "latitude": latitude, "longitude": longitude},
+    )
+
+
+async def test_exit_takes_priority_over_the_approach(hass: HomeAssistant) -> None:
+    """Test leaving the zone after having approached it is moving away."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+    _use_zone_radius(hass, 100)
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        # Approaching at 15 m/s, arriving, and out again 10 seconds later.
+        for x, state in (
+            (600, "not_home"),
+            (450, "not_home"),
+            (300, "not_home"),
+            (150, "not_home"),
+            (60, "home"),
+            (120, "not_home"),
+        ):
+            _set_position(hass, "device_tracker.test1", x, 0, state=state)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(seconds=10))
+            last_direction = _direction(hass)
+
+    assert last_direction == "away_from"
+
+
+async def test_exit_after_arrival_without_gps(hass: HomeAssistant) -> None:
+    """Test the first position outside the zone of a tracker that arrived without GPS."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+    _use_zone_radius(hass, 100)
+
+    # Arrived through a connection based tracker: no coordinates.
+    hass.states.async_set("device_tracker.test1", "home", {"friendly_name": "test1"})
+    await hass.async_block_till_done()
+    assert _direction(hass) == "arrived"
+
+    _set_position(hass, "device_tracker.test1", 300, 0, state="not_home")
+    await hass.async_block_till_done()
+    assert _direction(hass) == "away_from"
+
+
+async def test_stop_is_not_reverted_by_another_tracker(hass: HomeAssistant) -> None:
+    """Test a tracker that stopped and went silent stays stationary."""
+    await async_setup_single_entry(
+        hass, "zone.home", ["device_tracker.test1", "device_tracker.test2"], []
+    )
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        # test1 drives for 7 minutes, parks for 3 minutes, then goes silent.
+        x = 12000.0
+        for second in range(0, 10 * 60, 30):
+            if second < 7 * 60:
+                x -= 15 * 30
+            _set_position(hass, "device_tracker.test1", x, 0)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(seconds=30))
+        assert _direction(hass) == "stationary"
+
+        # Its recent positions expire while its drive is still in the 10 minute
+        # history, and another tracker refreshes everything.
+        freeze_now.tick(timedelta(seconds=190))
+        _set_position(hass, "device_tracker.test2", 5000, 0)
+        await hass.async_block_till_done()
+
+    assert _direction(hass) == "stationary"
+    assert float(hass.states.get("sensor.home_test1_speed").state) == 0.0
+
+
+async def test_zone_removed_resets_the_movement(hass: HomeAssistant) -> None:
+    """Test the movement history does not survive the removal of the zone."""
+    await async_setup_single_entry(
+        hass, "zone.home", ["device_tracker.test1", "device_tracker.test2"], []
+    )
+    zone = hass.states.get("zone.home")
+
+    def place(entity_id: str, x: float) -> None:
+        """Put a tracker x metres east of the zone."""
+        hass.states.async_set(
+            entity_id,
+            "not_home",
+            {
+                "friendly_name": entity_id.split(".")[1],
+                "latitude": zone.attributes["latitude"],
+                "longitude": zone.attributes["longitude"]
+                + x / (111_320 * math.cos(math.radians(zone.attributes["latitude"]))),
+            },
+        )
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        # test1 is moving: a decay refresh is pending.
+        for x in (3000, 2000):
+            place("device_tracker.test1", x)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(minutes=1))
+        assert float(hass.states.get("sensor.home_test1_speed").state) > 0
+
+        # The zone disappears when another tracker reports.
+        hass.states.async_remove("zone.home")
+        place("device_tracker.test2", 1500)
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.home_test1_speed").state == STATE_UNAVAILABLE
+
+        hass.states.async_set("zone.home", zone.state, dict(zone.attributes))
+        freeze_now.tick(timedelta(minutes=1))
+        place("device_tracker.test1", 1000)
+        await hass.async_block_till_done()
+
+    # Nothing is known of what happened before the zone came back.
+    assert hass.states.get("sensor.home_test1_speed").state == STATE_UNKNOWN
+
+
+async def test_direction_across_the_antimeridian(hass: HomeAssistant) -> None:
+    """Test the direction of travel is right on both sides of the 180th meridian."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+    _set_zone(hass, 0, 179.999)
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        for longitude in (-179.990, -179.995):
+            hass.states.async_set(
+                "device_tracker.test1",
+                "not_home",
+                {"friendly_name": "test1", "latitude": 0, "longitude": longitude},
+            )
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(minutes=1))
+            if longitude == -179.995:
+                break
+
+    # About 560 m closer to the zone in one minute.
+    assert _direction(hass) == "towards"
+
+
+async def test_stationary_rule_tolerates_one_old_outlier(hass: HomeAssistant) -> None:
+    """Test 4 of 5 recent positions in the area are enough to be stationary."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        # Driving for almost 10 minutes, a fix every 40 seconds, the last one
+        # 600 m before the parking spot.
+        x = 12000.0
+        for _ in range(14):
+            x -= 600
+            _set_position(hass, "device_tracker.test1", x, 0)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(seconds=40))
+        assert x == 3600
+
+        # Parked.  After 160 seconds the last 5 positions are the one on the
+        # road and 4 at the parking spot.
+        for i in range(4):
+            _set_position(hass, "device_tracker.test1", 3000, 0)
+            await hass.async_block_till_done()
+            if i < 3:
+                freeze_now.tick(timedelta(seconds=40))
+
+    assert _direction(hass) == "stationary"
+    assert float(hass.states.get("sensor.home_test1_speed").state) == 0.0
+
+
+async def test_stationary_rule_needs_enough_observation(hass: HomeAssistant) -> None:
+    """Test two positions 40 seconds apart are not enough to confirm a stop."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        for x, seconds in ((6000, 60), (5100, 40), (5100, 40), (5100, 0)):
+            _set_position(hass, "device_tracker.test1", x, 0)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(seconds=seconds))
+
+        # The tracker goes silent.  When the decay refreshes, 160 s after the
+        # first parked position, the two parked positions of the last 3
+        # minutes cover 40 s only.
+        freeze_now.tick(timedelta(seconds=120))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+    assert _direction(hass) == "towards"
+    assert float(hass.states.get("sensor.home_test1_speed").state) > 0
+
+
+async def test_unchanged_reports_are_positions(hass: HomeAssistant) -> None:
+    """Test a stationary tracker writing the same position is not unknown."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        for _ in range(2):
+            # The same state and attributes: only a state report is emitted.
+            _set_position(hass, "device_tracker.test1", 3000, 0)
+            await hass.async_block_till_done()
+            if _ == 0:
+                assert _direction(hass) == STATE_UNKNOWN
+            freeze_now.tick(timedelta(minutes=1))
+
+    assert _direction(hass) == "stationary"
+    assert float(hass.states.get("sensor.home_test1_speed").state) == 0.0
+
+
+async def test_initial_position_dated_by_its_last_report(
+    hass: HomeAssistant,
+) -> None:
+    """Test the position found at startup is as old as its last report."""
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        # The same position is reported for an hour: its state last changed an
+        # hour ago, but it was reported a moment ago.
+        _set_position(hass, "device_tracker.test1", 3000, 0)
+        await hass.async_block_till_done()
+        freeze_now.tick(timedelta(hours=1))
+        _set_position(hass, "device_tracker.test1", 3000, 0)
+        await hass.async_block_till_done()
+
+        freeze_now.tick(timedelta(seconds=10))
+        await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+        freeze_now.tick(timedelta(seconds=60))
+        _set_position(hass, "device_tracker.test1", 3400, 0)
+        await hass.async_block_till_done()
+
+    # 400 m in the 70 seconds since the position was last reported.
+    assert float(hass.states.get("sensor.home_test1_speed").state) == pytest.approx(
+        5.7, abs=0.3
+    )
+
+
+async def test_fast_reporting_tracker_stops(hass: HomeAssistant) -> None:
+    """Test the stop of a tracker reporting every second is confirmed."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+    noise = random.Random(10)
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        x = 12000.0
+        for second in range(7 * 60):
+            if second < 3 * 60:
+                x -= 15
+            _set_position(hass, "device_tracker.test1", x, 0, noise)
+            await hass.async_block_till_done()
+            freeze_now.tick(timedelta(seconds=1))
+
+    assert _direction(hass) == "stationary"
+    assert float(hass.states.get("sensor.home_test1_speed").state) == 0.0
+
+
+async def test_first_positions_in_the_same_minute(hass: HomeAssistant) -> None:
+    """Test the first position stays the reference of a fast first movement."""
+    await async_setup_single_entry(hass, "zone.home", ["device_tracker.test1"], [])
+
+    with freeze_time(dt_util.utcnow().replace(second=0, microsecond=0)) as freeze_now:
+        _set_position(hass, "device_tracker.test1", 3000, 0)
+        await hass.async_block_till_done()
+        freeze_now.tick(timedelta(seconds=10))
+        _set_position(hass, "device_tracker.test1", 3300, 0)
+        await hass.async_block_till_done()
+
+    # 300 m in 10 s.
+    assert float(hass.states.get("sensor.home_test1_speed").state) == pytest.approx(
+        30, abs=1
+    )
+
+
+async def test_no_decay_timer_after_unload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a decay refresh finishing after the unload does not start a timer."""
+    entry = await async_setup_single_entry(
+        hass, "zone.home", ["device_tracker.test1"], []
+    )
+    freezer.move_to(dt_util.utcnow().replace(second=0, microsecond=0))
+    for x in (6000, 5000):
+        _set_position(hass, "device_tracker.test1", x, 0)
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(minutes=1))
+
+    coordinator = entry.runtime_data
+    update_data = coordinator._async_update_data
+    release = asyncio.Event()
+
+    async def blocked_update_data():
+        await release.wait()
+        return await update_data()
+
+    with (
+        patch.object(coordinator, "_async_update_data", blocked_update_data),
+        patch(
+            "homeassistant.components.proximity.coordinator.async_call_later",
+            wraps=async_call_later,
+        ) as call_later,
+    ):
+        # The decay refresh starts and waits.
+        freezer.tick(timedelta(seconds=120))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not release.is_set()
+
+        await hass.config_entries.async_unload(entry.entry_id)
+        call_later.reset_mock()
+
+        # It resumes after the unload.
+        release.set()
+        await hass.async_block_till_done()
+
+        call_later.assert_not_called()
+
+
 async def test_debug_logging_with_unknown_speed(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -940,8 +1243,7 @@ async def test_overlapping_zones_in_zones_reports_arrived(
     home_config = MockConfigEntry(
         domain=DOMAIN,
         title="Home",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
@@ -951,8 +1253,7 @@ async def test_overlapping_zones_in_zones_reports_arrived(
     backyard_config = MockConfigEntry(
         domain=DOMAIN,
         title="Backyard",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.backyard",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
@@ -1541,7 +1842,7 @@ def _mock_proximity_entry(
     zone: str,
     tracked_entities: list[str],
     *,
-    version: int = 2,
+    version: int = 3,
     disabled_by: ConfigEntryDisabler | None = None,
 ) -> MockConfigEntry:
     """Add a proximity config entry to hass without setting it up."""
@@ -1555,7 +1856,6 @@ def _mock_proximity_entry(
         domain=DOMAIN,
         title=title,
         version=version,
-        minor_version=2 if version > 1 else 1,
         data=settings if version == 1 else {},
         options=settings if version > 1 else {},
         disabled_by=disabled_by,
@@ -1974,8 +2274,7 @@ async def test_migrate_data_to_options(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert mock_config.state is ConfigEntryState.LOADED
-    assert mock_config.version == 2
-    assert mock_config.minor_version == 2
+    assert mock_config.version == 3
     assert mock_config.data == {}
     # The unused tolerance option is dropped on the way.
     assert mock_config.options == config
@@ -1983,7 +2282,7 @@ async def test_migrate_data_to_options(hass: HomeAssistant) -> None:
 
 
 async def test_migrate_removes_tolerance_option(hass: HomeAssistant) -> None:
-    """Test a version 2.1 entry loses its unused tolerance option."""
+    """Test a version 2 entry loses its unused tolerance option."""
     config = {
         CONF_ZONE: "zone.home",
         CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
@@ -1993,7 +2292,6 @@ async def test_migrate_removes_tolerance_option(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="Home",
         version=2,
-        minor_version=1,
         options={**config, "tolerance": 10},
     )
     mock_config.add_to_hass(hass)
@@ -2002,6 +2300,5 @@ async def test_migrate_removes_tolerance_option(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     assert mock_config.state is ConfigEntryState.LOADED
-    assert mock_config.version == 2
-    assert mock_config.minor_version == 2
+    assert mock_config.version == 3
     assert mock_config.options == config

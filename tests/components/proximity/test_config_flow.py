@@ -118,8 +118,7 @@ async def test_options_flow(
     mock_config = MockConfigEntry(
         domain=DOMAIN,
         title="home",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
@@ -161,8 +160,7 @@ async def test_abort_duplicated_entry(hass: HomeAssistant) -> None:
     mock_config = MockConfigEntry(
         domain=DOMAIN,
         title="home",
-        version=2,
-        minor_version=2,
+        version=3,
         options=DATA,
         unique_id=f"{DOMAIN}_home",
     )
@@ -189,8 +187,7 @@ async def test_avoid_duplicated_title(hass: HomeAssistant) -> None:
     MockConfigEntry(
         domain=DOMAIN,
         title="home",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
@@ -202,8 +199,7 @@ async def test_avoid_duplicated_title(hass: HomeAssistant) -> None:
     MockConfigEntry(
         domain=DOMAIN,
         title="home 3",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test2"],

@@ -8,6 +8,7 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.event import (
     async_track_entity_registry_updated_event,
     async_track_state_change_event,
+    async_track_state_report_event,
 )
 from homeassistant.helpers.typing import ConfigType
 
@@ -22,6 +23,8 @@ from .coordinator import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# The tolerance option was removed in version 3: movement is now derived from
+# the speed and the position history.
 LEGACY_CONF_TOLERANCE = "tolerance"
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -91,14 +94,12 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ProximityConfigEntry) 
         options = {**entry.data, **entry.options}
         options.pop(LEGACY_CONF_TOLERANCE, None)
         hass.config_entries.async_update_entry(
-            entry, data={}, options=options, version=2, minor_version=2
+            entry, data={}, options=options, version=3
         )
-    elif entry.version == 2 and entry.minor_version < 2:
-        # The tolerance option is no longer used: movement is now derived from
-        # the speed and the position history.
+    elif entry.version == 2:
         options = dict(entry.options)
         options.pop(LEGACY_CONF_TOLERANCE, None)
-        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+        hass.config_entries.async_update_entry(entry, options=options, version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ProximityConfigEntry) -> None:
@@ -114,6 +115,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProximityConfigEntry) ->
             hass,
             entry.options[CONF_TRACKED_ENTITIES],
             coordinator.async_check_proximity_state_change,
+        )
+    )
+
+    entry.async_on_unload(
+        async_track_state_report_event(
+            hass,
+            entry.options[CONF_TRACKED_ENTITIES],
+            coordinator.async_check_proximity_state_reported,
         )
     )
 

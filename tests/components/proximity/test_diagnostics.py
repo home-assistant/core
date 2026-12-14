@@ -47,8 +47,7 @@ async def test_entry_diagnostics(
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         title="home",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: [
@@ -90,8 +89,7 @@ async def test_entry_diagnostics_renamed_entity(
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         title="home",
-        version=2,
-        minor_version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
