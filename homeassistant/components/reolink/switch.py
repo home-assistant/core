@@ -133,6 +133,7 @@ SWITCH_ENTITIES = (
         key="gaurd_return",
         cmd_key="GetPtzGuard",
         translation_key="guard_return",
+        lens_entity=True,
         entity_category=EntityCategory.CONFIG,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_guard", sub),
         value=lambda api, ch, sub: api.ptz_guard_enabled(ch, sub),
@@ -142,6 +143,7 @@ SWITCH_ENTITIES = (
         key="ptz_patrol",
         cmd_key="64",
         translation_key="ptz_patrol",
+        lens_entity=True,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_patrol", sub),
         value=lambda api, ch, sub: api.baichuan.ptz_patrol_cruising(ch, sub),
         method=lambda api, ch, sub, value: api.ctrl_ptz_patrol(ch, value, sub),
@@ -423,13 +425,6 @@ class ReolinkSwitchEntity(ReolinkChannelCoordinatorEntity, SwitchEntity):
         """Initialize Reolink switch entity."""
         self.entity_description = entity_description
         super().__init__(reolink_data, channel, sub_channel)
-        if self.entity_description.lens_entity and (
-            self._host.api.is_dual_lens or sub_channel is not None
-        ):
-            self._attr_translation_key = f"{entity_description.translation_key}_lens"
-            self._attr_translation_placeholders = {
-                "channel": str(channel if sub_channel is None else sub_channel),
-            }
 
     @property
     @override
