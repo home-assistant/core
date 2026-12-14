@@ -1,5 +1,6 @@
 """Tests for the Slide Local cover platform."""
 
+import asyncio
 from datetime import timedelta
 import logging
 from unittest.mock import AsyncMock
@@ -137,6 +138,70 @@ async def test_action_connection_recovers_on_immediate_refresh(
 
     mock_slide_api.slide_open.assert_not_called()
     assert hass.states.get(ENTITY_ID).state == CoverState.OPEN
+
+
+async def test_overlapping_actions_do_not_refresh_already_unavailable_device(
+    hass: HomeAssistant,
+    mock_slide_api: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test overlapping failed actions only refresh until the device is unavailable."""
+    await setup_platform(hass, mock_config_entry, [Platform.COVER])
+    mock_slide_api.slide_info.reset_mock()
+    first_started = asyncio.Event()
+    second_started = asyncio.Event()
+    release_first = asyncio.Event()
+    release_second = asyncio.Event()
+
+    async def fail_first() -> None:
+        first_started.set()
+        await release_first.wait()
+        raise ClientConnectionError
+
+    async def fail_second() -> None:
+        second_started.set()
+        await release_second.wait()
+        raise ClientConnectionError
+
+    async def fail_refresh() -> None:
+        raise ClientConnectionError
+
+    responses = iter((fail_first, fail_second, fail_refresh, fail_refresh))
+
+    async def slide_info(host: str) -> None:
+        await next(responses)()
+
+    mock_slide_api.slide_info.side_effect = slide_info
+    first = asyncio.create_task(
+        hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    )
+    await first_started.wait()
+    second = asyncio.create_task(
+        hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.CLOSE,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    )
+    await second_started.wait()
+
+    release_first.set()
+    with pytest.raises(UpdateFailed):
+        await first
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    release_second.set()
+    with pytest.raises(UpdateFailed):
+        await second
+
+    assert mock_slide_api.slide_info.await_count == 3
+    mock_slide_api.slide_open.assert_not_called()
+    mock_slide_api.slide_close.assert_not_called()
 
 
 async def test_mac_mismatch(

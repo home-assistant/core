@@ -69,7 +69,8 @@ class SlideCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             await self._async_read_slide_info()
         except UpdateFailedUnreachable:
-            await self.async_refresh()
+            if self.last_update_success:
+                await self.async_refresh()
             raise
         except UpdateFailed as error:
             self.async_set_update_error(error)
