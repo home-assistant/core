@@ -1252,6 +1252,7 @@ async def async_setup_entry(
 
     platform = entity_platform.async_get_current_platform()
     known_battery_sensors: set[str] = set()
+    pending_battery_sensors: dict[str, SystemBridgeSensor] = {}
 
     @callback
     def _async_update_battery_sensors() -> None:
@@ -1287,14 +1288,15 @@ async def async_setup_entry(
             for battery in battery_data.batteries
             for description in battery_info_sensor_types(battery)
         ]
-        known_battery_sensors.difference_update(
-            async_remove_gone_entities(
-                entry,
-                SENSOR_DOMAIN,
-                ("battery_info",),
-                {description.key for description in descriptions},
-            )
+        removed_keys = async_remove_gone_entities(
+            entry,
+            SENSOR_DOMAIN,
+            ("battery_info",),
+            {description.key for description in descriptions},
         )
+        known_battery_sensors.difference_update(removed_keys)
+        for key in removed_keys:
+            pending_battery_sensors.pop(key, None)
         new_descriptions = [
             description
             for description in descriptions
@@ -1312,6 +1314,9 @@ async def async_setup_entry(
         if not replaced:
             async_add_entities(new_entities)
             return
+        pending_battery_sensors.update(
+            (entity.entity_description.key, entity) for entity in new_entities
+        )
 
         async def _async_replace_battery_sensors() -> None:
             # The replacements take the moved registry entries, which a live
@@ -1319,7 +1324,15 @@ async def async_setup_entry(
             await asyncio.gather(
                 *(entity.async_remove(force_remove=True) for entity in replaced)
             )
-            async_add_entities(new_entities)
+            # Skip those whose battery went while the live ones were removed
+            async_add_entities(
+                [
+                    entity
+                    for entity in new_entities
+                    if pending_battery_sensors.pop(entity.entity_description.key, None)
+                    is entity
+                ]
+            )
 
         entry.async_create_task(hass, _async_replace_battery_sensors())
 
