@@ -27,15 +27,17 @@ class RestartRequiredFixFlow(RepairsFlow):
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Handle the confirm step of a fix flow."""
-        if user_input is not None:
-            await self.hass.services.async_call("homeassistant", "restart")
-            return self.async_create_entry(title="", data={})
-
         # The issue carries the name, the Marketplace itself may not be loaded
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id)
         name = ""
         if issue is not None and issue.translation_placeholders:
             name = issue.translation_placeholders.get("name", "")
+
+        if user_input is not None:
+            await self.hass.services.async_call("homeassistant", "restart")
+            return self.async_create_entry(
+                title="", data={}, description_placeholders={"name": name}
+            )
 
         return self.async_show_form(
             step_id="confirm_restart",

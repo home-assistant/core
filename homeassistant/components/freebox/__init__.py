@@ -108,12 +108,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: FreeboxConfigEntry) -> N
         except (HttpRequestError, ClientError, TimeoutError) as err:
             if not update_failed:
                 _LOGGER.warning("Error updating the Freebox: %r", err)
+                router.async_set_available(False)
             update_failed = True
             return
 
         if update_failed:
             _LOGGER.info("Updating the Freebox works again")
             update_failed = False
+            router.async_set_available(True)
 
     entry.async_on_unload(
         async_track_time_interval(hass, _async_update_all, SCAN_INTERVAL)

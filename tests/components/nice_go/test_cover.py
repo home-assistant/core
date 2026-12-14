@@ -15,13 +15,11 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
     CoverService,
     CoverState,
 )
 from homeassistant.components.nice_go.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -125,13 +123,13 @@ async def test_update_cover_state(
     ("action", "error", "entity_id", "expected_error"),
     [
         (
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             ApiError,
             "cover.test_garage_1",
             "Error opening the barrier",
         ),
         (
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             ClientError,
             "cover.test_garage_2",
             "Error closing the barrier",
@@ -159,7 +157,7 @@ async def test_cover_exceptions(
         await hass.services.async_call(
             COVER_DOMAIN,
             action,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

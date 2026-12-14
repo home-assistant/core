@@ -12,11 +12,11 @@ from homeassistant.components.cover import CoverDeviceClass
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.intent import llm as intent_llm
 from homeassistant.components.intent.timers import async_register_timer_handler
+from homeassistant.components.light import LightService
 from homeassistant.components.media_player import MediaPlayerDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.components.timer_list import DOMAIN as TIMER_LIST_DOMAIN
 from homeassistant.components.valve import ValveDeviceClass
-from homeassistant.const import SERVICE_TURN_ON
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import intent, llm
 from homeassistant.setup import async_setup_component
@@ -83,7 +83,7 @@ async def test_turn_on_uses_domain_when_name_blank(hass: HomeAssistant) -> None:
     """Test HassTurnOn treats a blank name as omitted and uses the domain."""
     hass.states.async_set("light.test_light", "off", {"friendly_name": "Test Light"})
     async_expose_entity(hass, "conversation", "light.test_light", True)
-    calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    calls = async_mock_service(hass, "light", LightService.TURN_ON)
     api = await llm.async_get_api(hass, "assist", _llm_context())
 
     await api.async_call_tool(

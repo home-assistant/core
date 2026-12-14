@@ -14,16 +14,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerEnqueue,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -42,15 +35,7 @@ from homeassistant.components.squeezebox.services import (
     SqueezeboxService,
     SqueezeboxServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_registry import EntityRegistry
@@ -115,7 +100,11 @@ async def test_squeezebox_new_player_discovery(
 
 
 async def test_squeezebox_player_rediscovery(
-    hass: HomeAssistant, configured_player: MagicMock, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    lms: MagicMock,
+    player_factory: MagicMock,
+    configured_player: MagicMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test rediscovery of a squeezebox player."""
 
@@ -128,11 +117,20 @@ async def test_squeezebox_player_rediscovery(
     await hass.async_block_till_done()
     assert hass.states.get("media_player.test_player").state == STATE_UNAVAILABLE
 
+    # Discovery returns a new Player instance on every run
+    rediscovered_player = player_factory(TEST_MAC[0])
+    rediscovered_player.connected = False
+    lms.async_get_players.return_value = [rediscovered_player]
+    configured_player.async_update.reset_mock()
+
     # Make the player available again
     configured_player.connected = True
     freezer.tick(timedelta(seconds=DISCOVERY_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
+
+    rediscovered_player.async_update.assert_not_awaited()
+    configured_player.async_update.assert_awaited_once()
 
     freezer.tick(timedelta(seconds=PLAYER_UPDATE_INTERVAL))
     async_fire_time_changed(hass)
@@ -140,9 +138,33 @@ async def test_squeezebox_player_rediscovery(
     assert hass.states.get("media_player.test_player").state == MediaPlayerState.IDLE
 
 
+async def test_squeezebox_discovery_skips_available_player(
+    hass: HomeAssistant,
+    lms: MagicMock,
+    player_factory: MagicMock,
+    configured_player: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test discovery does not query a known player that is available."""
+    rediscovered_player = player_factory(TEST_MAC[0])
+    lms.async_get_players.return_value = [
+        rediscovered_player,
+        player_factory(TEST_MAC[1]),
+    ]
+
+    freezer.tick(timedelta(seconds=DISCOVERY_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    rediscovered_player.async_update.assert_not_awaited()
+    rediscovered_player.async_query.assert_not_awaited()
+    assert hass.states.get("media_player.test_player").state == MediaPlayerState.IDLE
+    assert hass.states.get("media_player.test_player_2") is not None
+
+
 @pytest.mark.parametrize(
     ("service", "state"),
-    [(SERVICE_TURN_ON, True), (SERVICE_TURN_OFF, False)],
+    [(MediaPlayerService.TURN_ON, True), (MediaPlayerService.TURN_OFF, False)],
 )
 async def test_squeezebox_turn_on_off(
     hass: HomeAssistant, configured_player: MagicMock, service: str, state: bool
@@ -151,7 +173,7 @@ async def test_squeezebox_turn_on_off(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.test_player"},
+        {TargetKey.ENTITY_ID: "media_player.test_player"},
         blocking=True,
     )
     configured_player.async_set_power.assert_called_once_with(state)
@@ -246,7 +268,9 @@ async def test_squeezebox_volume_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_VOLUME_LEVEL]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
         == 0.5
     )
 
@@ -255,7 +279,7 @@ async def test_squeezebox_volume_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        ATTR_MEDIA_VOLUME_LEVEL
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
         not in hass.states.get("media_player.test_player").attributes
     )
 
@@ -302,7 +326,9 @@ async def test_squeezebox_mute_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is True
     )
 
@@ -311,7 +337,9 @@ async def test_squeezebox_mute_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_VOLUME_MUTED]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
         is False
     )
 
@@ -363,7 +391,9 @@ async def test_squeezebox_repeat_mode_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_REPEAT]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_REPEAT
+        ]
         == RepeatMode.ALL
     )
 
@@ -372,7 +402,9 @@ async def test_squeezebox_repeat_mode_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_REPEAT]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_REPEAT
+        ]
         == RepeatMode.ONE
     )
 
@@ -381,7 +413,9 @@ async def test_squeezebox_repeat_mode_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_REPEAT]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_REPEAT
+        ]
         == RepeatMode.OFF
     )
 
@@ -412,7 +446,9 @@ async def test_squeezebox_shuffle(
     )
     configured_player.async_set_shuffle.assert_called_with("none")
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_SHUFFLE]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
         is False
     )
 
@@ -427,7 +463,9 @@ async def test_squeezebox_shuffle_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_SHUFFLE]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
         is True
     )
 
@@ -436,7 +474,9 @@ async def test_squeezebox_shuffle_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_SHUFFLE]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE
+        ]
         is False
     )
 
@@ -895,10 +935,12 @@ async def test_squeezebox_media_content_properties(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("media_player.test_player").attributes[
-        ATTR_MEDIA_CONTENT_ID
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID
     ] == json.dumps({"index": 0, "urls": playlist_urls})
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_CONTENT_TYPE]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE
+        ]
         == MediaType.PLAYLIST
     )
 
@@ -908,11 +950,15 @@ async def test_squeezebox_media_content_properties(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_CONTENT_ID]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID
+        ]
         == "test_url"
     )
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_CONTENT_TYPE]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE
+        ]
         == MediaType.MUSIC
     )
 
@@ -922,11 +968,11 @@ async def test_squeezebox_media_content_properties(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        ATTR_MEDIA_CONTENT_ID
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID
         not in hass.states.get("media_player.test_player").attributes
     )
     assert (
-        ATTR_MEDIA_CONTENT_TYPE
+        MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE
         not in hass.states.get("media_player.test_player").attributes
     )
 
@@ -944,13 +990,15 @@ async def test_squeezebox_media_position_property(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("media_player.test_player").attributes[ATTR_MEDIA_POSITION]
+        hass.states.get("media_player.test_player").attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_POSITION
+        ]
         == 105
     )
     assert (
         (
             hass.states.get("media_player.test_player").attributes[
-                ATTR_MEDIA_POSITION_UPDATED_AT
+                MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
             ]
         )
         > last_update

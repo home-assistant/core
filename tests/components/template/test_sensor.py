@@ -24,15 +24,13 @@ from homeassistant.components.sensor import (
 from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import SENSOR_DEPRECATED_ATTRIBUTES
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     EVENT_COMPONENT_LOADED,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers import (
@@ -891,7 +889,7 @@ async def test_self_referencing_sensor_loop(
                     "{% else %}mdi:less{% endif %}"
                 ),
             },
-            ((ATTR_ICON, "mdi:greater"),),
+            ((EntityStateAttribute.ICON, "mdi:greater"),),
             3,
         ),
         (
@@ -911,8 +909,8 @@ async def test_self_referencing_sensor_loop(
                 ),
             },
             (
-                (ATTR_ICON, "mdi:less"),
-                (ATTR_ENTITY_PICTURE, "bigpic"),
+                (EntityStateAttribute.ICON, "mdi:less"),
+                (EntityStateAttribute.ENTITY_PICTURE, "bigpic"),
             ),
             4,
         ),
@@ -933,8 +931,8 @@ async def test_self_referencing_sensor_loop(
             },
             (
                 # Rendered once when the entity is created, before the loop starts
-                (ATTR_ENTITY_PICTURE, "4"),
-                (ATTR_FRIENDLY_NAME, "4"),
+                (EntityStateAttribute.ENTITY_PICTURE, "4"),
+                (EntityStateAttribute.FRIENDLY_NAME, "4"),
             ),
             1,
         ),
@@ -1041,11 +1039,11 @@ async def test_self_referencing_icon_with_no_loop(
 
     state = hass.states.get("sensor.heartworm_risk")
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
 
     await hass.async_block_till_done()
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
     assert "Template loop detected" not in caplog.text
 
 

@@ -8,9 +8,8 @@ from homeassistant.components.homeassistant import (
     HomeAssistantService,
 )
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -39,8 +38,8 @@ async def test_number_entity(
     state = hass.states.get("number.genie_perfume_amount")
     assert state
     assert state.state == str(diffuser.perfume_amount)
-    assert state.attributes[ATTR_MIN] == 1
-    assert state.attributes[ATTR_MAX] == 3
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 1
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 3
 
     entry = entity_registry.async_get("number.genie_perfume_amount")
     assert entry

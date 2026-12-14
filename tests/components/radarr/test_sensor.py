@@ -10,17 +10,13 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.radarr.const import DOMAIN
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -67,17 +63,23 @@ async def test_sensors(
 
     state = hass.states.get(f"sensor.mock_title_disk_space_{root_folder}")
     assert state.state == "263.10"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "GB"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "GB"
     state = hass.states.get("sensor.mock_title_movies")
     assert state.state == "2"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "movies"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "movies"
     state = hass.states.get("sensor.mock_title_start_time")
     assert state.state == "2020-09-01T23:50:20+00:00"
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
     state = hass.states.get("sensor.mock_title_queue")
     assert state.state == "2"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "movies"
-    assert state.attributes.get(ATTR_STATE_CLASS) is SensorStateClass.TOTAL
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "movies"
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        is SensorStateClass.TOTAL
+    )
 
 
 @pytest.mark.freeze_time("2021-12-03 00:00:00+00:00")
