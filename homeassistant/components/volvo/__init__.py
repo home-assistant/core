@@ -23,7 +23,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.typing import ConfigType
 
-from .api import VolvoAuth
+from .api import VolvoAuth, VolvoOAuth2RefreshWrapper
 from .const import CONF_VIN, DOMAIN, PLATFORMS
 from .coordinator import (
     VolvoConfigEntry,
@@ -92,7 +92,9 @@ async def _async_auth_and_create_api(
     implementation = await async_get_config_entry_implementation(hass, entry)
     _async_check_volvoid_migration(hass, entry, implementation)
 
-    oauth_session = OAuth2Session(hass, entry, implementation)
+    oauth_session = OAuth2Session(
+        hass, entry, VolvoOAuth2RefreshWrapper(implementation)
+    )
     web_session = async_get_clientsession(hass)
     auth = VolvoAuth(web_session, oauth_session)
     api = VolvoCarsApi(

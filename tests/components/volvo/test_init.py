@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -93,8 +94,8 @@ async def test_token_refresh_fail(
 @pytest.mark.parametrize(
     ("token_response"),
     [
-        (HTTPStatus.BAD_REQUEST),
-        (HTTPStatus.FORBIDDEN),
+        pytest.param(HTTPStatus.BAD_REQUEST, id="bad_request"),
+        pytest.param(HTTPStatus.FORBIDDEN, id="forbidden_after_grace"),
     ],
 )
 async def test_token_refresh_reauth(
@@ -115,6 +116,30 @@ async def test_token_refresh_reauth(
     assert flows
     assert flows[0]["handler"] == DOMAIN
     assert flows[0]["step_id"] == "reauth_confirm"
+
+
+async def test_token_refresh_forbidden_retries_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test a recent forbidden token refresh retries setup instead of reauth."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={
+            **mock_config_entry.data,
+            CONF_TOKEN: {
+                **mock_config_entry.data[CONF_TOKEN],
+                "expires_at": time.time() - 60,
+            },
+        },
+    )
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+
+    assert not await setup_integration()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress()
 
 
 async def test_no_vehicle(

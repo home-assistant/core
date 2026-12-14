@@ -3,19 +3,23 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from http import HTTPStatus
 import logging
 from unittest.mock import AsyncMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from volvocarsapi.api import VolvoCarsApi
+from volvocarsapi.auth import VOLVOID_SERVER
 from volvocarsapi.models import (
     VolvoApiException,
     VolvoAuthException,
     VolvoCarsValueField,
 )
 
+from homeassistant.components.volvo.api import TOKEN_REFRESH_FORBIDDEN_GRACE
 from homeassistant.components.volvo.const import DOMAIN
 from homeassistant.components.volvo.coordinator import (
     FAST_INTERVAL,
@@ -24,11 +28,14 @@ from homeassistant.components.volvo.coordinator import (
     VolvoConfigEntry,
     schedule_location_update,
 )
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 
 from . import configure_mock
+from .const import SERVER_TOKEN_RESPONSE
+
+FAST_ENTITY_ID = "binary_sensor.volvo_xc40_door_front_left"
 
 
 @pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
@@ -427,3 +434,77 @@ def _get_doors_data(
     result = dict(original)
     result["centralLock"] = VolvoCarsValueField(value=lock_value)
     return result
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+@pytest.mark.usefixtures("mock_api")
+async def test_token_refresh_forbidden_is_retried(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    setup_integration: Callable[[], Awaitable[bool]],
+) -> None:
+    """Test a forbidden token refresh is retried instead of starting reauth."""
+    assert await setup_integration()
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=HTTPStatus.FORBIDDEN)
+    freezer.tick(timedelta(minutes=FAST_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # One refresh attempt for the whole update, not one per API call
+    assert aioclient_mock.call_count == 1
+    assert hass.states.get(FAST_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert not hass.config_entries.flow.async_progress()
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, json=SERVER_TOKEN_RESPONSE)
+    freezer.tick(timedelta(minutes=FAST_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(FAST_ENTITY_ID).state == STATE_OFF
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not hass.config_entries.flow.async_progress()
+
+
+@pytest.mark.freeze_time("2025-05-31T10:00:00+00:00")
+@pytest.mark.parametrize(
+    ("token_status", "failing_for"),
+    [
+        pytest.param(
+            HTTPStatus.FORBIDDEN,
+            TOKEN_REFRESH_FORBIDDEN_GRACE + timedelta(minutes=2),
+            id="forbidden_after_grace",
+        ),
+        pytest.param(
+            HTTPStatus.BAD_REQUEST,
+            timedelta(minutes=FAST_INTERVAL),
+            id="bad_request",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_api")
+async def test_token_refresh_failure_starts_reauth(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    setup_integration: Callable[[], Awaitable[bool]],
+    token_status: HTTPStatus,
+    failing_for: timedelta,
+) -> None:
+    """Test a failing token refresh starts reauth when it isn't transient."""
+    assert await setup_integration()
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(VOLVOID_SERVER.token_url, status=token_status)
+    freezer.tick(failing_for)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(FAST_ENTITY_ID).state == STATE_UNAVAILABLE
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
