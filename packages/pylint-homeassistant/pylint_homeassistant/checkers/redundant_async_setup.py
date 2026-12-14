@@ -7,7 +7,7 @@ An integration which is set up from config entries doesn't need
 Without ``async_setup_entry``, the integration needs a setup function to load
 at all, so an ``async_setup`` which only returns ``True`` is left alone.
 
-``W7471`` (``home-assistant-redundant-async-setup``)
+``W7472`` (``home-assistant-redundant-async-setup``)
 """
 
 from astroid import nodes
@@ -45,7 +45,7 @@ class RedundantAsyncSetupChecker(BaseChecker):
     name = "home_assistant_redundant_async_setup"
     priority = -1
     msgs = {
-        "W7471": (
+        "W7472": (
             (
                 "`async_setup` only returns `True` and can be removed, the "
                 "integration is set up through `async_setup_entry`"

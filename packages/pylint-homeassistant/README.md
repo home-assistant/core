@@ -190,7 +190,7 @@ Every check has a code following the
 | `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
 | `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
 | `W7470` | [`home-assistant-tests-direct-flow-handler`](#w7470-home-assistant-tests-direct-flow-handler) | Tests should not create an integration's flow handler themselves |
-| `W7471` | [`home-assistant-redundant-async-setup`](#w7471-home-assistant-redundant-async-setup) | `async_setup` that only returns `True` is redundant when the integration has `async_setup_entry` |
+| `W7472` | [`home-assistant-redundant-async-setup`](#w7472-home-assistant-redundant-async-setup) | `async_setup` that only returns `True` is redundant when the integration has `async_setup_entry` |
 
 ## `home_assistant_logger` checker
 
@@ -557,7 +557,7 @@ no effect and can be removed.
 
 Checks for an `async_setup` that does nothing.
 
-### `W7471`: `home-assistant-redundant-async-setup`
+### `W7472`: `home-assistant-redundant-async-setup`
 
 An integration that is set up from config entries doesn't need `async_setup`.
 When the `__init__.py` of an integration defines `async_setup_entry`, an
