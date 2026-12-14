@@ -15,9 +15,8 @@ from homeassistant.helpers.deprecation import (
 
 DOMAIN: Final = "event"
 
-ATTR_PRESS_COUNT = "press_count"
 _DEPRECATED_ATTR_MULTI_PRESS_COUNT = DeprecatedConstant(
-    "multi_press_count", "ATTR_PRESS_COUNT", "2027.5.0"
+    "multi_press_count", "EventEntityStateAttribute.PRESS_COUNT", "2027.5.0"
 )
 
 
@@ -79,6 +78,9 @@ _DEPRECATED_ATTR_EVENT_TYPE = DeprecatedConstantEnum(
 )
 _DEPRECATED_ATTR_EVENT_TYPES = DeprecatedConstantEnum(
     EventEntityCapabilityAttribute.EVENT_TYPES, "2028.2.0"
+)
+_DEPRECATED_ATTR_PRESS_COUNT = DeprecatedConstantEnum(
+    EventEntityStateAttribute.PRESS_COUNT, "2028.2.0"
 )
 
 # These can be removed if no deprecated constants are in this module anymore

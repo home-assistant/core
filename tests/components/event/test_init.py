@@ -514,12 +514,12 @@ async def test_doorbell_missing_ring_event_type(
 def test_deprecated_attr_multi_press_count(
     caplog: pytest.LogCaptureFixture, module: ModuleType
 ) -> None:
-    """Test ATTR_MULTI_PRESS_COUNT deprecation in favor of ATTR_PRESS_COUNT."""
+    """Test ATTR_MULTI_PRESS_COUNT deprecation."""
     import_and_test_deprecated_constant(
         caplog,
         module,
         "ATTR_MULTI_PRESS_COUNT",
-        "ATTR_PRESS_COUNT",
+        "EventEntityStateAttribute.PRESS_COUNT",
         "multi_press_count",
         "2027.5.0",
     )
@@ -531,6 +531,7 @@ def test_deprecated_attr_multi_press_count(
     [
         pytest.param(EventEntityStateAttribute.EVENT_TYPE, id="ATTR_EVENT_TYPE"),
         pytest.param(EventEntityCapabilityAttribute.EVENT_TYPES, id="ATTR_EVENT_TYPES"),
+        pytest.param(EventEntityStateAttribute.PRESS_COUNT, id="ATTR_PRESS_COUNT"),
     ],
 )
 def test_deprecated_constants(
