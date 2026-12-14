@@ -16,11 +16,4 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: FarmadConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    diagnostics: dict[str, Any] = {
-        "entry": async_redact_data(entry.as_dict(), TO_REDACT),
-    }
-    if (data := getattr(entry, "runtime_data", None)) is not None:
-        diagnostics["products"] = sorted(
-            len(products) for products in data.products.values()
-        )
-    return diagnostics
+    return {"entry": async_redact_data(entry.as_dict(), TO_REDACT)}

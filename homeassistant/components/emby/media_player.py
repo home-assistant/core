@@ -20,6 +20,7 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PORT,
     CONF_SSL,
+    DEVICE_DEFAULT_NAME,
     EVENT_HOMEASSISTANT_START,
     EVENT_HOMEASSISTANT_STOP,
 )
@@ -78,7 +79,7 @@ async def async_setup_platform(
 
     _LOGGER.debug("Setting up Emby server at: %s:%s", host, port)
 
-    emby = EmbyServer(host, key, port, ssl, hass.loop)
+    emby = EmbyServer(host, key, port, ssl)
 
     active_emby_devices: dict[str, EmbyDevice] = {}
     inactive_emby_devices: dict[str, EmbyDevice] = {}
@@ -177,8 +178,17 @@ class EmbyDevice(MediaPlayerEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Register callback."""
+        """Register callbacks."""
         self.emby.add_update_callback(self.async_update_callback, self.device_id)
+        self.emby.add_connection_callback(self.async_connection_callback)
+        self.async_on_remove(
+            lambda: self.emby.remove_connection_callback(self.async_connection_callback)
+        )
+
+    @callback
+    def async_connection_callback(self, connected: bool) -> None:
+        """Handle the server connection being made or lost."""
+        self.async_write_ha_state()
 
     @callback
     def async_update_callback(self, msg):
@@ -200,15 +210,23 @@ class EmbyDevice(MediaPlayerEntity):
         self._attr_available = value
 
     @property
+    @override
+    def available(self) -> bool:
+        """Return if the server connection is live and the session is active."""
+        return self.emby.connected and self._attr_available
+
+    @property
     def supports_remote_control(self):
         """Return control ability."""
         return self.device.supports_remote_control
 
     @property
     @override
-    def name(self):
+    def name(self) -> str:
         """Return the name of the device."""
-        return f"Emby {self.device.name}"
+        if device_name := self.device.name:
+            return f"Emby {device_name}"
+        return DEVICE_DEFAULT_NAME
 
     @property
     @override

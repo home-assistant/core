@@ -141,6 +141,16 @@ _CONDITIONS = [
     {"condition": "sun", "after": "sunset"},
     {"condition": "sun", "options": {"after": "sunset"}},
     {"condition": "numeric_state", "entity_id": "sensor.kitchen", "above": 1},
+    {"condition": "state", "options": {"entity_id": "light.kitchen", "state": "on"}},
+    {
+        "or": [
+            {
+                "condition": "template",
+                "enabled": "{{ true }}",
+                "options": {"value_template": "{{ true }}"},
+            }
+        ]
+    },
 ]
 
 _AUTOMATION = {

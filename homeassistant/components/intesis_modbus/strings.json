@@ -182,7 +182,7 @@
         "name": "Gateway disabled"
       },
       "master": {
-        "name": "XY bus master"
+        "name": "Bus master"
       },
       "remote_controller_lock": {
         "name": "Remote controller lock"
@@ -207,6 +207,9 @@
     },
     "unit_unreachable": {
       "message": "The gateway cannot reach the air conditioner."
+    },
+    "unsupported_value": {
+      "message": "The air conditioner does not support this value."
     },
     "write_failed": {
       "message": "The gateway did not accept the command."

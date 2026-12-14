@@ -21,11 +21,10 @@ from homeassistant.components.bluetooth_le_tracker.device_tracker import (
 )
 from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
-    CONF_TRACK_NEW,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
 )
-from homeassistant.const import CONF_PLATFORM
+from homeassistant.components.device_tracker.legacy import CONF_TRACK_NEW
+from homeassistant.const import CONF_PLATFORM, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util, slugify

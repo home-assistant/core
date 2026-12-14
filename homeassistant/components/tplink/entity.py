@@ -67,7 +67,7 @@ FEATURES_ALLOW_LIST = {
 }
 
 
-# Features excluded due to future platform additions
+# Features not exposed as feature entities
 EXCLUDED_FEATURES = {
     # update
     "current_firmware_version",
@@ -76,6 +76,8 @@ EXCLUDED_FEATURES = {
     "check_latest_firmware",
     # siren
     "alarm",
+    # hub-reported availability
+    "available",
 }
 
 
@@ -283,7 +285,7 @@ class CoordinatedTPLinkEntity(CoordinatorEntity[TPLinkDataUpdateCoordinator], AB
                 )
             self._attr_available = False
         else:
-            self._attr_available = available
+            self._attr_available = available and self._device.is_available
 
     @callback
     @override

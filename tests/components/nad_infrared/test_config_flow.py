@@ -35,6 +35,7 @@ class TestInfraredConsumerConfigFlow(InfraredConsumerConfigFlowTests):
         [
             (NADDeviceType.RECEIVER, "NAD receiver"),
             (NADDeviceType.AMPLIFIER, "NAD amplifier"),
+            (NADDeviceType.TUNER, "NAD tuner"),
             (NADDeviceType.CD_PLAYER, "NAD CD player"),
             (NADDeviceType.CASSETTE_DECK, "NAD cassette deck"),
         ],
@@ -55,6 +56,7 @@ class TestInfraredConsumerConfigFlow(InfraredConsumerConfigFlowTests):
         assert result["menu_options"] == [
             "receiver",
             "amplifier",
+            "tuner",
             "cd_player",
             "cassette_deck",
         ]

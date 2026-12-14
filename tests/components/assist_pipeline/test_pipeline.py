@@ -3322,6 +3322,75 @@ async def test_pipeline_audio_agent_text_input(
     assert not mock_audio_agent.received_audio
 
 
+@pytest.mark.usefixtures("init_audio_agent")
+@pytest.mark.parametrize("pipeline_id", [None, AUDIO_AGENT_ID])
+@pytest.mark.parametrize("intent_input", ["", " \n"])
+async def test_blank_text_input(
+    hass: HomeAssistant,
+    mock_chat_session: chat_session.ChatSession,
+    pipeline_id: str | None,
+    intent_input: str,
+) -> None:
+    """Test blank text does not reach the conversation agent."""
+    events: list[assist_pipeline.PipelineEvent] = []
+    pipeline_input = PipelineInput(
+        intent_input=intent_input,
+        session=mock_chat_session,
+        run=PipelineRun(
+            hass,
+            context=Context(),
+            pipeline=async_get_pipeline(hass, pipeline_id),
+            start_stage=assist_pipeline.PipelineStage.INTENT,
+            end_stage=assist_pipeline.PipelineStage.TTS,
+            event_callback=events.append,
+        ),
+    )
+    await pipeline_input.validate()
+    await pipeline_input.execute()
+
+    assert [event.type for event in events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.ERROR,
+        PipelineEventType.RUN_END,
+    ]
+    assert events[1].data == {
+        "code": "stt-no-text-recognized",
+        "message": "No text recognized",
+    }
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize("transcript", ["", " \n"])
+async def test_blank_transcript(
+    hass: HomeAssistant,
+    mock_chat_session: chat_session.ChatSession,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    transcript: str,
+) -> None:
+    """Test a blank transcript does not reach the conversation agent."""
+    events: list[assist_pipeline.PipelineEvent] = []
+    mock_stt_provider_entity.text = transcript
+    pipeline_input = _stt_to_intent_input(
+        hass,
+        mock_chat_session,
+        async_get_pipeline(hass),
+        event_callback=events.append,
+    )
+    await pipeline_input.validate()
+    await pipeline_input.execute()
+
+    assert [event.type for event in events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.STT_START,
+        PipelineEventType.ERROR,
+        PipelineEventType.RUN_END,
+    ]
+    assert events[2].data == {
+        "code": "stt-no-text-recognized",
+        "message": "No text recognized",
+    }
+
+
 @pytest.mark.parametrize(
     ("start_stage", "end_stage", "pipeline_input", "message"),
     [

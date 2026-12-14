@@ -3,18 +3,14 @@
 from unittest.mock import MagicMock
 
 from aiofarmad import FarmadAuthenticationError, FarmadCommunicationError
-import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.mijn_farmad_apotheek.const import (
-    BASKET_PAGE_SIZE,
-    CONF_REFRESH_TOKEN,
-)
+from homeassistant.components.mijn_farmad_apotheek.const import CONF_REFRESH_TOKEN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 
-from . import API_APB, setup_integration
+from . import setup_integration
 
 
 async def test_setup_entry(
@@ -25,26 +21,18 @@ async def test_setup_entry(
     """Test a config entry sets up."""
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    client = mock_farmad_client.return_value
-    client.async_get_account.assert_awaited_once()
-    client.async_get_baskets.assert_awaited_once_with(
-        API_APB, skip=0, take=BASKET_PAGE_SIZE
-    )
+    mock_farmad_client.return_value.async_get_account.assert_awaited_once()
 
 
-@pytest.mark.parametrize(
-    "method", ["async_get_account", "async_get_baskets"], ids=["account", "baskets"]
-)
 async def test_setup_entry_not_ready(
     hass: HomeAssistant,
     mock_farmad_client: MagicMock,
     mock_config_entry: MockConfigEntry,
-    method: str,
 ) -> None:
     """Test a config entry retries setup when Farmad cannot be reached."""
-    getattr(
-        mock_farmad_client.return_value, method
-    ).side_effect = FarmadCommunicationError("mock")
+    mock_farmad_client.return_value.async_get_account.side_effect = (
+        FarmadCommunicationError("mock")
+    )
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     mock_farmad_client.return_value.async_close.assert_awaited_once()
