@@ -1337,7 +1337,7 @@ async def test_on_with_zero_brightness_does_not_arm_the_turn_on_guard(
 
     assert len(call_turn_off) == 1
     assert not call_turn_on
-    assert acc._pending_turn_on is False
+    assert acc.turn_on_pending is False
 
     # A colour-only write while the light is off must not turn it on.
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
@@ -1361,7 +1361,7 @@ async def test_a_failed_turn_on_does_not_arm_the_turn_on_guard(
     await _write_chars(hass, hk_driver, acc, {"on": 1})
 
     assert len(calls) == 1
-    assert acc._pending_turn_on is False
+    assert acc.turn_on_pending is False
 
     # The failed On=1 must not let a colour-only write turn the light on.
     await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
@@ -2260,3 +2260,84 @@ async def test_a_light_takes_commands_again_after_one_was_dropped(
 
     assert len(landed) == 2
     assert landed[1].data[LightServiceArgument.BRIGHTNESS_PCT] == 60
+
+
+async def test_an_on_that_supersedes_a_pending_off_keeps_the_colour_write_that_follows(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Off and On before the entity reports either must not drop the next colour."""
+    acc = await _setup_light(hass, hk_driver, state=STATE_ON)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    async_mock_service(hass, LIGHT_DOMAIN, "turn_off")
+
+    # The mocked services leave the state on, like an entity that has not
+    # caught up with either request.
+    await _write_chars(hass, hk_driver, acc, {"on": 0})
+    await _write_chars(hass, hk_driver, acc, {"on": 1})
+    assert len(call_turn_on) == 1
+    assert acc.turn_on_pending
+
+    # The off arrives late, after both requests were sent.
+    hass.states.async_set(
+        "light.demo",
+        STATE_OFF,
+        {
+            LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                ColorMode.COLOR_TEMP
+            ],
+            LightEntityStateAttribute.BRIGHTNESS: 255,
+            LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        },
+    )
+    await hass.async_block_till_done()
+    await _write_chars(hass, hk_driver, acc, {"color_temp": 300})
+
+    assert len(call_turn_on) == 2
+
+
+async def test_a_curve_point_after_a_reload_does_not_undo_an_off_still_in_flight(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The replacement accessory knows the Off its predecessor sent."""
+    old = await _setup_light(hass, hk_driver, state=STATE_ON)
+    off_gate = asyncio.Event()
+    turned_on: list[ServiceCall] = []
+
+    async def turn_off(call: ServiceCall) -> None:
+        await off_gate.wait()
+
+    async def turn_on(call: ServiceCall) -> None:
+        turned_on.append(call)
+
+    hass.services.async_register(LIGHT_DOMAIN, "turn_off", turn_off)
+    hass.services.async_register(LIGHT_DOMAIN, "turn_on", turn_on)
+    await _send_chars(hk_driver, old, {"on": 0})
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    # The entity still reports on, as it does until the Off has taken effect.
+    new = await _reload_light(hass, hk_driver, old)
+    assert new.turn_off_pending
+    new.async_set_adaptive_color_temperature(300)
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+    off_gate.set()
+    await hass.async_block_till_done()
+
+    assert turned_on == []
+
+
+async def test_a_colour_write_after_a_reload_keeps_the_turn_on_of_the_old_accessory(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A turn-on the entity has not confirmed yet survives the reload."""
+    old = await _setup_light(hass, hk_driver, state=STATE_OFF)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_chars(hass, hk_driver, old, {"on": 1})
+    assert len(call_turn_on) == 1
+
+    new = await _reload_light(hass, hk_driver, old)
+    assert new.turn_on_pending
+    await _write_chars(hass, hk_driver, new, {"color_temp": 300})
+
+    assert len(call_turn_on) == 2
