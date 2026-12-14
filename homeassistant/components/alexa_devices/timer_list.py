@@ -150,11 +150,12 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         """Run a timer change and pull the resulting state back from Amazon.
 
         The library commands only send the request, so the mirror is refreshed
-        explicitly; the reconcile on the refresh emits the change event.
+        explicitly; the reconcile on the refresh emits the change event. Timers
+        share the notification endpoint, so the refresh goes through it.
         """
         async with alexa_api_call(self.coordinator):
             await func()
-            await self.coordinator.api.sync_timers()
+            await self.coordinator.api.sync_notifications()
 
     @override
     async def async_pause_timer(self, timer_id: str) -> None:

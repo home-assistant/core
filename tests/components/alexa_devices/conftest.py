@@ -95,25 +95,22 @@ def mock_amazon_devices_client() -> Generator[AsyncMock]:
         client.on_notification_event.append.side_effect = (
             notification_event_handler.append
         )
-
-        async def _sync_notifications() -> None:
-            assert notification_event_handler, (
-                "on_notification_event handler was not registered"
-            )
-            await notification_event_handler[0](deepcopy(TEST_NOTIFICATIONS))
-
-        client.sync_notifications = AsyncMock(side_effect=_sync_notifications)
         client.on_timers_event = MagicMock()
         timers_event_handler: list[
             Callable[[dict[str, list[AmazonTimer]]], Awaitable[None]]
         ] = []
         client.on_timers_event.append.side_effect = timers_event_handler.append
 
-        async def _sync_timers() -> None:
+        async def _sync_notifications() -> None:
+            # One fetch feeds both the notification and the timer event
+            assert notification_event_handler, (
+                "on_notification_event handler was not registered"
+            )
             assert timers_event_handler, "on_timers_event handler was not registered"
+            await notification_event_handler[0](deepcopy(TEST_NOTIFICATIONS))
             await timers_event_handler[0](deepcopy(TEST_TIMERS))
 
-        client.sync_timers = AsyncMock(side_effect=_sync_timers)
+        client.sync_notifications = AsyncMock(side_effect=_sync_notifications)
         client.on_dnd_event = MagicMock()
         client.on_sensor_event = MagicMock()
         dnd_event_handler: list[Callable[[dict[str, bool]], Awaitable[None]]] = []

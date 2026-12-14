@@ -213,7 +213,7 @@ async def test_timer_controls(
     """Test timer control actions are forwarded to the library and refreshed."""
     await setup_integration(hass, mock_config_entry)
 
-    mock_amazon_devices_client.sync_timers.reset_mock()
+    mock_amazon_devices_client.sync_notifications.reset_mock()
 
     await hass.services.async_call(
         TIMER_LIST_DOMAIN,
@@ -224,7 +224,7 @@ async def test_timer_controls(
 
     getattr(mock_amazon_devices_client, method).assert_awaited_once_with(*expected_args)
     # The mirror is pulled back from Amazon after the change
-    mock_amazon_devices_client.sync_timers.assert_awaited_once()
+    mock_amazon_devices_client.sync_notifications.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -350,7 +350,7 @@ async def test_timer_add_time_to_paused_reports_time_changed(
     async def _sync_resumed() -> None:
         await event_handler(deepcopy(resumed))
 
-    mock_amazon_devices_client.sync_timers.side_effect = _sync_resumed
+    mock_amazon_devices_client.sync_notifications.side_effect = _sync_resumed
 
     await hass.services.async_call(
         TIMER_LIST_DOMAIN,
