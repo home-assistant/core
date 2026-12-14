@@ -20,6 +20,7 @@ class MetEireannFlowHandler(ConfigFlow, domain=DOMAIN):
     """Config flow for Met Eireann component."""
 
     VERSION = 2
+    MINOR_VERSION = 2
 
     @override
     async def async_step_user(

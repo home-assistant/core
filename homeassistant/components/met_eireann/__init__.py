@@ -2,7 +2,9 @@
 
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
+from .const import DOMAIN
 from .coordinator import MetEireannConfigEntry, MetEireannUpdateCoordinator
 
 PLATFORMS = [Platform.WEATHER]
@@ -38,3 +40,14 @@ async def async_migrate_entry(
         lat = data.pop(CONF_LATITUDE)
         data[CONF_LOCATION] = {CONF_LATITUDE: lat, CONF_LONGITUDE: long}
         hass.config_entries.async_update_entry(entry, data=data, version=2)
+
+    if entry.minor_version < 2:
+        device_registry = dr.async_get(hass)
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        ):
+            if (DOMAIN,) in device.identifiers:  # type: ignore[comparison-overlap]
+                device_registry.async_update_device(
+                    device.id, new_identifiers={(DOMAIN, entry.entry_id)}
+                )
+        hass.config_entries.async_update_entry(entry, minor_version=2)

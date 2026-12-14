@@ -97,7 +97,7 @@ class MetEireannWeather(SingleCoordinatorWeatherEntity[MetEireannUpdateCoordinat
         self._attr_device_info = DeviceInfo(
             name="Forecast",
             entry_type=DeviceEntryType.SERVICE,
-            identifiers={(DOMAIN,)},  # type: ignore[arg-type]
+            identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
             manufacturer="Met Éireann",
             model="Forecast",
             configuration_url="https://www.met.ie",
