@@ -1183,7 +1183,7 @@ async def test_pcs_access_error_recovers(
     reminders.lists.side_effect = None
     config_entry.runtime_data.listeners = []
     await hass.config_entries.async_reload(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     coordinator = config_entry.runtime_data.reminders_coordinator
     assert coordinator is not None
