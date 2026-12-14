@@ -160,12 +160,6 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
 
     @property
     @override
-    def motion_detection_enabled(self) -> bool:
-        """Return motion detection state as False."""
-        return False
-
-    @property
-    @override
     def available(self) -> bool:
         """Return whether the camera can currently operate."""
         if not super().available:
