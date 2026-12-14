@@ -18,6 +18,7 @@ from .const import (
     ERR_OPTION_CONFLICT,
     ERR_PAUSED,
     MANAGEMENT_MANUAL,
+    SECRETS,
     Unmatched,
 )
 from .models import (
@@ -504,7 +505,8 @@ class OptionConflictRepairFlow(RepairsFlow):
         for entry_id in entry_ids:
             options = manager.entity_config_for(entry_id).get(self._entity_id, {})
             settings = ", ".join(
-                f"{key}: {value}" for key, value in sorted(options.items())
+                f"{key}: {'••••' if key in SECRETS else value}"
+                for key, value in sorted(options.items())
             )
             entries.append(f"- {_entry_title(self.hass, entry_id)}: {settings or '-'}")
         return self.async_show_form(

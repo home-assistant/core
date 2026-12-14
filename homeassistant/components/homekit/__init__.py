@@ -471,8 +471,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> 
 async def async_remove_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
     """Remove a config entry."""
     if manager := hass.data.get(DATA_MANAGER):
-        if not entry_is_accessory(entry):
-            manager.async_remove_bridge(entry)
+        manager.async_entry_removed(entry)
         await manager.async_forget_storages(entry.entry_id)
     await hass.async_add_executor_job(
         remove_state_files_for_entry_id, hass, entry.entry_id

@@ -42,6 +42,7 @@ from homeassistant.components.homekit.const import (
     STATUS_RUNNING,
     STATUS_STOPPED,
     STATUS_WAIT,
+    TYPE_OUTLET,
     Unmatched,
 )
 from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
@@ -69,6 +70,7 @@ from homeassistant.const import (
     CONF_DEVICES,
     CONF_NAME,
     CONF_PORT,
+    CONF_TYPE,
     EVENT_HOMEASSISTANT_STARTED,
     EntityStateAttribute,
 )
@@ -99,6 +101,7 @@ from .util import (
     async_setup_homekit,
     bridged_entities,
     mock_device_triggers,
+    store_aids,
     stored_apple_home,
 )
 
@@ -5781,6 +5784,265 @@ async def test_bridge_converted_on_a_retry_loses_its_repair(
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
+RULE_CHANGES = [
+    pytest.param(
+        {"type": "homekit/entity/share", "entity_id": "switch.fountain", "share": True},
+        id="share",
+    ),
+    pytest.param(
+        {"type": "homekit/entity/share", "entity_id": "light.kitchen", "share": False},
+        id="unshare",
+    ),
+    pytest.param(
+        {
+            "type": "homekit/rules/update",
+            "rules": Rules().as_dict(),
+            "unmatched": "keep",
+        },
+        id="rules",
+    ),
+]
+
+
+@pytest.mark.parametrize("command", RULE_CHANGES)
+async def test_rule_changes_wait_for_a_legacy_bridge(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    ws_client: AppleHomeClient,
+    command: dict[str, Any],
+) -> None:
+    """Test rules do not change before a legacy bridge has its own.
+
+    Its conversion is skipped once it has rules, so it would start without
+    what it paired.
+    """
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    store_aids(hass_storage, bridge, {"light.kitchen": 100, "light.porch": 101})
+    hass.set_state(CoreState.starting)
+    await async_setup_homekit(hass)
+
+    assert await ws_client.error(**command) == "home_assistant_error"
+    assert CONF_RULES not in bridge.options
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "light.porch"}
+
+
+@pytest.mark.parametrize("command", RULE_CHANGES)
+async def test_rule_changes_wait_for_a_bridge_failing_to_convert(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    ws_client: AppleHomeClient,
+    command: dict[str, Any],
+) -> None:
+    """Test rules do not change while a legacy bridge fails to convert."""
+    _set_states(hass)
+    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge.add_to_hass(hass)
+    store_aids(hass_storage, bridge, {"light.kitchen": 100, "light.porch": 101})
+    with patch(
+        "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
+        side_effect=ValueError("Unexpected filter"),
+    ):
+        await async_setup_homekit(hass)
+
+    assert await ws_client.error(**command) == "home_assistant_error"
+    assert CONF_RULES not in bridge.options
+
+    await hass.config_entries.async_reload(bridge.entry_id)
+    await hass.async_block_till_done()
+
+    assert bridged_entities(hass, bridge.entry_id) == {"light.kitchen", "light.porch"}
+
+
+async def test_bridge_whose_conversion_never_ran_does_not_start(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test removing a bridge while it converts leaves the others converting.
+
+    Removing it cancels loading its accessory IDs.
+    """
+    _set_states(hass)
+    removed = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    removed.add_to_hass(hass)
+    kept = _legacy_bridge("Second", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    kept.add_to_hass(hass)
+    store_aids(hass_storage, removed, {"light.kitchen": 100})
+    store_aids(hass_storage, kept, {"switch.fountain": 101})
+    hass.set_state(CoreState.starting)
+    await async_setup_homekit(hass)
+    initialize = AccessoryAidStorage.async_initialize
+    loading = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow(storage: AccessoryAidStorage) -> None:
+        if storage._entry_id == removed.entry_id:
+            loading.set()
+            await release.wait()
+        await initialize(storage)
+
+    with patch.object(AccessoryAidStorage, "async_initialize", _slow):
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await loading.wait()
+        await hass.config_entries.async_remove(removed.entry_id)
+        release.set()
+        await hass.async_block_till_done()
+
+    assert CONF_RULES in kept.options
+    assert bridged_entities(hass, kept.entry_id) == {"switch.fountain"}
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        pytest.param(
+            {
+                STORAGE_KEY: stored_apple_home(
+                    "main",
+                    {"main": ["light.kitchen"], "other": ["switch.fountain"]},
+                    management=MANAGEMENT_MANUAL,
+                )
+            },
+            id="stored",
+        ),
+        pytest.param({}, id="lost"),
+    ],
+)
+async def test_lost_store_keeps_what_the_bridges_paired(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    stored: dict[str, Any],
+) -> None:
+    """Test bridges keep what they paired, managed by the user, without the store.
+
+    Home Assistant renames a store it cannot read, and starts without it. An
+    extra bridge Home Assistant added has no rules of its own, and what no
+    rules pick any more is from before.
+    """
+    _set_states(hass)
+    hass.states.async_set("switch.pump", "off")
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="main",
+        version=2,
+        title="Main",
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
+        options={CONF_RULES: Rules(domains=frozenset({"light", "switch"})).as_dict()},
+    )
+    main.add_to_hass(hass)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="other",
+        version=2,
+        title="Other",
+        data={CONF_NAME: "Other", CONF_PORT: 21064, CONF_UNIQUE_LINKED_SENSORS: False},
+        options={CONF_RULES: Rules.empty().as_dict()},
+    )
+    other.add_to_hass(hass)
+    store_aids(hass_storage, main, {"light.kitchen": 100, "sensor.unsupported": 102})
+    store_aids(hass_storage, other, {"switch.fountain": 101})
+    hass_storage.update(stored)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+
+    manager = hass.data[DATA_MANAGER]
+    assert manager.data.management == MANAGEMENT_MANUAL
+    assert bridged_entities(hass, main.entry_id) == {
+        "light.kitchen",
+        "light.porch",
+        "switch.pump",
+    }
+    assert bridged_entities(hass, other.entry_id) == {"switch.fountain"}
+
+
+async def test_setting_up_again_starts_over(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test deleting the last bridge lets Apple Home start over, switched on."""
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "recommended")
+    await ws_client.command(type="homekit/management/set", management=MANAGEMENT_MANUAL)
+    await ws_client.command(type="homekit/set_enabled", enabled=False)
+    await hass.config_entries.async_remove(main)
+    await hass.async_block_till_done()
+
+    new = await async_set_up_apple_home(hass, "recommended")
+
+    overview = await ws_client.overview()
+    assert overview["management"] == MANAGEMENT_AUTO
+    assert overview["enabled"]
+    entry = hass.config_entries.async_get_entry(new)
+    assert entry is not None
+    assert entry.runtime_data.homekit.status == STATUS_RUNNING
+
+
+async def test_deleting_the_last_bridge_keeps_accessories_switched_off(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test Apple Home stays off while an accessory is left without bridges."""
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    await ws_client.command(type="homekit/management/set", management=MANAGEMENT_MANUAL)
+    await ws_client.command(type="homekit/set_enabled", enabled=False)
+    await hass.config_entries.async_remove(main)
+    await hass.async_block_till_done()
+
+    overview = await ws_client.overview()
+    assert overview["management"] == MANAGEMENT_AUTO
+    assert not overview["enabled"]
+
+
+async def test_bridge_failing_to_convert_keeps_its_entity_options(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge that fails to convert keeps its options of a shared entity.
+
+    The others agreeing on theirs must not settle it; once converted, the
+    repair asks.
+    """
+    _set_states(hass)
+    first = _legacy_bridge(
+        "First",
+        21063,
+        {CONF_INCLUDE_ENTITIES: ["switch.fountain"]},
+        {"switch.fountain": {CONF_TYPE: TYPE_OUTLET}},
+    )
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
+    )
+    second.add_to_hass(hass)
+    convert = async_rules_from_legacy_config
+
+    def _convert(hass: HomeAssistant, config: Any, *args: Any) -> Any:
+        if config[CONF_NAME] == "First":
+            raise ValueError("Unexpected filter")
+        return convert(hass, config, *args)
+
+    with patch(
+        "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
+        _convert,
+    ):
+        await async_setup_homekit(hass)
+
+    await hass.config_entries.async_reload(first.entry_id)
+    await async_reconcile(hass, freezer)
+
+    assert issue_registry.async_get_issue(DOMAIN, "option_conflict_switch.fountain")
+    assert hass.data[DATA_MANAGER].entity_config_for(first.entry_id)[
+        "switch.fountain"
+    ] == {CONF_TYPE: TYPE_OUTLET}
+
+
 async def test_deleted_trigger_device_syncs_its_bridge(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -5816,7 +6078,7 @@ async def test_take_over_stays_with_a_bridge_not_converted_yet(
     _set_states(hass)
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
@@ -6162,7 +6424,7 @@ async def test_bridge_converted_after_taking_over_keeps_what_it_shares(
     _set_states(hass)
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
@@ -6203,7 +6465,7 @@ async def test_bridge_converted_after_taking_over_keeps_never_shared(
     _set_states(hass)
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
@@ -6231,7 +6493,7 @@ async def test_move_of_an_entry_switched_to_a_bridge_moves_nothing(
     _set_states(hass)
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={
             CONF_RULES: Rules(domains=frozenset(), always=("light.kitchen",)).as_dict()
         },
@@ -6266,7 +6528,7 @@ async def test_bridge_converted_after_taking_over_leaves_moved_entities(
     hass.states.async_set("light.kitchen", "on")
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
@@ -6295,7 +6557,7 @@ async def test_rules_saved_while_a_bridge_fails_to_convert_are_kept(
     hass.states.async_set("light.kitchen", "on")
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
@@ -6414,7 +6676,7 @@ async def test_bridge_converted_after_taking_over_keeps_what_it_paired(
     _set_states(hass)
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
@@ -6476,7 +6738,7 @@ async def test_bridge_converted_after_taking_over_keeps_paired_and_always_shared
     _set_states(hass)
     main = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_NAME: "Main", CONF_PORT: 21063},
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
