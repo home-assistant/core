@@ -80,6 +80,7 @@ async def test_import_creates_all_entities(
         entity = entity_registry.async_get(entity_id)
         assert entity is not None
         if sensor_type in sensor_types:
+            assert entity_id == f"sensor.outdoor_{sensor_type}"
             assert entity.disabled_by is None
             assert hass.states.get(entity_id) is not None
         else:
@@ -288,10 +289,12 @@ async def test_yaml_import_mixed_outcomes(
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
+@pytest.mark.parametrize("sensor_type", ["temperature", "humidity", "battery"])
 async def test_sensor_name_includes_sensor_type(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    sensor_type: str,
 ) -> None:
     """Test a friendly name is combined with the sensor type."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -300,12 +303,12 @@ async def test_sensor_name_includes_sensor_type(
     entity_id = entity_registry.async_get_entity_id(
         "sensor",
         DOMAIN,
-        f"{config_entry.entry_id}_{sensor_entity_key('sensor_1', 'humidity')}",
+        f"{config_entry.entry_id}_{sensor_entity_key('sensor_1', sensor_type)}",
     )
-    assert entity_id is not None
+    assert entity_id == f"sensor.outdoor_{sensor_type}"
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes["friendly_name"] == "Outdoor Humidity"
+    assert state.attributes["friendly_name"] == f"Outdoor {sensor_type.title()}"
 
 
 @pytest.mark.parametrize(
@@ -347,7 +350,7 @@ def test_device_uses_name(
     object_id: str,
     sensor_type: str,
 ) -> None:
-    """Test the entity ID is generated from the configured sensor key."""
+    """Test the device uses the configured or default name."""
     sensor_class = {
         "temperature": LaCrosseTemperature,
         "humidity": LaCrosseHumidity,
@@ -364,7 +367,6 @@ def test_device_uses_name(
     )
 
     assert sensor.device_info.name == device_name
-    assert sensor.entity_id == f"sensor.{object_id}_{sensor_type}"
 
 
 async def test_temperature_and_humidity_sensor_values(

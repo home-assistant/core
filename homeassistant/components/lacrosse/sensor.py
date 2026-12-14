@@ -190,17 +190,20 @@ def _add_sensors(
         typ: str = device_config[CONF_TYPE]
         sensor_class = TYPE_CLASSES[typ]
         expire_after: int | None = device_config.get(CONF_EXPIRE_AFTER)
-        sensors.append(
-            sensor_class(
-                hass,
-                receiver_entry_id,
-                config[CONF_DEVICE],
-                device,
-                None,
-                expire_after,
-                device_config,
-            )
+        sensor = sensor_class(
+            hass,
+            receiver_entry_id,
+            config[CONF_DEVICE],
+            device,
+            None,
+            expire_after,
+            device_config,
         )
+        if device in config.get(CONF_LEGACY_ENTITY_KEYS, {}).get(typ, []):
+            sensor.entity_id = async_generate_entity_id(
+                ENTITY_ID_FORMAT, device, hass=hass
+            )
+        sensors.append(sensor)
 
     add_entities(sensors)
 
@@ -233,9 +236,6 @@ class LaCrosseSensor(SensorEntity):
     ) -> None:
         """Initialize the sensor."""
         self.hass = hass
-        self.entity_id = async_generate_entity_id(
-            ENTITY_ID_FORMAT, device_id, hass=hass
-        )
         self._attr_entity_registry_enabled_default = not config.get(
             CONF_DISABLED_BY_DEFAULT, False
         )
