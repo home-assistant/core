@@ -5634,6 +5634,61 @@ async def test_bridge_failing_to_convert_keeps_its_entity_options(
     ] == {CONF_TYPE: TYPE_OUTLET}
 
 
+async def test_unsharing_an_accessory_that_does_not_stop(
+    hass: HomeAssistant, ws_client: AppleHomeClient
+) -> None:
+    """Test unsharing an accessory that does not stop tells why, translated."""
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+
+    with patch.object(
+        hass.config_entries, "async_unload", AsyncMock(return_value=False)
+    ):
+        error = await ws_client.failure(
+            type="homekit/entity/share", entity_id="media_player.tv", share=False
+        )
+
+    assert error["translation_key"] == "entry_not_stopped"
+    assert error["message"] == (
+        "media_player.tv did not stop, so it was not removed. Try again once"
+        " it has finished starting"
+    )
+
+
+async def test_yaml_bridge_added_later_keeps_the_shared_options(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a YAML bridge added later keeps its options of an entity to itself.
+
+    The bridge sharing it already keeps the defaults; the repair asks which
+    to use.
+    """
+    _set_states(hass)
+    main = await async_set_up_apple_home(hass, "recommended")
+
+    await async_import_new_bridges_from_yaml(
+        hass,
+        {
+            DOMAIN: [
+                {
+                    CONF_NAME: "Garden",
+                    CONF_PORT: 21070,
+                    CONF_FILTER: {CONF_INCLUDE_ENTITIES: ["switch.fountain"]},
+                    CONF_ENTITY_CONFIG: {"switch.fountain": {CONF_TYPE: TYPE_OUTLET}},
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    await async_reconcile(hass, freezer)
+
+    manager = hass.data[DATA_MANAGER]
+    assert manager.entity_config_for(main).get("switch.fountain", {}) == {}
+    assert issue_registry.async_get_issue(DOMAIN, "option_conflict_switch.fountain")
+
+
 async def test_deleted_trigger_device_syncs_its_bridge(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
