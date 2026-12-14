@@ -1,8 +1,9 @@
 """Test the EnOcean integration."""
 
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
-from enocean_async import BaseAddress, SerialProtocol
+from enocean_async import EURID, SerialProtocol
 from enocean_async.gateway import VersionInfo
 from enocean_async.protocol.version import VersionIdentifier
 import pytest
@@ -14,7 +15,7 @@ from homeassistant.const import CONF_DEVICE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from . import GATEWAY_EURID
+from . import GATEWAY_EURID, GATEWAY_VERSION_INFO
 
 
 async def test_device_not_connected(
@@ -83,48 +84,64 @@ async def test_gateway_uses_stored_protocol(
     )
 
 
-@pytest.mark.usefixtures("mock_gateway")
+@pytest.mark.parametrize(
+    ("version_info", "serial_number", "sw_version"),
+    [
+        pytest.param(GATEWAY_VERSION_INFO, str(GATEWAY_EURID), "2.11.1", id="esp3"),
+        pytest.param(
+            VersionInfo(
+                app_version=VersionIdentifier(2, 1, 0, 0),
+                api_version=VersionIdentifier(2, 4, 2, 4),
+                eurid=None,
+                device_version=0,
+                app_description="",
+            ),
+            None,
+            "2.1.0",
+            id="esp2",
+        ),
+    ],
+)
 async def test_gateway_is_a_device(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_gateway: Mock,
     device_registry: dr.DeviceRegistry,
+    version_info: VersionInfo,
+    serial_number: str | None,
+    sw_version: str,
 ) -> None:
-    """Test that the module is registered as a device, identified by its EURID."""
+    """Test that the module is registered as a device, identified by the entry."""
+    mock_gateway.version_info = version_info
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, str(GATEWAY_EURID)), mock_config_entry.entry_id
+        (DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
     )
     assert device is not None
     assert device.config_entry_id == mock_config_entry.entry_id
     assert device.name == mock_config_entry.title
-    assert device.model == "GATEWAYCTRL"
-    assert device.sw_version == "2.11.1"
+    assert device.serial_number == serial_number
+    assert device.sw_version == sw_version
 
 
-async def test_esp2_gateway_is_a_device_identified_by_its_base_id(
+async def test_replaced_module_updates_the_gateway_device(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_gateway: Mock,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test that a module without EURID (ESP2) is identified by its base ID."""
-    base_id = BaseAddress("FF:80:12:80")
-    mock_gateway.device_address = base_id
-    mock_gateway.version_info = VersionInfo(
-        app_version=VersionIdentifier(2, 1, 0, 0),
-        api_version=VersionIdentifier(2, 4, 2, 4),
-        eurid=None,
-        device_version=0,
-        app_description="",
-    )
+    """Test that another module on the same entry updates the gateway device."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, str(base_id)), mock_config_entry.entry_id
+    new_eurid = EURID("05:00:00:02")
+    mock_gateway.version_info = replace(GATEWAY_VERSION_INFO, eurid=new_eurid)
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+
+    devices = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
     )
-    assert device is not None
-    assert device.model is None
-    assert device.sw_version == "2.1.0"
+    assert len(devices) == 1
+    assert devices[0].serial_number == str(new_eurid)
