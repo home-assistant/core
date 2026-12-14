@@ -194,7 +194,7 @@ async def test_setup_prices_error(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test setup succeeds with a device but no entities when the initial prices fetch fails."""
+    """Test setup succeeds with a device but no price sensors when the initial prices fetch fails."""
     mock_engie_client.return_value.async_get_prices.side_effect = (
         EngieBeCommunicationError("boom")
     )
@@ -260,7 +260,7 @@ async def test_all_households_loaded_despite_prices_failure(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test setup succeeds with devices but no entities when every household's first refresh fails."""
+    """Test setup succeeds with devices but no price sensors when every household's prices fetch fails."""
     mock_engie_client.return_value.async_get_customer_account_relations.return_value = (
         build_relations(BAN, BAN_2)
     )
@@ -532,7 +532,7 @@ async def test_unexpected_service_point_error_does_not_prevent_setup(
     entity_registry: er.EntityRegistry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test an unexpected non-EngieBeError from a service-point lookup leaves the household without entities but still loads the entry."""
+    """Test an unexpected non-EngieBeError from a service-point lookup leaves the household without price sensors but still loads the entry."""
     mock_engie_client.return_value.async_get_service_point.side_effect = ValueError(
         "boom"
     )

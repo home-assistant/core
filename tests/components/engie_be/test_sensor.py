@@ -1729,27 +1729,6 @@ async def test_second_slot_meter_reloads_once(
     mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
-@pytest.mark.usefixtures("frozen_afternoon")
-async def test_tou_slot_sensor_without_prices(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test a household with an empty price list still gets its slot sensors."""
-    mock_engie_client.return_value.async_get_prices.return_value = PricesResponse(
-        items=()
-    )
-    await setup_entry(hass, mock_config_entry)
-
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
-        )
-        is not None
-    )
-
-
 async def test_tou_fetch_failure_makes_slot_sensors_unavailable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1842,17 +1821,23 @@ async def test_no_tou_slot_sensors_without_supplier_schedule(
     )
 
 
+@pytest.mark.parametrize(
+    "prices_side_effect",
+    [
+        pytest.param(lambda *_: PricesResponse(items=()), id="empty"),
+        pytest.param(EngieBeCommunicationError("boom"), id="fetch-fails"),
+    ],
+)
 @pytest.mark.usefixtures("frozen_afternoon")
 async def test_tou_slot_sensors_independent_of_prices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
+    prices_side_effect: Callable[..., PricesResponse] | Exception,
 ) -> None:
-    """Test slot sensors appear while the prices fetch fails."""
-    mock_engie_client.return_value.async_get_prices.side_effect = (
-        EngieBeCommunicationError("boom")
-    )
+    """Test slot sensors appear when the price list is empty or its fetch fails."""
+    mock_engie_client.return_value.async_get_prices.side_effect = prices_side_effect
     await setup_entry(hass, mock_config_entry)
 
     state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
