@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import Any, override
 
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.device_container import DeviceContainer
@@ -31,8 +31,8 @@ PARALLEL_UPDATES = 0
 class VeSyncBinarySensorEntityDescription(BinarySensorEntityDescription):
     """A class that describes custom binary sensor entities."""
 
-    is_on: Callable[[VeSyncBaseDevice], bool]
-    exists_fn: Callable[[VeSyncBaseDevice], bool] = lambda _: True
+    is_on: Callable[[VeSyncBaseDevice[Any]], bool]
+    exists_fn: Callable[[VeSyncBaseDevice[Any]], bool] = lambda _: True
 
 
 SENSOR_DESCRIPTIONS: tuple[VeSyncBinarySensorEntityDescription, ...] = (
@@ -71,7 +71,7 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     @callback
-    def discover(devices: list[VeSyncBaseDevice]) -> None:
+    def discover(devices: list[VeSyncBaseDevice[Any]]) -> None:
         """Add new devices to platform."""
         _setup_entities(devices, async_add_entities, coordinator)
 
@@ -88,7 +88,7 @@ async def async_setup_entry(
 
 @callback
 def _setup_entities(
-    devices: DeviceContainer | list[VeSyncBaseDevice],
+    devices: DeviceContainer | list[VeSyncBaseDevice[Any]],
     async_add_entities: AddConfigEntryEntitiesCallback,
     coordinator: VeSyncDataCoordinator,
 ) -> None:
@@ -103,14 +103,14 @@ def _setup_entities(
     )
 
 
-class VeSyncBinarySensor(BinarySensorEntity, VeSyncBaseEntity[VeSyncBaseDevice]):
+class VeSyncBinarySensor(BinarySensorEntity, VeSyncBaseEntity[VeSyncBaseDevice[Any]]):
     """Vesync binary sensor class."""
 
     entity_description: VeSyncBinarySensorEntityDescription
 
     def __init__(
         self,
-        device: VeSyncBaseDevice,
+        device: VeSyncBaseDevice[Any],
         description: VeSyncBinarySensorEntityDescription,
         coordinator: VeSyncDataCoordinator,
     ) -> None:

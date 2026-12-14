@@ -1,7 +1,6 @@
 """Config validation helper for the automation integration."""
 
 from collections.abc import Collection, Mapping
-from contextlib import suppress
 from enum import StrEnum
 import os
 from typing import Any, Literal
@@ -123,11 +122,10 @@ async def _async_validate_config_item(  # noqa: C901
     warn_on_errors: bool,
 ) -> AutomationConfig:
     """Validate config item."""
-    raw_config = None
+    # The schema reports a config which is not a mapping
+    raw_config = dict(config) if isinstance(config, Mapping) else None
     raw_blueprint_inputs = None
     uses_blueprint = False
-    with suppress(ValueError):
-        raw_config = dict(config)
 
     def _humanize(err: probatio.Invalid | HomeAssistantError) -> str:
         """Return the errors in err, with the values they are about as written."""
@@ -237,12 +235,20 @@ async def _async_validate_config_item(  # noqa: C901
         return automation_config
 
     if blueprint.is_blueprint_instance_config(config):
+        try:
+            renamed_config = _backward_compat_schema(config)
+        except probatio.Invalid as err:
+            if raise_on_errors:
+                raise
+            error = _humanize(err)
+            if warn_on_errors:
+                LOGGER.error("Failed to generate automation from blueprint: %s", error)
+            return _minimal_config(ValidationStatus.FAILED_BLUEPRINT, error)
+
         uses_blueprint = True
         blueprints = async_get_blueprints(hass)
         try:
-            blueprint_inputs = await blueprints.async_inputs_from_config(
-                _backward_compat_schema(config)
-            )
+            blueprint_inputs = await blueprints.async_inputs_from_config(renamed_config)
         except blueprint.BlueprintException as err:
             if warn_on_errors:
                 LOGGER.error(

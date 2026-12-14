@@ -28,18 +28,15 @@ from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.select import (
-    ATTR_CYCLE,
-    ATTR_OPTION,
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_NEXT,
-    SERVICE_SELECT_OPTION,
-    SERVICE_SELECT_PREVIOUS,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN, EntityCategory
+from homeassistant.const import STATE_UNKNOWN, EntityCategory, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -709,7 +706,7 @@ async def test_door_lock_mode_select_options(
     """Test the lock mode select offers the settable target modes except Unknown."""
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_OPTIONS] == expected_options
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == expected_options
 
 
 @pytest.mark.parametrize(
@@ -744,8 +741,8 @@ async def test_door_lock_mode_select_option(
     """Test selecting a lock mode sets the target mode key."""
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: option},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: option},
         blocking=True,
     )
 
@@ -803,7 +800,7 @@ async def test_door_lock_mode_select_target_metadata_updated(
 
     state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
     assert state
-    assert state.attributes[ATTR_OPTIONS] == [
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
         "Unsecured",
         "UnsecuredWithTimeout",
         "Secured",
@@ -812,10 +809,10 @@ async def test_door_lock_mode_select_target_metadata_updated(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
-                ATTR_OPTION: "InsideUnsecured",
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+                SelectServiceArgument.OPTION: "InsideUnsecured",
             },
             blocking=True,
         )
@@ -864,7 +861,10 @@ async def test_door_lock_mode_select_current_metadata_updated(
 
     state = hass.states.get(SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY)
     assert state
-    assert state.attributes[ATTR_OPTIONS] == ALL_DOOR_LOCK_MODE_OPTIONS
+    assert (
+        state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
+        == ALL_DOOR_LOCK_MODE_OPTIONS
+    )
 
 
 async def test_door_lock_mode_select_previous_from_not_settable_mode(
@@ -899,8 +899,11 @@ async def test_door_lock_mode_select_previous_from_not_settable_mode(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_PREVIOUS,
-        {ATTR_ENTITY_ID: HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY, ATTR_CYCLE: False},
+        SelectService.SELECT_PREVIOUS,
+        {
+            TargetKey.ENTITY_ID: HOME_CONNECT_620_LOCK_MODE_SELECT_ENTITY,
+            SelectServiceArgument.CYCLE: False,
+        },
         blocking=True,
     )
 
@@ -926,10 +929,10 @@ async def test_door_lock_mode_select_unknown_option(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
-                ATTR_OPTION: "Unknown",
+                TargetKey.ENTITY_ID: SCHLAGE_BE469_LOCK_MODE_SELECT_ENTITY,
+                SelectServiceArgument.OPTION: "Unknown",
             },
             blocking=True,
         )
@@ -1152,8 +1155,8 @@ async def test_select_next_from_value(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_NEXT,
-        {ATTR_ENTITY_ID: entity_id},
+        SelectService.SELECT_NEXT,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 

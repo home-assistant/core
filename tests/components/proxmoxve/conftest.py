@@ -265,11 +265,18 @@ def mock_pve2_node(mock_proxmox_client: MagicMock) -> MagicMock:
     mock_proxmox_client.nodes.side_effect = lambda name: (
         node if name == "pve2" else default_node
     )
+    cluster_vm = {
+        **load_json_array_fixture("cluster/resources.json", DOMAIN)[0],
+        "id": "qemu/300",
+        "vmid": 300,
+        "name": "vm-pve2",
+        "node": "pve2",
+    }
     mock_proxmox_client.cluster_resources.resources = [
         resource
         for resource in mock_proxmox_client._all_cluster_resources
         if resource.node in ("pve1", "pve2")
-    ]
+    ] + ClusterResourcesCollection.from_dict({"resources": [cluster_vm]}).resources
     return node
 
 
