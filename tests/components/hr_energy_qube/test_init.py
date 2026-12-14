@@ -12,6 +12,7 @@ from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from . import async_shared_connections, setup_integration
@@ -121,3 +122,18 @@ async def test_setup_entry_link_settings_in_use(
         mock_config_entry.reason
         == "The Qube heat pump cannot be set up with these link settings: in use"
     )
+
+
+@pytest.mark.usefixtures("mock_qube_client")
+async def test_setup_entry_unrelated_error_is_not_link_settings_in_use(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test only the dedicated error is reported as link settings in use."""
+    with patch(
+        "homeassistant.components.hr_energy_qube.async_get_unit",
+        side_effect=HomeAssistantError("other"),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.reason is None
