@@ -87,7 +87,6 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     _quality = DEFAULT_QUALITY
     _attr_name = None
     _override_connection: bool | None = None
-    _monitoring: bool = True
 
     def __init__(
         self,
