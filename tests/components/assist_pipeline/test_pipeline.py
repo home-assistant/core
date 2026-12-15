@@ -2968,6 +2968,33 @@ async def test_waiting_phrase_before_empty_reply(
 
 
 @pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_failing_to_start_leaves_run_without_phrase(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the answer is spoken as usual when the phrase cannot start the stream."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        with patch(
+            "homeassistant.components.tts.get_engine_instance", return_value=None
+        ):
+            await _async_pass_waiting_phrase_delay(hass, freezer)
+        return WAITING_ANSWER
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+
+    assert "Could not speak waiting phrase" in caplog.text
+    assert not _started_streaming(run.events)
+    assert await _async_read_tts_stream(hass, run.events) == WAITING_ANSWER
+    assert len(_event_data(run.events, PipelineEventType.TTS_END)) == 1
+
+
+@pytest.mark.usefixtures("init_components")
 async def test_waiting_phrase_for_follow_up_agent(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

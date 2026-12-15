@@ -23,6 +23,7 @@ from homeassistant.components import (
 )
 from homeassistant.const import EntityStateAttribute
 from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     chat_session,
     device_registry as dr,
@@ -864,14 +865,37 @@ class _DefaultPipelineProcessor:
         _LOGGER.debug("Speaking waiting phrase: %s", phrase)
         # A paragraph break lets engines that split the text into sentences
         # speak the phrase before the answer arrives
-        self._async_start_response_stream(tts_input_stream, f"{phrase}\n\n")
-        self._spoke_waiting_phrase = True
+        try:
+            self._async_start_response_stream(tts_input_stream, f"{phrase}\n\n")
+        except HomeAssistantError as err:
+            _LOGGER.warning("Could not speak waiting phrase: %s", err)
+        else:
+            self._spoke_waiting_phrase = True
 
     @callback
     def _async_start_response_stream(
         self, tts_input_stream: asyncio.Queue[str | None], text: str = ""
     ) -> None:
         """Stream the response to text-to-speech, starting with the given text."""
+
+        async def tts_input_stream_generator() -> AsyncGenerator[str]:
+            """Yield TTS input stream."""
+            # Concatenate all existing queue items. This only happens once the
+            # stream is read, so a failure to set it leaves the queue untouched.
+            parts: list[str | None] = [text]
+            while not tts_input_stream.empty():
+                parts.append(tts_input_stream.get_nowait())
+            yield "".join(
+                # At this point parts is only strings,
+                # None indicates end of queue
+                cast(list[str], parts)
+            )
+            while (tts_input := await tts_input_stream.get()) is not None:
+                yield tts_input
+
+        if TYPE_CHECKING:
+            assert self.tts_stream is not None
+        self.tts_stream.async_set_message_stream(tts_input_stream_generator())
         self._streamed_response_text = True
 
         self.host.process_event(
@@ -882,27 +906,6 @@ class _DefaultPipelineProcessor:
                 },
             )
         )
-
-        async def tts_input_stream_generator() -> AsyncGenerator[str]:
-            """Yield TTS input stream."""
-            while (tts_input := await tts_input_stream.get()) is not None:
-                yield tts_input
-
-        # Concatenate all existing queue items
-        parts: list[str | None] = [text]
-        while not tts_input_stream.empty():
-            parts.append(tts_input_stream.get_nowait())
-        tts_input_stream.put_nowait(
-            "".join(
-                # At this point parts is only strings,
-                # None indicates end of queue
-                cast(list[str], parts)
-            )
-        )
-
-        if TYPE_CHECKING:
-            assert self.tts_stream is not None
-        self.tts_stream.async_set_message_stream(tts_input_stream_generator())
 
     def _get_all_targets_in_satellite_area(
         self,
