@@ -411,107 +411,98 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Manage initial options."""
-        # abort if entry is not loaded
-        if self._get_entry().state is not ConfigEntryState.LOADED:
+        entry = self._get_entry()
+        if entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
-        options = self.options
-        errors: dict[str, str] = {}
+        if user_input is None:
+            return await self._async_show_init_form(entry)
 
-        hass_apis: list[SelectOptionDict] = [
-            SelectOptionDict(
-                label=api.name,
-                value=api.id,
+        if user_input.get(CONF_LLM_HASS_API) is None:
+            user_input.pop(CONF_LLM_HASS_API, None)
+            self.options.pop(CONF_LLM_HASS_API, None)
+
+        if user_input.get(CONF_RECOMMENDED):
+            return self._save_subentry(user_input)
+
+        self.options.update(user_input)
+        if user_input.get(CONF_CHAT_MODEL) in UNSUPPORTED_MODELS:
+            return await self._async_show_init_form(
+                entry, errors={CONF_CHAT_MODEL: "model_not_supported"}
             )
-            for api in llm.async_get_apis(self.hass)
-        ]
-        if suggested_llm_apis := options.get(CONF_LLM_HASS_API):
-            if isinstance(suggested_llm_apis, str):
-                suggested_llm_apis = [suggested_llm_apis]
-            valid_apis = {api.id for api in llm.async_get_apis(self.hass)}
-            options[CONF_LLM_HASS_API] = [
-                api for api in suggested_llm_apis if api in valid_apis
-            ]
 
+        return await self.async_step_model()
+
+    async def _async_show_init_form(
+        self, entry: OpenAIConfigEntry, *, errors: dict[str, str] | None = None
+    ) -> SubentryFlowResult:
+        """Show the settings available for this account."""
+        options = self.options
         step_schema: VolDictType = {}
 
         if self._is_new:
-            if self._subentry_type == "ai_task_data":
-                default_name = DEFAULT_AI_TASK_NAME
-            else:
-                default_name = DEFAULT_CONVERSATION_NAME
+            default_name = (
+                DEFAULT_AI_TASK_NAME
+                if self._subentry_type == "ai_task_data"
+                else DEFAULT_CONVERSATION_NAME
+            )
             step_schema[probatio.Required(CONF_NAME, default=default_name)] = str
 
         if self._subentry_type == "conversation":
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_PROMPT,
-                        description={
-                            "suggested_value": options.get(
-                                CONF_PROMPT, llm.DEFAULT_INSTRUCTIONS_PROMPT
-                            )
-                        },
-                    ): TemplateSelector(),
-                    probatio.Optional(CONF_LLM_HASS_API): SelectSelector(
-                        SelectSelectorConfig(
-                            options=hass_apis,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    ),
-                }
-            )
+            self._add_conversation_settings(step_schema)
 
-        entry = self._get_entry()
         if uses_chatgpt(entry):
-            if user_input is None:
-                try:
-                    models = await async_chatgpt_models(entry.runtime_data)
-                except openai.AuthenticationError, ChatGPTPlanAuthFatalError:
-                    entry.async_start_reauth(self.hass)
-                    return self.async_abort(reason="invalid_auth")
-                except openai.OpenAIError, ChatGPTPlanAuthError:
-                    return self.async_abort(reason="catalog_unavailable")
-                if options.get(CONF_CHAT_MODEL) not in {m["value"] for m in models}:
-                    options[CONF_CHAT_MODEL] = models[0]["value"]
-                step_schema[probatio.Required(CONF_CHAT_MODEL)] = _model_selector(
-                    models
-                )
+            try:
+                models = await async_chatgpt_models(entry.runtime_data)
+            except openai.AuthenticationError, ChatGPTPlanAuthFatalError:
+                entry.async_start_reauth(self.hass)
+                return self.async_abort(reason="invalid_auth")
+            except openai.OpenAIError, ChatGPTPlanAuthError:
+                return self.async_abort(reason="catalog_unavailable")
+            if options.get(CONF_CHAT_MODEL) not in {m["value"] for m in models}:
+                options[CONF_CHAT_MODEL] = models[0]["value"]
+            step_schema[probatio.Required(CONF_CHAT_MODEL)] = _model_selector(models)
         else:
             self._add_api_settings(step_schema)
-
-        if user_input is not None:
-            if user_input.get(CONF_LLM_HASS_API) is None:
-                user_input.pop(CONF_LLM_HASS_API, None)
-
-            if user_input.get(CONF_RECOMMENDED):
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=user_input.pop(CONF_NAME),
-                        data=user_input,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    data=user_input,
-                )
-
-            if user_input.get(CONF_CHAT_MODEL) in UNSUPPORTED_MODELS:
-                errors[CONF_CHAT_MODEL] = "model_not_supported"
-
-            options.update(user_input)
-            if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
-                options.pop(CONF_LLM_HASS_API)
-            if not errors:
-                return await self.async_step_model()
 
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(step_schema), options
             ),
-            errors=errors,
+            errors=errors or {},
+        )
+
+    def _add_conversation_settings(self, step_schema: VolDictType) -> None:
+        """Add the prompt and available Home Assistant tools."""
+        apis = llm.async_get_apis(self.hass)
+        suggested = self.options.get(CONF_LLM_HASS_API)
+        if isinstance(suggested, str):
+            suggested = [suggested]
+        if suggested:
+            valid_apis = {api.id for api in apis}
+            self.options[CONF_LLM_HASS_API] = [
+                api for api in suggested if api in valid_apis
+            ]
+
+        step_schema[
+            probatio.Optional(
+                CONF_PROMPT,
+                description={
+                    "suggested_value": self.options.get(
+                        CONF_PROMPT, llm.DEFAULT_INSTRUCTIONS_PROMPT
+                    )
+                },
+            )
+        ] = TemplateSelector()
+        step_schema[probatio.Optional(CONF_LLM_HASS_API)] = SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(label=api.name, value=api.id) for api in apis
+                ],
+                multiple=True,
+                mode=SelectSelectorMode.LIST,
+            )
         )
 
     def _add_api_settings(self, step_schema: VolDictType) -> None:
@@ -767,16 +758,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
 
             options.update(user_input)
             if not errors:
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=options.pop(CONF_NAME),
-                        data=options,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    data=options,
-                )
+                return self._save_subentry(options)
 
         return self.async_show_form(
             step_id="model",
@@ -784,6 +766,14 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 probatio.Schema(step_schema), options
             ),
             errors=errors,
+        )
+
+    def _save_subentry(self, data: dict[str, Any]) -> SubentryFlowResult:
+        """Create or update a subentry with the selected settings."""
+        if self._is_new:
+            return self.async_create_entry(title=data.pop(CONF_NAME), data=data)
+        return self.async_update_and_abort(
+            self._get_entry(), self._get_reconfigure_subentry(), data=data
         )
 
     def _get_reasoning_options(self, model: str) -> list[str]:

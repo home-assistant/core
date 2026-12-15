@@ -773,6 +773,29 @@ async def test_form_invalid_auth(
 @pytest.mark.parametrize(
     ("current_options", "new_options", "expected_options"),
     [
+        pytest.param(
+            {CONF_LLM_HASS_API: ["assist"]},
+            ({CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "gpt-5.4"}, {}),
+            {**DEFAULT_MODEL_OPTIONS, CONF_CHAT_MODEL: "gpt-5.4"},
+            id="remove-omitted-tools",
+        ),
+        pytest.param(
+            {CONF_LLM_HASS_API: ["assist"]},
+            (
+                {
+                    CONF_RECOMMENDED: False,
+                    CONF_CHAT_MODEL: "gpt-5.4",
+                    CONF_LLM_HASS_API: [],
+                },
+                {},
+            ),
+            {
+                **DEFAULT_MODEL_OPTIONS,
+                CONF_CHAT_MODEL: "gpt-5.4",
+                CONF_LLM_HASS_API: [],
+            },
+            id="preserve-empty-tool-selection",
+        ),
         (  # Test clearing every llm api is stored as an empty list
             {
                 CONF_RECOMMENDED: True,
