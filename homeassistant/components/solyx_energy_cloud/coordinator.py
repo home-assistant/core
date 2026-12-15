@@ -1,8 +1,7 @@
 """Coordinator file that handles data updates for Solyx Energy device entities."""
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 import logging
 from typing import override
@@ -112,21 +111,15 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
 
     async def async_set_operating_mode(self, device_id: str, mode: str) -> None:
         """Push a new operating mode for a Nymo device to the Solyx Energy cloud."""
-        await self._async_set_attribute(
-            device_id,
-            ATTRIBUTE_OPERATING_MODE,
-            mode,
-            lambda data: replace(data, operating_mode=mode),
-        )
+        await self._async_set_attribute(device_id, ATTRIBUTE_OPERATING_MODE, mode)
 
     async def _async_set_attribute(
         self,
         device_id: str,
         attribute_name: str,
         value: object,
-        update_data_fn: Callable[[SolyxEnergyData], SolyxEnergyData],
     ) -> None:
-        """Push data from a device entity to the Solyx cloud platform and optimistically apply it."""
+        """Push data from a device entity to the Solyx cloud platform, then refresh once the change has settled."""
         try:
             _LOGGER.debug(
                 "Updating attribute %s of device %s to %s",
@@ -147,6 +140,6 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
                 translation_domain=DOMAIN, translation_key="write_failed"
             ) from err
 
-        # Wait for Solyx Energy cloud to settle the change, refresh then shows the operating mode the cloud actually reports.
+        # Wait for Solyx Energy cloud to settle the change. The refresh then shows the value the cloud actually reports.
         await asyncio.sleep(DATA_SETTLE_SECONDS)
         await self.async_request_refresh()
