@@ -6,7 +6,8 @@ from dataclasses import dataclass
 import logging
 from typing import override
 
-from arcam.fmj.client import AmxDuetResponse, Client, ResponsePacket
+from arcam.fmj.client import Client
+from arcam.fmj.commands import CommandCodes
 from arcam.fmj.errors import ConnectionFailed, NotConnectedException
 from arcam.fmj.state import State
 
@@ -88,13 +89,9 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
             self.update_in_progress = False
 
     @callback
-    def _async_notify_packet(self, packet: ResponsePacket | AmxDuetResponse) -> None:
-        """Packet callback to detect changes to state."""
-        if (
-            not isinstance(packet, ResponsePacket)
-            or packet.zn != self.state.zn
-            or self.update_in_progress
-        ):
+    def _async_notify_state(self, cc: CommandCodes) -> None:
+        """State callback to detect changes to state."""
+        if self.update_in_progress:
             return
 
         self.async_update_listeners()
@@ -105,7 +102,7 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         async with self.state:
             self.hass.async_create_task(self.async_refresh())
             try:
-                with self.client.listen(self._async_notify_packet):
+                with self.state.listen(self._async_notify_state):
                     yield
             finally:
                 self.hass.async_create_task(self.async_refresh())

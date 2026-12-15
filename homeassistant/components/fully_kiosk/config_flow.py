@@ -178,7 +178,11 @@ class FullyKioskConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle a flow initialized by MQTT discovery."""
         device_info: dict[str, Any] = json.loads(discovery_info.payload)
-        device_id: str = device_info["deviceId"]
+        device_id: str | None = device_info.get("deviceId") or device_info.get(
+            "deviceID"
+        )
+        if device_id is None:
+            return self.async_abort(reason="invalid_discovery_info")
         await self.async_set_unique_id(device_id)
         self._abort_if_unique_id_configured()
 

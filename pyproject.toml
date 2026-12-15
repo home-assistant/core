@@ -50,7 +50,7 @@ dependencies = [
   "hass-nabucasa==2.10.0",
   # When bumping httpx2, please check the version pins of
   # anyio and h11 in gen_requirements_all
-  "httpx2==2.18.0",
+  "httpx2==2.18.1",
   "home-assistant-bluetooth==2.0.0",
   "ifaddr==0.2.0",
   "Jinja2==3.1.6",
@@ -75,7 +75,7 @@ dependencies = [
   "meteorjson-orjson==0.1.0",
   "packaging>=23.1",
   "psutil-home-assistant==0.0.1",
-  "python-slugify==9.2.0",
+  "python-slugify==9.2.1",
   "PyYAML==6.0.4",
   "requests==2.34.2",
   "securetar==2026.10.0",

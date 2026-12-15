@@ -114,7 +114,7 @@ async def test_sub_channel_number(
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
 
-    entity_id = f"{Platform.NUMBER}.{TEST_CAM_NAME}_guard_return_time"
+    entity_id = f"{Platform.NUMBER}.{TEST_CAM_NAME}_lens_1_guard_return_time"
     guard_ids = [
         eid for eid in hass.states.async_entity_ids(NUMBER_DOMAIN) if "guard" in eid
     ]

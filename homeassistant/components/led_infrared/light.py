@@ -187,7 +187,6 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
     _attr_has_entity_name = True
     _attr_name = None
     _attr_supported_color_modes = {ColorMode.ONOFF}
-    _attr_supported_features = LightEntityFeature.EFFECT
     _attr_translation_key = "light"
 
     def __init__(
@@ -205,6 +204,8 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
         ) + SUPPORTED_COLORS.get(device_type, [])
         self._unsupported_effects = UNSUPPORTED_EFFECTS.get(device_type, ())
         self._runtime_data = entry.runtime_data
+        if self._attr_effect_list:
+            self._attr_supported_features = LightEntityFeature.EFFECT
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
