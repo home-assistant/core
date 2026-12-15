@@ -2459,6 +2459,57 @@ async def test_waiting_phrase_before_streamed_answer(
 
 
 @pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_audio_before_answer(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the audio of the phrase is there while the agent still holds its answer."""
+    agent_waiting = asyncio.Event()
+    release_answer = asyncio.Event()
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        agent_waiting.set()
+        await release_answer.wait()
+        await _stream_answer(chat_log, agent_id, ["It is ", "25 degrees."])
+        return WAITING_ANSWER
+
+    pipeline_input, run = await _async_prepare_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity
+    )
+    with _patch_converse(_mock_agent_converse(hass, behavior)):
+        task = hass.async_create_background_task(
+            pipeline_input.execute(), "waiting phrase run"
+        )
+        try:
+            async with asyncio.timeout(1):
+                await agent_waiting.wait()
+            stream = tts.async_get_stream(
+                hass, run.events[0].data["tts_output"]["token"]
+            )
+            assert stream is not None
+            audio = stream.async_stream_result()
+
+            async def read_first_chunk() -> bytes:
+                return await anext(audio)
+
+            first_chunk = hass.async_create_background_task(
+                read_first_chunk(), "first audio chunk"
+            )
+            await _async_pass_waiting_phrase_delay(hass, freezer)
+            audio_before_answer = first_chunk.done()
+        finally:
+            release_answer.set()
+        await task
+
+    assert audio_before_answer
+    assert first_chunk.result() == f"{WAITING_PHRASE}\n\n".encode()
+    assert run.received_tts[0] == f"{WAITING_PHRASE}\n\n"
+    assert "".join([chunk.decode() async for chunk in audio]) == WAITING_ANSWER
+
+
+@pytest.mark.usefixtures("init_components")
 async def test_waiting_phrase_is_picked_at_random(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
