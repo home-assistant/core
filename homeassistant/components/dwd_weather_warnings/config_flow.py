@@ -37,16 +37,28 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
             elif CONF_REGION_IDENTIFIER in user_input:
                 # Validate region identifier using the API
                 identifier = user_input[CONF_REGION_IDENTIFIER]
-
-                if not await self.hass.async_add_executor_job(
+                api = await self.hass.async_add_executor_job(
                     DwdWeatherWarningsAPI, identifier
-                ):
+                )
+
+                if not api:
                     errors["base"] = "invalid_identifier"
 
                 if not errors:
                     # Set the unique ID for this config entry.
                     await self.async_set_unique_id(identifier)
                     self._abort_if_unique_id_configured()
+
+                    for entry in self._async_current_entries():
+                        existing_identifier = entry.data.get(CONF_REGION_IDENTIFIER)
+                        if existing_identifier is None:
+                            continue
+
+                        existing_api = await self.hass.async_add_executor_job(
+                            DwdWeatherWarningsAPI, existing_identifier
+                        )
+                        if existing_api and existing_api.warncell_id == api.warncell_id:
+                            return self.async_abort(reason="already_configured")
 
                     return self.async_create_entry(title=identifier, data=user_input)
             else:  # CONF_REGION_DEVICE_TRACKER

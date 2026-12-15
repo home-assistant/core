@@ -172,6 +172,41 @@ async def test_config_flow_already_configured(
     assert result["reason"] == "already_configured"
 
 
+async def test_config_flow_already_configured_by_alias(
+    hass: HomeAssistant, mock_dwdwfsapi: MagicMock
+) -> None:
+    """Test aborting if an alias of a configured warncell is selected."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_REGION_DEVICE_TRACKER: "device_tracker.test_gps"},
+        unique_id="test_gps",
+    )
+    entry.add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_REGION_IDENTIFIER: "Stadt Koblenz"},
+        unique_id="Stadt Koblenz",
+    )
+    entry.add_to_hass(hass)
+    mock_dwdwfsapi.warncell_id = 807111000
+
+    # Start configuration of duplicate entry.
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
+    )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 @pytest.mark.usefixtures("mock_dwdwfsapi")
 async def test_config_flow_with_errors(hass: HomeAssistant) -> None:
     """Test error scenarios during the configuration."""
