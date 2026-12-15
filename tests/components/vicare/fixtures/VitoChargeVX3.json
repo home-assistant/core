@@ -54,6 +54,129 @@
       },
       "timestamp": "2025-09-29T16:45:15.994Z",
       "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/ess.transfer.charge.cumulated"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "################",
+      "feature": "photovoltaic.string",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "enabled": {
+          "type": "array",
+          "value": [0, 2]
+        }
+      },
+      "timestamp": "2026-10-29T00:55:37.635Z",
+      "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/photovoltaic.string"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "################",
+      "feature": "photovoltaic.string.0",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "name": {
+          "type": "string",
+          "value": "B"
+        }
+      },
+      "timestamp": "2026-10-29T00:55:37.635Z",
+      "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/photovoltaic.string.0"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "################",
+      "feature": "photovoltaic.string.0.power",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "value": {
+          "type": "number",
+          "unit": "kilowatt",
+          "value": 0
+        }
+      },
+      "timestamp": "2026-10-29T16:49:01.702Z",
+      "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/photovoltaic.string.0.power"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "################",
+      "feature": "photovoltaic.string.0.voltage",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "value": {
+          "type": "number",
+          "unit": "volt",
+          "value": 196.8
+        }
+      },
+      "timestamp": "2026-10-29T18:32:30.050Z",
+      "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/photovoltaic.string.0.voltage"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "################",
+      "feature": "photovoltaic.string.2",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "name": {
+          "type": "string",
+          "value": "A"
+        }
+      },
+      "timestamp": "2026-10-29T00:55:37.635Z",
+      "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/photovoltaic.string.2"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "################",
+      "feature": "photovoltaic.string.2.power",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "value": {
+          "type": "number",
+          "unit": "kilowatt",
+          "value": 0
+        }
+      },
+      "timestamp": "2026-10-29T16:49:39.047Z",
+      "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/photovoltaic.string.2.power"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "################",
+      "feature": "photovoltaic.string.2.voltage",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "value": {
+          "type": "number",
+          "unit": "volt",
+          "value": 192.8
+        }
+      },
+      "timestamp": "2026-10-29T18:32:30.050Z",
+      "uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/################/features/photovoltaic.string.2.voltage"
     }
   ]
 }

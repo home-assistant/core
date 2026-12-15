@@ -803,6 +803,7 @@ async def test_connection_check_reauth(
     assert flow["context"]["entry_id"] == mock_config_entry.entry_id
 
 
+@pytest.mark.freeze_time("2026-10-16T00:00:00Z")
 @pytest.mark.usefixtures("mock_init_component")
 async def test_connection_restore(
     mock_model_list: AsyncMock,

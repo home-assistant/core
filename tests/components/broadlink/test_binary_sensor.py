@@ -6,7 +6,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.broadlink.updater import BroadlinkThermostatUpdateManager
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -39,7 +39,10 @@ async def test_heating(
     assert entry.entity_category is None
     state = hass.states.get(ENTITY_ID)
     assert state.state == expected_state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.RUNNING
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.RUNNING
+    )
 
 
 async def test_heating_follows_device(

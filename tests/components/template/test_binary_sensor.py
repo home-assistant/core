@@ -22,12 +22,12 @@ from homeassistant import config_entries, setup
 from homeassistant.components import binary_sensor, template
 from homeassistant.components.template.const import BINARY_SENSOR_DEPRECATED_ATTRIBUTES
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, State
 from homeassistant.data_entry_flow import FlowResultType
@@ -802,7 +802,7 @@ async def test_available_without_availability_template(hass: HomeAssistant) -> N
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
 
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 @pytest.mark.parametrize(
@@ -838,7 +838,7 @@ async def test_availability_template(hass: HomeAssistant) -> None:
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
 
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 @pytest.mark.parametrize(
@@ -985,7 +985,8 @@ async def test_template_icon_validation_error(
 
     assert len(caplog.records) == 1
     assert caplog.records[0].message.startswith(
-        "Error validating template result 'invalid_icon' from template"
+        "Received invalid binary_sensor _attr_icon: invalid_icon for entity "
+        f"{TEST_BINARY_SENSOR.entity_id} from template"
     )
 
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)

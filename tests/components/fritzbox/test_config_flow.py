@@ -125,7 +125,7 @@ MOCK_SSDP_DATA = {
 def fritz_fixture() -> Mock:
     """Patch libraries."""
     with (
-        patch("homeassistant.components.fritzbox.async_setup_entry"),
+        patch("homeassistant.components.fritzbox.async_setup_entry", return_value=None),
         patch("homeassistant.components.fritzbox.config_flow.Fritzhome") as fritz,
     ):
         yield fritz

@@ -1,4 +1,4 @@
-"""Test Home Assistant config flow for BleBox devices."""
+"""Test Home Assistant config flow for BleBox."""
 
 from contextlib import AbstractContextManager
 from ipaddress import ip_address

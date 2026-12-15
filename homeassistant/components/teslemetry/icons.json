@@ -190,6 +190,16 @@
             }
           }
         }
+      },
+      "passenger_temp": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "split": "mdi:link-variant-off",
+              "sync": "mdi:link-variant"
+            }
+          }
+        }
       }
     },
     "cover": {
@@ -312,6 +322,9 @@
       }
     },
     "sensor": {
+      "ac_charging_energy_in": {
+        "default": "mdi:ev-station"
+      },
       "battery_energy_exported": {
         "default": "mdi:battery-arrow-down"
       },

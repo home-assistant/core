@@ -372,8 +372,19 @@ DEFAULT_WILL = {
     ATTR_RETAIN: DEFAULT_RETAIN,
 }
 
+DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX = (
+    "deprecated_device_tracker_state_topic_"
+)
+DEPRECATED_TILT_VALUES_ISSUE_PREFIX = "deprecated_tilt_values_"
 DOMAIN = "mqtt"
 INVALID_PLATFORM_CONFIG_ISSUE_PREFIX = "invalid_platform_config_"
+# Issues of manually configured items, they must be re-created on every setup and
+# reload, and need the config_entry_id of the MQTT entry
+YAML_ISSUE_PREFIXES = (
+    DEPRECATED_DEVICE_TRACKER_STATE_TOPIC_ISSUE_PREFIX,
+    DEPRECATED_TILT_VALUES_ISSUE_PREFIX,
+    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
+)
 LOGGER = logging.getLogger(__package__)
 
 MQTT_CONNECTION_STATE = "mqtt_connection_state"

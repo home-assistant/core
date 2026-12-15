@@ -340,11 +340,15 @@ def _setup_vicare_api(
     devices = []
     for device_config in _reachable_devices(device_config_list, probed):
         api = device_config.asAutoDetectDevice()
+        serial = get_device_serial(api)
+        if serial is None and device_config.getId().startswith("zigbee-"):
+            # A zigbee device's serial is its id, so a failed read cannot duplicate it.
+            serial = device_config.getId()
         devices.append(
             ViCareDevice(
                 config=device_config,
                 api=api,
-                serial=get_device_serial(api),
+                serial=serial,
                 name=get_device_name(api),
             )
         )

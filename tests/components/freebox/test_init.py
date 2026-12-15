@@ -120,24 +120,6 @@ async def test_setup_retries_when_the_router_cannot_be_reached(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_setup_import(hass: HomeAssistant, router: Mock) -> None:
-    """Test setup of integration from import."""
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_HOST: MOCK_HOST, CONF_PORT: MOCK_PORT},
-        unique_id=MOCK_HOST,
-        version=2,
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert hass.config_entries.async_entries() == unordered([entry, ANY])
-
-    assert router.call_count == 1
-    assert router().open.call_count == 1
-
-
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_unload_remove(
     hass: HomeAssistant,
@@ -326,3 +308,51 @@ async def test_home_device_label_sync(
     )
     assert device is not None
     assert device.name == "Détecteur cuisine"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("platform", "entity_id"),
+    [
+        pytest.param(
+            SENSOR_DOMAIN, "sensor.freebox_server_r2_connection_state", id="sensor"
+        ),
+        pytest.param(
+            BINARY_SENSOR_DOMAIN,
+            "binary_sensor.freebox_server_r2_raid_array_0_degraded",
+            id="raid",
+        ),
+        pytest.param(
+            BINARY_SENSOR_DOMAIN,
+            "binary_sensor.freebox_server_r2_ethernet_1_link",
+            id="lan_port_link",
+        ),
+        pytest.param(DT_DOMAIN, "device_tracker.freebox_server_r2", id="tracker"),
+    ],
+)
+async def test_unavailable_while_update_fails(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    router: Mock,
+    platform: str,
+    entity_id: str,
+) -> None:
+    """Test polled entities are unavailable while the Freebox does not answer."""
+    await setup_platform(hass, platform)
+    state = hass.states.get(entity_id).state
+    assert state != STATE_UNAVAILABLE
+
+    get_hosts_list = router().lan.get_hosts_list.side_effect
+    router().lan.get_hosts_list.side_effect = TimeoutError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    router().lan.get_hosts_list.side_effect = get_hosts_list
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == state

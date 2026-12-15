@@ -21,7 +21,11 @@ from tesla_fleet_api.tesla import EnergySite, VehicleFleet
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    RestoreDataUpdateCoordinator,
+    UpdateFailed,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, ENERGY_HISTORY_FIELDS, LOGGER, TeslaFleetState
@@ -135,7 +139,9 @@ class TeslaFleetCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._rate_limit_logged = False
 
 
-class TeslaFleetVehicleDataCoordinator(TeslaFleetCoordinator):
+class TeslaFleetVehicleDataCoordinator(
+    RestoreDataUpdateCoordinator[dict[str, Any]], TeslaFleetCoordinator
+):
     """Class to manage fetching data from the TeslaFleet API."""
 
     config_entry: TeslaFleetConfigEntry
@@ -158,10 +164,12 @@ class TeslaFleetVehicleDataCoordinator(TeslaFleetCoordinator):
             LOGGER,
             config_entry=config_entry,
             name="Tesla Fleet Vehicle",
+            storage_key=api.vin,
             update_interval=VEHICLE_INTERVAL,
         )
         self.api = api
-        self.data = flatten(product)
+        # Restored data is set in super().__init__, fresh product fields win
+        self.data = {**(self.data or {}), **flatten(product)}
         self.updated_once = False
         self.last_active = time()
         self.endpoints = (

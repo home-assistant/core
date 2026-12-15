@@ -1,8 +1,10 @@
 """Support for Bosch Alarm Panel."""
 
+from collections.abc import Awaitable
 from typing import override
 
 from bosch_alarm_mode2 import Panel
+from bosch_alarm_mode2.connection import NackError
 
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntity,
@@ -10,8 +12,10 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelState,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .entity import BoschAlarmAreaEntity
 from .types import BoschAlarmConfigEntry
 
@@ -88,17 +92,36 @@ class AreaAlarmControlPanel(BoschAlarmAreaEntity, AlarmControlPanelEntity):
             return AlarmControlPanelState.ARMED_AWAY
         return None
 
+    async def _send_area_command(
+        self, command: Awaitable[None], translation_key: str
+    ) -> None:
+        """Send an arming command, raising a readable error if the panel refuses it."""
+        try:
+            await command
+        except NackError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=translation_key,
+                translation_placeholders={"area": self._area.name},
+            ) from err
+
     @override
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         """Disarm this panel."""
-        await self.panel.area_disarm(self._area_id)
+        await self._send_area_command(
+            self.panel.area_disarm(self._area_id), "disarm_failed"
+        )
 
     @override
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
         """Send arm home command."""
-        await self.panel.area_arm_part(self._area_id)
+        await self._send_area_command(
+            self.panel.area_arm_part(self._area_id), "arm_failed"
+        )
 
     @override
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
         """Send arm away command."""
-        await self.panel.area_arm_all(self._area_id)
+        await self._send_area_command(
+            self.panel.area_arm_all(self._area_id), "arm_failed"
+        )

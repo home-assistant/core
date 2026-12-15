@@ -1,7 +1,7 @@
 """Test the Z-Wave JS button entities."""
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -138,6 +138,62 @@ async def test_notification_idle_button(
         "property": "Home Security",
         "propertyKey": "Cover status",
     }
+
+
+async def test_notification_idle_buttons_same_value_different_endpoints(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    shelly_qnsh_001P10_shutter: Node,
+    integration: MockConfigEntry,
+    platforms: list[Platform],
+) -> None:
+    """Test enabled idle buttons keep their unique IDs after a reload.
+
+    The node has the same Notification value on endpoints 1 and 2, so the
+    idle buttons must not be moved between the endpoints.
+    """
+    base_unique_id = (
+        f"{client.driver.controller.home_id}.{shelly_qnsh_001P10_shutter.node_id}-113"
+    )
+    unique_id_1 = f"{base_unique_id}-1-Heat Alarm-Heat sensor status.notification_idle"
+    unique_id_2 = f"{base_unique_id}-2-Heat Alarm-Heat sensor status.notification_idle"
+    entity_id_1 = entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, unique_id_1
+    )
+    entity_id_2 = entity_registry.async_get_entity_id(
+        BUTTON_DOMAIN, DOMAIN, unique_id_2
+    )
+    assert entity_id_1
+    assert entity_id_2
+    unique_ids = {
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+    }
+
+    entity_registry.async_update_entity(entity_id_1, disabled_by=None)
+    entity_registry.async_update_entity(entity_id_2, disabled_by=None)
+    with patch("homeassistant.components.zwave_js.PLATFORMS", platforms):
+        async_fire_time_changed(
+            hass,
+            dt_util.utcnow() + timedelta(seconds=RELOAD_AFTER_UPDATE_DELAY + 1),
+        )
+        await hass.async_block_till_done()
+
+    entity_entry_1 = entity_registry.async_get(entity_id_1)
+    assert entity_entry_1
+    assert entity_entry_1.unique_id == unique_id_1
+    entity_entry_2 = entity_registry.async_get(entity_id_2)
+    assert entity_entry_2
+    assert entity_entry_2.unique_id == unique_id_2
+    assert {
+        entry.unique_id
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, integration.entry_id
+        )
+    } == unique_ids
 
 
 @pytest.mark.usefixtures("wallmote_central_scene", "integration")
