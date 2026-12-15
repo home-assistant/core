@@ -1857,6 +1857,31 @@ async def test_setup_uses_certificate_on_certificate_set_to_auto_and_insecure(
 
 
 @pytest.mark.parametrize(
+    "mqtt_config_entry_data",
+    [
+        {
+            "broker": "test-broker",
+            "socket": "/share/mosquitto/mosquitto.sock",
+            "use_unix_socket": True,
+            "certificate": "auto",
+            "tls_insecure": True,
+        }
+    ],
+)
+async def test_setup_uses_unix_socket_and_ignores_tls_settings(
+    hass: HomeAssistant, mqtt_mock_entry: MqttMockHAClientGenerator
+) -> None:
+    """Test the unix socket is used, and TLS settings kept in the entry are not."""
+    with patch("homeassistant.components.mqtt.client.AsyncMQTTClient") as mock_client:
+        await mqtt_mock_entry()
+        await hass.async_block_till_done()
+
+    assert mock_client.call_args_list[0].kwargs["transport"] == "unix"
+    mock_client().tls_set.assert_not_called()
+    mock_client().tls_insecure_set.assert_not_called()
+
+
+@pytest.mark.parametrize(
     ("mqtt_config_entry_data", "client_id"),
     [
         (

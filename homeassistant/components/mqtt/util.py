@@ -1,7 +1,7 @@
 """Utility functions for the MQTT integration."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from functools import lru_cache
 import logging
 import os
@@ -40,9 +40,12 @@ from .const import (
     ATTR_QOS,
     ATTR_RETAIN,
     ATTR_TOPIC,
+    CONF_BROKER,
     CONF_CERTIFICATE,
     CONF_CLIENT_CERT,
     CONF_CLIENT_KEY,
+    CONF_SOCKET,
+    CONF_USE_UNIX_SOCKET,
     DEFAULT_ENCODING,
     DEFAULT_QOS,
     DEFAULT_RETAIN,
@@ -58,6 +61,14 @@ TEMP_DIR_NAME = f"home-assistant-{DOMAIN}"
 _VALID_QOS_SCHEMA = probatio.All(probatio.Coerce(int), probatio.In([0, 1, 2]))
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def get_broker_address(config: Mapping[str, Any]) -> str:
+    """Return the broker host, or the socket path if the unix socket is used."""
+    address: str = config[
+        CONF_SOCKET if config.get(CONF_USE_UNIX_SOCKET) else CONF_BROKER
+    ]
+    return address
 
 
 class EnsureJobAfterCooldown:
