@@ -877,8 +877,8 @@ class _DefaultPipelineProcessor:
         self, tts_input_stream: asyncio.Queue[str | None], _now: datetime
     ) -> None:
         """Speak a waiting phrase unless the agent has started to answer."""
-        # Text in the queue is the start of an answer that is not streamed yet
-        if self._streamed_response_text or not tts_input_stream.empty():
+        # Words in the queue are the start of an answer that is not streamed yet
+        if self._streamed_response_text or self._queued_answer_text.strip():
             return
 
         phrase = random.choice(self.host.pipeline.waiting_phrases)

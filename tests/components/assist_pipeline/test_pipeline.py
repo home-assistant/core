@@ -3079,6 +3079,37 @@ async def test_waiting_phrase_error_already_streamed_is_spoken_once(
 
 
 @pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_after_whitespace_only_text(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test whitespace before a pause does not count as the start of the answer."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
+            yield {"role": "assistant"}
+            yield {"content": "\n\n"}
+            await _async_pass_waiting_phrase_delay(hass, freezer)
+            yield {"content": WAITING_ANSWER}
+
+        async for _content in chat_log.async_add_delta_content_stream(
+            agent_id, deltas()
+        ):
+            pass
+        return WAITING_ANSWER
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n\n\n{WAITING_ANSWER}"
+    )
+
+
+@pytest.mark.usefixtures("init_components")
 async def test_waiting_phrase_for_follow_up_agent(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
