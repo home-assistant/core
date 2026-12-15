@@ -4244,7 +4244,10 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             )
         if await async_hassio_socket_available(self.hass, discovery):
             return await self.async_step_hassio_connection()
-        return await self.async_step_hassio_network()
+        return self.async_create_entry(
+            title=self._addon_manager.addon_name,
+            data=get_hassio_broker_config(discovery, use_socket=False),
+        )
 
     async def async_step_addon(
         self, user_input: dict[str, Any] | None = None

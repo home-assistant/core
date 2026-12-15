@@ -954,10 +954,27 @@ async def test_subentry_migration_issue_removed(
     assert issue_registry.async_get_issue(DOMAIN, subentry_id) is None
 
 
+ADDON_DISCOVERY = {
+    "host": "core-mosquitto",
+    "port": 1884,
+    "username": "mock-user",
+    "password": "mock-pass",
+}
+SOCKET_ENTRY_DATA = {
+    CONF_BROKER: "core-mosquitto",
+    "port": 1883,
+    "username": "old-user",
+    "password": "old-pass",
+    "socket": "/share/core-mosquitto/mosquitto.sock",
+    "use_unix_socket": True,
+}
+
+
 @pytest.mark.parametrize(
-    ("addon_error", "expected_type", "expected_data"),
+    ("discovery", "addon_error", "expected_type", "expected_data"),
     [
         pytest.param(
+            ADDON_DISCOVERY,
             None,
             "create_entry",
             {
@@ -971,17 +988,25 @@ async def test_subentry_migration_issue_removed(
             id="switch_to_network",
         ),
         pytest.param(
+            ADDON_DISCOVERY,
             AddonError,
             "abort",
-            {
-                CONF_BROKER: "core-mosquitto",
-                "port": 1883,
-                "username": "old-user",
-                "password": "old-pass",
-                "socket": "/share/core-mosquitto/mosquitto.sock",
-                "use_unix_socket": True,
-            },
+            SOCKET_ENTRY_DATA,
             id="discovery_unavailable",
+        ),
+        pytest.param(
+            ADDON_DISCOVERY | {"host": "other-broker"},
+            None,
+            "abort",
+            SOCKET_ENTRY_DATA,
+            id="broker_changed",
+        ),
+        pytest.param(
+            {k: v for k, v in ADDON_DISCOVERY.items() if k != "password"},
+            None,
+            "abort",
+            SOCKET_ENTRY_DATA,
+            id="credentials_missing",
         ),
     ],
 )
@@ -990,24 +1015,14 @@ async def test_unix_socket_unavailable_fix_flow(
     mqtt_mock_entry: MqttMockHAClientGenerator,
     issue_registry: ir.IssueRegistry,
     hass_client: ClientSessionGenerator,
+    discovery: dict[str, Any],
     addon_error: type[Exception] | None,
     expected_type: str,
     expected_data: dict[str, Any],
 ) -> None:
     """Test the repair flow switches the MQTT connection back to the network."""
     assert await async_setup_component(hass, "repairs", {})
-    entry = await _async_setup_entry(
-        hass,
-        mqtt_mock_entry,
-        {
-            CONF_BROKER: "core-mosquitto",
-            "port": 1883,
-            "username": "old-user",
-            "password": "old-pass",
-            "socket": "/share/core-mosquitto/mosquitto.sock",
-            "use_unix_socket": True,
-        },
-    )
+    entry = await _async_setup_entry(hass, mqtt_mock_entry, SOCKET_ENTRY_DATA)
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -1021,13 +1036,7 @@ async def test_unix_socket_unavailable_fix_flow(
     )
     addon_manager = MagicMock()
     addon_manager.async_get_addon_discovery_info = AsyncMock(
-        return_value={
-            "host": "core-mosquitto",
-            "port": 1884,
-            "username": "mock-user",
-            "password": "mock-pass",
-        },
-        side_effect=addon_error,
+        return_value=discovery, side_effect=addon_error
     )
 
     client = await hass_client()

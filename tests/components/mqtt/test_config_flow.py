@@ -925,6 +925,7 @@ async def test_addon_flow_socket_not_reachable(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].data == ADD_ON_TCP_SOCKET_ENTRY_DATA
     assert len(mock_finish_setup.mock_calls) == 1
+    mock_try_connection_success.connect_async.assert_called_once()
 
 
 @pytest.mark.usefixtures(

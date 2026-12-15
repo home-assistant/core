@@ -144,6 +144,10 @@ class MQTTUnixSocketUnavailable(RepairsFlow):
                 ).async_get_addon_discovery_info()
             except AddonError:
                 return self.async_abort(reason="discovery_unavailable")
+            if discovery[CONF_HOST] != self.broker or not (
+                discovery.get(CONF_USERNAME) and discovery.get(CONF_PASSWORD)
+            ):
+                return self.async_abort(reason="discovery_unavailable")
             entry = self.hass.config_entries.async_get_entry(self.entry_id)
             if TYPE_CHECKING:
                 assert entry is not None
