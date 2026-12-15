@@ -611,7 +611,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         )
         if (session := _active_session(vehicle, settings)) is None:
             raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="no_active_session"
+                translation_domain=DOMAIN, translation_key="no_smart_charge_session"
             )
         if TYPE_CHECKING:
             assert session.target_battery_level is not None

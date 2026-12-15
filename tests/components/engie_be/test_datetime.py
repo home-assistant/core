@@ -77,7 +77,7 @@ def entity_id_of(hass: HomeAssistant, vehicle_id: int) -> str:
     """Return the entity id of a vehicle's departure time entity."""
     entity_registry = er.async_get(hass)
     entity_id = entity_registry.async_get_entity_id(
-        "datetime", "engie_be", f"{vehicle_id}_departure_time"
+        "datetime", "engie_be", f"{vehicle_id}_smart_charge_departure_time"
     )
     assert entity_id is not None
     return entity_id
@@ -624,7 +624,7 @@ async def test_vehicle_without_smart_charging_gets_no_entity(
 ) -> None:
     """Test a vehicle without Smart Charge support gets no departure time entity."""
     await setup_entry(hass, mock_config_entry)
-    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_departure_time"
+    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_smart_charge_departure_time"
     assert entity_registry.async_get_entity_id("datetime", DOMAIN, unique_id) is None
     assert (
         device_registry.async_get_device_by_identifier(
@@ -648,7 +648,7 @@ async def test_entity_added_when_smart_charging_supported(
     """Test a vehicle gets its entity once ENGIE reports Smart Charge support."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
-    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_departure_time"
+    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_smart_charge_departure_time"
     assert entity_registry.async_get_entity_id("datetime", DOMAIN, unique_id) is None
 
     client.async_get_electric_vehicles.return_value = (

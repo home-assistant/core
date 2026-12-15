@@ -31,8 +31,8 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'departure_time',
-    'unique_id': '10001_departure_time',
+    'translation_key': 'smart_charge_departure_time',
+    'unique_id': '10001_smart_charge_departure_time',
     'unit_of_measurement': None,
   })
 # ---
@@ -82,8 +82,8 @@
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'departure_time',
-    'unique_id': '10002_departure_time',
+    'translation_key': 'smart_charge_departure_time',
+    'unique_id': '10002_smart_charge_departure_time',
     'unit_of_measurement': None,
   })
 # ---

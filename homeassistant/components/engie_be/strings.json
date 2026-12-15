@@ -70,7 +70,7 @@
       }
     },
     "datetime": {
-      "departure_time": {
+      "smart_charge_departure_time": {
         "name": "Smart Charge departure time"
       }
     },
@@ -384,13 +384,10 @@
     "cannot_connect": {
       "message": "There was a connection error connecting to the API. Try again later."
     },
-    "departure_too_far": {
-      "message": "The departure time can be at most {days} days ahead."
-    },
     "invalid_auth": {
       "message": "Authentication with ENGIE Belgium failed. Please reauthenticate."
     },
-    "no_active_session": {
+    "no_smart_charge_session": {
       "message": "The vehicle has no active Smart Charge session."
     },
     "remove_device_active_agreement": {
@@ -404,6 +401,9 @@
     },
     "remove_device_vehicles_unknown": {
       "message": "The vehicles of your ENGIE account could not be checked. Try again once ENGIE Belgium is reachable."
+    },
+    "smart_charge_departure_too_far": {
+      "message": "The departure time can be at most {days} days ahead."
     }
   },
   "selector": {

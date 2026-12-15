@@ -82,7 +82,7 @@ class EngieBeDepartureTime(
 
     _attr_attribution = ATTRIBUTION
     _attr_has_entity_name = True
-    _attr_translation_key = "departure_time"
+    _attr_translation_key = "smart_charge_departure_time"
 
     def __init__(
         self,
@@ -93,7 +93,7 @@ class EngieBeDepartureTime(
         super().__init__(coordinator)
         self._vehicle_id = vehicle_id
         vehicle = coordinator.data[vehicle_id].vehicle
-        self._attr_unique_id = f"{vehicle_id}_departure_time"
+        self._attr_unique_id = f"{vehicle_id}_smart_charge_departure_time"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{VEHICLE_DEVICE_PREFIX}{vehicle_id}")},
             manufacturer=vehicle.brand_name,
@@ -120,7 +120,7 @@ class EngieBeDepartureTime(
         if value > dt_util.utcnow() + MAX_DEPARTURE_AHEAD:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
-                translation_key="departure_too_far",
+                translation_key="smart_charge_departure_too_far",
                 translation_placeholders={"days": str(MAX_DEPARTURE_AHEAD.days)},
             )
         await self.coordinator.async_set_departure_time(self._vehicle_id, value)

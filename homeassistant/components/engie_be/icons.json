@@ -6,7 +6,7 @@
       }
     },
     "datetime": {
-      "departure_time": {
+      "smart_charge_departure_time": {
         "default": "mdi:calendar-clock"
       }
     },
