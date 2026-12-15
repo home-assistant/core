@@ -10,9 +10,11 @@ from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     MediaPlayerService,
     MediaPlayerServiceArgument,
+    MediaPlayerState,
 )
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_START,
+    STATE_UNAVAILABLE,
     EntityStateAttribute,
     TargetKey,
 )
@@ -55,6 +57,7 @@ def mock_device(device_name: str | None) -> MagicMock:
     device.name = device_name
     device.state = "Playing"
     device.supports_remote_control = True
+    device.is_active = True
     device.username = "user"
     device.media_id = None
     device.media_type = None
@@ -82,18 +85,23 @@ def mock_device(device_name: str | None) -> MagicMock:
 
 
 @pytest.fixture
-def mock_emby_server(mock_device: MagicMock) -> Generator[MagicMock]:
-    """Mock the Emby server."""
+def mock_emby_server_class(mock_device: MagicMock) -> Generator[MagicMock]:
+    """Mock the Emby server class."""
     with patch(
         "homeassistant.components.emby.media_player.EmbyServer", autospec=True
     ) as server_class:
-        server = server_class.return_value
-        server.devices = {DEVICE_ID: mock_device}
-        yield server
+        server_class.return_value.devices = {DEVICE_ID: mock_device}
+        server_class.return_value.connected = True
+        yield server_class
 
 
 @pytest.fixture
-async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
+def mock_emby_server(mock_emby_server_class: MagicMock) -> MagicMock:
+    """Mock the Emby server."""
+    return mock_emby_server_class.return_value
+
+
+async def setup_platform(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
     """Set up the Emby platform and add the mocked device."""
     assert await async_setup_component(
         hass,
@@ -107,6 +115,66 @@ async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
     new_devices_callback = mock_emby_server.add_new_devices_callback.call_args[0][0]
     new_devices_callback(None)
     await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def setup_emby(hass: HomeAssistant, mock_emby_server: MagicMock) -> None:
+    """Set up the Emby platform with a connected server."""
+    await setup_platform(hass, mock_emby_server)
+
+
+@pytest.mark.usefixtures("setup_emby")
+async def test_availability_follows_connection(
+    hass: HomeAssistant, mock_emby_server: MagicMock
+) -> None:
+    """Test that the entity is unavailable while the server connection is down."""
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    connection_callback = mock_emby_server.add_connection_callback.call_args[0][0]
+
+    mock_emby_server.connected = False
+    connection_callback(False)
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_emby_server.connected = True
+    connection_callback(True)
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+
+
+@pytest.mark.usefixtures("setup_emby")
+async def test_availability_follows_session(
+    hass: HomeAssistant, mock_device: MagicMock, mock_emby_server: MagicMock
+) -> None:
+    """Test that the entity is unavailable while its session is inactive."""
+    update_callback = mock_emby_server.add_update_callback.call_args[0][0]
+    new_devices_callback = mock_emby_server.add_new_devices_callback.call_args[0][0]
+
+    # pyEmby marks the device inactive before calling its update callback
+    mock_device.is_active = False
+    update_callback(DEVICE_ID)
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_device.is_active = True
+    new_devices_callback(None)
+    update_callback(DEVICE_ID)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    assert hass.states.async_entity_ids(MEDIA_PLAYER_DOMAIN) == [ENTITY_ID]
+
+
+async def test_unavailable_until_connected(
+    hass: HomeAssistant, mock_emby_server: MagicMock
+) -> None:
+    """Test that the entity is unavailable until the server connection is live."""
+    mock_emby_server.connected = False
+    await setup_platform(hass, mock_emby_server)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("setup_emby")
+async def test_server_created_without_loop(mock_emby_server_class: MagicMock) -> None:
+    """Test that the server is created without the deprecated loop argument."""
+    mock_emby_server_class.assert_called_once_with("localhost", "test-key", 8096, False)
 
 
 @pytest.mark.usefixtures("setup_emby")

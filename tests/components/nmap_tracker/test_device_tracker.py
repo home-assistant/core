@@ -230,3 +230,22 @@ async def test_restoring_client_name_without_device(
     assert device is not None
     assert device.name == "Old name"
     assert device.connections == {(dr.CONNECTION_NETWORK_MAC, "11:22:33:44:55:66")}
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_reload_with_missing_client(
+    hass: HomeAssistant,
+    mock_port_scanner: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a known client missing after reload is marked away."""
+    await _async_setup_at_startup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+    mock_port_scanner.scan.return_value = {"scan": {}}
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == STATE_NOT_HOME
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "phone"

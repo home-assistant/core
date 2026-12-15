@@ -36,6 +36,8 @@ VENTILATION_HOLDING: dict[int, list[int]] = {
     1048: [0, 1],  # carbon_dioxide.co2_measurement
     1066: [0, 2],  # ventilation.aktive_luefterstufe
     202: [0, 123],  # outside_temperature.temp_aussenluft (scale 0.001 -> 0.123)
+    1092: [0, 4175],  # supply fan output (41.75%)
+    1094: [0, 6325],  # extract fan output (63.25%)
     5002: [0, 4],  # ventilation.betriebsart: Automatikbetrieb
     5016: [0, 21000],  # room_temperature.temp_raumluft_soll (-> 21.0)
 }
