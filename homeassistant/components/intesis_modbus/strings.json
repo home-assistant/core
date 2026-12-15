@@ -113,16 +113,31 @@
         "state_attributes": {
           "fan_mode": {
             "state": {
-              "powerful": "Powerful"
+              "medium_1": "Medium 1",
+              "medium_2": "Medium 2",
+              "powerful": "Powerful",
+              "speed_1": "Speed 1",
+              "speed_2": "Speed 2",
+              "speed_3": "Speed 3",
+              "speed_4": "Speed 4",
+              "speed_5": "Speed 5",
+              "speed_6": "Speed 6",
+              "speed_7": "Speed 7"
             }
           },
           "swing_mode": {
             "state": {
+              "auto": "[%key:common::state::auto%]",
+              "no_swing": "No swing",
               "position_1": "Position 1",
               "position_2": "Position 2",
               "position_3": "Position 3",
               "position_4": "Position 4",
-              "swing": "Swing"
+              "position_5": "Position 5",
+              "position_6": "Position 6",
+              "position_7": "Position 7",
+              "swing": "Swing",
+              "swirl": "Swirl"
             }
           }
         }
