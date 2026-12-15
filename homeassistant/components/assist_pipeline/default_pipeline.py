@@ -656,6 +656,9 @@ class _DefaultPipelineProcessor:
                 if chat_log_role != "assistant":
                     return
 
+                # Whitespace is not the start of an answer
+                received_text = bool(self._queued_answer_text.strip())
+
                 if content := delta.get("content"):
                     tts_input_stream.put_nowait(content)
                     last_assistant_content = content
@@ -673,7 +676,7 @@ class _DefaultPipelineProcessor:
                 # tool call.
 
                 # Tool call after we already received text
-                start_streaming = delta_character_count > 0 and delta.get("tool_calls")
+                start_streaming = received_text and delta.get("tool_calls")
 
                 # Count characters in the content and test if we
                 # exceed streaming threshold
