@@ -39,7 +39,9 @@ rules:
   action-exceptions:
     status: todo
     comment: Failed entity commands and kodi.call_method are logged instead of raised, kodi.add_to_playlist lets library errors through, the notify service lets ProtocolError through, and invalid input or a missing player raises RuntimeError or ValueError instead of ServiceValidationError.
-  config-entry-unloading: done
+  config-entry-unloading:
+    status: todo
+    comment: Implemented, marked done in a separate quality scale PR.
   docs-configuration-parameters:
     status: exempt
     comment: The integration has no options flow.
