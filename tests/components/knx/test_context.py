@@ -1055,6 +1055,65 @@ async def test_cover_tilt_feedback_during_automated_travel(
     assert hass.states.get(COVER_ENTITY_ID).context is movement_context
 
 
+@pytest.mark.parametrize(
+    ("same_run", "elapsed", "preserved"),
+    [
+        pytest.param(True, 6, False, id="tilt-does-not-extend"),
+        pytest.param(False, 4.5, True, id="tilt-does-not-shorten"),
+    ],
+)
+async def test_cover_tilt_preserves_travel_deadline(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+    same_run: bool,
+    elapsed: float,
+    preserved: bool,
+) -> None:
+    """The travel timer keeps the original service window after a tilt command."""
+    await knx.setup_integration(
+        {
+            "cover": {
+                "name": "test",
+                "move_long_address": "2/0/1",
+                "position_state_address": "2/0/4",
+                "angle_address": "2/0/5",
+                "travelling_time_down": 3,
+            }
+        },
+        state_updater=False,
+    )
+    await knx.receive_response("2/0/4", (0,))
+    movement = Context()
+    await hass.services.async_call(
+        "cover",
+        "close_cover",
+        {"entity_id": COVER_ENTITY_ID},
+        context=movement,
+        blocking=True,
+    )
+    await knx.assert_write("2/0/1", True)
+    freezer.tick(timedelta(seconds=1.5))
+    await hass.services.async_call(
+        "cover",
+        "set_cover_tilt_position",
+        {"entity_id": COVER_ENTITY_ID, "tilt_position": 50},
+        context=movement if same_run else Context(),
+        blocking=True,
+    )
+    await knx.assert_write("2/0/5", (128,))
+    freezer.tick(timedelta(seconds=1.5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(COVER_ENTITY_ID).state == "closed"
+
+    freezer.tick(timedelta(seconds=elapsed - 3))
+    await knx.receive_write("2/0/4", (250,), source="1.1.40")
+    state = hass.states.get(COVER_ENTITY_ID)
+    assert state.state == "open"
+    assert (state.context is movement) is preserved
+
+
 @pytest.mark.parametrize("stop_service", ["stop_cover", "stop_cover_tilt"])
 async def test_cover_stop_replaces_tilt_feedback_cause(
     hass: HomeAssistant, knx: KNXTestKit, stop_service: str

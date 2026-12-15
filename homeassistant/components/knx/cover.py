@@ -1,5 +1,7 @@
 """Support for KNX cover entities."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import time
 from typing import Any, override
 
@@ -90,7 +92,7 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
     _travel_context: Context | None = None
     _travel_context_until: float = 0
     _travel_telegram: Telegram | None = None
-    _travel_end_confirmed = False
+    _in_travel_command = False
     _tilt_context: Context | None = None
     _tilt_context_until: float = 0
 
@@ -131,10 +133,9 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
         if self._device.last_update.from_state_address:
             if not self._is_tilt_update() and context is self._travel_context:
                 deadline = time.time() + self._device.remaining_travel_time() + 1
-                self._travel_end_confirmed = not self._device.is_traveling()
                 self._travel_context_until = (
                     min(self._travel_context_until, deadline)
-                    if self._travel_end_confirmed
+                    if not self._device.is_traveling()
                     else deadline
                 )
             return
@@ -152,16 +153,14 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
         if tilt_update:
             return
         if (
-            self._travel_end_confirmed
+            not self._in_travel_command
+            and not stops_movement
             and telegram is self._travel_telegram
             and context is self._travel_context
-            and not self._device.is_traveling()
         ):
-            # The final timer can still run after the actuator confirmed the end.
+            # A travel timer must not pick up a later tilt command's deadline.
             return
         self._travel_telegram = telegram
-        self._travel_end_confirmed = False
-        # Timer callbacks carry the movement cause, even after a newer tilt action.
         service_until = (
             self._service_context_until if context is self._service_context else 0
         )
@@ -277,22 +276,32 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
         """Return if the cover is closing or not."""
         return self._device.is_closing()
 
+    @contextmanager
+    def _travel_command(self) -> Iterator[None]:
+        """XKNX can start a movement before processing its telegram."""
+        with self._telegram_context():
+            self._in_travel_command = True
+            try:
+                yield
+            finally:
+                self._in_travel_command = False
+
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
-        with self._telegram_context():
+        with self._travel_command():
             await self._device.set_down()
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
-        with self._telegram_context():
+        with self._travel_command():
             await self._device.set_up()
 
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        with self._telegram_context():
+        with self._travel_command():
             knx_position = 100 - kwargs[CoverServiceArgument.POSITION]
             await self._device.set_position(knx_position)
 
@@ -301,7 +310,7 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
         """Stop the cover."""
         self._tilt_context = self._recent_service_context
         self._tilt_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
-        with self._telegram_context():
+        with self._travel_command():
             await self._device.stop()
 
     @property
