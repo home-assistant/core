@@ -38,6 +38,8 @@ DSMR_VERSIONS = {
     "5B": "DSMR 5B (Belgium, Fluvius)",
     "5L": "DSMR 5L (Luxembourg, unencrypted)",
     "5S": "DSMR 5S (Sweden)",
+    "5SWISS": "DSMR 5S (Switzerland)",
+    "ISKRA_IE": "DSMR 5 (Iskra IE)",
     "Q3D": "Q3D (Austria)",
     "5EONHU": "DSMR 5 (E.ON Hungary)",
     "5ESOLT": "DSMR 5 (Lithuania, ESO)",
@@ -49,7 +51,7 @@ DSMR_VERSIONS = {
 ENCRYPTED_DSMR_VERSIONS = {"MSn", "SAGEMCOM_T210_D_R"}
 
 # Versions whose telegrams carry no equipment identifier.
-DSMR_VERSIONS_WITHOUT_EQUIPMENT_ID = {"5S", "SAGEMCOM_T210_D_R"}
+DSMR_VERSIONS_WITHOUT_EQUIPMENT_ID = {"5S", "SAGEMCOM_T210_D_R", "ISKRA_IE"}
 
 DSMR_PROTOCOL = "dsmr_protocol"
 RFXTRX_DSMR_PROTOCOL = "rfxtrx_dsmr_protocol"
