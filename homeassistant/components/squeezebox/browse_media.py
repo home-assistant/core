@@ -430,6 +430,8 @@ async def library_payload(
         "media_content_type": "library",
         "can_play": False,
         "can_expand": True,
+        # search only covers the music server, not the media sources listed here
+        "can_search": True,
         "children": [],
     }
 

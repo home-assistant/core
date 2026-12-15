@@ -11,11 +11,17 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
+    issue_registry as ir,
     service,
 )
 
-from .const import DOMAIN
-from .helpers import handle_command, handle_energy_site_command, handle_vehicle_command
+from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED
+from .helpers import (
+    energy_site_not_paired_issue_id,
+    handle_command,
+    handle_energy_site_command,
+    handle_vehicle_command,
+)
 from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 
@@ -127,9 +133,30 @@ def async_get_energy_site_for_signed_command(
     if not site.signed_commands_available(
         config.runtime_data.metadata_coordinator.data
     ):
+        # A solar-only site has no gateway to pair, so the fix flow cannot help it.
+        if site.can_local_control:
+            placeholders = {
+                "site": site.device["name"],
+                "link": f"{site.device['configuration_url']}/setup",
+            }
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                energy_site_not_paired_issue_id(config.entry_id, site.id),
+                config_entry_id=config.entry_id,
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
+                translation_placeholders=placeholders,
+                data={
+                    "entry_id": config.entry_id,
+                    "site_id": site.id,
+                    **placeholders,
+                },
+            )
         raise ServiceValidationError(
             translation_domain=DOMAIN,
-            translation_key="energy_site_not_paired",
+            translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
             translation_placeholders={"site": site.device["name"]},
         )
     return site, config

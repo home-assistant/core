@@ -17,6 +17,18 @@
           "rising_very_quickly": "mdi:chevron-triple-up",
           "steady": "mdi:arrow-right"
         }
+      },
+      "target_range_bottom": {
+        "default": "mdi:format-vertical-align-bottom"
+      },
+      "target_range_top": {
+        "default": "mdi:format-vertical-align-top"
+      },
+      "urgent_high_threshold": {
+        "default": "mdi:bell-alert"
+      },
+      "urgent_low_threshold": {
+        "default": "mdi:bell-alert-outline"
       }
     }
   }

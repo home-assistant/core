@@ -43,9 +43,9 @@ from homeassistant.components.weather import (
     WeatherService,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -638,7 +638,7 @@ async def test_supported_features_updated_on_response(
     )
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == expected_initial
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == expected_initial
     entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.supported_features == expected_initial
@@ -671,7 +671,7 @@ async def test_supported_features_updated_on_response(
     expected_updated = expected_initial | WeatherEntityFeature.FORECAST_TWICE_DAILY
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == expected_updated
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == expected_updated
     entry = entity_registry.async_get(entity_id)
     assert entry
     assert entry.supported_features == expected_updated

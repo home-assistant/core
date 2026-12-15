@@ -10,9 +10,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import number
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
     NumberEntityCapabilityAttribute,
     NumberService,
@@ -22,12 +19,11 @@ from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import CONF_PICTURE
 from homeassistant.components.template.number import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     CONF_ICON,
     CONF_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -258,9 +254,13 @@ def _verify(
     state = hass.states.get(TEST_NUMBER.entity_id)
     attributes = state.attributes
     assert state.state == str(float(expected_value))
-    assert attributes.get(ATTR_STEP) == float(expected_step)
-    assert attributes.get(ATTR_MAX) == float(expected_maximum)
-    assert attributes.get(ATTR_MIN) == float(expected_minimum)
+    assert attributes.get(NumberEntityCapabilityAttribute.STEP) == float(expected_step)
+    assert attributes.get(NumberEntityCapabilityAttribute.MAX) == float(
+        expected_maximum
+    )
+    assert attributes.get(NumberEntityCapabilityAttribute.MIN) == float(
+        expected_minimum
+    )
     assert attributes.get(CONF_UNIT_OF_MEASUREMENT) == expected_unit_of_measurement
 
 
@@ -279,7 +279,7 @@ def _verify(
                 ),
                 **TEST_REQUIRED,
             },
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:check",
         ),
         (
@@ -289,7 +289,7 @@ def _verify(
                 ),
                 **TEST_REQUIRED,
             },
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "check.jpg",
         ),
     ],

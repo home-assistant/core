@@ -8,9 +8,10 @@ import pytest
 from pytest_homeassistant.common import async_get_device_automations
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.device_automation import DeviceAutomationType
 from homeassistant.components.knx import DOMAIN, device_trigger
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF
+from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.trigger import (
@@ -247,8 +248,8 @@ async def test_remove_device_trigger(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: f"automation.{automation_name}"},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: f"automation.{automation_name}"},
         blocking=True,
     )
     assert len(service_calls) == 1

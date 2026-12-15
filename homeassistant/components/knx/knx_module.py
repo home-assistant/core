@@ -51,6 +51,7 @@ from .const import (
     CONF_KNX_TUNNELING_TCP_SECURE,
     KNX_ADDRESS,
     SIGNAL_KNX_CONNECTION_STATE_CHANGED,
+    ExposeGroupAddress,
     GroupAddressEntity,
     KNXConfigEntryOptions,
     KnxEntityIdentifier,
@@ -306,6 +307,23 @@ class KNXModule:
                 _add(ga, identifier, disabled=True)
         for entities in result.values():
             entities.sort(key=lambda entity: (entity["platform"], entity["unique_id"]))
+        return result
+
+    def get_expose_groups(self) -> dict[str, list[ExposeGroupAddress]]:
+        """Return the group addresses of each exposed entity, UI and YAML."""
+        result: dict[str, list[ExposeGroupAddress]] = {
+            entity_id: [ExposeGroupAddress(ga=ga, ui=True) for ga in group_addresses]
+            for entity_id, group_addresses in (
+                self.config_store.get_expose_groups().items()
+            )
+        }
+        for exposure in self.yaml_exposures:
+            if not isinstance(exposure, KnxExposeEntity):
+                # time, date and datetime exposes have no entity_id
+                continue
+            result.setdefault(exposure.entity_id, []).extend(
+                ExposeGroupAddress(ga=ga, ui=False) for ga in exposure.group_addresses
+            )
         return result
 
     def connection_state_changed_cb(self, state: XknxConnectionState) -> None:

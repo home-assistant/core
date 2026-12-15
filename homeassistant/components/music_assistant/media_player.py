@@ -1,6 +1,7 @@
 """MediaPlayer platform for Music Assistant integration."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import suppress
 import os
@@ -300,14 +301,20 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         # active source and source list (translate to HA source names)
         source_mappings: dict[str, str] = {}
         active_source_name: str | None = None
+        name_counts = Counter(x.name for x in player.source_list if not x.passive)
         for source in player.source_list:
+            name = source.name
+            if name_counts[name] > 1 and (owner_id := source.owner_player_id):
+                # another speaker's source can share its name with one of this player's
+                owner = self.mass.players.get(owner_id)
+                name = f"{name} ({owner.name if owner else owner_id})"
             if source.id == player.active_source:
-                active_source_name = source.name
+                active_source_name = name
             if source.passive:
                 # ignore passive sources because HA does not differentiate between
                 # active and passive sources
                 continue
-            source_mappings[source.name] = source.id
+            source_mappings[name] = source.id
         self._attr_source_list = list(source_mappings.keys())
         self._source_list_mapping = source_mappings
         self._attr_source = active_source_name
@@ -653,6 +660,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         url: str | None = None,
         message: str | None = None,
         tts_entity_id: str | None = None,
+        language: str | None = None,
+        options: dict[str, Any] | None = None,
         use_pre_announce: bool | None = None,
         pre_announce_url: str | None = None,
         announce_volume: int | None = None,
@@ -672,7 +681,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 )
             sourced_media = await media_source.async_resolve_media(
                 self.hass,
-                tts.generate_media_source_id(self.hass, message, engine=tts_entity_id),
+                tts.generate_media_source_id(
+                    self.hass,
+                    message,
+                    engine=tts_entity_id,
+                    language=language,
+                    options=options,
+                ),
                 self.entity_id,
             )
             url = async_process_play_media_url(self.hass, sourced_media.url)
@@ -794,6 +809,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             self.mass,
             media_content_id,
             media_content_type,
+            self.player_id,
+            user_from_context(self._context),
         )
 
     @override
@@ -848,7 +865,9 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             current_media.album_artist if current_media is not None else None
         )
         self._attr_media_duration = (
-            current_media.duration if current_media is not None else None
+            int(current_media.duration)
+            if current_media is not None and current_media.duration is not None
+            else None
         )
 
         # the server pushes a fresh position anchor on jumps (e.g. seeking)

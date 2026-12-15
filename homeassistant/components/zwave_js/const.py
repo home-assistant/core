@@ -4,8 +4,13 @@ from enum import StrEnum
 import logging
 
 from awesomeversion import AwesomeVersion
-from zwave_js_server.const import CommandClass
+from zwave_js_server.const import (
+    CURRENT_VALUE_PROPERTY,
+    TARGET_VALUE_PROPERTY,
+    CommandClass,
+)
 from zwave_js_server.const.command_class.lock import CURRENT_MODE_PROPERTY
+from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
 from zwave_js_server.const.command_class.window_covering import (
     WindowCoveringPropertyKey,
 )
@@ -148,9 +153,6 @@ ADDON_SLUG = "core_zwave_js"
 NODE_STATUSES = ["asleep", "awake", "dead", "alive"]
 
 # Sensor entity description constants
-ENTITY_DESC_KEY_BATTERY_LIST_STATE = "battery_list_state"
-ENTITY_DESC_KEY_BATTERY_MAXIMUM_CAPACITY = "battery_maximum_capacity"
-ENTITY_DESC_KEY_BATTERY_TEMPERATURE = "battery_temperature"
 ENTITY_DESC_KEY_CURRENT = "current"
 ENTITY_DESC_KEY_VOLTAGE = "voltage"
 ENTITY_DESC_KEY_ENERGY_MEASUREMENT = "energy_measurement"
@@ -282,8 +284,26 @@ class ZWaveJSServiceArgument(StrEnum):
 
 # Discovery value schemas used by more than one platform
 
+BASIC_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.BASIC},
+    type={ValueType.NUMBER},
+    property={TARGET_VALUE_PROPERTY},
+)
+
 DOOR_LOCK_CURRENT_MODE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.DOOR_LOCK},
     property={CURRENT_MODE_PROPERTY},
+    type={ValueType.NUMBER},
+)
+
+SIREN_TONE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.SOUND_SWITCH},
+    property={TONE_ID_PROPERTY},
+    type={ValueType.NUMBER},
+)
+
+SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.SWITCH_MULTILEVEL},
+    property={CURRENT_VALUE_PROPERTY},
     type={ValueType.NUMBER},
 )

@@ -23,9 +23,9 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -142,7 +142,7 @@ async def test_alarm_panel_created_with_public_bootstrap(
     state = hass.states.get(ALARM_ENTITY_ID)
     assert state is not None
     assert state.state == AlarmControlPanelState.DISARMED
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 @pytest.mark.parametrize(

@@ -7,11 +7,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    load_json_object_fixture,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
@@ -23,13 +19,12 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import CoreState, HomeAssistant
@@ -441,7 +436,10 @@ async def test_battery_sensors(
 
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.BATTERY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.BATTERY
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
 
@@ -480,36 +478,6 @@ async def test_battery_sensors(
         assert state.state == STATE_OFF
 
 
-@pytest.fixture(name="zooz_zse44_sensor_alarm")
-def zooz_zse44_sensor_alarm_fixture(client: MagicMock) -> Node:
-    """Load Zooz ZSE44 node with an added Sensor Alarm boolean value."""
-    node_state = load_json_object_fixture("zooz_zse44_state.json", DOMAIN)
-    node_state["values"].append(
-        {
-            "endpoint": 0,
-            "commandClass": 156,
-            "commandClassName": "Alarm Sensor",
-            "property": "state",
-            "propertyKey": 0,
-            "propertyName": "state",
-            "propertyKeyName": "General Purpose",
-            "ccVersion": 1,
-            "metadata": {
-                "type": "boolean",
-                "readable": True,
-                "writeable": False,
-                "label": "General Purpose state",
-                "stateful": True,
-                "secret": False,
-            },
-            "value": True,
-        }
-    )
-    node = Node(client, node_state)
-    client.driver.controller.nodes[node.node_id] = node
-    return node
-
-
 @pytest.mark.parametrize(
     ("entity_id", "expected_state"),
     [
@@ -536,7 +504,7 @@ async def test_generic_boolean_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -555,7 +523,7 @@ async def test_enabled_legacy_sensor(
     state = hass.states.get(ENABLED_LEGACY_BINARY_SENSOR)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
 
     # Test state updates from value updated event
     event = Event(
@@ -651,7 +619,10 @@ async def test_indicator_binary_sensor(
     state = hass.states.get(INDICATOR_BINARY_SENSOR)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "This is a fake device Binary Sensor"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "This is a fake device Binary Sensor"
+    )
 
     indicator_test.receive_event(
         Event(
@@ -729,13 +700,19 @@ async def test_notification_sensor(
 
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.MOTION
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.MOTION
+    )
 
     state = hass.states.get(TAMPER_SENSOR)
 
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.TAMPER
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.TAMPER
+    )
 
     entity_entry = entity_registry.async_get(TAMPER_SENSOR)
 
@@ -763,7 +740,7 @@ async def test_glass_break_notification_sensor(
     glass_break_states = [
         state
         for state in hass.states.async_all(BINARY_SENSOR_DOMAIN)
-        if state.attributes.get(ATTR_DEVICE_CLASS)
+        if state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
         == BinarySensorDeviceClass.GLASS_BREAK
     ]
     assert len(glass_break_states) == 2
@@ -792,7 +769,7 @@ async def test_power_management_notification_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -831,7 +808,7 @@ async def test_power_management_mains_disconnected_sensor_enabled(
     state = hass.states.get(MAINS_DISCONNECTED_SENSOR)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
 
 
 @pytest.mark.usefixtures("zooz_zac36_titan_valve_actuator", "integration")
@@ -850,7 +827,10 @@ async def test_heat_notification_sensor_diagnostic(
     """Test overheat/underheat is diagnostic for non-heat-relevant device classes."""
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.HEAT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.HEAT
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -866,7 +846,10 @@ async def test_heat_notification_sensor_primary(
     entity_id = "binary_sensor.floor_thermostat_overheat_detected"
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.HEAT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.HEAT
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -885,21 +868,28 @@ async def test_water_valve_notification_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.PROBLEM
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.PROBLEM
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
     assert entity_entry.entity_category is EntityCategory.DIAGNOSTIC
 
-    valve_operation_entity_id = "binary_sensor.titan_water_valve_actuator_on_open"
+    valve_operation_entity_id = "binary_sensor.titan_water_valve_actuator_valve"
     state = hass.states.get(valve_operation_entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.OPENING
+    )
 
     entity_entry = entity_registry.async_get(valve_operation_entity_id)
     assert entity_entry
     assert entity_entry.entity_category is None
+    assert entity_entry.original_name == "Valve"
 
     # Only the non-idle states of the two Water Valve values get an entity.
     water_valve_entries = [
@@ -939,6 +929,113 @@ async def test_water_valve_notification_sensor(
 
 
 @pytest.mark.parametrize(
+    ("property_key", "entity_id", "name"),
+    [
+        pytest.param(
+            "Valve operation status",
+            "binary_sensor.titan_water_valve_actuator_valve",
+            "Valve",
+            id="valve",
+        ),
+        pytest.param(
+            "Master valve operation status",
+            "binary_sensor.titan_water_valve_actuator_main_valve",
+            "Main valve",
+            id="master_valve",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("initial_value", "initial_state", "new_value", "expected_state"),
+    [
+        pytest.param(0, STATE_OFF, 1, STATE_ON, id="open"),
+        pytest.param(1, STATE_ON, 0, STATE_OFF, id="closed"),
+        # A value outside the metadata states, e.g. after a re-interview.
+        pytest.param(1, STATE_ON, 204, STATE_UNKNOWN, id="invalid"),
+        pytest.param(204, STATE_UNKNOWN, 1, STATE_ON, id="valid_after_invalid"),
+    ],
+)
+async def test_water_valve_operation_sensor_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    zooz_zac36_titan_valve_actuator_state: NodeDataType,
+    property_key: str,
+    entity_id: str,
+    name: str,
+    initial_value: int,
+    initial_state: str,
+    new_value: int,
+    expected_state: str,
+) -> None:
+    """Test the Water Valve operation sensor states."""
+    node = Node(
+        client,
+        _add_water_valve_notification_values(zooz_zac36_titan_valve_actuator_state),
+    )
+    client.driver.controller.nodes[node.node_id] = node
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.original_name == name
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Notification",
+                "commandClass": 113,
+                "endpoint": 0,
+                "property": "Water Valve",
+                "propertyKey": property_key,
+                "newValue": initial_value,
+                "prevValue": 0,
+                "propertyName": "Water Valve",
+                "propertyKeyName": property_key,
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_state
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": node.node_id,
+            "args": {
+                "commandClassName": "Notification",
+                "commandClass": 113,
+                "endpoint": 0,
+                "property": "Water Valve",
+                "propertyKey": property_key,
+                "newValue": new_value,
+                "prevValue": initial_value,
+                "propertyName": "Water Valve",
+                "propertyKeyName": property_key,
+            },
+        },
+    )
+    node.receive_event(event)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
     ("entity_id", "device_class", "entity_category"),
     [
         pytest.param(
@@ -954,8 +1051,8 @@ async def test_water_valve_notification_sensor(
             id="master_short_circuit",
         ),
         pytest.param(
-            "binary_sensor.titan_water_valve_actuator_on_open_2",
-            None,
+            "binary_sensor.titan_water_valve_actuator_main_valve",
+            BinarySensorDeviceClass.OPENING,
             None,
             id="master_valve_operation",
         ),
@@ -1021,7 +1118,7 @@ async def test_water_valve_notification_sensor_other_values(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -1042,7 +1139,7 @@ async def test_power_management_battery_charging_sensor(
     assert state
     assert state.state == STATE_OFF
     assert (
-        state.attributes.get(ATTR_DEVICE_CLASS)
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
         == BinarySensorDeviceClass.BATTERY_CHARGING
     )
 
@@ -1077,7 +1174,7 @@ async def test_power_management_battery_level_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -1102,7 +1199,10 @@ async def test_power_management_safety_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.SAFETY
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.SAFETY
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -1127,7 +1227,10 @@ async def test_power_management_battery_maintenance_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.BATTERY
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.BATTERY
+    )
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -1155,7 +1258,8 @@ async def test_notification_off_state(
     door_states = [
         state
         for state in hass.states.async_all("binary_sensor")
-        if state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.DOOR
+        if state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.DOOR
     ]
 
     # Only one entity should be created for the Door state notification states.
@@ -1175,7 +1279,10 @@ async def test_property_sensor_door_status(
     state = hass.states.get(PROPERTY_DOOR_STATUS_BINARY_SENSOR)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR
+    )
 
     # open door
     event = Event(
@@ -1316,7 +1423,10 @@ async def test_door_lock_door_status_sensor(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR
+    )
 
 
 async def test_opening_state_creates_open_binary_sensor(
@@ -1344,7 +1454,10 @@ async def test_opening_state_creates_open_binary_sensor(
     open_state = hass.states.get("binary_sensor.ehandle_connectsense")
     assert open_state is not None
     assert open_state.state == STATE_OFF
-    assert open_state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
+    assert (
+        open_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR
+    )
 
     assert hass.states.get("binary_sensor.ehandle_connectsense_tilt") is None
 
@@ -1397,7 +1510,10 @@ async def test_opening_state_disables_legacy_window_door_notification_sensors(
     open_state = hass.states.get("binary_sensor.ehandle_connectsense")
     assert open_state is not None
     assert open_state.state == STATE_OFF
-    assert open_state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
+    assert (
+        open_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR
+    )
 
 
 async def test_opening_state_binary_sensors_with_tilted(
@@ -1427,8 +1543,11 @@ async def test_opening_state_binary_sensors_with_tilted(
     tilted_state = hass.states.get(tilted_entity_id)
     assert open_state is not None
     assert tilted_state is not None
-    assert open_state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.DOOR
-    assert ATTR_DEVICE_CLASS not in tilted_state.attributes
+    assert (
+        open_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.DOOR
+    )
+    assert EntityStateAttribute.DEVICE_CLASS not in tilted_state.attributes
     assert open_state.state == STATE_OFF
     assert tilted_state.state == STATE_OFF
 
@@ -1796,7 +1915,8 @@ async def test_access_control_lock_state_notification_sensors(
     lock_state_entities = [
         state
         for state in hass.states.async_all("binary_sensor")
-        if state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.LOCK
+        if state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.LOCK
     ]
     assert len(lock_state_entities) == 4
     assert all(state.state == STATE_OFF for state in lock_state_entities)
@@ -1894,7 +2014,10 @@ async def test_smoke_co_notification_sensors(
     state = hass.states.get(smoke_sensor)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.SMOKE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.SMOKE
+    )
     entity_entry = entity_registry.async_get(smoke_sensor)
     assert entity_entry
     assert entity_entry.entity_category != EntityCategory.DIAGNOSTIC
@@ -1913,7 +2036,10 @@ async def test_smoke_co_notification_sensors(
     state = hass.states.get(co_sensor)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.CO
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.CO
+    )
     entity_entry = entity_registry.async_get(co_sensor)
     assert entity_entry
     assert entity_entry.entity_category != EntityCategory.DIAGNOSTIC
@@ -2110,7 +2236,7 @@ async def test_co_co2_gas_notification_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -2258,7 +2384,7 @@ async def test_water_alarm_notification_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -2442,7 +2568,7 @@ async def test_home_security_notification_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -2623,7 +2749,7 @@ async def test_system_emergency_siren_notification_sensors(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
@@ -2775,7 +2901,7 @@ async def test_generic_notification_type_weather_alarm(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry
     assert entity_entry.entity_category is None
@@ -3617,7 +3743,7 @@ async def test_mains_disconnected_without_re_connected_state(
     state = hass.states.get(MAINS_DISCONNECTED_SENSOR)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
     entity_entry = entity_registry.async_get(MAINS_DISCONNECTED_SENSOR)
     assert entity_entry
     assert entity_entry.unique_id == MAINS_DISCONNECTED_UNIQUE_ID
@@ -3638,8 +3764,14 @@ async def test_zooz_zse43_vibration_sensor(
     """Test the ZSE43 cover-removed notification is exposed as a vibration sensor."""
     state = hass.states.get(ZSE43_VIBRATION_SENSOR)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.VIBRATION
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Tilt Shock XS Sensor Vibration"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.VIBRATION
+    )
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Tilt Shock XS Sensor Vibration"
+    )
 
     entity_entry = entity_registry.async_get(ZSE43_VIBRATION_SENSOR)
     assert entity_entry
