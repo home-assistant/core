@@ -209,13 +209,15 @@ async def test_multi_outlet_built_while_unavailable(
     assert acc.member_chars == {}
 
     # A switch group comes back with its members, and any other switch without them
-    for attrs in ({ATTR_ENTITY_ID: ["switch.outlet_1"]}, {}):
-        with patch.object(acc, "async_reload") as mock_reload:
-            hass.states.async_set("switch.strip", STATE_UNAVAILABLE)
-            await hass.async_block_till_done()
-            hass.states.async_set("switch.strip", STATE_ON, attrs)
-            await hass.async_block_till_done()
-        mock_reload.assert_called_once()
+    # A group in all mode comes back unknown while one of its members is unavailable
+    for state in (STATE_ON, STATE_UNKNOWN):
+        for attrs in ({ATTR_ENTITY_ID: ["switch.outlet_1"]}, {}):
+            with patch.object(acc, "async_reload") as mock_reload:
+                hass.states.async_set("switch.strip", STATE_UNAVAILABLE)
+                await hass.async_block_till_done()
+                hass.states.async_set("switch.strip", state, attrs)
+                await hass.async_block_till_done()
+            mock_reload.assert_called_once()
 
 
 async def test_multi_outlet_member_unavailable(

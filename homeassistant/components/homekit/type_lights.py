@@ -177,13 +177,24 @@ class MultiLight(HomeAccessory):
 
     @callback
     @override
-    def async_update_state(self, new_state: State) -> None:
-        """Sync every lightbulb, since the group state does not describe them."""
-        # Editing a group helper makes it unavailable, which the base reload check skips.
+    def async_update_state_callback(self, new_state: State | None) -> None:
+        """Reload when the group members change, before unknown states are skipped."""
+        # Editing a group helper makes it unavailable, which the base reload check skips,
+        # and a group in all mode comes back unknown while a member is unavailable.
         # Without members, it was built while unavailable or is not a group at all.
-        if not self.member_ids or group_member_ids(new_state) != self.member_ids:
+        if (
+            new_state is not None
+            and new_state.state != STATE_UNAVAILABLE
+            and (not self.member_ids or group_member_ids(new_state) != self.member_ids)
+        ):
             self.async_reload()
             return
+        super().async_update_state_callback(new_state)
+
+    @callback
+    @override
+    def async_update_state(self, new_state: State) -> None:
+        """Sync every lightbulb, since the group state does not describe them."""
         # A member can change between building the accessory and subscribing to it
         self._async_update_members(
             [self.hass.states.get(member_id) for member_id in self.member_ids]

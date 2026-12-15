@@ -358,13 +358,15 @@ async def test_multi_light_built_while_unavailable(
     assert acc.lightbulbs == {}
 
     # A light group comes back with its members, and any other light without them
-    for attrs in ({ATTR_ENTITY_ID: ["light.front"]}, {}):
-        with patch.object(acc, "async_reload") as mock_reload:
-            hass.states.async_set("light.bar", STATE_UNAVAILABLE)
-            await hass.async_block_till_done()
-            hass.states.async_set("light.bar", STATE_ON, attrs)
-            await hass.async_block_till_done()
-        mock_reload.assert_called_once()
+    # A group in all mode comes back unknown while one of its members is unavailable
+    for state in (STATE_ON, STATE_UNKNOWN):
+        for attrs in ({ATTR_ENTITY_ID: ["light.front"]}, {}):
+            with patch.object(acc, "async_reload") as mock_reload:
+                hass.states.async_set("light.bar", STATE_UNAVAILABLE)
+                await hass.async_block_till_done()
+                hass.states.async_set("light.bar", state, attrs)
+                await hass.async_block_till_done()
+            mock_reload.assert_called_once()
 
 
 async def test_multi_light_repeated_member(
