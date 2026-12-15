@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from aiobambulab import (
     Extruder,
     ExtruderPosition,
+    PrinterFeature,
     PrinterInfo,
     PrinterModel,
     PrinterState,
@@ -70,7 +71,7 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
     client = mock_bambu_lab_client_class.return_value
     client.serial = SERIAL_NUMBER
     client.available = True
-    client.supports_camera_images = False
+    client.features = PrinterFeature(0)
     client.camera_stream_url = None
     client.info = PrinterInfo(
         serial=SERIAL_NUMBER,
