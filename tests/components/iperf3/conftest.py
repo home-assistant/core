@@ -30,6 +30,8 @@ def mock_config_entry() -> MockConfigEntry:
         data={
             CONF_HOST: "speedtest.example.com",
             CONF_PORT: 5201,
+        },
+        options={
             CONF_DURATION: 10,
             CONF_PARALLEL: 1,
             CONF_PROTOCOL: "tcp",

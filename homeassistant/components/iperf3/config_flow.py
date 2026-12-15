@@ -139,12 +139,12 @@ class Iperf3ConfigFlow(ConfigFlow, domain=DOMAIN):
 
         data = {
             CONF_HOST: import_data[CONF_HOST],
-            CONF_PORT: import_data.get(CONF_PORT, DEFAULT_PORT),
+            CONF_PORT: import_data[CONF_PORT],
         }
         options = {
-            CONF_DURATION: import_data.get(CONF_DURATION, DEFAULT_DURATION),
-            CONF_PARALLEL: import_data.get(CONF_PARALLEL, DEFAULT_PARALLEL),
-            CONF_PROTOCOL: import_data.get(CONF_PROTOCOL, DEFAULT_PROTOCOL),
+            CONF_DURATION: import_data[CONF_DURATION],
+            CONF_PARALLEL: import_data[CONF_PARALLEL],
+            CONF_PROTOCOL: import_data[CONF_PROTOCOL],
         }
         self._async_abort_entries_match(data)
 

@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 
 import probatio
 
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
@@ -37,13 +36,9 @@ def _update(call: ServiceCall) -> None:
     """Service call to manually update the data."""
     hass = call.hass
     called_host = call.data.get(Iperf3ServiceArgument.HOST)
-    entries: list[Iperf3ConfigEntry] = hass.config_entries.async_entries(
-        DOMAIN, include_ignore=False, include_disabled=False
-    )
+    entries: list[Iperf3ConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
     for entry in entries:
-        if entry.state is ConfigEntryState.LOADED and (
-            not called_host or called_host == entry.data[CONF_HOST]
-        ):
+        if called_host is None or called_host == entry.data[CONF_HOST]:
             entry.runtime_data.update()
 
 
