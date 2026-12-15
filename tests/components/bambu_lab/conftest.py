@@ -71,7 +71,6 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
     client = mock_bambu_lab_client_class.return_value
     client.serial = SERIAL_NUMBER
     client.available = True
-    client.features = PrinterFeature(0)
     client.camera_stream_url = None
     client.info = PrinterInfo(
         serial=SERIAL_NUMBER,
@@ -79,6 +78,13 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
         model_name="X1 Carbon",
         firmware_version="01.08.02.00",
         hardware_version="AP05",
+    )
+    client.features = (
+        PrinterFeature.AUXILIARY_FAN
+        | PrinterFeature.CHAMBER_FAN
+        | PrinterFeature.CHAMBER_TEMPERATURE
+        | PrinterFeature.CAMERA_STREAM
+        | PrinterFeature.DOOR_SENSOR
     )
     client.state = PrinterState(
         print_state=PrintState.PRINTING,
