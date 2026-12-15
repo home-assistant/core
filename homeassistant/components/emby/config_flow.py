@@ -95,6 +95,9 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_SSL: ssl,
             CONF_API_KEY: import_data[CONF_API_KEY],
         }
+        self._async_abort_entries_match(
+            {CONF_HOST: data[CONF_HOST], CONF_PORT: data[CONF_PORT]}
+        )
         info = await self._async_validate(data)
         if isinstance(info, str):
             return self.async_abort(reason=info)

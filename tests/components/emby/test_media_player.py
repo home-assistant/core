@@ -304,3 +304,24 @@ async def test_yaml_import_partially_failed(
     assert not issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
+
+
+async def test_yaml_reimport_unreachable(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test re-importing a configured server that is offline asks to remove the YAML."""
+    mock_config_entry.add_to_hass(hass)
+    mock_emby_server.get_server_info.side_effect = EmbyConnectionError("boom")
+
+    assert await async_setup_component(hass, MEDIA_PLAYER_DOMAIN, YAML_CONFIG)
+    await hass.async_block_till_done()
+
+    assert not issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_cannot_connect"
+    )
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )

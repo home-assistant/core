@@ -35,11 +35,13 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
 from . import EmbyConfigEntry
-from .const import DEFAULT_HOST, DEFAULT_SSL, DOMAIN
+from .const import DEFAULT_SSL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 MEDIA_TYPE_TRAILER = "trailer"
+
+DEFAULT_HOST = "localhost"
 
 SUPPORT_EMBY = (
     MediaPlayerEntityFeature.PAUSE

@@ -152,3 +152,23 @@ async def test_import_errors(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
+
+
+async def test_import_already_configured_unreachable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test re-importing a configured server aborts without contacting it."""
+    mock_config_entry.add_to_hass(hass)
+    mock_emby_server.get_server_info.side_effect = EmbyConnectionError("boom")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_IMPORT},
+        data={CONF_HOST: "192.168.1.10", CONF_SSL: False, CONF_API_KEY: "key"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    mock_emby_server.get_server_info.assert_not_called()
