@@ -43,7 +43,6 @@ from .discovery_data_template import (
     CoverTiltDataTemplate,
     FanValueMapping,
     FixedFanValueMappingDataTemplate,
-    NumericSensorDataTemplate,
 )
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
@@ -677,16 +676,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.NUMBER},
         ),
         entity_registry_enabled_default=False,
-    ),
-    # generic numeric sensors
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="numeric_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_MULTILEVEL},
-            type={ValueType.NUMBER},
-        ),
-        data_template=NumericSensorDataTemplate(),
     ),
     # button for Indicator CC
     ZWaveDiscoverySchema(
