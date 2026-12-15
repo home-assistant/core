@@ -20,8 +20,13 @@ from homeassistant.components.foreca.const import (
     SUBENTRY_TYPE_LOCATION,
     UPDATE_INTERVAL,
 )
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState, ConfigSubentry
-from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, Platform
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    ConfigEntryState,
+    ConfigSubentry,
+    ConfigSubentryData,
+)
+from homeassistant.const import CONF_API_KEY, CONF_LATITUDE, CONF_LONGITUDE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -333,6 +338,78 @@ async def test_moving_home_skips_data_no_entity_uses(
     assert _requested_locations(mock_foreca_client) == {"23.76,61.5"}
     assert mock_foreca_client.observation_latest.await_count == 0
     assert mock_foreca_client.air_quality_hourly.await_count == 0
+
+
+async def test_home_settling_before_the_entities_exist(
+    hass: HomeAssistant,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a home that settles while another location sets up is fetched."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test-key"},
+        subentries_data=[
+            ConfigSubentryData(
+                data=FOLLOWS_HOME,
+                subentry_type=SUBENTRY_TYPE_LOCATION,
+                title="Home",
+                unique_id=None,
+            ),
+            ConfigSubentryData(
+                data={CONF_LATITUDE: 48.86, CONF_LONGITUDE: 2.35},
+                subentry_type=SUBENTRY_TYPE_LOCATION,
+                title="Paris",
+                unique_id="48.86-2.35",
+            ),
+        ],
+    )
+    current = mock_foreca_client.current.return_value
+
+    async def slow_setup(location: str, **kwargs: Any) -> Any:
+        if location == "2.35,48.86":
+            freezer.tick(HOME_SETTLE_TIME)
+            async_fire_time_changed(hass)
+        else:
+            await hass.config.async_update(latitude=61.5, longitude=23.76)
+        return current
+
+    mock_foreca_client.current.side_effect = slow_setup
+    await init_integration(hass, entry)
+    mock_foreca_client.current.side_effect = None
+    _reset_requests(mock_foreca_client)
+
+    await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.5"}
+
+
+@pytest.mark.parametrize("location_data", [FOLLOWS_HOME])
+async def test_home_moving_again_during_its_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_foreca_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a home that moves on during a refresh waits until it settles again."""
+    await init_integration(hass, mock_config_entry)
+    current = mock_foreca_client.current.return_value
+
+    async def move_on(location: str, **kwargs: Any) -> Any:
+        if location == "23.76,61.5":
+            await hass.config.async_update(latitude=65.01, longitude=25.47)
+        return current
+
+    mock_foreca_client.current.side_effect = move_on
+    _reset_requests(mock_foreca_client)
+    await hass.config.async_update(latitude=61.5, longitude=23.76)
+    await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+    assert _requested_locations(mock_foreca_client) == {"23.76,61.5"}
+
+    _reset_requests(mock_foreca_client)
+    await _wait(hass, freezer, HOME_SETTLE_TIME.total_seconds())
+    assert _requested_locations(mock_foreca_client) == {"25.47,65.01"}
+    assert mock_foreca_client.current.await_count == 1
+    assert mock_foreca_client.observation_latest.await_count == 2
 
 
 @pytest.mark.parametrize("location_data", [FOLLOWS_HOME])

@@ -251,19 +251,25 @@ class ForecaLocationCoordinators:
             self.precipitation_totals,
         )
         cancel_refresh: CALLBACK_TYPE | None = None
+        moves = 0
 
         async def refresh(_now: datetime) -> None:
             nonlocal cancel_refresh
             cancel_refresh = None
+            settled = moves
             for coordinator in coordinators:
+                # A home that moved again gets its own refresh once it settles.
+                if moves != settled:
+                    return
                 await coordinator.async_refresh_if_used()
 
         @callback
         def home_changed(_event: Event | None = None) -> None:
-            nonlocal cancel_refresh
+            nonlocal cancel_refresh, moves
             location = home_location(hass)
             if all(coordinator.location == location for coordinator in coordinators):
                 return
+            moves += 1
             for coordinator in coordinators:
                 coordinator.location = location
             if cancel_refresh is not None:
@@ -271,7 +277,7 @@ class ForecaLocationCoordinators:
             cancel_refresh = async_call_later(hass, HOME_SETTLE_TIME, refresh)
 
         unsubscribe = hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, home_changed)
-        # The home can move during the first requests, before this listener exists.
+        # The home can move during setup, before this listener exists.
         home_changed()
 
         @callback
