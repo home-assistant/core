@@ -21,6 +21,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_GROUP_ENTITIES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -586,7 +587,10 @@ class Light(HomeAccessory):
                 continue
             if state.state == STATE_OFF:
                 return True
-            pending.extend(state.attributes.get(ATTR_ENTITY_ID, ()))
+            # Light groups list their members in one attribute, the groups of
+            # an integration, such as ZHA or MQTT, in another.
+            for attribute in (ATTR_ENTITY_ID, ATTR_GROUP_ENTITIES):
+                pending.extend(state.attributes.get(attribute) or ())
         return False
 
     @callback

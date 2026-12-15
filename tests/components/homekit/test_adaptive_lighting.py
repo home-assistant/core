@@ -79,6 +79,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_GROUP_ENTITIES,
     CONF_NAME,
     CONF_PORT,
     STATE_OFF,
@@ -3941,6 +3942,37 @@ async def test_the_curve_does_not_switch_on_a_member_of_a_group(
     hass.states.async_set("light.porch", STATE_OFF)
     _report_a_group(hass, "light.outside", STATE_ON, ["light.porch"])
     _report_a_group(hass, "light.demo", STATE_ON, members)
+    await asyncio.sleep(0)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_a_curve_point(hass, acc)
+
+    assert not call_turn_on
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param(["light.kitchen", "light.porch"], id="member"),
+        pytest.param(["light.kitchen", "light.outside"], id="nested_group"),
+    ],
+)
+async def test_the_curve_does_not_switch_on_a_member_of_an_integration_group(
+    hass: HomeAssistant, hk_driver: HomeDriver, members: list[str]
+) -> None:
+    """ZHA and MQTT groups list their members in an attribute of their own."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set("light.kitchen", STATE_ON)
+    hass.states.async_set("light.porch", STATE_OFF)
+    _report_a_group(hass, "light.outside", STATE_ON, ["light.porch"])
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        {
+            **hass.states.get("light.demo").attributes,
+            ATTR_GROUP_ENTITIES: members,
+        },
+    )
     await asyncio.sleep(0)
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
