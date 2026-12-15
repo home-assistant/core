@@ -119,6 +119,9 @@ async def test_set_value(
         build_charge_settings(new_departure)
     )
     await setup_entry(hass, mock_config_entry)
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        lambda _vehicle_id: build_charge_settings(new_departure)
+    )
 
     await _async_set_departure(hass, new_departure)
 
@@ -141,19 +144,15 @@ async def test_set_value_keeps_settings_changed_since_last_poll(
     """Test the write sends the current ENGIE settings, not the polled ones."""
     client = mock_engie_client.return_value
     new_departure = NOW + timedelta(days=2)
-    await setup_entry(hass, mock_config_entry)
     changed = ChargingSessionChargeSettings(
         target_battery_level=90,
-        departure_time_override=NOW + timedelta(days=1),
+        departure_time_override=new_departure,
         direct=True,
     )
-    client.async_get_latest_charging_session_charge_settings.side_effect = [changed]
-    client.async_update_latest_charging_session_charge_settings.return_value = (
-        ChargingSessionChargeSettings(
-            target_battery_level=90,
-            departure_time_override=new_departure,
-            direct=True,
-        )
+    client.async_update_latest_charging_session_charge_settings.return_value = changed
+    await setup_entry(hass, mock_config_entry)
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        lambda _vehicle_id: changed
     )
 
     await _async_set_departure(hass, new_departure)
@@ -174,16 +173,17 @@ async def test_set_value_without_direct_flag(
     """Test a settings response without a direct flag writes smart charging."""
     client = mock_engie_client.return_value
     new_departure = NOW + timedelta(days=3)
-    await setup_entry(hass, mock_config_entry)
-    client.async_get_latest_charging_session_charge_settings.side_effect = [
-        ChargingSessionChargeSettings(
-            target_battery_level=80,
-            departure_time_override=NOW + timedelta(days=1),
-            direct=None,
-        )
-    ]
+    without_direct = ChargingSessionChargeSettings(
+        target_battery_level=80,
+        departure_time_override=new_departure,
+        direct=None,
+    )
     client.async_update_latest_charging_session_charge_settings.return_value = (
         build_charge_settings(new_departure)
+    )
+    await setup_entry(hass, mock_config_entry)
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        lambda _vehicle_id: without_direct
     )
 
     await _async_set_departure(hass, new_departure)
@@ -201,7 +201,11 @@ async def test_set_value_vehicle_removed_during_write(
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
 ) -> None:
-    """Test a vehicle removed by a refresh during the write triggers a refresh."""
+    """Test the write's refresh restores a vehicle that a refresh removed mid-write.
+
+    The three settings reads are the write's own read, then the reads of the two
+    smart-charging vehicles by the refresh the write requests.
+    """
     client = mock_engie_client.return_value
     new_departure = NOW + timedelta(days=3)
     await setup_entry(hass, mock_config_entry)
@@ -404,24 +408,32 @@ async def test_vehicles_auth_error_starts_reauth(
     assert [flow["context"]["source"] for flow in flows] == ["reauth"]
 
 
-async def test_settings_error_makes_entity_unavailable(
+async def test_settings_error_isolated_to_vehicle(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a settings error other than a missing session fails the whole refresh."""
+    """Test a settings error for one vehicle only makes that vehicle unavailable."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
 
-    client.async_get_latest_charging_session_charge_settings.side_effect = (
-        EngieBeCommunicationError("boom", status=500)
-    )
+    def _settings_for(vehicle_id: int) -> ChargingSessionChargeSettings:
+        """Fail the settings of the vehicle with an active session only."""
+        if vehicle_id == VEHICLE_ID:
+            raise EngieBeCommunicationError("boom", status=500)
+        return build_charge_settings()
+
+    client.async_get_latest_charging_session_charge_settings.side_effect = _settings_for
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    assert (
+        hass.states.get(entity_id_of(hass, VEHICLE_WITHOUT_SESSION_ID)).state
+        != STATE_UNAVAILABLE
+    )
 
 
 async def test_entity_added_after_failed_setup_refresh(
@@ -539,7 +551,7 @@ async def test_refresh_during_write_keeps_new_departure(
     mock_engie_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a refresh that read ENGIE before the write does not bring back the old departure."""
+    """Test a write during a refresh keeps the new departure once ENGIE reflects it."""
     client = mock_engie_client.return_value
     new_departure = NOW + timedelta(days=3)
     await setup_entry(hass, mock_config_entry)
@@ -558,11 +570,19 @@ async def test_refresh_during_write_keeps_new_departure(
     async_fire_time_changed(hass)
     await reading.wait()
 
-    client.async_update_latest_charging_session_charge_settings.return_value = (
-        build_charge_settings(new_departure)
+    async def _write_then_reflect(
+        *_args: object, **_kwargs: object
+    ) -> ChargingSessionChargeSettings:
+        release.set()
+        client.async_get_latest_charging_session_charge_settings.side_effect = (
+            lambda _vehicle_id: build_charge_settings(new_departure)
+        )
+        return build_charge_settings(new_departure)
+
+    client.async_update_latest_charging_session_charge_settings.side_effect = (
+        _write_then_reflect
     )
     await _async_set_departure(hass, new_departure)
-    release.set()
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)

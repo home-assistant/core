@@ -528,6 +528,15 @@ def vehicle_ids_from_identifiers(identifiers: Iterable[tuple[str, str]]) -> set[
     }
 
 
+def _active_session(
+    settings: ChargingSessionChargeSettings | None,
+) -> ChargingSessionChargeSettings | None:
+    """Return the settings when they describe an active session, else None."""
+    if settings is None or settings.target_battery_level is None:
+        return None
+    return settings
+
+
 class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleData]]):
     """Coordinator that tracks the Smart Charge settings of the account's vehicles."""
 
@@ -550,44 +559,37 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         )
         self.client = client
         self.relations = relations
-        self._write_generation = 0
-        self._departure_writes: dict[int, tuple[int, datetime | None]] = {}
-
-    @callback
-    def async_set_departure(self, vehicle_id: int, departure: datetime | None) -> bool:
-        """Store a departure time written to ENGIE; return False for an unknown vehicle."""
-        self._write_generation += 1
-        self._departure_writes[vehicle_id] = (self._write_generation, departure)
-        if self.data is None or vehicle_id not in self.data:
-            return False
-        self.async_set_updated_data(
-            {
-                **self.data,
-                vehicle_id: replace(self.data[vehicle_id], departure=departure),
-            }
-        )
-        return True
 
     async def async_set_departure_time(
         self, vehicle_id: int, departure: datetime
     ) -> None:
         """Set the departure time of the latest session, keeping its current settings."""
         with _raise_action_errors():
-            latest = await self._async_fetch_charge_settings(vehicle_id)
-        if latest is None or latest.target_battery_level is None:
+            settings = await self._async_fetch_charge_settings(vehicle_id)
+        if (session := _active_session(settings)) is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="no_active_session"
             )
+        if TYPE_CHECKING:
+            assert session.target_battery_level is not None
         client = self.client
         with _raise_action_errors():
             updated = await client.async_update_latest_charging_session_charge_settings(
                 vehicle_id,
                 departure_time_override=departure,
-                target_battery_level=latest.target_battery_level,
-                direct=bool(latest.direct),
+                target_battery_level=session.target_battery_level,
+                direct=bool(session.direct),
             )
-        if not self.async_set_departure(vehicle_id, updated.departure_time_override):
-            await self.async_request_refresh()
+        if (data := self.data) is not None and vehicle_id in data:
+            self.async_set_updated_data(
+                {
+                    **data,
+                    vehicle_id: replace(
+                        data[vehicle_id], departure=updated.departure_time_override
+                    ),
+                }
+            )
+        await self.async_request_refresh()
 
     async def _async_fetch_charge_settings(
         self, vehicle_id: int
@@ -606,7 +608,6 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
     async def _async_update_data(self) -> dict[int, EngieBeVehicleData]:
         """Fetch the account's vehicles and the Smart Charge settings of their latest session."""
         data: dict[int, EngieBeVehicleData] = {}
-        started = self._write_generation
         with _raise_update_errors():
             for account_number in self.relations.customer_account_numbers:
                 vehicles = await self.client.async_get_electric_vehicles(account_number)
@@ -618,25 +619,26 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                         vehicle.capabilities is not None
                         and vehicle.capabilities.smart_charging
                     ):
-                        settings = await self._async_fetch_charge_settings(vehicle.id)
-                    has_session = False
-                    departure: datetime | None = None
-                    if (
-                        settings is not None
-                        and settings.target_battery_level is not None
-                    ):
-                        has_session = True
-                        departure = settings.departure_time_override
+                        try:
+                            settings = await self._async_fetch_charge_settings(
+                                vehicle.id
+                            )
+                        except EngieBeAuthenticationError:
+                            raise
+                        except EngieBeError as err:
+                            LOGGER.debug(
+                                "Fetching the charge settings of vehicle %s failed: %s",
+                                vehicle.id,
+                                err,
+                            )
+                    session = _active_session(settings)
                     data[vehicle.id] = EngieBeVehicleData(
                         vehicle=vehicle,
-                        has_session=has_session,
-                        departure=departure,
+                        has_session=session is not None,
+                        departure=(
+                            session.departure_time_override
+                            if session is not None
+                            else None
+                        ),
                     )
-        # A write that finished while this refresh was reading is newer than
-        # what it read; a write from before the refresh started is already in it
-        for vehicle_id, (generation, departure) in list(self._departure_writes.items()):
-            if generation <= started:
-                del self._departure_writes[vehicle_id]
-            elif vehicle_id in data:
-                data[vehicle_id] = replace(data[vehicle_id], departure=departure)
         return data
