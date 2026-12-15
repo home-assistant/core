@@ -1650,3 +1650,97 @@ async def test_commodity_price_sensor_real_device(
     assert state
     assert state.state == "0.1807"
     assert state.attributes["unit_of_measurement"] == "EUR/kWh"
+
+
+GRID_CARBON_INTENSITY = "sensor.mock_electrical_grid_conditions_grid_carbon_intensity"
+GRID_CARBON_LEVEL = "sensor.mock_electrical_grid_conditions_grid_carbon_level"
+LOCAL_CARBON_INTENSITY = "sensor.mock_electrical_grid_conditions_local_carbon_intensity"
+LOCAL_CARBON_LEVEL = "sensor.mock_electrical_grid_conditions_local_carbon_level"
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_grid_conditions"])
+async def test_electrical_grid_conditions_local_sensors_disabled_by_default(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+) -> None:
+    """Test the local carbon sensors are disabled by default."""
+    for entity_id in (LOCAL_CARBON_INTENSITY, LOCAL_CARBON_LEVEL):
+        entry = entity_registry.async_get(entity_id)
+        assert entry
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+    for entity_id in (GRID_CARBON_INTENSITY, GRID_CARBON_LEVEL):
+        entry = entity_registry.async_get(entity_id)
+        assert entry
+        assert entry.disabled_by is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_grid_conditions"])
+async def test_electrical_grid_conditions(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the electrical grid conditions sensors follow CurrentConditions."""
+    assert hass.states.get(GRID_CARBON_INTENSITY).state == "50"
+    assert hass.states.get(GRID_CARBON_LEVEL).state == "medium"
+    assert hass.states.get(LOCAL_CARBON_INTENSITY).state == "20"
+    assert hass.states.get(LOCAL_CARBON_LEVEL).state == "low"
+
+    set_node_attribute(
+        matter_node,
+        1,
+        160,
+        1,
+        {"0": 789051600, "1": None, "2": -5, "3": 2, "4": 120, "5": 7},
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert hass.states.get(GRID_CARBON_INTENSITY).state == "-5"
+    assert hass.states.get(GRID_CARBON_LEVEL).state == "high"
+    assert hass.states.get(LOCAL_CARBON_INTENSITY).state == "120"
+    # 7 is not a valid ThreeLevelEnum value
+    assert hass.states.get(LOCAL_CARBON_LEVEL).state == STATE_UNKNOWN
+
+    set_node_attribute(matter_node, 1, 160, 1, None)
+    await trigger_subscription_callback(hass, matter_client)
+
+    for entity_id in (
+        GRID_CARBON_INTENSITY,
+        GRID_CARBON_LEVEL,
+        LOCAL_CARBON_INTENSITY,
+        LOCAL_CARBON_LEVEL,
+    ):
+        assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("node_fixture", ["mock_electrical_grid_conditions"])
+@pytest.mark.parametrize("attributes", [{"1/160/1": None}])
+async def test_electrical_grid_conditions_null_at_startup(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the sensors are discovered when CurrentConditions is null at startup."""
+    for entity_id in (
+        GRID_CARBON_INTENSITY,
+        GRID_CARBON_LEVEL,
+        LOCAL_CARBON_INTENSITY,
+        LOCAL_CARBON_LEVEL,
+    ):
+        assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    set_node_attribute(
+        matter_node,
+        1,
+        160,
+        1,
+        {"0": 789048000, "1": None, "2": 80, "3": 2, "4": 80, "5": 2},
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    assert hass.states.get(GRID_CARBON_INTENSITY).state == "80"
+    assert hass.states.get(GRID_CARBON_LEVEL).state == "high"
