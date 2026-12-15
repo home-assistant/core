@@ -1605,6 +1605,11 @@ async def test_sensor_alarm_sensor_state_update(
             "sensor.smart_switch_7_unknown_notification_0x99",
             id="no_states",
         ),
+        pytest.param(
+            "9-113-0-Power Management-unknown",
+            "sensor.smart_switch_7_unknown",
+            id="unknown_variable",
+        ),
         pytest.param("9-113-0-System-Hardware status", None, id="binary_sensor"),
     ],
 )
@@ -1644,7 +1649,7 @@ async def test_notification_sensor_count(
             entity_registry, device.id, include_disabled_entities=True
         )
     )
-    assert entities[(Platform.SENSOR, "-113-")] == 5
+    assert entities[(Platform.SENSOR, "-113-")] == 6
 
 
 @pytest.mark.parametrize(
@@ -1749,6 +1754,14 @@ async def test_notification_alarm_sensor(
             },
             id="no_states",
         ),
+        pytest.param(
+            "sensor.smart_switch_7_unknown",
+            {
+                EntityStateAttribute.FRIENDLY_NAME: "Smart Switch 7 unknown",
+                ATTR_VALUE: 99,
+            },
+            id="unknown_variable",
+        ),
     ],
 )
 @pytest.mark.usefixtures("aeotec_smart_switch_7_notification_sensors", "integration")
@@ -1784,6 +1797,7 @@ async def test_notification_sensor_attributes(
         pytest.param(
             "sensor.smart_switch_7_unknown_notification_0x99", "5", id="no_states"
         ),
+        pytest.param("sensor.smart_switch_7_unknown", "99", id="unknown_variable"),
     ],
 )
 @pytest.mark.usefixtures("aeotec_smart_switch_7_notification_sensors", "integration")

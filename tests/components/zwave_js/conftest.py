@@ -1579,8 +1579,9 @@ def aeotec_smart_switch_7_notification_sensors_fixture(
     """Load Aeotec Smart Switch 7 node with added Notification CC values.
 
     The added values only get a sensor: a value with one state is an enum
-    sensor, an unknown notification type without states is a plain sensor and
-    a value with only the idle state also gets the idle button.
+    sensor, an unknown notification type and an unknown notification variable
+    without states are plain sensors and a value with only the idle state also
+    gets the idle button.
     """
     node_state = copy.deepcopy(aeotec_smart_switch_7_state)
     node_state["values"].extend(
@@ -1627,6 +1628,28 @@ def aeotec_smart_switch_7_notification_sensors_fixture(
                     "secret": False,
                 },
                 "value": 5,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "unknown",
+                "propertyName": "Power Management",
+                "propertyKeyName": "unknown",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Power Management: Unknown value",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 99,
             },
             {
                 "endpoint": 0,
