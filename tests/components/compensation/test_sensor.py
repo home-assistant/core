@@ -15,19 +15,18 @@ from homeassistant import config as hass_config
 from homeassistant.components.compensation.const import CONF_PRECISION, DOMAIN
 from homeassistant.components.compensation.sensor import ATTR_COEFFICIENTS
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_HOMEASSISTANT_START,
     EVENT_STATE_CHANGED,
     SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -125,7 +124,7 @@ async def test_linear_state(hass: HomeAssistant, config: dict[str, Any]) -> None
 
     assert round(float(state.state), config[CONF_PRECISION]) == 5.0
 
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "a"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "a"
 
     coefs = [round(v, 1) for v in state.attributes.get(ATTR_COEFFICIENTS)]
     assert coefs == [1.0, 1.0]
@@ -204,9 +203,9 @@ async def test_attributes_come_from_source(hass: HomeAssistant) -> None:
         TEST_SOURCE,
         4,
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-            ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
         },
     )
     await hass.async_block_till_done()
@@ -214,9 +213,18 @@ async def test_attributes_come_from_source(hass: HomeAssistant) -> None:
     state = hass.states.get(TEST_ENTITY_ID)
     assert state is not None
     assert state.state == "5.0"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 @pytest.mark.parametrize("config", [{"attribute": "value", **TEST_CONFIG}])

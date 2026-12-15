@@ -7,6 +7,7 @@ import pytest
 from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.homeassistant.trigger import RestartRequiredTrigger
 from homeassistant.config import DATA_PREVIOUS_VERSION
 from homeassistant.const import __version__
@@ -62,7 +63,7 @@ async def test_updated_fires_once(
 
     # Armed again after start, so it must stay silent
     await hass.services.async_call(
-        automation.DOMAIN, automation.SERVICE_RELOAD, blocking=True
+        automation.DOMAIN, AutomationService.RELOAD, blocking=True
     )
     await hass.async_block_till_done()
 

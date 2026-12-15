@@ -32,11 +32,11 @@ from homeassistant.components.unifiprotect.switch import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -267,7 +267,7 @@ async def test_switch_setup_light(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     description = LIGHT_SWITCHES[0]
 
@@ -284,7 +284,7 @@ async def test_switch_setup_light(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_switch_setup_camera_all(
@@ -311,7 +311,7 @@ async def test_switch_setup_camera_all(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == STATE_OFF
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     description = CAMERA_SWITCHES[0]
 
@@ -328,7 +328,7 @@ async def test_switch_setup_camera_all(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_switch_setup_camera_none(
@@ -358,7 +358,7 @@ async def test_switch_setup_camera_none(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == STATE_OFF
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     description = CAMERA_SWITCHES[0]
 
@@ -375,7 +375,7 @@ async def test_switch_setup_camera_none(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_switch_light_status(

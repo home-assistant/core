@@ -23,9 +23,9 @@ from homeassistant.components.google.services import GoogleCalendarService
 from homeassistant.components.google.store import STORAGE_SAVE_DELAY_SECONDS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     EVENT_HOMEASSISTANT_FINAL_WRITE,
     STATE_OFF,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
@@ -270,7 +270,9 @@ async def test_multiple_config_entries(
     state = hass.states.get(TEST_API_ENTITY)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == TEST_API_ENTITY_NAME
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == TEST_API_ENTITY_NAME
+    )
 
     config_entry2 = MockConfigEntry(
         domain=DOMAIN, data=config_entry.data, unique_id="other-address@example.com"
@@ -289,7 +291,9 @@ async def test_multiple_config_entries(
 
     state = hass.states.get("calendar.example_calendar_2")
     assert state
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Example calendar 2"
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "Example calendar 2"
+    )
 
 
 @pytest.mark.parametrize(

@@ -9,16 +9,8 @@ from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_i
 from switchbot import LockStatus, SwitchbotLockUltra, SwitchbotOperationError
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -49,7 +41,7 @@ from . import (
 )
 @pytest.mark.parametrize(
     ("service", "mock_method"),
-    [(SERVICE_UNLOCK, "unlock"), (SERVICE_LOCK, "lock")],
+    [(LockService.UNLOCK, "unlock"), (LockService.LOCK, "lock")],
 )
 async def test_lock_services(
     hass: HomeAssistant,
@@ -79,7 +71,7 @@ async def test_lock_services(
         await hass.services.async_call(
             LOCK_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -101,7 +93,7 @@ async def test_lock_services(
 )
 @pytest.mark.parametrize(
     ("service", "mock_method"),
-    [(SERVICE_UNLOCK, "unlock_without_unlatch"), (SERVICE_OPEN, "unlock")],
+    [(LockService.UNLOCK, "unlock_without_unlatch"), (LockService.OPEN, "unlock")],
 )
 async def test_lock_services_with_night_latch_enabled(
     hass: HomeAssistant,
@@ -132,7 +124,7 @@ async def test_lock_services_with_night_latch_enabled(
         await hass.services.async_call(
             LOCK_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -173,9 +165,9 @@ async def test_lock_ultra_max_entities(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_LOCK, "lock"),
-        (SERVICE_OPEN, "unlock"),
-        (SERVICE_UNLOCK, "unlock_without_unlatch"),
+        (LockService.LOCK, "lock"),
+        (LockService.OPEN, "unlock"),
+        (LockService.UNLOCK, "unlock_without_unlatch"),
     ],
 )
 async def test_exception_handling_lock_service(
@@ -206,7 +198,7 @@ async def test_exception_handling_lock_service(
             await hass.services.async_call(
                 LOCK_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 

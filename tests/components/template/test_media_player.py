@@ -27,11 +27,10 @@ from homeassistant.components.template.media_player import (
     RESTORED_MEDIA_TEMPLATES,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.core_config import async_process_ha_core_config
@@ -94,7 +93,7 @@ async def _async_call_media_player(hass: HomeAssistant, service: str) -> None:
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
 
@@ -405,7 +404,7 @@ async def test_media_position_updated_at_optimistic_play(
     await hass.services.async_call(
         media_player.DOMAIN,
         "media_pause",
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
 
@@ -413,7 +412,7 @@ async def test_media_position_updated_at_optimistic_play(
     await hass.services.async_call(
         media_player.DOMAIN,
         "media_play",
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_state_and_attributes(
@@ -546,7 +545,7 @@ async def test_entity_picture(hass: HomeAssistant, style: ConfigurationStyle) ->
         hass, TEST_STATE_ENTITY_ID, "playing", {"media_image_url": "/local/art.png"}
     )
     state = hass.states.get(TEST_MEDIA_PLAYER.entity_id)
-    assert state.attributes[ATTR_ENTITY_PICTURE].startswith(
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE].startswith(
         f"/api/media_player_proxy/{TEST_MEDIA_PLAYER.entity_id}?token="
     )
 
@@ -554,7 +553,10 @@ async def test_entity_picture(hass: HomeAssistant, style: ConfigurationStyle) ->
         hass, TEST_STATE_ENTITY_ID, "off", {"media_image_url": "/local/art.png"}
     )
     assert_state_and_attributes(
-        hass, TEST_MEDIA_PLAYER, "off", {ATTR_ENTITY_PICTURE: "/local/tv.png"}
+        hass,
+        TEST_MEDIA_PLAYER,
+        "off",
+        {EntityStateAttribute.ENTITY_PICTURE: "/local/tv.png"},
     )
 
 
@@ -592,7 +594,7 @@ async def test_media_image_relative_url(
     state = hass.states.get(TEST_MEDIA_PLAYER.entity_id)
     client = await hass_client_no_auth()
 
-    resp = await client.get(state.attributes[ATTR_ENTITY_PICTURE])
+    resp = await client.get(state.attributes[EntityStateAttribute.ENTITY_PICTURE])
     assert resp.status == HTTPStatus.OK
     assert await resp.read() == b"art"
     assert aioclient_mock.call_count == 1
@@ -632,7 +634,10 @@ async def test_supported_features(
     await setup_entity(hass, TEST_MEDIA_PLAYER, style, 1, config, STATE_TEMPLATE)
     await async_trigger(hass, TEST_STATE_ENTITY_ID, "on")
     assert_state_and_attributes(
-        hass, TEST_MEDIA_PLAYER, "on", {ATTR_SUPPORTED_FEATURES: expected_features}
+        hass,
+        TEST_MEDIA_PLAYER,
+        "on",
+        {EntityStateAttribute.SUPPORTED_FEATURES: expected_features},
     )
 
 
@@ -768,7 +773,7 @@ async def test_actions(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, action, **expected_variables)
@@ -808,7 +813,7 @@ async def test_volume_step_falls_back_to_volume_set(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, "volume_set")
@@ -845,7 +850,7 @@ async def test_optimistic_state(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, service)
@@ -869,7 +874,7 @@ async def test_state_template_is_not_optimistic(
     await hass.services.async_call(
         media_player.DOMAIN,
         "media_play",
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, "media_play")
@@ -964,7 +969,7 @@ async def test_optimistic_attributes(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, action)
@@ -1060,7 +1065,7 @@ async def test_templated_attributes_are_not_optimistic(
     await hass.services.async_call(
         media_player.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
+        {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **service_data},
         blocking=True,
     )
     assert_action(TEST_MEDIA_PLAYER, calls, 1, action)
@@ -1323,7 +1328,7 @@ async def test_restore_state_is_saved(
         await hass.services.async_call(
             media_player.DOMAIN,
             service,
-            {ATTR_ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **data},
+            {TargetKey.ENTITY_ID: TEST_MEDIA_PLAYER.entity_id, **data},
             blocking=True,
         )
 
@@ -1477,7 +1482,7 @@ async def test_restore_media_metadata_trigger(hass: HomeAssistant) -> None:
         },
     )
     state = hass.states.get(TEST_MEDIA_PLAYER.entity_id)
-    assert state.attributes[ATTR_ENTITY_PICTURE].startswith(
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE].startswith(
         f"/api/media_player_proxy/{TEST_MEDIA_PLAYER.entity_id}?token="
     )
 
