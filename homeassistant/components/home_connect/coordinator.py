@@ -1,6 +1,6 @@
 """Coordinator for Home Connect."""
 
-from asyncio import CancelledError, Task, sleep as asyncio_sleep
+from asyncio import CancelledError, Task, current_task, shield, sleep as asyncio_sleep
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -310,15 +310,41 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         self.global_listeners = global_listeners
         self.data = HomeConnectApplianceData.empty(appliance)
         self._execution_tracker: list[float] = []
-        self._fetch_task: Task[HomeConnectApplianceData] | None = None
+        self._refresh_task: Task[None] | None = None
+        self._disconnected_by_event = False
         self.last_fetched_program: tuple[EventKey, ProgramKey] | None = None
 
     @override
     async def async_shutdown(self) -> None:
-        """Cancel any scheduled call, ignore new runs and stop a running fetch."""
+        """Cancel any scheduled call, ignore new runs and stop a running refresh."""
         await super().async_shutdown()
-        if self._fetch_task:
-            self._fetch_task.cancel()
+        if self._refresh_task:
+            self._refresh_task.cancel()
+
+    @override
+    async def _async_refresh(
+        self,
+        log_failures: bool = True,
+        raise_on_auth_failed: bool = False,
+        scheduled: bool = False,
+        raise_on_entry_error: bool = False,
+    ) -> None:
+        """Refresh in a task of its own, which cancelling the caller doesn't stop."""
+        # A running refresh can have outlived its cancelled caller
+        if self._refresh_task is None or self._refresh_task.done():
+            self._refresh_task = self._config_entry.async_create_background_task(
+                self.hass,
+                super()._async_refresh(
+                    log_failures, raise_on_auth_failed, scheduled, raise_on_entry_error
+                ),
+                f"home_connect-refresh-{self.name}",
+            )
+        try:
+            await shield(self._refresh_task)
+        except CancelledError:
+            # Shutting down cancels the refresh, not its caller
+            if (task := current_task()) and task.cancelling():
+                raise
 
     def _get_listeners_for_event_key(self, event_key: EventKey) -> list[CALLBACK_TYPE]:
         return [
@@ -451,6 +477,10 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
 
             case EventType.DISCONNECTED:
                 self.data.info.connected = False
+                # The CONNECTED event refreshes again, so stop retrying
+                self._disconnected_by_event = True
+                self.update_interval = None
+                self._async_unsub_refresh()
                 self.call_all_event_listeners()
 
             case EventType.DEPAIRED:
@@ -629,40 +659,10 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
     @override
     async def _async_update_data(self) -> HomeConnectApplianceData:
         """Fetch data from Home Connect."""
-        # The event stream keeps the data up to date, so only poll again when
-        # the API can't be reached or the appliance can't be looked up. Errors
-        # the API returns for its settings, status, programs or commands don't
-        # fail the refresh, so they are not retried.
+        # Events keep the data up to date, poll only to retry a failed refresh
         previous_retry_interval = self.update_interval
         self.update_interval = None
-        # Fetch in a task of its own, so shutting down can stop a fetch that is
-        # still waiting for the API without cancelling the task that started it.
-        fetch_task = self._config_entry.async_create_background_task(
-            self.hass,
-            self._async_fetch_data(previous_retry_interval),
-            f"home_connect-fetch-{self.name}",
-        )
-        self._fetch_task = fetch_task
-        try:
-            return await fetch_task
-        except CancelledError:
-            if not self._shutdown_requested:
-                if fetch_task.cancelled():
-                    # The caller was cancelled before the fetch completed, keep
-                    # the retry that was scheduled before this refresh
-                    self.update_interval = previous_retry_interval
-                else:
-                    # The fetch completed, but the cancelled caller won't
-                    # update the listeners with its outcome
-                    self.async_update_listeners()
-            raise
-        finally:
-            self._fetch_task = None
-
-    async def _async_fetch_data(
-        self, previous_retry_interval: timedelta | None
-    ) -> HomeConnectApplianceData:
-        """Fetch data from Home Connect, waiting out rate limits."""
+        self._disconnected_by_event = False
         while True:
             try:
                 try:
@@ -682,9 +682,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     await self.get_appliance_data()
                 except UpdateFailedUnreachable:
                     if not self.last_update_success:
-                        # The listeners are only updated on the first of
-                        # consecutive failed refreshes, but the data of the
-                        # appliance was just cleared
+                        # Consecutive failures don't notify the cleared data
                         self.async_update_listeners()
                     raise
             except TooManyRequestsError as err:
@@ -719,7 +717,6 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                 # The token request leaves a bare TimeoutError unmapped
                 TimeoutError,
             ):
-                # The access token could not be refreshed for now
                 self._schedule_failed_refresh_retry(previous_retry_interval)
                 raise
             else:
@@ -737,26 +734,18 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
 
     @callback
     def _set_connected(self, connected: bool) -> bool:
-        """Store whether the API reports the appliance as connected.
-
-        Return whether the listeners must be told that it got disconnected.
-        """
+        """Store the connection state and return whether to notify the listeners."""
         disconnected = self.data.info.connected and not connected
         self.data.info.connected = connected
-        # The listeners are only updated on the first of consecutive failed
-        # refreshes, but an event can mark the appliance as connected again
-        # in between, even while it is being looked up.
+        # Consecutive failures don't notify a disconnect after an event
         return disconnected and not self.last_update_success
 
     def _schedule_failed_refresh_retry(
         self, previous_retry_interval: timedelta | None
     ) -> None:
-        """Poll with exponential backoff until the appliance can be looked up.
-
-        No event tells when the API can be reached again.
-        """
-        # The base class only checks this for coordinators with a config entry
-        if self._config_entry.pref_disable_polling:
+        """Poll with backoff, as no event tells when the API can be reached again."""
+        # The base class only checks the polling preference with a config entry
+        if self._disconnected_by_event or self._config_entry.pref_disable_polling:
             return
         self.update_interval = (
             min(previous_retry_interval * 2, FAILED_REFRESH_RETRY_MAX_INTERVAL)
