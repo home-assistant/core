@@ -67,6 +67,9 @@
     "energy": {
       "default": "mdi:lightning-bolt"
     },
+    "energy_price": {
+      "default": "mdi:cash-multiple"
+    },
     "energy_storage": {
       "default": "mdi:car-battery"
     },

@@ -64,6 +64,7 @@ UNITS_OF_MEASUREMENT = {
     SensorDeviceClass.DURATION: UnitOfTime.SECONDS,
     SensorDeviceClass.ENERGY: UnitOfEnergy.KILO_WATT_HOUR,
     SensorDeviceClass.ENERGY_DISTANCE: UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM,
+    SensorDeviceClass.ENERGY_PRICE: "EUR/kWh",
     SensorDeviceClass.ENERGY_STORAGE: UnitOfEnergy.KILO_WATT_HOUR,
     SensorDeviceClass.ENUM: None,
     SensorDeviceClass.FREQUENCY: UnitOfFrequency.GIGAHERTZ,

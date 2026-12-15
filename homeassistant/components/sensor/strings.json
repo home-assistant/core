@@ -18,6 +18,7 @@
       "is_duration": "Current {entity_name} duration",
       "is_energy": "Current {entity_name} energy",
       "is_energy_distance": "Current {entity_name} energy per distance",
+      "is_energy_price": "Current {entity_name} energy price",
       "is_frequency": "Current {entity_name} frequency",
       "is_gas": "Current {entity_name} gas",
       "is_humidity": "Current {entity_name} humidity",
@@ -82,6 +83,7 @@
       "duration": "{entity_name} duration changes",
       "energy": "{entity_name} energy changes",
       "energy_distance": "{entity_name} energy per distance changes",
+      "energy_price": "{entity_name} energy price changes",
       "frequency": "{entity_name} frequency changes",
       "gas": "{entity_name} gas changes",
       "humidity": "{entity_name} humidity changes",
@@ -202,6 +204,9 @@
     },
     "energy_distance": {
       "name": "Energy per distance"
+    },
+    "energy_price": {
+      "name": "Energy price"
     },
     "energy_storage": {
       "name": "Stored energy"
