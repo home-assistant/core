@@ -345,6 +345,36 @@ async def test_invalid_payload(
     assert response["error"]["code"] == "invalid_format"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param({"action": "set"}, id="set-without-input"),
+        pytest.param(
+            {
+                "action": "unlink",
+                "input": {"type": "electricity", "stat_consumption": INPUT},
+            },
+            id="unlink-with-input",
+        ),
+    ],
+)
+async def test_action_input_mismatch(
+    configured_client: MockHAClientWebSocket, payload: dict[str, Any]
+) -> None:
+    """Reject validly shaped messages with an incompatible action and input."""
+    response = await _command(
+        configured_client,
+        "mutate_thermal_system",
+        output_statistic_id=OUTPUT,
+        revision=None,
+        **payload,
+    )
+    assert response["error"] == {
+        "code": "invalid_format",
+        "message": "Set requires input and unlink forbids it",
+    }
+
+
 async def test_non_admin_can_read_only(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

@@ -11,7 +11,7 @@ import math
 import os
 from pathlib import Path
 import stat as stat_util
-from typing import Any, Literal, NotRequired, TypedDict, TypeGuard, TypeIs, override
+from typing import Any, Literal, NotRequired, TypedDict, TypeGuard, override
 from uuid import uuid4
 
 import probatio
@@ -59,8 +59,6 @@ from .const import (
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
     THERMAL_STORAGE_CORRUPT,
-    THERMAL_STORAGE_RESTART_REQUIRED,
-    THERMAL_STORAGE_UNAVAILABLE,
 )
 from .helpers import power_transform_sensors
 
@@ -72,6 +70,8 @@ STORAGE_KEY = DOMAIN
 # Keep attachments out of preferences that older Core reads and writes.
 THERMAL_STORAGE_KEY = f"{DOMAIN}.thermal_systems"
 THERMAL_STORAGE_VERSION = 1
+THERMAL_STORAGE_RESTART_REQUIRED = "thermal_storage_restart_required"
+THERMAL_STORAGE_UNAVAILABLE = "thermal_storage_unavailable"
 
 
 @singleton.singleton(f"{DOMAIN}_manager")
@@ -1218,7 +1218,7 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         return data
 
 
-def _valid_thermal_systems(value: object) -> TypeIs[dict[str, ThermalSystem]]:
+def _valid_thermal_systems(value: object) -> TypeGuard[dict[str, ThermalSystem]]:
     """Validate persisted attachments without changing revisions or links."""
     if not isinstance(value, dict):
         return False
@@ -1913,6 +1913,49 @@ class EnergyManager:
                 )
             raise
 
+    async def _async_preserve_thermal_snapshot(self) -> str:
+        """Keep the original links intact if the backup cannot be created."""
+        try:
+            return await self._hass.async_add_executor_job(
+                self._thermal_store.preserve_before_setup
+            )
+        except OSError as err:
+            _LOGGER.warning("Unable to preserve thermal system storage", exc_info=True)
+            raise ThermalSystemError(
+                "storage_unavailable",
+                "Could not create a backup of the existing Heat links. No changes "
+                "were made. Check storage permissions and use a configuration "
+                "filesystem that supports hard links before retrying.",
+            ) from err
+
+    async def _async_commit_native_removal(
+        self, preferences: EnergyPreferences, systems: dict[str, ThermalSystem]
+    ) -> None:
+        """Reconcile a native removal before reporting a write failure."""
+        try:
+            await self._store.async_save_immediately(preferences)
+        except (OSError, WriteError, SerializationError, RuntimeError) as err:
+            try:
+                landed = await self._hass.async_add_executor_job(
+                    self._store.holds, preferences
+                )
+            except OSError, SerializationError, RuntimeError:
+                landed = False
+            if landed:
+                # Publish what is already visible on disk. A later write must
+                # retire the revision before making the output available again.
+                self._async_save(preferences)
+                self._thermal_systems = systems
+                self._thermal_prune_pending = True
+                raise ThermalSystemError(
+                    "partial_save",
+                    "Energy preferences changed on disk, but the write reported "
+                    "an error. Reload Energy preferences before retrying.",
+                ) from err
+            if self.data is not None:
+                self._async_save(self.data)
+            raise
+
     async def _async_thermal_file_stamp(self) -> tuple[int, int, int, int, int] | None:
         """Verify we can observe the sidecar before changing it."""
         try:
@@ -2001,9 +2044,7 @@ class EnergyManager:
                             self._thermal_store.async_save(self._thermal_systems)
                         )
                         self._thermal_prune_pending = False
-                    await write_with_retry(
-                        self._store.async_save_immediately(preferences)
-                    )
+                    await self._async_commit_native_removal(preferences, systems)
 
                 preserved = None
                 if reset_orphans and any(
@@ -2011,9 +2052,7 @@ class EnergyManager:
                 ):
                     # Writing native first could revive an old link after restart.
                     # Keep the original file recoverable before retiring its links.
-                    preserved = await self._hass.async_add_executor_job(
-                        self._thermal_store.preserve_before_setup
-                    )
+                    preserved = await self._async_preserve_thermal_snapshot()
                 if recovering:
                     await write_with_retry(
                         self._thermal_store.async_save_recovery(systems)

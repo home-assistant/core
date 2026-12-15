@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 from datetime import timedelta
+import errno
 import json
 import logging
 import os
@@ -143,7 +144,9 @@ async def test_corrupt_thermal_storage(tmp_path: Path) -> None:
     ],
     ids=["invalid-json", "invalid-payload"],
 )
-async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> None:
+async def test_recover_quarantined_thermal_storage(
+    tmp_path: Path, raw: str, caplog: pytest.LogCaptureFixture
+) -> None:
     """Reset only thermal attachments after confirming the Repair."""
     directory = tmp_path / ".storage"
     thermal_file = directory / data.THERMAL_STORAGE_KEY
@@ -180,6 +183,12 @@ async def test_recover_quarantined_thermal_storage(tmp_path: Path, raw: str) -> 
         assert failed["type"] is FlowResultType.FORM
         assert failed["flow_id"] == form["flow_id"]
         assert failed["errors"] == {"base": "write_failed"}
+        assert any(
+            record.name == "homeassistant.components.energy.repairs"
+            and record.exc_info is not None
+            and "Unable to reset thermal system storage" in record.message
+            for record in caplog.records
+        )
         assert failed["description_placeholders"] == form["description_placeholders"]
         assert registry.async_get_issue(DOMAIN, issue_id) is not None
         assert not thermal_file.exists()
@@ -513,6 +522,33 @@ async def _orphan_heat_link(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]
     original["data"][OUTPUT]["heating"] = VALID_HEATING
     thermal.write_text(json.dumps(original), encoding="utf-8")
     return native, thermal, original
+
+
+@pytest.mark.parametrize("error_number", [errno.EPERM, errno.ENOTSUP])
+async def test_first_save_cannot_preserve_heat_link(
+    tmp_path: Path, error_number: int
+) -> None:
+    """Do not retire links if the config filesystem cannot preserve them."""
+    native, thermal, _ = await _orphan_heat_link(tmp_path)
+    original = thermal.read_bytes()
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        energy_ws.async_setup(hass)
+        client = _EnergyClient(hass)
+        try:
+            with patch(
+                "homeassistant.components.energy.data.os.link",
+                side_effect=OSError(error_number, "Hard links unavailable"),
+            ):
+                failed = await client.command(
+                    "save_prefs", energy_sources=FIRST_SAVE_SOURCES
+                )
+            assert failed["error"]["code"] == "storage_unavailable"
+            assert "backup" in failed["error"]["message"]
+            assert not native.exists()
+            assert thermal.read_bytes() == original
+        finally:
+            client.connection.async_handle_close()
+            await hass.async_stop(force=True)
 
 
 def _fail_write(target: Path, *, replace_first: bool) -> Callable[..., None]:
@@ -1981,9 +2017,7 @@ async def test_reset_clears_only_matching_core_corruption_issue(tmp_path: Path) 
             )
             with (
                 patch.object(
-                    manager._thermal_store,
-                    "async_save_recovery",
-                    side_effect=WriteError("Write failed"),
+                    AtomicWriter, "open", side_effect=WriteError("Write failed")
                 ),
                 pytest.raises(WriteError, match="Write failed"),
             ):

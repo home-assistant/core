@@ -1,5 +1,6 @@
 """Repairs for Energy."""
 
+import logging
 from typing import override
 
 from homeassistant.components.repairs import (
@@ -12,6 +13,8 @@ from homeassistant.util.file import WriteError
 
 from .const import THERMAL_STORAGE_CORRUPT
 from .data import ThermalSystemError, async_get_manager
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ThermalStorageRepairFlow(ConfirmRepairFlow):
@@ -29,6 +32,7 @@ class ThermalStorageRepairFlow(ConfirmRepairFlow):
         try:
             abort_reason = await manager.async_recover_thermal_storage()
         except OSError, WriteError, ThermalSystemError:
+            _LOGGER.warning("Unable to reset thermal system storage", exc_info=True)
             form = await super().async_step_confirm()
             form["errors"] = {"base": "write_failed"}
             return form

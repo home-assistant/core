@@ -4,8 +4,7 @@ from typing import Literal
 
 DOMAIN = "energy"
 THERMAL_STORAGE_CORRUPT = "thermal_storage_corrupt"
-THERMAL_STORAGE_RESTART_REQUIRED = "thermal_storage_restart_required"
-THERMAL_STORAGE_UNAVAILABLE = "thermal_storage_unavailable"
+
 
 type BatteryDirection = tuple[
     Literal[

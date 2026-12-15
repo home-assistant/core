@@ -224,19 +224,17 @@ async def _reload_heat_storage(tmp_path: Path) -> AsyncIterator[data.EnergyManag
             await hass.async_stop(force=True)
 
 
-@pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
 @pytest.mark.parametrize("thermal_input", [THERMAL_INPUT, None], ids=["link", "unlink"])
 async def test_failed_heat_removal_followed_by_thermal_edit(
     tmp_path: Path,
     disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
-    after: bool,
     thermal_input: data.ThermalInput | None,
 ) -> None:
-    """An acknowledged link must survive reload even if removal hit disk first."""
+    """An acknowledged link must survive reload when removal did not reach disk."""
     _, manager = disk_linked_manager
     native = tmp_path / ".storage" / data.STORAGE_KEY
     old = (await manager.async_get_thermal_systems())[OUTPUT]
-    with _fail_at_replace(native, after=after), pytest.raises(WriteError):
+    with _fail_at_replace(native, after=False), pytest.raises(WriteError):
         await manager.async_update(
             cast(data.EnergyPreferencesUpdate, {"energy_sources": []})
         )
@@ -247,6 +245,36 @@ async def test_failed_heat_removal_followed_by_thermal_edit(
     assert linked["revision"] != old["revision"]
     async with _reload_heat_storage(tmp_path) as restarted:
         assert await restarted.async_get_thermal_systems() == {OUTPUT: linked}
+
+
+async def test_native_removal_after_replace_reports_partial_save(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+) -> None:
+    """Publish the native removal if the file changed despite a write error."""
+    _, manager = disk_linked_manager
+    native = tmp_path / ".storage" / data.STORAGE_KEY
+    old = (await manager.async_get_thermal_systems())[OUTPUT]
+    assert manager.data is not None
+    sources = manager.data["energy_sources"]
+    with (
+        _fail_at_replace(native, after=True),
+        pytest.raises(data.ThermalSystemError) as err,
+    ):
+        await manager.async_update(
+            cast(data.EnergyPreferencesUpdate, {"energy_sources": []})
+        )
+    assert err.value.code == "partial_save"
+    assert manager.data == load_json(str(native))["data"]
+    assert await manager.async_get_thermal_systems() == {}
+    async with _reload_heat_storage(tmp_path) as restarted:
+        assert await restarted.async_get_thermal_systems() == {}
+    await manager.async_update(
+        cast(data.EnergyPreferencesUpdate, {"energy_sources": sources})
+    )
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(OUTPUT, old["revision"], None)
+    assert err.value.code == "conflict"
 
 
 async def test_unlink_does_not_flush_unrelated_pending_preferences(
@@ -838,20 +866,12 @@ async def test_failed_native_flush_retries_consumed_snapshot_at_shutdown(
     assert native_file.read_bytes() == original_native
 
     failure = error("Immediate flush failed")
-    with (
-        patch(target, side_effect=failure),
-        patch.object(
-            manager._thermal_store,
-            "async_save",
-            wraps=manager._thermal_store.async_save,
-        ) as thermal_save,
-        pytest.raises(error) as err,
-    ):
+    with patch(target, side_effect=failure), pytest.raises(error) as err:
         await manager.async_mutate_thermal_system(
             OUTPUT, unlinked["revision"], THERMAL_INPUT
         )
     assert err.value is failure
-    thermal_save.assert_not_awaited()
+    assert thermal_file.read_bytes() == original_thermal
     assert manager.data is accepted
     assert await manager.async_get_thermal_systems() == {OUTPUT: unlinked}
     assert native_file.read_bytes() == original_native
@@ -1083,17 +1103,20 @@ async def test_registry_rename_during_prune(
     assert registered_grid["type"] == "grid"
     assert registered_grid["stat_rate"] == entry.entity_id
 
-    real_save = manager._thermal_store.async_save
+    real_write = Store._async_write_data
     pruning = asyncio.Event()
     release = asyncio.Event()
 
-    async def pause_save(systems: dict[str, data.ThermalSystem]) -> None:
-        pruning.set()
-        await release.wait()
-        await real_save(systems)
+    async def pause_write(store: Store, payload: dict[str, Any]) -> None:
+        if store.key == data.THERMAL_STORAGE_KEY:
+            pruning.set()
+            await release.wait()
+        await real_write(store, payload)
 
     renamed = "sensor.renamed_grid_power"
-    with patch.object(manager._thermal_store, "async_save", side_effect=pause_save):
+    with patch.object(
+        Store, "_async_write_data", autospec=True, side_effect=pause_write
+    ):
         update = hass.async_create_background_task(
             manager.async_update({"energy_sources": [grid]}), "remove heat output"
         )
@@ -1216,7 +1239,16 @@ async def test_startup_prune_write_failure(
     native["energy_sources"] = [grid]
     systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
     reloaded = data.EnergyManager(hass)
-    with patch.object(reloaded._thermal_store, "async_save", side_effect=error):
+    real_write = Store._async_write_data
+
+    async def fail_thermal_write(store: Store, payload: dict[str, Any]) -> None:
+        if store.key == data.THERMAL_STORAGE_KEY:
+            raise error("Thermal write failed")
+        await real_write(store, payload)
+
+    with patch.object(
+        Store, "_async_write_data", autospec=True, side_effect=fail_thermal_write
+    ):
         await reloaded.async_initialize()
 
     assert reloaded.data == native
