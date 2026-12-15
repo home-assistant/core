@@ -11,7 +11,9 @@ from pyvesync import VeSync
 from pyvesync.base_devices.fan_base import VeSyncFanBase
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
+    VeSyncAPIStatusCodeError,
     VeSyncLoginError,
+    VeSyncRateLimitError,
     VeSyncServerError,
 )
 
@@ -57,7 +59,12 @@ async def test_async_setup_entry_login_errors(
 @pytest.mark.parametrize("method", ["update", "check_firmware"])
 @pytest.mark.parametrize(
     "exception",
-    [VeSyncAPIResponseError("Mock error"), VeSyncServerError("Mock error")],
+    [
+        VeSyncAPIResponseError("Mock error"),
+        VeSyncAPIStatusCodeError("503"),
+        VeSyncRateLimitError(),
+        VeSyncServerError("Mock error"),
+    ],
 )
 async def test_async_setup_entry_errors_after_login(
     hass: HomeAssistant,

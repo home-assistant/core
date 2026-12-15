@@ -6,8 +6,10 @@ import logging
 from pyvesync import VeSync
 from pyvesync.utils.errors import (
     VeSyncAPIResponseError,
+    VeSyncAPIStatusCodeError,
     VeSyncError,
     VeSyncLoginError,
+    VeSyncRateLimitError,
     VeSyncServerError,
 )
 
@@ -74,7 +76,7 @@ async def async_setup_entry(
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         ) from err
-    except VeSyncServerError as err:
+    except (VeSyncAPIStatusCodeError, VeSyncRateLimitError, VeSyncServerError) as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="server_error"
         ) from err
