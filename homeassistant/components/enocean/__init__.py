@@ -1,5 +1,7 @@
 """Support for EnOcean devices."""
 
+from typing import TYPE_CHECKING
+
 from enocean_async import Gateway, SerialProtocol
 import probatio
 
@@ -71,17 +73,15 @@ async def async_setup_entry(
     # It is identified by the entry, so that a replaced module updates the same
     # device. An ESP2 module reports no EURID, so it has no serial number.
     version_info = gateway.version_info
-    eurid = version_info.eurid if version_info is not None else None
+    if TYPE_CHECKING:
+        assert version_info is not None
+    eurid = version_info.eurid
     dr.async_get(hass).async_get_or_create(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, config_entry.entry_id)},
         name=config_entry.title,
         serial_number=str(eurid) if eurid is not None else None,
-        sw_version=(
-            version_info.app_version.version_string
-            if version_info is not None
-            else None
-        ),
+        sw_version=version_info.app_version.version_string,
     )
 
     config_entry.async_on_unload(
