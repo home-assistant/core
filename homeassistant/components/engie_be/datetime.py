@@ -132,11 +132,16 @@ class EngieBeDepartureTime(
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
+        vehicles = self.coordinator.data
+        if vehicles is None or self._vehicle_id not in vehicles:
+            # A refresh removed the vehicle while the write was in flight
+            await self.coordinator.async_request_refresh()
+            return
         self.coordinator.async_set_updated_data(
             {
-                **self.coordinator.data,
+                **vehicles,
                 self._vehicle_id: replace(
-                    self.coordinator.data[self._vehicle_id],
+                    vehicles[self._vehicle_id],
                     departure=updated.departure_time_override,
                     target_battery_level=target_battery_level,
                     direct=bool(latest.direct),

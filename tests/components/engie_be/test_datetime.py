@@ -136,6 +136,47 @@ async def test_set_value_keeps_settings_changed_since_last_poll(
     )
 
 
+async def test_set_value_vehicle_removed_during_write(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test a vehicle removed by a refresh during the write triggers a refresh."""
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    await setup_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data.vehicles
+
+    async def _remove_vehicle_then_update(
+        *_args: object, **_kwargs: object
+    ) -> ChargingSessionChargeSettings:
+        coordinator.async_set_updated_data(
+            {
+                vehicle_id: data
+                for vehicle_id, data in coordinator.data.items()
+                if vehicle_id != VEHICLE_ID
+            }
+        )
+        return build_charge_settings(new_departure)
+
+    client.async_update_latest_charging_session_charge_settings.side_effect = (
+        _remove_vehicle_then_update
+    )
+    client.async_get_latest_charging_session_charge_settings.reset_mock()
+
+    await hass.services.async_call(
+        DATETIME_DOMAIN,
+        "set_value",
+        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_DATETIME: new_departure.isoformat()},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # One call before the write, then the requested refresh reads ENGIE again
+    assert client.async_get_latest_charging_session_charge_settings.await_count > 1
+    assert VEHICLE_ID in coordinator.data
+
+
 @pytest.mark.parametrize(
     "latest",
     [
