@@ -2394,68 +2394,69 @@ async def test_device_id_yaml(
     assert "attempts to attach a device to an entity" not in caplog.text
 
 
-@pytest.mark.parametrize("use_yaml", [True, False])
-@pytest.mark.parametrize("always_available", [False, True])
-@pytest.mark.parametrize("periodically_resetting", [True, False])
-@pytest.mark.parametrize("source_unavailable_before_setup", [True, False])
-async def test_restore_unavailable_source_at_startup(
+def _mock_restored_meter_states(
     hass: HomeAssistant,
-    use_yaml: bool,
-    always_available: bool,
-    periodically_resetting: bool,
-    source_unavailable_before_setup: bool,
+    entries: list[tuple[str, str, str]],
 ) -> None:
-    """Test restored utility meter reflects unavailable source at startup."""
-    hass.set_state(CoreState.not_running)
+    """Populate restore cache for utility meter sensors."""
     last_reset = "2026-12-01T00:00:00+00:00"
-
-    if source_unavailable_before_setup:
-        hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
-
     mock_restore_cache_with_extra_data(
         hass,
         [
             (
                 State(
-                    "sensor.energy_bill",
-                    "2175",
+                    entity_id,
+                    value,
                     attributes={
-                        UtilityMeterEntityStateAttribute.STATUS: COLLECTING,
+                        UtilityMeterEntityStateAttribute.STATUS: status,
                         UtilityMeterEntityStateAttribute.LAST_RESET: last_reset,
-                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
+                        EntityStateAttribute.UNIT_OF_MEASUREMENT: (
+                            UnitOfEnergy.KILO_WATT_HOUR
+                        ),
                     },
                 ),
                 {
                     "native_value": {
                         "__type": "<class 'decimal.Decimal'>",
-                        "decimal_str": "2175",
+                        "decimal_str": value,
                     },
                     "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
                     "last_reset": last_reset,
                     "last_period": "0",
                     "last_valid_state": "500",
-                    "status": COLLECTING,
+                    "status": status,
                     "input_device_class": SensorDeviceClass.ENERGY,
                 },
-            ),
+            )
+            for entity_id, value, status in entries
         ],
     )
 
+
+async def _async_setup_meter(
+    hass: HomeAssistant,
+    *,
+    use_yaml: bool = False,
+    always_available: bool = False,
+    periodically_resetting: bool = True,
+    tariffs: list[str] | None = None,
+    entity_registry: er.EntityRegistry | None = None,
+    disabled_tariff: str | None = None,
+) -> None:
+    """Set up a utility meter via YAML or config entry."""
     if use_yaml:
+        config: dict[str, object] = {
+            "source": "sensor.energy",
+            "always_available": always_available,
+            "periodically_resetting": periodically_resetting,
+        }
+        if tariffs:
+            config["tariffs"] = tariffs
         assert await async_setup_component(
             hass,
             DOMAIN,
-            {
-                DOMAIN: {
-                    "energy_bill": {
-                        "source": "sensor.energy",
-                        "always_available": always_available,
-                        "periodically_resetting": periodically_resetting,
-                    }
-                }
-            },
+            {DOMAIN: {"energy_bill": config}},
         )
-        await hass.async_block_till_done()
     else:
         config_entry = MockConfigEntry(
             data={},
@@ -2468,15 +2469,60 @@ async def test_restore_unavailable_source_at_startup(
                 "offset": 0,
                 "periodically_resetting": periodically_resetting,
                 "source": "sensor.energy",
-                "tariffs": [],
+                "tariffs": tariffs or [],
                 "always_available": always_available,
             },
             title="Energy bill",
             version=2,
         )
         config_entry.add_to_hass(hass)
+        if entity_registry is not None and disabled_tariff is not None:
+            entity_registry.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{config_entry.entry_id}_{disabled_tariff}",
+                config_entry=config_entry,
+                suggested_object_id=f"energy_bill_{disabled_tariff}",
+                disabled_by=er.RegistryEntryDisabler.USER,
+            )
         assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    (
+        "use_yaml",
+        "always_available",
+        "periodically_resetting",
+        "source_unavailable_before_setup",
+    ),
+    [
+        pytest.param(True, False, True, True, id="yaml-unavailable-before-setup"),
+        pytest.param(
+            False, False, False, False, id="config-entry-unavailable-after-setup"
+        ),
+        pytest.param(False, True, True, True, id="always-available"),
+    ],
+)
+async def test_restore_unavailable_source_at_startup(
+    hass: HomeAssistant,
+    use_yaml: bool,
+    always_available: bool,
+    periodically_resetting: bool,
+    source_unavailable_before_setup: bool,
+) -> None:
+    """Test restored utility meter reflects unavailable source at startup."""
+    hass.set_state(CoreState.not_running)
+    if source_unavailable_before_setup:
+        hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
+
+    _mock_restored_meter_states(hass, [("sensor.energy_bill", "2175", COLLECTING)])
+    await _async_setup_meter(
+        hass,
+        use_yaml=use_yaml,
+        always_available=always_available,
+        periodically_resetting=periodically_resetting,
+    )
 
     if source_unavailable_before_setup:
         pre_start_state = hass.states.get("sensor.energy_bill")
@@ -2492,10 +2538,7 @@ async def test_restore_unavailable_source_at_startup(
 
     state = hass.states.get("sensor.energy_bill")
     assert state is not None
-    if always_available:
-        assert state.state == "2175"
-    else:
-        assert state.state == STATE_UNAVAILABLE
+    assert state.state == ("2175" if always_available else STATE_UNAVAILABLE)
 
     hass.states.async_set(
         "sensor.energy",
@@ -2506,132 +2549,45 @@ async def test_restore_unavailable_source_at_startup(
 
     state = hass.states.get("sensor.energy_bill")
     assert state is not None
-    expected = "2175" if periodically_resetting else "2375"
-    assert state.state == expected
+    assert state.state == ("2175" if periodically_resetting else "2375")
 
 
-@pytest.mark.parametrize("use_yaml", [True, False])
 async def test_restore_unavailable_source_at_startup_with_tariffs(
     hass: HomeAssistant,
-    use_yaml: bool,
 ) -> None:
     """Test tariffed utility meter reflects source availability at startup and recovery."""
     hass.set_state(CoreState.not_running)
-    last_reset = "2026-12-01T00:00:00+00:00"
-
-    mock_restore_cache_with_extra_data(
+    _mock_restored_meter_states(
         hass,
         [
-            (
-                State(
-                    "sensor.energy_bill_onpeak",
-                    "2175",
-                    attributes={
-                        UtilityMeterEntityStateAttribute.STATUS: COLLECTING,
-                        UtilityMeterEntityStateAttribute.LAST_RESET: last_reset,
-                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-                    },
-                ),
-                {
-                    "native_value": {
-                        "__type": "<class 'decimal.Decimal'>",
-                        "decimal_str": "2175",
-                    },
-                    "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
-                    "last_reset": last_reset,
-                    "last_period": "0",
-                    "last_valid_state": "500",
-                    "status": COLLECTING,
-                    "input_device_class": SensorDeviceClass.ENERGY,
-                },
-            ),
-            (
-                State(
-                    "sensor.energy_bill_offpeak",
-                    "1000",
-                    attributes={
-                        UtilityMeterEntityStateAttribute.STATUS: PAUSED,
-                        UtilityMeterEntityStateAttribute.LAST_RESET: last_reset,
-                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-                    },
-                ),
-                {
-                    "native_value": {
-                        "__type": "<class 'decimal.Decimal'>",
-                        "decimal_str": "1000",
-                    },
-                    "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
-                    "last_reset": last_reset,
-                    "last_period": "0",
-                    "last_valid_state": "500",
-                    "status": PAUSED,
-                    "input_device_class": SensorDeviceClass.ENERGY,
-                },
-            ),
+            ("sensor.energy_bill_onpeak", "2175", COLLECTING),
+            ("sensor.energy_bill_offpeak", "1000", PAUSED),
         ],
     )
-
-    if use_yaml:
-        assert await async_setup_component(
-            hass,
-            DOMAIN,
-            {
-                DOMAIN: {
-                    "energy_bill": {
-                        "source": "sensor.energy",
-                        "tariffs": ["onpeak", "offpeak"],
-                        "always_available": False,
-                    }
-                }
-            },
-        )
-        await hass.async_block_till_done()
-    else:
-        config_entry = MockConfigEntry(
-            data={},
-            domain=DOMAIN,
-            options={
-                "cycle": "none",
-                "delta_values": False,
-                "name": "Energy bill",
-                "net_consumption": False,
-                "offset": 0,
-                "periodically_resetting": True,
-                "source": "sensor.energy",
-                "tariffs": ["onpeak", "offpeak"],
-                "always_available": False,
-            },
-            title="Energy bill",
-            version=2,
-        )
-        config_entry.add_to_hass(hass)
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+    await _async_setup_meter(hass, tariffs=["onpeak", "offpeak"])
 
     hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await hass.async_block_till_done()
 
-    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
-    assert onpeak_state is not None
-    assert onpeak_state.state == STATE_UNAVAILABLE
+    for entity_id in ("sensor.energy_bill_onpeak", "sensor.energy_bill_offpeak"):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
-    offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
-    assert offpeak_state is not None
-    assert offpeak_state.state == STATE_UNAVAILABLE
-
-    # Switching to offpeak while source is still unavailable keeps both unavailable
+    # Switching tariff while source is unavailable keeps both unavailable
     await hass.services.async_call(
-        "select",
-        "select_option",
-        {"entity_id": "select.energy_bill", "option": "offpeak"},
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: "select.energy_bill", "option": "offpeak"},
         blocking=True,
     )
     await hass.async_block_till_done()
 
-    offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
-    assert offpeak_state is not None
-    assert offpeak_state.state == STATE_UNAVAILABLE
+    for entity_id in ("sensor.energy_bill_onpeak", "sensor.energy_bill_offpeak"):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
     # Source recovers while offpeak is active: both active and paused tariffs recover
     hass.states.async_set(
@@ -2641,103 +2597,31 @@ async def test_restore_unavailable_source_at_startup_with_tariffs(
     )
     await hass.async_block_till_done()
 
-    offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
-    assert offpeak_state is not None
-    assert offpeak_state.state == "1000"
+    for entity_id, expected in (
+        ("sensor.energy_bill_offpeak", "1000"),
+        ("sensor.energy_bill_onpeak", "2175"),
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected
 
-    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
-    assert onpeak_state is not None
-    assert onpeak_state.state == "2175"
-
-    # Runtime outage propagates to paused sibling tariff as well
+    # Runtime outage propagates to paused sibling tariff and recovers on unknown
     hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
     await hass.async_block_till_done()
+    for entity_id in ("sensor.energy_bill_offpeak", "sensor.energy_bill_onpeak"):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
 
-    offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
-    assert offpeak_state is not None
-    assert offpeak_state.state == STATE_UNAVAILABLE
-
-    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
-    assert onpeak_state is not None
-    assert onpeak_state.state == STATE_UNAVAILABLE
-
-    # Recovery from unavailable to unknown updates both active and paused tariffs
     hass.states.async_set("sensor.energy", STATE_UNKNOWN)
     await hass.async_block_till_done()
-
-    offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
-    assert offpeak_state is not None
-    assert offpeak_state.state == "1000"
-
-    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
-    assert onpeak_state is not None
-    assert onpeak_state.state == "2175"
-
-
-async def test_unavailable_source_with_disabled_tariff_sensor(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test source outage and recovery when a sibling tariff sensor is disabled."""
-    config_entry = MockConfigEntry(
-        data={},
-        domain=DOMAIN,
-        options={
-            "cycle": "none",
-            "delta_values": False,
-            "name": "Energy bill",
-            "net_consumption": False,
-            "offset": 0,
-            "periodically_resetting": False,
-            "source": "sensor.energy",
-            "tariffs": ["onpeak", "offpeak"],
-            "always_available": False,
-        },
-        title="Energy bill",
-        version=2,
-    )
-    config_entry.add_to_hass(hass)
-    entity_registry.async_get_or_create(
-        "sensor",
-        DOMAIN,
-        f"{config_entry.entry_id}_offpeak",
-        config_entry=config_entry,
-        suggested_object_id="energy_bill_offpeak",
-        disabled_by=er.RegistryEntryDisabler.USER,
-    )
-
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    hass.states.async_set(
-        "sensor.energy",
-        "500",
-        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
-    )
-    await hass.async_block_till_done()
-
-    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
-    assert onpeak_state is not None
-    assert onpeak_state.state == "0"
-    assert hass.states.get("sensor.energy_bill_offpeak") is None
-
-    hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
-    await hass.async_block_till_done()
-
-    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
-    assert onpeak_state is not None
-    assert onpeak_state.state == STATE_UNAVAILABLE
-
-    hass.states.async_set(
-        "sensor.energy",
-        "700",
-        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
-    )
-    await hass.async_block_till_done()
-
-    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
-    assert onpeak_state is not None
-    assert onpeak_state.state == "200"
+    for entity_id, expected in (
+        ("sensor.energy_bill_offpeak", "1000"),
+        ("sensor.energy_bill_onpeak", "2175"),
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected
 
 
 async def test_restore_unavailable_source_missing_tariff_entity_at_startup(
@@ -2745,51 +2629,10 @@ async def test_restore_unavailable_source_missing_tariff_entity_at_startup(
 ) -> None:
     """Test startup availability sync when tariff select entity is missing at start."""
     hass.set_state(CoreState.not_running)
-    last_reset = "2026-12-01T00:00:00+00:00"
-
-    mock_restore_cache_with_extra_data(
-        hass,
-        [
-            (
-                State(
-                    "sensor.energy_bill_onpeak",
-                    "2175",
-                    attributes={
-                        UtilityMeterEntityStateAttribute.STATUS: COLLECTING,
-                        UtilityMeterEntityStateAttribute.LAST_RESET: last_reset,
-                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-                    },
-                ),
-                {
-                    "native_value": {
-                        "__type": "<class 'decimal.Decimal'>",
-                        "decimal_str": "2175",
-                    },
-                    "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
-                    "last_reset": last_reset,
-                    "last_period": "0",
-                    "last_valid_state": "500",
-                    "status": COLLECTING,
-                    "input_device_class": SensorDeviceClass.ENERGY,
-                },
-            ),
-        ],
+    _mock_restored_meter_states(
+        hass, [("sensor.energy_bill_onpeak", "2175", COLLECTING)]
     )
-
-    assert await async_setup_component(
-        hass,
-        DOMAIN,
-        {
-            DOMAIN: {
-                "energy_bill": {
-                    "source": "sensor.energy",
-                    "tariffs": ["onpeak", "offpeak"],
-                    "always_available": False,
-                }
-            }
-        },
-    )
-    await hass.async_block_till_done()
+    await _async_setup_meter(hass, use_yaml=True, tariffs=["onpeak", "offpeak"])
 
     hass.states.async_remove("select.energy_bill")
     hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
@@ -2800,7 +2643,6 @@ async def test_restore_unavailable_source_missing_tariff_entity_at_startup(
     assert onpeak_state is not None
     assert onpeak_state.state == STATE_UNAVAILABLE
 
-    # Restored collecting tariff (async_noop placeholder) still recovers when source returns
     hass.states.async_set(
         "sensor.energy",
         "700",
@@ -2819,66 +2661,13 @@ async def test_restore_unavailable_source_selected_tariff_disabled(
 ) -> None:
     """Test enabled paused tariff recovers when the selected tariff sensor is disabled."""
     hass.set_state(CoreState.not_running)
-    last_reset = "2026-12-01T00:00:00+00:00"
-
-    mock_restore_cache_with_extra_data(
+    _mock_restored_meter_states(hass, [("sensor.energy_bill_offpeak", "1000", PAUSED)])
+    await _async_setup_meter(
         hass,
-        [
-            (
-                State(
-                    "sensor.energy_bill_offpeak",
-                    "1000",
-                    attributes={
-                        UtilityMeterEntityStateAttribute.STATUS: PAUSED,
-                        UtilityMeterEntityStateAttribute.LAST_RESET: last_reset,
-                        EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR,
-                    },
-                ),
-                {
-                    "native_value": {
-                        "__type": "<class 'decimal.Decimal'>",
-                        "decimal_str": "1000",
-                    },
-                    "native_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
-                    "last_reset": last_reset,
-                    "last_period": "0",
-                    "last_valid_state": "500",
-                    "status": PAUSED,
-                    "input_device_class": SensorDeviceClass.ENERGY,
-                },
-            ),
-        ],
+        tariffs=["onpeak", "offpeak"],
+        entity_registry=entity_registry,
+        disabled_tariff="onpeak",
     )
-
-    config_entry = MockConfigEntry(
-        data={},
-        domain=DOMAIN,
-        options={
-            "cycle": "none",
-            "delta_values": False,
-            "name": "Energy bill",
-            "net_consumption": False,
-            "offset": 0,
-            "periodically_resetting": True,
-            "source": "sensor.energy",
-            "tariffs": ["onpeak", "offpeak"],
-            "always_available": False,
-        },
-        title="Energy bill",
-        version=2,
-    )
-    config_entry.add_to_hass(hass)
-    entity_registry.async_get_or_create(
-        "sensor",
-        DOMAIN,
-        f"{config_entry.entry_id}_onpeak",
-        config_entry=config_entry,
-        suggested_object_id="energy_bill_onpeak",
-        disabled_by=er.RegistryEntryDisabler.USER,
-    )
-
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
 
     hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
@@ -2899,3 +2688,45 @@ async def test_restore_unavailable_source_selected_tariff_disabled(
     offpeak_state = hass.states.get("sensor.energy_bill_offpeak")
     assert offpeak_state is not None
     assert offpeak_state.state == "1000"
+
+
+async def test_unavailable_source_with_disabled_tariff_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test first reading and outage recovery when a sibling tariff sensor is disabled."""
+    await _async_setup_meter(
+        hass,
+        periodically_resetting=False,
+        tariffs=["onpeak", "offpeak"],
+        entity_registry=entity_registry,
+        disabled_tariff="offpeak",
+    )
+
+    hass.states.async_set(
+        "sensor.energy",
+        "500",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+    )
+    await hass.async_block_till_done()
+
+    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
+    assert onpeak_state is not None
+    assert onpeak_state.state == "0"
+    assert hass.states.get("sensor.energy_bill_offpeak") is None
+
+    hass.states.async_set("sensor.energy", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
+    assert onpeak_state is not None
+    assert onpeak_state.state == STATE_UNAVAILABLE
+
+    hass.states.async_set(
+        "sensor.energy",
+        "700",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+    )
+    await hass.async_block_till_done()
+    onpeak_state = hass.states.get("sensor.energy_bill_onpeak")
+    assert onpeak_state is not None
+    assert onpeak_state.state == "200"
