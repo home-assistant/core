@@ -12,14 +12,10 @@ from zwave_js_server.const import (
     TARGET_VALUE_PROPERTY,
     CommandClass,
 )
-from zwave_js_server.const.command_class.barrier_operator import (
-    SIGNALING_STATE_PROPERTY,
-)
 from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
 from zwave_js_server.const.command_class.meter import (
     RESET_PROPERTY as RESET_METER_PROPERTY,
 )
-from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
 from zwave_js_server.const.command_class.thermostat import THERMOSTAT_FAN_MODE_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
@@ -40,7 +36,6 @@ from .const import (
     COVER_POSITION_PROPERTY_KEYS,
     COVER_TILT_PROPERTY_KEYS,
     LOGGER,
-    SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
 from .discovery_data_template import (
@@ -63,9 +58,11 @@ from .models import (
     ZWaveValueDiscoverySchema,
     ZwaveValueID,
 )
+from .number import DISCOVERY_SCHEMAS as NUMBER_SCHEMAS
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
 from .sensor import DISCOVERY_SCHEMAS as SENSOR_SCHEMAS
 from .siren import DISCOVERY_SCHEMAS as SIREN_SCHEMAS
+from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 
 # The order is significant, since new schemas are tried in this order.
 # LOCK must come before SELECT: the Door Lock CC lock schema has allow_multi,
@@ -77,9 +74,11 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
+    Platform.NUMBER: NUMBER_SCHEMAS,
     Platform.SELECT: SELECT_SCHEMAS,
     Platform.SENSOR: SENSOR_SCHEMAS,
     Platform.SIREN: SIREN_SCHEMAS,
+    Platform.SWITCH: SWITCH_SCHEMAS,
 }
 SUPPORTED_PLATFORMS = tuple(NEW_DISCOVERY_SCHEMAS)
 
@@ -679,40 +678,15 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_registry_enabled_default=False,
     ),
-    # generic text sensors
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="string_sensor",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SENSOR_ALARM},
-            type={ValueType.STRING},
-        ),
-    ),
     # generic numeric sensors
     ZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         hint="numeric_sensor",
         primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.SENSOR_ALARM,
-                CommandClass.SENSOR_MULTILEVEL,
-            },
+            command_class={CommandClass.SENSOR_MULTILEVEL},
             type={ValueType.NUMBER},
         ),
         data_template=NumericSensorDataTemplate(),
-    ),
-    # number for Indicator CC (exclude property keys 3-5)
-    ZWaveDiscoverySchema(
-        platform=Platform.NUMBER,
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.NUMBER},
-            not_property_key={3, 4, 5},
-            readable=True,
-            writeable=True,
-        ),
-        entity_category=EntityCategory.CONFIG,
-        entity_registry_enabled_default=False,
     ),
     # button for Indicator CC
     ZWaveDiscoverySchema(
@@ -724,30 +698,6 @@ DISCOVERY_SCHEMAS = [
             writeable=True,
         ),
         entity_category=EntityCategory.CONFIG,
-    ),
-    # switch for Indicator CC
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        hint="indicator",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.BOOLEAN},
-            readable=True,
-            writeable=True,
-        ),
-        entity_category=EntityCategory.CONFIG,
-        entity_registry_enabled_default=False,
-    ),
-    # binary switch
-    # barrier operator signaling states
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        hint="barrier_event_signaling_state",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BARRIER_OPERATOR},
-            property={SIGNALING_STATE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
     ),
     # cover
     # window coverings
@@ -870,18 +820,6 @@ DISCOVERY_SCHEMAS = [
         ),
         required_values=[BASIC_TARGET_VALUE_SCHEMA],
     ),
-    # number
-    # siren default volume
-    ZWaveDiscoverySchema(
-        platform=Platform.NUMBER,
-        hint="volume",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SOUND_SWITCH},
-            property={DEFAULT_VOLUME_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        required_values=[SIREN_TONE_SCHEMA],
-    ),
     # button
     # Notification CC idle
     ZWaveDiscoverySchema(
@@ -906,30 +844,6 @@ DISCOVERY_SCHEMAS = [
             type={ValueType.BOOLEAN},
         ),
         entity_category=EntityCategory.CONFIG,
-    ),
-    # alarmType, alarmLevel (Notification CC)
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="notification_alarm",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.NOTIFICATION,
-            },
-            property={"alarmType", "alarmLevel"},
-            type={ValueType.NUMBER},
-        ),
-        entity_registry_enabled_default=False,
-    ),
-    # fallback sensors within Notification CC
-    ZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        hint="notification",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={
-                CommandClass.NOTIFICATION,
-            },
-            type={ValueType.NUMBER},
-        ),
     ),
 ]
 

@@ -53,16 +53,19 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
     """Describes GoogleWifi sensor entity."""
 
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
+    name: str
 
 
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     GoogleWifiSensorEntityDescription(
         key=ATTR_CURRENT_VERSION,
+        name="Current version",
         icon="mdi:checkbox-marked-circle-outline",
         value_fn=lambda status: status.software.software_version,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_NEW_VERSION,
+        name="New version",
         icon="mdi:update",
         value_fn=lambda status: (
             "Latest"
@@ -73,17 +76,20 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     # deprecated: The uptime sensor is deprecated and will be removed in 2027.4.0. Use last_restart instead.
     GoogleWifiSensorEntityDescription(
         key=ATTR_UPTIME,
+        name="Uptime",
         native_unit_of_measurement=UnitOfTime.DAYS,
         icon="mdi:timelapse",
         value_fn=lambda status: round(status.system.uptime / (3600 * 24), 2),
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LAST_RESTART,
+        name="Last restart",
         icon="mdi:restart",
         value_fn=lambda status: status.system.last_restart,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LOCAL_IP,
+        name="Local IP",
         icon="mdi:access-point-network",
         value_fn=lambda status: (
             str(status.wan.local_ip_address) if status.wan.online else None
@@ -91,6 +97,7 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_STATUS,
+        name="Status",
         icon="mdi:google",
         value_fn=lambda status: "Online" if status.wan.online else "Offline",
     ),
@@ -177,10 +184,7 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_name = (
-            f"{coordinator.config_entry.title} "
-            f"{description.key.replace('_', ' ').title()}"
-        )
+        self._attr_name = f"{coordinator.config_entry.title} {description.name}"
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
 
     @property
