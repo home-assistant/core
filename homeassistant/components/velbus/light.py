@@ -151,6 +151,8 @@ class VelbusEdgeLitLight(VelbusEntity, LightEntity):
             brightness = int(kwargs[LightServiceArgument.BRIGHTNESS])
         elif brightness == 0:
             brightness = max(red, green, blue) or 255
+        if LightServiceArgument.RGB_COLOR not in kwargs and max(red, green, blue) == 0:
+            red, green, blue = (255, 255, 255)
         if isinstance(self._channel, EdgeLitFeedbackBase):
             await self._channel.apply_rgb(
                 red, green, blue, brightness, turn_off=False, activate=True
