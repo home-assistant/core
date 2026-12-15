@@ -145,8 +145,12 @@ class PlenticoreDataSelect(
         """Update the current selected option."""
         for data_id in self._data_ids:
             await self.coordinator.async_write_data(self.module_id, {data_id: "0"})
-        if (data_id := self.entity_description.option_data_ids[option]) is not None:
-            await self.coordinator.async_write_data(self.module_id, {data_id: "1"})
+        if (
+            enabled_data_id := self.entity_description.option_data_ids[option]
+        ) is not None:
+            await self.coordinator.async_write_data(
+                self.module_id, {enabled_data_id: "1"}
+            )
         self.async_write_ha_state()
 
     @property
