@@ -166,6 +166,9 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             _LOGGER.debug("cpu_percent: %s", cpu_percent)
 
         self._initial_update = False
+        # Throughput is a rate over time: when the network counters did not
+        # change, the listeners still have to run so the rate drops to 0
+        self.always_update = bool(self.update_subscribers[("io_counters", "")])
         return SensorData(
             addresses=_data["addresses"],
             battery=_data["battery"],
