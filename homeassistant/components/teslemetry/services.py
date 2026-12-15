@@ -21,13 +21,14 @@ from homeassistant.helpers import (
     service,
 )
 
-from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED
+from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED, ISSUE_REMOTE_SERVICES_DISABLED
 from .helpers import (
     cloud_energy_site,
     energy_site_not_paired_issue_id,
     handle_command,
     handle_energy_site_command,
     handle_vehicle_command,
+    remote_services_disabled_issue_id,
 )
 from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
@@ -85,7 +86,6 @@ _LOGGER = logging.getLogger(__name__)
 MAX_DISPATCH_POWER = 100000
 MAX_DISPATCH_DURATION = 86400
 
-ISSUE_REMOTE_SERVICES_DISABLED = "remote_services_disabled"
 ENERGY_REMOTE_ACCESS_DISABLED = "energy_remote_access_disabled"
 
 
@@ -186,7 +186,7 @@ async def async_send_battery_command(
     command: Awaitable[dict[str, Any]],
 ) -> None:
     """Send a battery command and track whether Remote Services blocks it."""
-    issue_id = f"{ISSUE_REMOTE_SERVICES_DISABLED}_{config.entry_id}_{site.id}"
+    issue_id = remote_services_disabled_issue_id(config.entry_id, site.id)
 
     async def send() -> dict[str, Any]:
         try:

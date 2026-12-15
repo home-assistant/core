@@ -980,7 +980,8 @@ async def test_battery_services_refused_without_pairing(
     assert exc_info.value.translation_key == "energy_site_not_paired"
     assert str(exc_info.value) == (
         "Teslemetry is not paired with the Powerwall system for Energy Site, "
-        "pair it in the Teslemetry console or set up local control"
+        "pair it in the Teslemetry console, or set up local control if its "
+        "Powerwall gateway runs firmware older than 27.2"
     )
     mock_cloud.assert_not_called()
 

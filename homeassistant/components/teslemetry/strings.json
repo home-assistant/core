@@ -1364,7 +1364,7 @@
       "message": "The driver temperature is not known yet, wait for the vehicle to report it and try again"
     },
     "energy_site_not_paired": {
-      "message": "Teslemetry is not paired with the Powerwall system for {site}, pair it in the Teslemetry console or set up local control"
+      "message": "Teslemetry is not paired with the Powerwall system for {site}, pair it in the Teslemetry console, or set up local control if its Powerwall gateway runs firmware older than 27.2"
     },
     "insufficient_credits": {
       "message": "Your Teslemetry account does not have enough command credits. Purchase more credits to continue controlling your vehicles."
