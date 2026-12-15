@@ -2203,7 +2203,8 @@ async def test_update_recurrence_not_supported(
     assert response["error"] == {
         "code": "failed",
         "message": (
-            "The repeat rule and the times of a recurring event can't be changed"
+            "Repeat rules can't be added or changed, and neither can the times "
+            "of a recurring event"
         ),
     }
     stored_event.client.put.assert_not_called()
