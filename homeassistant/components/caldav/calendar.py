@@ -308,6 +308,7 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
             self._update_event, uid, event, recurrence_id, recurrence_range
         )
         await self.coordinator.async_request_refresh()
+        self.async_update_event_listeners()
 
     def _update_event(
         self,
@@ -376,6 +377,7 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
         """Delete an event, a recurring one as a whole."""
         await self._async_call(self._delete_event, uid, recurrence_id, recurrence_range)
         await self.coordinator.async_request_refresh()
+        self.async_update_event_listeners()
 
     def _delete_event(
         self, uid: str, recurrence_id: str | None, recurrence_range: str | None

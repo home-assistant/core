@@ -24,12 +24,14 @@ from homeassistant.components.caldav.api import async_get_calendars
 from homeassistant.components.caldav.const import DOMAIN
 from homeassistant.components.calendar import (
     DOMAIN as CALENDAR_DOMAIN,
+    SIGNAL_CALENDAR_EVENTS_UPDATED,
     CalendarEntityFeature,
 )
 from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -2332,6 +2334,26 @@ UPDATE = {
     },
 }
 DELETE = {"type": "calendar/event/delete"}
+
+
+@pytest.mark.parametrize("ics", [SINGLE_ICS])
+@pytest.mark.parametrize("msg", [UPDATE, DELETE], ids=["update", "delete"])
+@pytest.mark.usefixtures("setup_config_entry", "stored_event")
+async def test_update_and_delete_notify_listeners(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    msg: dict[str, Any],
+) -> None:
+    """Test triggers and subscribers learn that the events have changed."""
+    updated = Mock()
+    async_dispatcher_connect(
+        hass, SIGNAL_CALENDAR_EVENTS_UPDATED.format(TEST_ENTITY), updated
+    )
+
+    response = await _ws_call(hass, hass_ws_client, uid="single", **msg)
+
+    assert response["success"]
+    updated.assert_called_once()
 
 
 @pytest.mark.parametrize("msg", [UPDATE, DELETE], ids=["update", "delete"])
