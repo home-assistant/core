@@ -256,6 +256,14 @@ async def test_update_available_version_normalized(
             STATE_ON,
             id="newer_offer",
         ),
+        pytest.param(
+            "",
+            "256.08.00",
+            "7.29",
+            "8.00",
+            STATE_ON,
+            id="installed_version_empty_keeps_previous",
+        ),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "fh_class_mock")
