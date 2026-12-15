@@ -416,7 +416,7 @@ async def test_select_profile_fetch_failure_logs_once_and_recovers(
             1
             for rec in caplog.records
             if rec.levelname == "ERROR"
-            and "Failed to fetch access profiles" in rec.message
+            and "Error while updating access profiles from the FRITZ!Box" in rec.message
         )
         == 1
     )
@@ -427,7 +427,8 @@ async def test_select_profile_fetch_failure_logs_once_and_recovers(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not any(
-        rec.levelname == "ERROR" and "Failed to fetch access profiles" in rec.message
+        rec.levelname == "ERROR"
+        and "Error while updating access profiles from the FRITZ!Box" in rec.message
         for rec in caplog.records
     )
 

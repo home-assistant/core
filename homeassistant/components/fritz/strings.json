@@ -228,6 +228,12 @@
     "error_upnp_disabled": {
       "message": "UPnP is disabled on the FRITZ!Box. Please enable UPnP to use this integration."
     },
+    "profile_auth_failed": {
+      "message": "Authentication failed for FRITZ!Box access profiles on {host}"
+    },
+    "profile_update_failed": {
+      "message": "Error while updating access profiles from the FRITZ!Box: {error}"
+    },
     "service_dial_failed": {
       "message": "Failed to dial, check if the click to dial service of the FRITZ!Box is activated"
     },

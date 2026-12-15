@@ -140,8 +140,6 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
         self._avm_wrapper = avm_wrapper
         self._client = client
         self._op_lock = asyncio.Lock()
-        self._select_registered: set[str] = set()
-        self._initial_probe_done = False
         self._profiles_supported = True
         self._auth_failed = False
         self.data = _empty_profile_data()
@@ -172,15 +170,6 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
         """Delete the REST profile authentication repair issue if present."""
         ir.async_delete_issue(self.hass, DOMAIN, self._auth_issue_id)
 
-    def register_select(self, mac: str) -> Callable[[], None]:
-        """Register an active profile select entity to enable REST polling."""
-
-        def unregister() -> None:
-            self._select_registered.discard(mac)
-
-        self._select_registered.add(mac)
-        return unregister
-
     @override
     async def _async_update_data(self) -> FritzProfileData:
         """Fetch access profiles and per-device assignments via REST API."""
@@ -201,20 +190,11 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
         if self._auth_failed:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
-                translation_key="update_failed",
-                translation_placeholders={
-                    "error": (
-                        f"Authentication failed for FRITZ!Box access profiles on "
-                        f"{self._avm_wrapper.host}"
-                    )
-                },
+                translation_key="profile_auth_failed",
+                translation_placeholders={"host": self._avm_wrapper.host},
             )
 
-        if self._initial_probe_done and not self._select_registered:
-            return self.data
-
         async with self._op_lock:
-            self._initial_probe_done = True
             try:
                 profile_data = await self._client.async_load_device_profiles()
             except FritzProfileUnsupportedError as ex:
@@ -232,13 +212,8 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
                 self._create_auth_issue()
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
-                    translation_key="update_failed",
-                    translation_placeholders={
-                        "error": (
-                            f"Authentication failed for FRITZ!Box access profiles "
-                            f"REST API on {self._avm_wrapper.host}: {ex}"
-                        )
-                    },
+                    translation_key="profile_auth_failed",
+                    translation_placeholders={"host": self._avm_wrapper.host},
                 ) from ex
             except (
                 FritzProfileBlockedError,
@@ -251,10 +226,8 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
             ) as ex:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
-                    translation_key="update_failed",
-                    translation_placeholders={
-                        "error": f"Failed to fetch access profiles from FRITZ!Box: {ex}"
-                    },
+                    translation_key="profile_update_failed",
+                    translation_placeholders={"error": str(ex)},
                 ) from ex
 
             self._delete_auth_issue()

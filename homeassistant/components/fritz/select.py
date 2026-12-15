@@ -120,9 +120,8 @@ class FritzBoxProfileSelect(CoordinatorEntity[FritzProfileCoordinator], SelectEn
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Register entity for profile REST and main coordinator polling when added."""
+        """Subscribe to the main coordinator when added to hass."""
         await super().async_added_to_hass()
-        self.async_on_remove(self.coordinator.register_select(self._formatted_mac))
         self.async_on_remove(
             self._avm_wrapper.async_add_listener(self._handle_coordinator_update)
         )
