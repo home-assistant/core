@@ -29,7 +29,7 @@ from pytest_homeassistant.common import (
     async_load_json_array_fixture,
 )
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.proxmoxve.const import (
     AUTH_OTHER,
     AUTH_PAM,
@@ -40,7 +40,6 @@ from homeassistant.components.proxmoxve.const import (
 from homeassistant.components.proxmoxve.coordinator import STATUS_UPDATE_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
@@ -49,6 +48,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -536,10 +536,12 @@ async def test_guest_follows_migration(
     qemu = MagicMock()
     qemu.status.start = AsyncMock()
     mock_proxmox_client._qemu_mocks[300] = qemu
+    # The old node also served the guest agent pings before the migration
+    mock_pve2_node.qemu.reset_mock()
     await hass.services.async_call(
         BUTTON_DOMAIN,
-        SERVICE_PRESS,
-        {ATTR_ENTITY_ID: "button.vm_pve2_start"},
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.vm_pve2_start"},
         blocking=True,
     )
 

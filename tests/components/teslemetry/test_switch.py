@@ -709,3 +709,36 @@ async def test_disable_charge_on_solar_preview_removes_registry_entries(
     await reload_platform(hass, entry, [Platform.SWITCH])
 
     assert entity_registry.async_get("switch.test_charge_on_solar") is None
+
+
+@pytest.mark.parametrize(
+    ("defrost_mode", "expected_state"),
+    [
+        pytest.param("DefrostModeStateOff", STATE_OFF, id="off"),
+        pytest.param("DefrostModeStateNormal", STATE_ON, id="normal"),
+        pytest.param("DefrostModeStateMax", STATE_ON, id="max"),
+        pytest.param("DefrostModeStateAutoDefog", STATE_OFF, id="auto_defog"),
+        pytest.param("DefrostModeStateUnknown", STATE_OFF, id="unknown"),
+    ],
+)
+async def test_switch_defrost_streaming(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    mock_add_listener: AsyncMock,
+    defrost_mode: str,
+    expected_state: str,
+) -> None:
+    """Tests that only Normal and Max defrost turn the defrost switch on."""
+
+    await setup_platform(hass, [Platform.SWITCH])
+
+    mock_add_listener.send(
+        {
+            "vin": VEHICLE_DATA_ALT["response"]["vin"],
+            "data": {Signal.DEFROST_MODE: defrost_mode},
+            "createdAt": "2024-10-04T10:45:17.537Z",
+        }
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.test_defrost").state == expected_state
