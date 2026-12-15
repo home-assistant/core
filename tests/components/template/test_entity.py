@@ -17,7 +17,10 @@ from homeassistant.core import (
     EventStateChangedData,
     HomeAssistant,
     callback,
+    split_entity_id,
 )
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import Entity
 from homeassistant.setup import async_setup_component
 
 
@@ -535,6 +538,31 @@ async def test_cover_motion_not_restored_without_state_template(
     assert hass.states.get("cover.test").state == CoverState.OPEN
 
 
+def _on_first_write_after_reload(
+    hass: HomeAssistant, entity_id: str, action: Callable[[Entity], None]
+) -> None:
+    """Run an action inline on the first state write after a reload.
+
+    The templates start one loop iteration after that write.
+    """
+
+    @callback
+    def _first_write(event: Event[EventStateChangedData]) -> None:
+        unsub()
+        action(hass.data[split_entity_id(entity_id)[0]].get_entity(entity_id))
+
+    unsub = hass.bus.async_listen(
+        EVENT_STATE_CHANGED,
+        _first_write,
+        event_filter=callback(
+            lambda data: (
+                data["entity_id"] == entity_id
+                and data["old_state"].state == STATE_UNAVAILABLE
+            )
+        ),
+    )
+
+
 async def test_forced_update_before_templates_start(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -544,24 +572,11 @@ async def test_forced_update_before_templates_start(
     await hass.async_block_till_done()
 
     forced_updates = []
-
-    @callback
-    def _force_update(event: Event[EventStateChangedData]) -> None:
-        """Force an update inline on the first state write after the reload."""
-        unsub()
-        entity = hass.data["sensor"].get_entity("sensor.test")
-        forced_updates.append(
+    _on_first_write_after_reload(
+        hass,
+        "sensor.test",
+        lambda entity: forced_updates.append(
             hass.async_create_task(entity.async_update_ha_state(True), eager_start=True)
-        )
-
-    unsub = hass.bus.async_listen(
-        EVENT_STATE_CHANGED,
-        _force_update,
-        event_filter=callback(
-            lambda data: (
-                data["entity_id"] == "sensor.test"
-                and data["old_state"].state == STATE_UNAVAILABLE
-            )
         ),
     )
 
@@ -570,3 +585,61 @@ async def test_forced_update_before_templates_start(
     assert len(forced_updates) == 1
     assert "Update for sensor.test fails" not in caplog.text
     assert hass.states.get("sensor.test").state == "42"
+
+
+async def test_removed_before_templates_start(hass: HomeAssistant) -> None:
+    """Test the templates do not start when removed before the template start."""
+    config = _config("sensor", state="{{ states('sensor.source') }}")
+    hass.states.async_set("sensor.source", "a")
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done()
+
+    removed: list[Entity] = []
+
+    def _remove(entity: Entity) -> None:
+        removed.append(entity)
+        hass.async_create_task(entity.async_remove(), eager_start=True)
+
+    _on_first_write_after_reload(hass, "sensor.test", _remove)
+
+    await _reload(hass, config)
+    hass.states.async_set("sensor.source", "b")
+    await hass.async_block_till_done()
+
+    assert len(removed) == 1
+    # A started template would keep tracking sensor.source after the removal
+    assert removed[0]._template_result_info is None
+    assert hass.states.get("sensor.test").state == STATE_UNAVAILABLE
+
+
+async def test_entity_id_changed_before_templates_start(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an entity_id change between the first state write and the template start."""
+    config = _config(
+        "sensor", state="{{ this.entity_id ~ ' ' ~ states('sensor.source') }}"
+    )
+    hass.states.async_set("sensor.source", "a")
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done()
+
+    _on_first_write_after_reload(
+        hass,
+        "sensor.test",
+        lambda entity: entity_registry.async_update_entity(
+            entity.entity_id, new_entity_id="sensor.new"
+        ),
+    )
+
+    await _reload(hass, config)
+
+    assert hass.states.get("sensor.test") is None
+    assert hass.states.get("sensor.new").state == "sensor.new a"
+
+    hass.states.async_set("sensor.source", "b")
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.new").state == "sensor.new b"
+    assert "Error handling entity_id change" not in caplog.text
