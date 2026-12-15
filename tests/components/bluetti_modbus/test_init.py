@@ -183,6 +183,7 @@ async def test_setup_error_when_link_settings_are_in_use(
         await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.error_reason_translation_key == "link_settings_in_use"
 
 
 async def test_setup_error_for_an_unrelated_error_is_not_link_settings_in_use(
