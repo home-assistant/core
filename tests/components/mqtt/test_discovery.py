@@ -2372,6 +2372,47 @@ async def test_device_discovery_replace_all_components(
     mqtt_mock.async_publish.assert_not_called()
 
 
+async def test_device_discovery_omitted_tag(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+    tag_mock: AsyncMock,
+) -> None:
+    """Test omitting a tag stops its scanner and keeps the device."""
+    await mqtt_mock_entry()
+    tag = {"p": "tag", "topic": "foobar/tag_scanned"}
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"tag": tag, "sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    await hass.async_block_till_done()
+    device_id = _desired_state_device_id(hass, device_registry)
+    assert device_id is not None
+    async_fire_mqtt_message(hass, "foobar/tag_scanned", DEFAULT_TAG_SCAN)
+    await hass.async_block_till_done()
+    tag_mock.assert_called_once_with(ANY, DEFAULT_TAG_ID, device_id)
+    tag_mock.reset_mock()
+
+    async_fire_mqtt_message(
+        hass,
+        DESIRED_STATE_DEVICE_TOPIC,
+        _desired_state_payload({"sw1": DESIRED_STATE_SWITCH_1}),
+    )
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, "foobar/tag_scanned", DEFAULT_TAG_SCAN)
+    await hass.async_block_till_done()
+    tag_mock.assert_not_called()
+    assert _desired_state_device_id(hass, device_registry) == device_id
+    assert entity_registry.async_is_registered("switch.parent_switch_1")
+    assert (
+        "Removing tag 'parent tag', omitted from the MQTT device discovery payload "
+        f"on topic {DESIRED_STATE_DEVICE_TOPIC}" in caplog.text
+    )
+
+
 async def test_device_discovery_omitted_pending_component(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
@@ -4178,6 +4219,37 @@ async def test_removing_deleted_disabled_component_keeps_replacement(
     await hass.async_block_till_done()
     assert entity_registry.async_is_registered(entity_id)
     assert hass.states.get("sensor.bla_enabled") is not None
+
+
+async def test_removed_disabled_entity_stops_tracking_its_entity_id(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing another entity with the entity ID of a removed entity."""
+    mqtt_mock = await mqtt_mock_entry()
+    config = {
+        "name": "Disabled",
+        "state_topic": "test-topic",
+        "unique_id": "very_unique",
+        "enabled_by_default": False,
+    }
+    async_fire_mqtt_message(hass, "homeassistant/sensor/bla/config", json.dumps(config))
+    await hass.async_block_till_done()
+    entity_registry.async_remove("sensor.disabled")
+    await hass.async_block_till_done()
+    mqtt_mock.async_publish.assert_called_once_with(
+        "homeassistant/sensor/bla/config", None, 0, True, message_expiry_interval=None
+    )
+    mqtt_mock.async_publish.reset_mock()
+
+    replacement = entity_registry.async_get_or_create(
+        "sensor", "test", "other", suggested_object_id="disabled"
+    )
+    assert replacement.entity_id == "sensor.disabled"
+    entity_registry.async_remove(replacement.entity_id)
+    await hass.async_block_till_done()
+    mqtt_mock.async_publish.assert_not_called()
 
 
 async def test_rollback_re_enabled_device_component(

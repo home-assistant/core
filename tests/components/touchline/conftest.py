@@ -23,6 +23,7 @@ from homeassistant.core import HomeAssistant
 
 TEST_HOST = "1.2.3.4"
 TEST_URL = f"http://{TEST_HOST}"
+TEST_NAME = "ROTH-01"
 TEST_UNIQUE_ID = "1"
 
 CONTROLLER_STATUS = ControllerStatus(
@@ -32,7 +33,7 @@ CONTROLLER_STATUS = ControllerStatus(
     total_devices=1,
     is_master=True,
     slave_controllers=0,
-    hostname="ROTH-01",
+    hostname=TEST_NAME,
     mac_address="00:11:22:33:44:55",
     ip_address=TEST_HOST,
     stm_app_version="A.FA",
@@ -142,7 +143,7 @@ def mock_setup_entry() -> Generator[MagicMock]:
 def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
-        title=TEST_URL,
+        title=TEST_NAME,
         domain=DOMAIN,
         data={CONF_HOST: TEST_URL},
         unique_id=TEST_UNIQUE_ID,
