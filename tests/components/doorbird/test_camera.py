@@ -1,5 +1,9 @@
 """Test DoorBird cameras."""
 
+from typing import Any
+from unittest.mock import MagicMock
+
+from doorbirdpy import DoorBird, DoorBirdScheduleEntry
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -26,7 +30,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 
-from . import VALID_CONFIG, mock_not_found_exception
+from . import VALID_CONFIG, get_mock_doorbird_api, mock_not_found_exception
 from .conftest import DoorbirdMockerType
 
 LIVE_CAMERA_ENTITY_ID = "camera.mydoorbird_live"
@@ -110,24 +114,36 @@ async def test_live_1080p_camera(
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
-    "entity_id",
+    ("entity_id", "resolution"),
     [
-        pytest.param(LIVE_CAMERA_ENTITY_ID, id="live"),
-        pytest.param(LIVE_1080P_CAMERA_ENTITY_ID, id="live_1080p"),
+        pytest.param(LIVE_CAMERA_ENTITY_ID, "1280x720", id="live"),
+        pytest.param(LIVE_1080P_CAMERA_ENTITY_ID, "1920x1080", id="live_1080p"),
     ],
 )
 async def test_live_camera_image_url(
     hass: HomeAssistant,
     doorbird_mocker: DoorbirdMockerType,
+    doorbird_info: dict[str, Any],
+    doorbird_schedule: list[DoorBirdScheduleEntry],
+    doorbird_favorites: dict[str, dict[str, Any]],
     entity_id: str,
+    resolution: str,
 ) -> None:
-    """Test the live cameras fetch their still from the live image URL."""
-    doorbird_entry = await doorbird_mocker()
-    api = doorbird_entry.api
+    """Test the live cameras fetch a still matching their stream resolution."""
+    api = get_mock_doorbird_api(
+        info=doorbird_info, schedule=doorbird_schedule, favorites=doorbird_favorites
+    )
+    api.live_image_url.side_effect = DoorBird(
+        "1.2.3.4", "user", "pass", http_session=MagicMock()
+    ).live_image_url
+    await doorbird_mocker(api=api)
 
     await async_get_image(hass, entity_id)
 
-    api.get_image.assert_awaited_once_with(api.live_image_url.return_value, timeout=15)
+    api.get_image.assert_awaited_once_with(
+        f"http://user:pass@1.2.3.4:80/bha-api/image.cgi?resolution={resolution}",
+        timeout=15,
+    )
 
 
 @pytest.mark.parametrize(

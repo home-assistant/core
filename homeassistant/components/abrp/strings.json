@@ -53,6 +53,12 @@
       "calibrated_ref_cons": {
         "name": "Calibrated ref cons"
       },
+      "charge_limit_ac": {
+        "name": "AC charge limit"
+      },
+      "charge_limit_dc": {
+        "name": "DC charge limit"
+      },
       "charging_state": {
         "name": "Charging state",
         "state": {

@@ -271,7 +271,12 @@ async def async_get_triggers(
     }
 
     dev_reg = dr.async_get(hass)
-    node = async_get_node_from_device_id(hass, device_id)
+    try:
+        node = async_get_node_from_device_id(hass, device_id)
+    except ValueError:
+        # A device without a node, like a SmartStart placeholder or a device kept
+        # after a node replace, has no triggers.
+        return triggers
 
     if node.client.driver and node.client.driver.controller.own_node == node:
         return triggers
