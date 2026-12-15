@@ -20,7 +20,12 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, STATE_UNKNOWN, TargetKey
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STARTED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    TargetKey,
+)
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
@@ -495,11 +500,11 @@ async def test_quick_key_select_option_not_applied(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_quick_key_selects_unknown_without_answer(
+async def test_quick_key_selects_unavailable_without_answer(
     hass: HomeAssistant,
     mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
 ) -> None:
-    """Test the Quick Key selects stay unknown when the lock rejects the read."""
+    """Test the Quick Key selects are unavailable when the lock rejects the read."""
     inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
     entry = mock_entry_encrypted_factory("lock_ultra")
     entry.add_to_hass(hass)
@@ -512,5 +517,66 @@ async def test_quick_key_selects_unknown_without_answer(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert hass.states.get(QUICK_KEY_FUNCTION_ENTITY_ID).state == STATE_UNKNOWN
-    assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state == STATE_UNKNOWN
+    assert hass.states.get(QUICK_KEY_FUNCTION_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(None, id="no_answer"),
+        pytest.param(BleakConnectionError("connection lost"), id="read_error"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_quick_key_selects_unavailable_and_recover(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception | None,
+) -> None:
+    """Test failed Quick Key reads make the entities unavailable until a valid read."""
+    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
+    entry = mock_entry_encrypted_factory("lock_ultra")
+    entry.add_to_hass(hass)
+
+    failing = False
+
+    async def get_quick_key() -> dict[str, Any] | None:
+        if not failing:
+            return dict(LOCK_ULTRA_QUICK_KEY_SETTINGS)
+        if failure is None:
+            return None
+        raise failure
+
+    with (
+        patch.multiple(
+            "switchbot.SwitchbotLockUltra",
+            update=AsyncMock(return_value=None),
+            get_quick_key=AsyncMock(side_effect=get_quick_key),
+        ),
+        patch(
+            "homeassistant.components.switchbot.select.SCAN_INTERVAL",
+            timedelta(minutes=1),
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(QUICK_KEY_FUNCTION_ENTITY_ID).state == "lock_and_unlock"
+
+        failing = True
+        for minutes in (1, 2):
+            async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=minutes))
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert hass.states.get(QUICK_KEY_FUNCTION_ENTITY_ID).state == STATE_UNAVAILABLE
+        assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state == STATE_UNAVAILABLE
+        assert caplog.text.count("Quick Key settings of test-name cannot be read") == 1
+
+        failing = False
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=3))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(QUICK_KEY_FUNCTION_ENTITY_ID).state == "lock_and_unlock"
+    assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state != STATE_UNAVAILABLE
+    assert caplog.text.count("Quick Key settings of test-name can be read again") == 1

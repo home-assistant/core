@@ -60,11 +60,24 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         self._ready_event = asyncio.Event()
         self._was_unavailable = True
         self.quick_key_settings: dict[str, Any] | None = None
+        self.quick_key_available = True
 
     @callback
     def async_set_quick_key_settings(self, settings: dict[str, Any]) -> None:
         """Store the latest Quick Key settings and notify listeners."""
         self.quick_key_settings = settings
+        if not self.quick_key_available:
+            self.quick_key_available = True
+            _LOGGER.info("Quick Key settings of %s can be read again", self.device_name)
+        self.async_update_listeners()
+
+    @callback
+    def async_set_quick_key_unavailable(self) -> None:
+        """Mark the Quick Key settings unreadable and notify listeners once."""
+        if not self.quick_key_available:
+            return
+        self.quick_key_available = False
+        _LOGGER.info("Quick Key settings of %s cannot be read", self.device_name)
         self.async_update_listeners()
 
     @callback
