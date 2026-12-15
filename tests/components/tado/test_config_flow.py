@@ -366,3 +366,19 @@ async def test_homekit_already_setup(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_options_flow_reloads_with_new_options(hass: HomeAssistant) -> None:
+    """Test the integration is reloaded with the options that were just saved."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert entry.runtime_data.fallback == "NEXT_TIME_BLOCK"
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_FALLBACK: CONST_OVERLAY_TADO_DEFAULT}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.runtime_data.fallback == CONST_OVERLAY_TADO_DEFAULT
