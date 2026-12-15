@@ -540,11 +540,23 @@ def vehicle_ids_from_identifiers(identifiers: Iterable[tuple[str, str]]) -> set[
     }
 
 
+_UNPLUGGED = "unplugged"
+
+
 def _active_session(
+    vehicle: ElectricVehicle | None,
     settings: ChargingSessionChargeSettings | None,
 ) -> ChargingSessionChargeSettings | None:
-    """Return the settings when they describe an active session, else None."""
+    """Return the settings when they describe a session of a plugged-in vehicle.
+
+    ENGIE keeps serving the charge settings of a finished session while the
+    cable is unplugged, so a session only counts until the vehicle reports
+    being unplugged.
+    """
     if settings is None or settings.target_battery_level is None:
+        return None
+    charge_state = vehicle.charge_state if vehicle is not None else None
+    if charge_state is not None and charge_state.status == _UNPLUGGED:
         return None
     return settings
 
@@ -588,7 +600,13 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         """
         with _raise_action_errors(self.hass, self.config_entry):
             settings = await self._async_fetch_charge_settings(vehicle_id)
-        if (session := _active_session(settings)) is None:
+        data = self.data
+        vehicle = (
+            data[vehicle_id].vehicle
+            if data is not None and vehicle_id in data
+            else None
+        )
+        if (session := _active_session(vehicle, settings)) is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="no_active_session"
             )
@@ -646,7 +664,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                                 vehicle.id,
                                 err,
                             )
-                    session = _active_session(settings)
+                    session = _active_session(vehicle, settings)
                     data[vehicle.id] = EngieBeVehicleData(
                         vehicle=vehicle,
                         has_session=session is not None,

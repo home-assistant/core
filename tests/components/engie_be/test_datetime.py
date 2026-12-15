@@ -1,6 +1,7 @@
 """Test the ENGIE Belgium datetime platform."""
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from unittest.mock import MagicMock, patch
@@ -13,6 +14,7 @@ from aioengiebelgium import (
     EngieBeCommunicationError,
     EngieBeError,
     EngieBeInvalidResponseError,
+    VehicleChargeState,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -79,6 +81,18 @@ def entity_id_of(hass: HomeAssistant, vehicle_id: int) -> str:
     )
     assert entity_id is not None
     return entity_id
+
+
+def _vehicles_with_charge_status(status: str) -> ElectricVehiclesResponse:
+    """Build the account's vehicles with the session vehicle's plug status."""
+    return ElectricVehiclesResponse(
+        items=tuple(
+            replace(vehicle, charge_state=VehicleChargeState(status=status))
+            if vehicle.id == VEHICLE_ID
+            else vehicle
+            for vehicle in build_vehicles().items
+        )
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -400,6 +414,61 @@ async def test_entity_becomes_available_when_session_starts(
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+
+async def test_unavailable_while_unplugged(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the entity ignores the finished session ENGIE keeps serving while unplugged."""
+    client = mock_engie_client.return_value
+    client.async_get_electric_vehicles.return_value = _vehicles_with_charge_status(
+        "unplugged"
+    )
+    await setup_entry(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    client.async_get_electric_vehicles.return_value = _vehicles_with_charge_status(
+        "charging"
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+
+
+async def test_set_value_while_unplugged(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test Home Assistant skips the write while the vehicle is unplugged.
+
+    Entity services never reach an unavailable entity, and the coordinator still
+    refuses the write itself, so a session that ends between a poll and the write
+    cannot be updated either.
+    """
+    client = mock_engie_client.return_value
+    client.async_get_electric_vehicles.return_value = _vehicles_with_charge_status(
+        "unplugged"
+    )
+    await setup_entry(hass, mock_config_entry)
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        lambda _vehicle_id: build_charge_settings()
+    )
+
+    await _async_set_departure(hass, NOW + timedelta(days=1))
+
+    client.async_update_latest_charging_session_charge_settings.assert_not_awaited()
+
+    with pytest.raises(HomeAssistantError, match="no active Smart Charge session"):
+        await mock_config_entry.runtime_data.vehicles.async_set_departure_time(
+            VEHICLE_ID, NOW + timedelta(days=1)
+        )
+
+    client.async_update_latest_charging_session_charge_settings.assert_not_awaited()
 
 
 async def test_vehicles_error_makes_entity_unavailable(
