@@ -10,16 +10,16 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smartthings.const import MAIN
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
-    CommonServiceArgument,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -57,9 +57,7 @@ async def test_installing_update(
     await hass.services.async_call(
         UPDATE_DOMAIN,
         UpdateService.INSTALL,
-        {
-            CommonServiceArgument.ENTITY_ID: "update.theater_front_door_open_closed_sensor_firmware"
-        },
+        {TargetKey.ENTITY_ID: "update.theater_front_door_open_closed_sensor_firmware"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -111,7 +109,7 @@ async def test_state_progress_update(
     assert (
         hass.states.get(
             "update.theater_front_door_open_closed_sensor_firmware"
-        ).attributes[ATTR_IN_PROGRESS]
+        ).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
         is False
     )
 
@@ -127,7 +125,7 @@ async def test_state_progress_update(
     assert (
         hass.states.get(
             "update.theater_front_door_open_closed_sensor_firmware"
-        ).attributes[ATTR_IN_PROGRESS]
+        ).attributes[UpdateEntityStateAttribute.IN_PROGRESS]
         is True
     )
 

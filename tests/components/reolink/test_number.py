@@ -1,6 +1,6 @@
 """Test the Reolink number platform."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -14,7 +14,7 @@ from homeassistant.components.number import (
     NumberServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -59,7 +59,7 @@ async def test_number(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {CommonServiceArgument.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 50},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 50},
         blocking=True,
     )
     reolink_host.set_volume.assert_called_with(0, volume=50)
@@ -70,7 +70,7 @@ async def test_number(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 50,
             },
             blocking=True,
@@ -82,11 +82,52 @@ async def test_number(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 50,
             },
             blocking=True,
         )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sub_channel_number(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+) -> None:
+    """Test PTZ guard return time number entity on a sub channel."""
+
+    def mock_supported(ch, capability, sub_channel=None):
+        if capability == "ptz_guard":
+            return sub_channel == 1
+        return sub_channel is None
+
+    reolink_host.sub_channels.return_value = {None, 0, 1}
+    reolink_host.supported = mock_supported
+    reolink_host.set_ptz_guard = AsyncMock()
+    reolink_host.ptz_guard_time.side_effect = lambda ch, sub=None: (
+        50 if sub == 1 else 60
+    )
+
+    with patch("homeassistant.components.reolink.PLATFORMS", [Platform.NUMBER]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    entity_id = f"{Platform.NUMBER}.{TEST_CAM_NAME}_lens_1_guard_return_time"
+    guard_ids = [
+        eid for eid in hass.states.async_entity_ids(NUMBER_DOMAIN) if "guard" in eid
+    ]
+    assert guard_ids == [entity_id]
+    assert hass.states.get(entity_id).state == "50"
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 120},
+        blocking=True,
+    )
+    reolink_host.set_ptz_guard.assert_called_with(0, 1, time=120)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -110,7 +151,7 @@ async def test_smart_ai_number(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {CommonServiceArgument.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 50},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 50},
         blocking=True,
     )
     reolink_host.baichuan.set_smart_ai.assert_called_with(
@@ -123,7 +164,7 @@ async def test_smart_ai_number(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 50,
             },
             blocking=True,
@@ -150,7 +191,7 @@ async def test_host_number(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {CommonServiceArgument.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 45},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 45},
         blocking=True,
     )
     reolink_host.set_hub_audio.assert_called_with(alarm_volume=45)
@@ -161,7 +202,7 @@ async def test_host_number(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 45,
             },
             blocking=True,
@@ -173,7 +214,7 @@ async def test_host_number(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 45,
             },
             blocking=True,
@@ -204,7 +245,7 @@ async def test_chime_number(
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {CommonServiceArgument.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 2},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 2},
         blocking=True,
     )
     reolink_chime.set_option.assert_called_with(volume=2)
@@ -215,7 +256,7 @@ async def test_chime_number(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 1,
             },
             blocking=True,
@@ -227,7 +268,7 @@ async def test_chime_number(
             NUMBER_DOMAIN,
             NumberService.SET_VALUE,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 NumberServiceArgument.VALUE: 1,
             },
             blocking=True,

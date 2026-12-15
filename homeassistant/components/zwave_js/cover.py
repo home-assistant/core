@@ -22,17 +22,17 @@ from zwave_js_server.const.command_class.window_covering import (
     WINDOW_COVERING_LEVEL_CHANGE_DOWN_PROPERTY,
     WINDOW_COVERING_LEVEL_CHANGE_UP_PROPERTY,
     SlatStates,
+    WindowCoveringPropertyKey,
 )
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -44,6 +44,19 @@ from .entity import ZWaveBaseEntity
 from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
 
 PARALLEL_UPDATES = 0
+
+HORIZONTAL_POSITION_PROPERTY_KEYS = {
+    WindowCoveringPropertyKey.OUTBOUND_LEFT,
+    WindowCoveringPropertyKey.OUTBOUND_LEFT_NO_POSITION,
+    WindowCoveringPropertyKey.OUTBOUND_RIGHT,
+    WindowCoveringPropertyKey.OUTBOUND_RIGHT_NO_POSITION,
+    WindowCoveringPropertyKey.INBOUND_LEFT,
+    WindowCoveringPropertyKey.INBOUND_LEFT_NO_POSITION,
+    WindowCoveringPropertyKey.INBOUND_RIGHT,
+    WindowCoveringPropertyKey.INBOUND_RIGHT_NO_POSITION,
+    WindowCoveringPropertyKey.INBOUND_LEFT_RIGHT,
+    WindowCoveringPropertyKey.INBOUND_LEFT_RIGHT_NO_POSITION,
+}
 
 
 async def async_setup_entry(
@@ -215,7 +228,7 @@ class CoverPositionMixin(ZWaveBaseEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self._async_set_position_and_update_moving_state(
-            self.percent_to_zwave_position(kwargs[ATTR_POSITION])
+            self.percent_to_zwave_position(kwargs[CoverServiceArgument.POSITION])
         )
 
     @override
@@ -323,7 +336,7 @@ class CoverTiltMixin(ZWaveBaseEntity, CoverEntity):
         assert self._target_tilt_value
         await self._async_set_value(
             self._target_tilt_value,
-            self.percent_to_zwave_tilt(kwargs[ATTR_TILT_POSITION]),
+            self.percent_to_zwave_tilt(kwargs[CoverServiceArgument.TILT_POSITION]),
         )
 
     @override
@@ -492,7 +505,16 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
             if value and value.property_key_name
         ]
         self._attr_name = self.generate_name(additional_info=additional_info)
-        self._attr_device_class = CoverDeviceClass.WINDOW
+        if tilt_value:
+            self._attr_device_class = CoverDeviceClass.BLIND
+            self._attr_tilt_start_angle = -90
+            self._attr_tilt_end_angle = 90
+            # The open slat value 50 of the 0-99 scale reads back as 51
+            self._attr_open_tilt_position = self.zwave_to_percent_tilt(SlatStates.OPEN)
+        elif pos_value and pos_value.property_key in HORIZONTAL_POSITION_PROPERTY_KEYS:
+            self._attr_device_class = CoverDeviceClass.CURTAIN
+        else:
+            self._attr_device_class = CoverDeviceClass.SHADE
 
     @property
     @override

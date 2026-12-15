@@ -2,10 +2,10 @@
 
 from aerosmart_modbus import AerosmartDevice
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError
 
 from .const import (
     CONF_UNIT_HEAT_PUMP,
@@ -22,6 +22,9 @@ from .coordinator import (
 from .helpers import create_modbus_params
 
 PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.NUMBER,
+    Platform.SELECT,
     Platform.SENSOR,
 ]
 
@@ -36,7 +39,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AerosmartConfigEntry) ->
         unit_heat_pump = async_get_unit(
             hass, entry, params, entry.data[CONF_UNIT_HEAT_PUMP]
         )
-    except HomeAssistantError as err:
+    except ModbusDeviceInUseError as err:
         raise ConfigEntryError(
             translation_domain=DOMAIN,
             translation_key="connect_failed",

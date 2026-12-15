@@ -4,7 +4,7 @@ from typing import override
 
 from infrared_protocols.commands.nec import NECCommand
 
-from homeassistant.components.event import EventEntity
+from homeassistant.components.event import EventEntity, EventEntityDescription
 from homeassistant.components.infrared import (
     InfraredReceivedSignal,
     InfraredReceiverConsumerEntity,
@@ -35,6 +35,12 @@ COMMAND_EVENTS = {
     INFRARED_CMD_SPEED_HIGH: "speed_high",
 }
 
+INFRARED_EVENT = EventEntityDescription(
+    key="received_ir_event",
+    name="Received IR Event",
+    event_types=list(COMMAND_EVENTS.values()),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -64,9 +70,8 @@ async def async_setup_entry(
 class DemoInfraredEvent(InfraredReceiverConsumerEntity, EventEntity):
     """Representation of a demo infrared event entity."""
 
+    entity_description = INFRARED_EVENT
     _attr_has_entity_name = True
-    _attr_name = "Received IR Event"
-    _attr_event_types = list(COMMAND_EVENTS.values())
 
     def __init__(
         self, subentry_id: str, device_name: str, infrared_receiver_entity_id: str
@@ -80,13 +85,14 @@ class DemoInfraredEvent(InfraredReceiverConsumerEntity, EventEntity):
 
     @callback
     @override
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Handle a received IR signal."""
         command = NECCommand.from_raw_timings(signal.timings)
         if command is None or command.address != INFRARED_FAN_ADDRESS:
-            return
+            return False
         event_type = COMMAND_EVENTS.get(command.command)
         if event_type is None:
-            return
+            return True
         self._trigger_event(event_type, {"raw_code": signal.timings})
         self.async_write_ha_state()
+        return True

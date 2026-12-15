@@ -55,7 +55,7 @@ from .const import (
     X_PLEX_PRODUCT,
     X_PLEX_VERSION,
 )
-from .errors import NoServersFound, ServerNotSpecified
+from .errors import NoServersFound, ServerNotFound, ServerNotSpecified
 from .helpers import PlexConfigEntry, get_plex_server
 from .server import PlexServer
 
@@ -69,7 +69,7 @@ def configured_servers(hass: HomeAssistant) -> set[str]:
     """Return a set of the configured Plex servers."""
     return {
         entry.data[CONF_SERVER_IDENTIFIER]
-        for entry in hass.config_entries.async_entries(DOMAIN)
+        for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
     }
 
 
@@ -196,6 +196,11 @@ class PlexFlowHandler(ConfigFlow, domain=DOMAIN):
         except NoServersFound:
             _LOGGER.error("No servers linked to Plex account")
             errors["base"] = "no_servers"
+        except ServerNotFound:
+            _LOGGER.debug(
+                "Plex server not found on Plex account: %s", plex_server.server_choice
+            )
+            errors["base"] = "server_not_found"
         except plexapi.exceptions.BadRequest, plexapi.exceptions.Unauthorized:
             _LOGGER.error("Invalid credentials provided, config not created")
             errors[CONF_TOKEN] = "faulty_credentials"
