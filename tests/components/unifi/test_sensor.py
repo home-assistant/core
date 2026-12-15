@@ -1733,7 +1733,7 @@ def _speedtest_states(hass: HomeAssistant) -> tuple[str, str, str]:
 
 
 @pytest.mark.parametrize("device_payload", [[SPEEDTEST_DEVICE]])
-@pytest.mark.usefixtures("config_entry_setup")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
 async def test_device_speedtest(
     hass: HomeAssistant,
     mock_websocket_message: WebsocketMessageMock,
@@ -1773,7 +1773,7 @@ async def test_device_speedtest(
         ),
     ],
 )
-@pytest.mark.usefixtures("config_entry_setup")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
 async def test_device_speedtest_keeps_result_during_run(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -1797,7 +1797,7 @@ async def test_device_speedtest_keeps_result_during_run(
 @pytest.mark.parametrize(
     "device_payload", [[{**SPEEDTEST_DEVICE, "speedtest-status": {}}]]
 )
-@pytest.mark.usefixtures("config_entry_setup")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
 async def test_device_speedtest_discovered_after_setup(
     hass: HomeAssistant,
     mock_websocket_message: WebsocketMessageMock,
@@ -1815,7 +1815,7 @@ async def test_device_speedtest_discovered_after_setup(
     "device_payload",
     [[{**SPEEDTEST_DEVICE, "speedtest-status": SPEEDTEST_STARTED}]],
 )
-@pytest.mark.usefixtures("config_entry_setup")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
 async def test_device_speedtest_no_completed_result(
     hass: HomeAssistant,
     mock_websocket_message: WebsocketMessageMock,
@@ -1834,7 +1834,7 @@ async def test_device_speedtest_no_completed_result(
         pytest.param([{**SPEEDTEST_DEVICE, "speedtest-status": {}}], id="empty"),
     ],
 )
-@pytest.mark.usefixtures("config_entry_setup")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "config_entry_setup")
 async def test_device_speedtest_not_supported(hass: HomeAssistant) -> None:
     """Verify a device without speedtest data gets no speedtest sensors."""
     assert hass.states.get("sensor.device_speedtest_download") is None
