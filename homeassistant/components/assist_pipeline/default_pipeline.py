@@ -860,7 +860,7 @@ class _DefaultPipelineProcessor:
         if not (self._spoke_waiting_phrase and speech):
             return
 
-        if not self._queued_answer_text:
+        if not self._queued_answer_text.strip():
             # The waiting phrase started the response before the agent streamed
             # any text, so the answer follows it
             tts_input_stream.put_nowait(speech)

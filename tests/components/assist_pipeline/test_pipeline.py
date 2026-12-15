@@ -3001,18 +3001,33 @@ async def test_waiting_phrase_failing_to_start_leaves_run_without_phrase(
     assert len(_event_data(run.events, PipelineEventType.TTS_END)) == 1
 
 
+@pytest.mark.parametrize(
+    ("chunks", "spoken"),
+    [
+        pytest.param(
+            ["It", " is"], f"It is {WAITING_ERROR}", id="error_after_partial_answer"
+        ),
+        pytest.param(
+            [f"Error: {WAITING_ERROR}"],
+            f"Error: {WAITING_ERROR}",
+            id="error_streamed_by_agent",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("init_components")
-async def test_waiting_phrase_before_error_after_partial_answer(
+async def test_waiting_phrase_before_error_of_agent_that_streamed(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
+    chunks: list[str],
+    spoken: str,
 ) -> None:
-    """Test the error of an agent that failed after a few words is spoken."""
+    """Test the error of a failed agent is spoken once after its streamed text."""
 
     async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
         await _async_pass_waiting_phrase_delay(hass, freezer)
-        await _stream_answer(chat_log, agent_id, ["It", " is"])
+        await _stream_answer(chat_log, agent_id, chunks)
         return WAITING_ERROR
 
     run = await _async_run_waiting_phrase_pipeline(
@@ -3023,7 +3038,7 @@ async def test_waiting_phrase_before_error_after_partial_answer(
     )
 
     assert await _async_read_tts_stream(hass, run.events) == (
-        f"{WAITING_PHRASE}\n\nIt is {WAITING_ERROR}"
+        f"{WAITING_PHRASE}\n\n{spoken}"
     )
 
 
@@ -3034,7 +3049,7 @@ async def test_error_after_partial_answer_without_waiting_phrase(
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
 ) -> None:
-    """Test the error of an agent that failed after a few words is spoken."""
+    """Test the error of a failed agent is spoken without a waiting phrase."""
 
     async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
         await _stream_answer(chat_log, agent_id, ["It", " is"])
@@ -3052,38 +3067,20 @@ async def test_error_after_partial_answer_without_waiting_phrase(
     assert await _async_read_tts_stream(hass, run.events) == WAITING_ERROR
 
 
-@pytest.mark.usefixtures("init_components")
-async def test_waiting_phrase_error_already_streamed_is_spoken_once(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_chat_session: chat_session.ChatSession,
-    mock_tts_entity: MockTTSEntity,
-) -> None:
-    """Test an error the agent streamed itself is not queued again."""
-
-    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
-        await _async_pass_waiting_phrase_delay(hass, freezer)
-        await _stream_answer(chat_log, agent_id, [f"Error: {WAITING_ERROR}"])
-        return WAITING_ERROR
-
-    run = await _async_run_waiting_phrase_pipeline(
-        hass,
-        mock_chat_session,
-        mock_tts_entity,
-        _mock_agent_converse(hass, behavior, error=True),
-    )
-
-    assert await _async_read_tts_stream(hass, run.events) == (
-        f"{WAITING_PHRASE}\n\nError: {WAITING_ERROR}"
-    )
-
-
+@pytest.mark.parametrize(
+    "chunks_after_delay",
+    [
+        pytest.param([WAITING_ANSWER], id="answer_streamed"),
+        pytest.param([], id="answer_in_result"),
+    ],
+)
 @pytest.mark.usefixtures("init_components")
 async def test_waiting_phrase_after_whitespace_only_text(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
+    chunks_after_delay: list[str],
 ) -> None:
     """Test whitespace before a pause does not count as the start of the answer."""
 
@@ -3092,7 +3089,8 @@ async def test_waiting_phrase_after_whitespace_only_text(
             yield {"role": "assistant"}
             yield {"content": "\n\n"}
             await _async_pass_waiting_phrase_delay(hass, freezer)
-            yield {"content": WAITING_ANSWER}
+            for chunk in chunks_after_delay:
+                yield {"content": chunk}
 
         async for _content in chat_log.async_add_delta_content_stream(
             agent_id, deltas()
