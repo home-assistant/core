@@ -1,0 +1,15 @@
+{
+  "domain": "esp_weaver",
+  "name": "ESP-Weaver",
+  "categories": ["diy_makers.boards_hardware"],
+  "codeowners": ["@hcr-esp"],
+  "config_flow": true,
+  "connectivity": ["network"],
+  "dependencies": ["zeroconf"],
+  "documentation": "https://www.home-assistant.io/integrations/esp_weaver",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "loggers": ["aioespweaver"],
+  "quality_scale": "bronze",
+  "requirements": ["aioespweaver==0.0.1", "esp-weaver-profiles==0.0.1"]
+}

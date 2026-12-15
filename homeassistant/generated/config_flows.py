@@ -243,6 +243,7 @@ FLOWS = {
         "epson",
         "eq3btsmart",
         "escea",
+        "esp_weaver",
         "esphome",
         "essent",
         "eufylife_ble",

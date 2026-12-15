@@ -280,6 +280,9 @@ aioengiebelgium==0.18.1
 # homeassistant.components.esphome
 aioesphomeapi==46.34.0
 
+# homeassistant.components.esp_weaver
+aioespweaver==0.0.1
+
 # homeassistant.components.mijn_farmad_apotheek
 aiofarmad==0.6.7
 
@@ -1036,6 +1039,9 @@ eq3btsmart==2.3.0
 
 # homeassistant.components.pvpc_hourly_pricing
 esios_api==4.4.0
+
+# homeassistant.components.esp_weaver
+esp-weaver-profiles==0.0.1
 
 # homeassistant.components.esphome
 esphome-dashboard-api==1.4.0

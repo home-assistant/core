@@ -1,0 +1,96 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "device_mismatch": "The device reports the model **{model}**, which is not **{product}**. It was not added. Start again and select the product that matches the device.",
+      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
+      "no_fitting_devices": "Devices found but not yet added: {found}. None match **{product}**. Check the selected product, then make sure your device is powered on and connected to the same network as Home Assistant.",
+      "no_new_devices_found": "All discovered devices have already been added.",
+      "node_unread": "The device connected but did not provide the information needed to add it. Make sure the device is online and try again.",
+      "security_unknown": "**{device}** did not respond during connection setup, so it was not added. Wait for the device to finish starting and try again."
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_pop": "The PoP is invalid. Check it and try again."
+    },
+    "step": {
+      "device": {
+        "data": {
+          "device": "[%key:common::config_flow::data::device%]"
+        },
+        "data_description": {
+          "device": "The device to add. A device that does not announce what it is is listed as {other_device}."
+        },
+        "description": "Devices that announce themselves as **{product}**: {matched}. Devices that do not announce what they are: {silent}.",
+        "title": "Select device"
+      },
+      "pop": {
+        "data": {
+          "custom_pop": "PoP"
+        },
+        "data_description": {
+          "custom_pop": "The Proof of Possession of **{device}**. You can find it on the device's **Node Info** page in the ESP RainMaker app."
+        },
+        "title": "Enter Proof of Possession (PoP)"
+      },
+      "product": {
+        "data": {
+          "product": "Product"
+        },
+        "data_description": {
+          "product": "The product that matches your device."
+        },
+        "title": "Select product"
+      },
+      "user": {
+        "data": {
+          "vendor": "Manufacturer"
+        },
+        "data_description": {
+          "vendor": "The manufacturer of your device."
+        },
+        "title": "Select manufacturer"
+      }
+    }
+  },
+  "entity": {
+    "light": {
+      "light": {
+        "name": "[%key:component::light::title%]",
+        "state_attributes": {
+          "intensity": {
+            "name": "Intensity"
+          }
+        }
+      },
+      "lightbulb": {
+        "name": "Lightbulb",
+        "state_attributes": {
+          "intensity": {
+            "name": "[%key:component::esp_weaver::entity::light::light::state_attributes::intensity::name%]"
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "node_unreachable": {
+      "message": "{device} did not answer at {host}:{port}. Make sure it is powered on and connected to the same network as Home Assistant."
+    },
+    "node_unread": {
+      "message": "{device} answered at {host}:{port} but did not provide the information needed to set it up."
+    },
+    "profile_missing": {
+      "message": "The saved product information for {device} is no longer available. Remove the device, then add it again and select the correct product."
+    },
+    "profile_unbound": {
+      "message": "{device} is missing its product information. Remove the device, then add it again and select the correct product."
+    },
+    "write_failed": {
+      "message": "Could not reach the device to change {entity}."
+    },
+    "write_refused": {
+      "message": "The device rejected the change to {entity}."
+    }
+  }
+}

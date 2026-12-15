@@ -4171,6 +4171,18 @@
       ],
       "supported_by": "onewire"
     },
+    "esp_weaver": {
+      "name": "ESP-Weaver",
+      "integration_type": "device",
+      "categories": [
+        "diy_makers.boards_hardware"
+      ],
+      "connectivity": [
+        "network"
+      ],
+      "config_flow": true,
+      "iot_class": "local_polling"
+    },
     "esphome": {
       "name": "ESPHome",
       "integration_type": "device",
