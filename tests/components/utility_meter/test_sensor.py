@@ -250,6 +250,89 @@ async def test_state(hass: HomeAssistant, yaml_config, config_entry_config) -> N
     assert state.state == "unavailable"
 
 
+async def test_tariff_select_update_does_not_duplicate_tracking(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a tariff select update without tariff change does not double count."""
+    source_entity_id = "sensor.energy"
+    for name, cycle in (("Daily energy", "daily"), ("Total energy", "none")):
+        config_entry = MockConfigEntry(
+            data={},
+            domain=DOMAIN,
+            options={
+                "cycle": cycle,
+                "delta_values": False,
+                "name": name,
+                "net_consumption": False,
+                "offset": 0,
+                "periodically_resetting": True,
+                "source": source_entity_id,
+                "tariffs": ["heating", "dhw"],
+            },
+            title=name,
+        )
+        config_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    for select_entity_id in ("select.daily_energy", "select.total_energy"):
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {TargetKey.ENTITY_ID: select_entity_id, "option": "dhw"},
+            blocking=True,
+        )
+
+    hass.states.async_set(
+        source_entity_id,
+        2,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+    )
+    await hass.async_block_till_done()
+
+    # Renaming the tariff select writes its state again with the same tariff
+    entity_registry.async_update_entity("select.daily_energy", name="Daily tariff")
+    await hass.async_block_till_done()
+    assert hass.states.get("select.daily_energy").state == "dhw"
+
+    hass.states.async_set(
+        source_entity_id,
+        3,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.daily_energy_dhw").state == "1"
+    assert hass.states.get("sensor.daily_energy_heating").state == "0"
+    assert hass.states.get("sensor.total_energy_dhw").state == "1"
+    assert hass.states.get("sensor.total_energy_heating").state == "0"
+
+    for select_entity_id in ("select.daily_energy", "select.total_energy"):
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {TargetKey.ENTITY_ID: select_entity_id, "option": "heating"},
+            blocking=True,
+        )
+
+    hass.states.async_set(
+        source_entity_id,
+        5,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR},
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.daily_energy_dhw")
+    assert state.state == "1"
+    assert state.attributes.get(UtilityMeterEntityStateAttribute.STATUS) == PAUSED
+    assert hass.states.get("sensor.daily_energy_heating").state == "2"
+    assert hass.states.get("sensor.total_energy_dhw").state == "1"
+    assert hass.states.get("sensor.total_energy_heating").state == "2"
+
+
 @pytest.mark.parametrize(
     ("yaml_config", "config_entry_config"),
     [

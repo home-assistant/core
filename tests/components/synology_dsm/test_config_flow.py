@@ -27,6 +27,7 @@ from homeassistant.components.synology_dsm.const import (
     CONF_BACKUP_PATH,
     CONF_BACKUP_SHARE,
     CONF_DEVICE_TOKEN,
+    CONF_MONITOR_EXTERNAL_USB,
     CONF_SNAPSHOT_QUALITY,
     CONF_VOLUMES,
     DEFAULT_VERIFY_SSL,
@@ -1505,12 +1506,14 @@ async def test_options_flow(
         result["flow_id"],
         user_input={
             CONF_SNAPSHOT_QUALITY: 0,
+            CONF_MONITOR_EXTERNAL_USB: False,
             CONF_BACKUP_PATH: "my_nackup_path",
             CONF_BACKUP_SHARE: "/ha_backup",
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options[CONF_SNAPSHOT_QUALITY] == 0
+    assert config_entry.options[CONF_MONITOR_EXTERNAL_USB] is False
     assert config_entry.options[CONF_BACKUP_PATH] == "my_nackup_path"
     assert config_entry.options[CONF_BACKUP_SHARE] == "/ha_backup"
 

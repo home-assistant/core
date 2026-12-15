@@ -4,7 +4,7 @@ import asyncio
 import logging
 from typing import override
 
-from aiobambulab import BambuLabClient, BambuLabError
+from aiobambulab import BambuLabClient, BambuLabError, PrinterFeature
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.components.stream import CONF_USE_WALLCLOCK_AS_TIMESTAMPS
@@ -32,7 +32,7 @@ async def async_setup_entry(
 
     if client.state.camera_stream_enabled is not None:
         async_add_entities([BambuLabStreamCamera(client)])
-    elif client.supports_camera_images:
+    elif PrinterFeature.CAMERA_IMAGES in client.features:
         async_add_entities([BambuLabImageCamera(client)])
 
 
