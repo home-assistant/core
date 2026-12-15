@@ -114,11 +114,14 @@ async def async_setup_platform(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
     )
-    if (
-        result["type"] is FlowResultType.ABORT
-        and result["reason"] != "already_configured"
-    ):
-        raise PlatformNotReady("Unable to import IAMMETER; check the meter connection")
+    translation_key = "deprecated_yaml"
+    if result["type"] is FlowResultType.ABORT:
+        if result["reason"] == "yaml_address_mismatch":
+            translation_key = "yaml_address_mismatch"
+        elif result["reason"] != "already_configured":
+            raise PlatformNotReady(
+                "Unable to import IAMMETER; check the meter connection"
+            )
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -126,7 +129,7 @@ async def async_setup_platform(
         breaks_in_ha_version="2027.7.0",
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
+        translation_key=translation_key,
         translation_placeholders={
             "host": config[CONF_HOST],
             "port": str(config[CONF_PORT]),

@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from requests import ConnectionError as RequestsConnectionError
 
 from homeassistant.components.iammeter.const import DOMAIN
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -64,6 +64,7 @@ async def test_duplicate(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    assert mock_config_entry.data == MOCK_INPUT
 
 
 @pytest.mark.parametrize("unique_id", ["test-meter-0-2", "test-meter_Power"])
@@ -195,3 +196,94 @@ async def test_conflicting_entity_ids(
     assert record.unique_id == old.unique_id
     assert (state := hass.states.get(current.entity_id)) is not None
     assert state.state == "460.0"
+
+
+@pytest.mark.parametrize(
+    ("old_host", "old_port", "offline"),
+    [
+        ("192.0.2.2", 80, False),
+        ("192.0.2.1", 8080, False),
+        ("192.0.2.2", 8080, True),
+    ],
+)
+async def test_yaml_endpoint_change(
+    hass: HomeAssistant, old_host: str, old_port: int, offline: bool
+) -> None:
+    """Reload a previously imported meter and poll its new endpoint."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        unique_id="test-meter",
+        title="Kitchen",
+        data={CONF_HOST: old_host, CONF_PORT: old_port},
+    )
+    entry.add_to_hass(hass)
+    with patch.object(
+        Client, "get_data", autospec=True, return_value=MOCK_DATA
+    ) as read:
+        if offline:
+            read.side_effect = [RequestsConnectionError()]
+            await hass.config_entries.async_setup(entry.entry_id)
+            assert entry.state is ConfigEntryState.SETUP_RETRY
+            read.side_effect = None
+        else:
+            assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=MOCK_INPUT
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.config_entries.async_entries(DOMAIN) == [entry]
+        assert entry.data == MOCK_INPUT
+        assert entry.title == "Kitchen"
+        assert entry.state is ConfigEntryState.LOADED
+        read.reset_mock()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        read.assert_called_once()
+        client = read.call_args.args[0]
+        assert (client.ip, client.port) == (
+            MOCK_INPUT[CONF_HOST],
+            MOCK_INPUT[CONF_PORT],
+        )
+
+
+@pytest.mark.usefixtures("mock_meter")
+async def test_yaml_different_user_endpoint(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Keep a manually configured endpoint when YAML reaches the same meter elsewhere."""
+    manual = {**MOCK_INPUT, CONF_PORT: 8080}
+    entry = MockConfigEntry(
+        domain=DOMAIN, source=SOURCE_USER, unique_id="test-meter", data=manual
+    )
+    entry.add_to_hass(hass)
+    assert await async_setup_component(
+        hass, "sensor", {"sensor": {"platform": DOMAIN, **MOCK_INPUT}}
+    )
+    await hass.async_block_till_done()
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.data == manual
+    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
+    assert issue
+    assert issue.translation_key == "yaml_address_mismatch"
+
+
+@pytest.mark.usefixtures("mock_meter")
+async def test_yaml_during_setup(hass: HomeAssistant) -> None:
+    """Retry a moved meter once setup using its previous address has finished."""
+    old = {**MOCK_INPUT, CONF_PORT: 8080}
+    entry = MockConfigEntry(
+        domain=DOMAIN, source=SOURCE_IMPORT, unique_id="test-meter", data=old
+    )
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=MOCK_INPUT
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
+    assert entry.data == old
+    entry.mock_state(hass, ConfigEntryState.NOT_LOADED)

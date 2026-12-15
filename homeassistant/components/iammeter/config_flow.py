@@ -5,8 +5,14 @@ from typing import Any, override
 from iammeter.client import Client
 import probatio
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_IMPORT,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -30,11 +36,26 @@ class IammeterConfigFlow(ConfigFlow, domain=DOMAIN):
             Client, data[CONF_HOST], data[CONF_PORT]
         )
         meter = await async_read_meter(self.hass, client)
-        await self.async_set_unique_id(meter["sn"])
-        self._abort_if_unique_id_configured()
+        entry = await self.async_set_unique_id(meter["sn"])
+        endpoint = {CONF_HOST: data[CONF_HOST], CONF_PORT: data[CONF_PORT]}
+        updates = None
+        if (
+            self.source == SOURCE_IMPORT
+            and entry
+            and any(entry.data.get(key) != value for key, value in endpoint.items())
+        ):
+            if entry.source != SOURCE_IMPORT:
+                return self.async_abort(reason="yaml_address_mismatch")
+            if entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
+                return self.async_abort(
+                    reason="already_in_progress",
+                    translation_domain=HOMEASSISTANT_DOMAIN,
+                )
+            updates = endpoint
+        self._abort_if_unique_id_configured(updates=updates)
         return self.async_create_entry(
             title=data.get(CONF_NAME, f"IamMeter {meter['sn']}"),
-            data={CONF_HOST: data[CONF_HOST], CONF_PORT: data[CONF_PORT]},
+            data=endpoint,
         )
 
     @override

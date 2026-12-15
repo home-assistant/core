@@ -2,7 +2,8 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "yaml_address_mismatch": "This meter is already configured at a different address."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
@@ -87,6 +88,10 @@
     "deprecated_yaml": {
       "description": "The meter at host `{host}` on port `{port}` is configured in the UI. Remove only the `iammeter` sensor entry for this host and port from your YAML configuration, then restart Home Assistant. Keep entries for other meters until each has its own import notice.",
       "title": "Remove the YAML configuration for the meter at {host} on port {port}"
+    },
+    "yaml_address_mismatch": {
+      "description": "The meter at `{host}` on port `{port}` is already configured at a different address in Home Assistant. The saved address was kept. Verify that the meter is updating in Home Assistant before removing this sensor entry from YAML.",
+      "title": "Check the configured address for the meter at {host} on port {port}"
     }
   }
 }

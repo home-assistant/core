@@ -62,7 +62,7 @@ async def test_three_phase(
     assert state.attributes["unit_of_measurement"] == "%"
     mock_meter.return_value = {**data, "PF_A": 0.75}
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert (state := hass.states.get(entity.entity_id)) is not None
     assert state.state == "75.0"
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
