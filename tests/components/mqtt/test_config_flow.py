@@ -7028,3 +7028,53 @@ async def test_reauth_probe_transport_during_socket_fallback(
     assert probed_config[CONF_USE_UNIX_SOCKET] is probe_uses_socket
     assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
     assert config_entry.data[CONF_PASSWORD] == "new-pass"
+
+
+@pytest.mark.usefixtures("mqtt_client_mock")
+async def test_reconfigure_unix_socket_errors(
+    hass: HomeAssistant, mock_try_connection: MagicMock
+) -> None:
+    """Test the socket step of the reconfigure flow recovers from errors."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            mqtt.CONF_BROKER: "test-broker",
+            CONF_PORT: 1883,
+            CONF_USERNAME: "user",
+            CONF_PASSWORD: "secret",
+        },
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    user_input = {
+        CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: PWD_NOT_CHANGED,
+        OTHER_SETTINGS: {},
+    }
+
+    result = await async_start_reconfigure_broker_flow(hass, config_entry, "socket")
+    with patch("pathlib.Path.is_socket", return_value=False):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unix_socket_not_found"}
+
+    mock_try_connection.return_value = False
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    mock_try_connection.return_value = True
+    with patch("pathlib.Path.is_socket", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_USE_UNIX_SOCKET] is True

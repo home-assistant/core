@@ -232,7 +232,13 @@ async def _async_config_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -
 
     Causes for this is config entry options changing.
     """
-    hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
+    client_conf = hass.data[DATA_MQTT].client.conf
+    if not entry.data.get(CONF_USE_UNIX_SOCKET) or any(
+        client_conf.get(key) != value
+        for key, value in entry.data.items()
+        if key != CONF_USE_UNIX_SOCKET
+    ):
+        hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
 

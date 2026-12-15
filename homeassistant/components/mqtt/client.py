@@ -866,7 +866,14 @@ class MQTT:
     async def _async_fall_back_to_network(self) -> None:
         """Reload on the network if the unix socket is unavailable."""
         network_conf = self.conf | {CONF_USE_UNIX_SOCKET: False}
-        if not await self.hass.async_add_executor_job(try_connection, network_conf):
+        try:
+            can_connect = await self.hass.async_add_executor_job(
+                try_connection, network_conf
+            )
+        except OSError as err:
+            _LOGGER.debug("Unable to test the network connection: %s", err)
+            return
+        if not can_connect:
             return
         _LOGGER.warning(
             "The MQTT unix socket is not available, falling back to the network "
@@ -875,6 +882,7 @@ class MQTT:
         )
         self.hass.data[DATA_MQTT_SOCKET_FALLBACK] = True
         if is_hassio(self.hass):
+            discovery: dict[str, Any] | None
             try:
                 discovery = await get_addon_manager(
                     self.hass
@@ -908,11 +916,12 @@ class MQTT:
         """Reload on the unix socket as soon as it is usable again."""
         socket_conf = dict(self.config_entry.data | self.config_entry.options)
         socket_path = Path(socket_conf[CONF_SOCKET])
+        probe_conf = {k: v for k, v in socket_conf.items() if k != CONF_CLIENT_ID}
         while True:
             await asyncio.sleep(RECONNECT_INTERVAL_SECONDS)
             if await self.hass.async_add_executor_job(
                 socket_path.is_socket
-            ) and await self.hass.async_add_executor_job(try_connection, socket_conf):
+            ) and await self.hass.async_add_executor_job(try_connection, probe_conf):
                 self.hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
                 self.hass.config_entries.async_schedule_reload(
                     self.config_entry.entry_id
@@ -1333,7 +1342,7 @@ class MQTT:
             return
 
         ir.async_delete_issue(self.hass, DOMAIN, UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID)
-        if self.conf.get(CONF_USE_UNIX_SOCKET):
+        if not self.hass.data.get(DATA_MQTT_SOCKET_FALLBACK):
             ir.async_delete_issue(self.hass, DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE)
         self.connected = True
         async_dispatcher_send(self.hass, MQTT_CONNECTION_STATE, True)
