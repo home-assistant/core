@@ -846,7 +846,11 @@ async def _async_handle_entity_calls(
         # Only the first error is raised, and it does not tell which entity failed
         for entity, error in failures:
             if isinstance(error, Exception):
-                _LOGGER.error("Action failed for %s: %s", entity.entity_id, error)
+                _LOGGER.error(
+                    "Action failed for %s: %s",
+                    entity.entity_id,
+                    str(error) or type(error).__name__,
+                )
         raise failures[0][1] from None
 
     tasks: list[asyncio.Task[None]] = []

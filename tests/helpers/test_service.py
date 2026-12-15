@@ -1754,13 +1754,11 @@ async def test_call_logs_each_failed_entity(
     )
     mock_entities["light.living_room"].fail_method = AsyncMock(return_value=None)
     mock_entities["light.bedroom"].fail_method = AsyncMock(
-        side_effect=HomeAssistantError("Request failed")
+        side_effect=HomeAssistantError()
     )
 
     # The entities are called in set order, so either error can be raised
-    with pytest.raises(
-        HomeAssistantError, match="Device did not respond|Request failed"
-    ):
+    with pytest.raises(HomeAssistantError):
         await service.entity_service_call(
             hass,
             mock_entities,
@@ -1780,7 +1778,7 @@ async def test_call_logs_each_failed_entity(
         )
 
     assert "Action failed for light.kitchen: Device did not respond" in caplog.text
-    assert "Action failed for light.bedroom: Request failed" in caplog.text
+    assert "Action failed for light.bedroom: HomeAssistantError" in caplog.text
     assert "light.living_room" not in caplog.text
 
 
