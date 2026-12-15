@@ -81,9 +81,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> Non
 
     await avm_wrapper.async_config_entry_first_refresh()
 
-    if avm_wrapper.profile_coordinator is not None:
-        await avm_wrapper.profile_coordinator.async_refresh()
-
     entry.runtime_data = avm_wrapper
 
     # Load the other platforms like switch

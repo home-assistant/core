@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+from requests.exceptions import Timeout as RequestsTimeout
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fritz.const import DOMAIN, SCAN_INTERVAL
@@ -28,6 +29,7 @@ from homeassistant.components.select import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    CONF_HOST,
     CONF_SSL,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -37,7 +39,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
-from homeassistant.helpers.entity_registry import EntityRegistry
+from homeassistant.helpers.entity_registry import EntityRegistry, RegistryEntryDisabler
 
 from .const import (
     MOCK_HOST_FRITZBOX,
@@ -159,7 +161,27 @@ async def test_select_guest_wlan_device_switching(
         "unrestricted",
     ]
 
-    # Move printer onto guest WLAN with default guest profile
+    # Before REST refresh catches up, TR-064 guest status reconciles filtprof1 -> guest
+    stale_default_guest = deepcopy(MOCK_PROFILE_DATA)
+    stale_default_guest["mac_to_profile"]["aa:bb:cc:00:11:22"] = "filtprof1"
+    profile_client_mock.return_value.async_load_device_profiles.side_effect = None
+    profile_client_mock.return_value.async_load_device_profiles.return_value = (
+        stale_default_guest
+    )
+    guest_printer = {**MOCK_HOST_PRINTER, "X_AVM-DE_Guest": True}
+    fh_class_mock.get_hosts_attributes.return_value = [
+        guest_printer,
+        MOCK_HOST_FRITZBOX,
+    ]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
+    assert state is not None
+    assert state.state == "guest"
+
+    # Move printer onto guest WLAN with no per-device profile override
     guest_data = deepcopy(MOCK_PROFILE_DATA)
     guest_data["mac_to_profile"].pop("aa:bb:cc:00:11:22")
     guest_data["guest_macs"] = {"aa:bb:cc:00:11:22"}
@@ -167,11 +189,6 @@ async def test_select_guest_wlan_device_switching(
     profile_client_mock.return_value.async_load_device_profiles.return_value = (
         guest_data
     )
-    guest_printer = {**MOCK_HOST_PRINTER, "X_AVM-DE_Guest": True}
-    fh_class_mock.get_hosts_attributes.return_value = [
-        guest_printer,
-        MOCK_HOST_FRITZBOX,
-    ]
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -291,10 +308,18 @@ async def test_select_missing_profile_assignment_unknown(
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "expected_key"),
     [
-        pytest.param(aiohttp.ClientError("Connection lost"), id="connection_error"),
-        pytest.param(PermissionError("2FA required"), id="write_only_2fa"),
+        pytest.param(
+            aiohttp.ClientError("Connection lost"),
+            "error_set_device_profile",
+            id="connection_error",
+        ),
+        pytest.param(
+            PermissionError("2FA required"),
+            "error_set_device_profile_auth",
+            id="write_only_2fa",
+        ),
     ],
 )
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
@@ -304,8 +329,9 @@ async def test_select_write_error_raises_and_keeps_reads_active(
     issue_registry: ir.IssueRegistry,
     profile_client_mock: MagicMock,
     error: Exception,
+    expected_key: str,
 ) -> None:
-    """Test write errors raise HomeAssistantError without disabling read polling."""
+    """Test write errors raise translated HomeAssistantError without disabling reads."""
     profile_client_mock.return_value.async_set_device_profile.side_effect = error
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
@@ -325,7 +351,7 @@ async def test_select_write_error_raises_and_keeps_reads_active(
             },
             blocking=True,
         )
-    assert exc_info.value.translation_key == "error_set_device_profile"
+    assert exc_info.value.translation_key == expected_key
 
     # Cached state remains available and reads continue polling
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
@@ -506,18 +532,35 @@ async def test_select_auth_error_creates_repair_issue_and_stops_polling(
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
 async def test_select_skips_rest_polling_when_no_select_entities_active(
     hass: HomeAssistant,
+    entity_registry: EntityRegistry,
     freezer: FrozenDateTimeFactory,
     profile_client_mock: MagicMock,
 ) -> None:
-    """Test REST polling is skipped after initial probe when no select entities are active."""
+    """Test non-select setups do not poll REST and disabled selects stop polling."""
+    other_entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    other_entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.DEVICE_TRACKER]):
+        assert await hass.config_entries.async_setup(other_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    profile_client_mock.return_value.async_load_device_profiles.assert_not_awaited()
+    assert await hass.config_entries.async_unload(other_entry.entry_id)
+
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
-    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.DEVICE_TRACKER]):
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert profile_client_mock.return_value.async_load_device_profiles.await_count == 1
+
+    # Disabling the select entity unregisters it so subsequent polls skip REST calls
+    entity_registry.async_update_entity(
+        PRINTER_SELECT_ENTITY_ID, disabled_by=RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -596,6 +639,123 @@ async def test_select_without_host_filter_service_skipped(
     profile_client_mock.return_value.async_load_device_profiles.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
+async def test_select_https_port_lookup_timeout_falls_back_to_443(
+    hass: HomeAssistant,
+    fc_data: dict[str, dict[str, Any]],
+    fc_class_mock: MagicMock,
+    profile_client_mock: MagicMock,
+) -> None:
+    """Test a requests Timeout during RemoteAccess GetInfo falls back to port 443."""
+    fc_data["X_AVM-DE_RemoteAccess1"] = {"GetInfo": RequestsTimeout("TR-064 timed out")}
+    fc_class_mock.return_value.override_services(fc_data)
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert profile_client_mock.call_args.kwargs["port"] == 443
+
+
+@pytest.mark.usefixtures("fc_class_mock", "fs_class_mock")
+async def test_select_recovers_after_transient_topology_error(
+    hass: HomeAssistant,
+    fh_class_mock: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    profile_client_mock: MagicMock,
+) -> None:
+    """Test transient topology error setting SLAVE role does not stop profile polling."""
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
+    assert state is not None
+    assert state.state == "unrestricted"
+
+    # Transient topology failure temporarily marks mesh_role as SLAVE
+    fh_class_mock.get_mesh_topology.side_effect = FritzActionError("transient")
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Topology recovers -> main coordinator restores MASTER role, then profile poll resumes
+    fh_class_mock.get_mesh_topology.side_effect = None
+    fh_class_mock.get_mesh_topology.return_value = deepcopy(MOCK_MESH_DATA)
+    calls_before = (
+        profile_client_mock.return_value.async_load_device_profiles.await_count
+    )
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        profile_client_mock.return_value.async_load_device_profiles.await_count
+        >= calls_before + 1
+    )
+    state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
+    assert state is not None
+    assert state.state == "unrestricted"
+
+
+@pytest.mark.usefixtures("fs_class_mock")
+async def test_select_multi_router_independent_entities(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    fc_data: dict[str, dict[str, Any]],
+    fc_class_mock: MagicMock,
+    fh_class_mock: MagicMock,
+) -> None:
+    """Test two independent FRITZ!Boxes tracking the same MAC both get selects."""
+    entry1 = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry1.add_to_hass(hass)
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
+        assert await hass.config_entries.async_setup(entry1.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    fc_data2 = deepcopy(fc_data)
+    fc_data2["DeviceInfo1"]["GetInfo"]["NewSerialNumber"] = "1CED6F123499"
+    fc_class_mock.return_value.override_services(fc_data2)
+
+    mesh_data2: dict[str, Any] = deepcopy(MOCK_MESH_DATA)
+    mesh_data2["nodes"][0]["device_mac_address"] = "1C:ED:6F:12:34:99"
+    for interface in mesh_data2["nodes"][0]["node_interfaces"]:
+        if interface["mac_address"] == "1C:ED:6F:12:34:11":
+            interface["mac_address"] = "1C:ED:6F:12:34:99"
+    fh_class_mock.get_mesh_topology.return_value = mesh_data2
+    fh_class_mock.get_hosts_attributes.return_value = [
+        MOCK_HOST_PRINTER,
+        {**MOCK_HOST_FRITZBOX, "MACAddress": "1C:ED:6F:12:34:99"},
+    ]
+
+    entry2 = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_USER_DATA, CONF_HOST: "192.168.179.1"},
+    )
+    entry2.add_to_hass(hass)
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
+        assert await hass.config_entries.async_setup(entry2.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    entries1 = entity_registry.entities.get_entries_for_config_entry_id(entry1.entry_id)
+    entries2 = entity_registry.entities.get_entries_for_config_entry_id(entry2.entry_id)
+    assert len(entries1) == 1
+    assert len(entries2) == 1
+    assert entries1[0].unique_id == "AA:BB:CC:00:11:22_1CED6F123411_internet_profile"
+    assert entries2[0].unique_id == "AA:BB:CC:00:11:22_1CED6F123499_internet_profile"
+
+
 @pytest.mark.usefixtures("fc_class_mock", "fs_class_mock")
 async def test_select_dynamic_device_addition_and_cleanup(
     hass: HomeAssistant,
@@ -603,14 +763,11 @@ async def test_select_dynamic_device_addition_and_cleanup(
     fh_class_mock: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test select entities are added dynamically for new devices and cleaned up."""
+    """Test select entities keep main coordinator polling for additions and cleanup."""
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
-    with patch(
-        "homeassistant.components.fritz.PLATFORMS",
-        [Platform.BINARY_SENSOR, Platform.SELECT],
-    ):
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 

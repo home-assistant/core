@@ -222,6 +222,9 @@
     "error_set_device_profile": {
       "message": "Error setting access profile on the FRITZ!Box."
     },
+    "error_set_device_profile_auth": {
+      "message": "Authentication or confirmation failed while setting the access profile on the FRITZ!Box. Verify that the configured user has \"FRITZ!Box Settings\" permissions and does not require 2FA confirmation."
+    },
     "error_upnp_disabled": {
       "message": "UPnP is disabled on the FRITZ!Box. Please enable UPnP to use this integration."
     },

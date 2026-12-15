@@ -37,7 +37,7 @@
     'suggested_object_id': None,
     'supported_features': 0,
     'translation_key': 'internet_profile',
-    'unique_id': 'AA:BB:CC:00:11:22_internet_profile',
+    'unique_id': 'AA:BB:CC:00:11:22_1CED6F123411_internet_profile',
     'unit_of_measurement': None,
   })
 # ---

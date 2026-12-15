@@ -15,6 +15,7 @@ from fritzconnection.lib.fritzcall import FritzCall
 from fritzconnection.lib.fritzhosts import FritzHosts
 from fritzconnection.lib.fritzstatus import FritzStatus
 from fritzconnection.lib.fritzwlan import FritzGuestWLAN
+from requests.exceptions import RequestException
 import xmltodict
 
 from homeassistant.components.device_tracker import (
@@ -182,7 +183,6 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
         """Fetch access profiles and per-device assignments via REST API."""
         if (
             not self._avm_wrapper.device_discovery_enabled
-            or self._avm_wrapper.mesh_role is MeshRoles.SLAVE
             or "X_AVM-DE_HostFilter1" not in self._avm_wrapper.connection.services
         ):
             self._profiles_supported = False
@@ -190,6 +190,9 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
             return _empty_profile_data()
 
         if not self._profiles_supported:
+            return _empty_profile_data()
+
+        if self._avm_wrapper.mesh_role is MeshRoles.SLAVE:
             return _empty_profile_data()
 
         if self._auth_failed:
@@ -274,8 +277,12 @@ class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
         async with self._op_lock:
             try:
                 await self._client.async_set_device_profile(landevice_uid, profile_id)
+            except PermissionError as ex:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="error_set_device_profile_auth",
+                ) from ex
             except (
-                PermissionError,
                 FritzProfileBlockedError,
                 aiohttp.ClientError,
                 TimeoutError,
@@ -423,7 +430,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 )
                 if remote_port := int(remote_info.get("NewPort") or 0):
                     return remote_port
-            except (*FRITZ_EXCEPTIONS, ValueError, TypeError):
+            except (*FRITZ_EXCEPTIONS, RequestException, ValueError, TypeError):
                 LOGGER.debug("Using default HTTPS port 443 for profile REST API")
         return 443
 

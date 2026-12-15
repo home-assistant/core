@@ -19,7 +19,6 @@ from .coordinator import (
     FritzData,
     FritzProfileCoordinator,
 )
-from .helpers import _is_tracked
 from .models import FritzDevice
 from .profile import DEFAULT_PROFILE_NAMES, DEFAULT_PROFILE_UID, GUEST_PROFILE_UID
 
@@ -44,10 +43,14 @@ async def async_setup_entry(
     profile_coordinator = avm_wrapper.profile_coordinator
     if (
         profile_coordinator is None
+        or not avm_wrapper.device_discovery_enabled
         or avm_wrapper.mesh_role == MeshRoles.SLAVE
-        or not avm_wrapper.profiles_supported
         or "X_AVM-DE_HostFilter1" not in avm_wrapper.connection.services
     ):
+        return
+
+    await profile_coordinator.async_refresh()
+    if not avm_wrapper.profiles_supported:
         return
 
     data_fritz = hass.data[FRITZ_DATA_KEY]
@@ -76,8 +79,9 @@ def _async_profile_select_entities_list(
 ) -> list[FritzBoxProfileSelect]:
     """Return new profile select entities for tracked devices."""
     new_entities: list[FritzBoxProfileSelect] = []
+    router_selects = data_fritz.profile_selects[avm_wrapper.unique_id]
     for mac, device in avm_wrapper.devices.items():
-        if _is_tracked(mac, data_fritz.profile_selects.values()):
+        if mac in router_selects:
             LOGGER.debug(
                 "Skipping profile select creation for device %s", device.hostname
             )
@@ -86,7 +90,7 @@ def _async_profile_select_entities_list(
         new_entities.append(
             FritzBoxProfileSelect(avm_wrapper, profile_coordinator, device)
         )
-        data_fritz.profile_selects[avm_wrapper.unique_id].add(mac)
+        router_selects.add(mac)
 
     LOGGER.debug("Creating %s profile selects", len(new_entities))
     return new_entities
@@ -109,22 +113,18 @@ class FritzBoxProfileSelect(CoordinatorEntity[FritzProfileCoordinator], SelectEn
         self._avm_wrapper = avm_wrapper
         self._mac = device.mac_address
         self._formatted_mac = dr.format_mac(device.mac_address)
-        self._attr_unique_id = f"{self._mac}_internet_profile"
+        self._attr_unique_id = f"{self._mac}_{avm_wrapper.unique_id}_internet_profile"
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_NETWORK_MAC, self._mac)},
         )
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Register entity for profile REST polling when added."""
+        """Register entity for profile REST and main coordinator polling when added."""
         await super().async_added_to_hass()
         self.async_on_remove(self.coordinator.register_select(self._formatted_mac))
         self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass,
-                self._avm_wrapper.signal_device_update,
-                self.async_write_ha_state,
-            )
+            self._avm_wrapper.async_add_listener(self._handle_coordinator_update)
         )
 
     @property
@@ -161,7 +161,9 @@ class FritzBoxProfileSelect(CoordinatorEntity[FritzProfileCoordinator], SelectEn
     def current_option(self) -> str | None:
         """Return the currently active profile name."""
         profile_id = self.coordinator.data["mac_to_profile"].get(self._formatted_mac)
-        if profile_id is None:
+        if profile_id is None or (
+            self._is_guest_wlan and profile_id == DEFAULT_PROFILE_UID
+        ):
             return self._guest_profile_name if self._is_guest_wlan else None
         return self.coordinator.data["profiles"].get(profile_id)
 

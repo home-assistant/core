@@ -7,10 +7,24 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .coordinator import FritzConfigEntry
-from .profile import DEFAULT_PROFILE_NAMES, GUEST_PROFILE_UID
+from .coordinator import AvmWrapper, FritzConfigEntry
+from .profile import DEFAULT_PROFILE_NAMES, DEFAULT_PROFILE_UID, GUEST_PROFILE_UID
 
 TO_REDACT = {CONF_USERNAME, CONF_PASSWORD}
+
+
+def _resolve_device_profile(avm_wrapper: AvmWrapper, mac: str) -> str | None:
+    """Return the effective profile name for diagnostics."""
+    formatted_mac = dr.format_mac(mac)
+    is_guest = formatted_mac in avm_wrapper.guest_wlan_macs
+    profile_id = avm_wrapper.device_profiles.get(formatted_mac)
+    if profile_id is None or (is_guest and profile_id == DEFAULT_PROFILE_UID):
+        if is_guest and avm_wrapper.profiles:
+            return avm_wrapper.profiles.get(
+                GUEST_PROFILE_UID, DEFAULT_PROFILE_NAMES[GUEST_PROFILE_UID]
+            )
+        return None
+    return avm_wrapper.profiles.get(profile_id)
 
 
 async def async_get_config_entry_diagnostics(
@@ -45,21 +59,7 @@ async def async_get_config_entry_diagnostics(
                     "hostname": device.hostname,
                     "is_connected": device.is_connected,
                     "last_activity": device.last_activity,
-                    "profile": (
-                        avm_wrapper.profiles.get(
-                            avm_wrapper.device_profiles[dr.format_mac(mac)]
-                        )
-                        if dr.format_mac(mac) in avm_wrapper.device_profiles
-                        else (
-                            avm_wrapper.profiles.get(
-                                GUEST_PROFILE_UID,
-                                DEFAULT_PROFILE_NAMES[GUEST_PROFILE_UID],
-                            )
-                            if dr.format_mac(mac) in avm_wrapper.guest_wlan_macs
-                            and avm_wrapper.profiles
-                            else None
-                        )
-                    ),
+                    "profile": _resolve_device_profile(avm_wrapper, mac),
                     "wan_access": device.wan_access,
                 }
                 for mac, device in avm_wrapper.devices.items()
