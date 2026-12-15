@@ -41,7 +41,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_conversion import TemperatureConverter
-from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
 
 from .common import (
     CLIMATE_DANFOSS_LC13_ENTITY,
@@ -570,6 +574,47 @@ async def test_setpoint_thermostat_celsius_not_rounded(
     assert args["value"] == TemperatureConverter.convert(
         70, UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.CELSIUS
     )
+
+
+@pytest.mark.usefixtures("integration")
+@pytest.mark.parametrize(
+    ("unit_system", "setpoint_metadata", "expected"),
+    [
+        # A freezer thermostat with max 0 C must not fall back to the 50 C default
+        (METRIC_SYSTEM, {"unit": "°C", "min": -20, "max": 0}, (-20, 0)),
+        # Min 0 F must not fall back to the 0 C (32 F) default
+        (US_CUSTOMARY_SYSTEM, {"unit": "°F", "min": 0, "max": 90}, (0, 90)),
+    ],
+)
+async def test_setpoint_zero_limit(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    unit_system: UnitSystem,
+    setpoint_metadata: dict[str, Any],
+    expected: tuple[float, float],
+) -> None:
+    """Test a setpoint limit of zero is used instead of the default limit."""
+    hass.config.units = unit_system
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    heating_setpoint = next(
+        value_data
+        for value_data in node_state["values"]
+        if value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
+        and value_data["propertyKey"] == 1
+    )
+    heating_setpoint["value"] = 0
+    heating_setpoint["metadata"].update(setpoint_metadata)
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
+    assert state
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP],
+        state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP],
+    ) == expected
 
 
 async def test_thermostat_v2_turn_on_after_off(
@@ -1613,59 +1658,110 @@ async def test_set_preset_mode_none_unmapped_preset(
     assert args["value"] == 1
 
 
-async def test_current_temperature_unit_mismatch_celsius_to_fahrenheit(
-    hass: HomeAssistant,
-    client: MagicMock,
-    climate_radio_thermostat_ct100_plus_state: NodeDataType,
-    integration: MockConfigEntry,
-) -> None:
-    """Test current temperature in Celsius is converted when setpoints are Fahrenheit."""
-    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
-    for value_data in node_state["values"]:
-        if (
-            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
-            and value_data["property"] == "Air temperature"
-        ):
-            value_data["value"] = 17.7
-            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
+AIR_TEMPERATURE = {
+    "commandClass": CommandClass.SENSOR_MULTILEVEL,
+    "property": "Air temperature",
+}
+SETPOINTS = {"commandClass": CommandClass.THERMOSTAT_SETPOINT}
+HEATING_SETPOINT = {"commandClass": CommandClass.THERMOSTAT_SETPOINT, "propertyKey": 1}
+COOLING_SETPOINT = {"commandClass": CommandClass.THERMOSTAT_SETPOINT, "propertyKey": 2}
+THERMOSTAT_MODE = {"commandClass": CommandClass.THERMOSTAT_MODE, "property": "mode"}
 
+
+def _update_values(
+    node_state: NodeDataType,
+    match: dict[str, Any],
+    value: Any,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Set value and metadata of every value in the node state that matches."""
+    matching = [
+        value_data
+        for value_data in node_state["values"]
+        if match.items() <= value_data.items()
+    ]
+    assert matching
+    for value_data in matching:
+        value_data["value"] = value
+        value_data["metadata"].update(metadata or {})
+
+
+async def _add_node(
+    hass: HomeAssistant, client: MagicMock, node_state: NodeDataType
+) -> Node:
+    """Add a node with the given state and wait for its entities."""
     node = Node(client, node_state)
     client.driver.controller.emit("node added", {"node": node})
     await hass.async_block_till_done()
+    return node
 
-    # Metric system: 17.7 C should stay 17.7 C (not be treated as 17.7 F -> -7.9 C)
+
+@pytest.mark.usefixtures("integration")
+@pytest.mark.parametrize(
+    (
+        "unit_system",
+        "setpoint_value",
+        "setpoint_unit",
+        "current_value",
+        "current_unit",
+        "expected_current",
+        "expected_target",
+    ),
+    [
+        # 17.7 C must not be treated as 17.7 F (-7.9 C)
+        (METRIC_SYSTEM, 72, UnitOfTemperature.FAHRENHEIT, 17.7, "°C", 17.7, 22.2),
+        # 17.7 C must not stay 17.7 F
+        (US_CUSTOMARY_SYSTEM, 72, UnitOfTemperature.FAHRENHEIT, 17.7, "°C", 63.9, 72),
+        (METRIC_SYSTEM, 21, UnitOfTemperature.CELSIUS, 63.9, "°F", 17.7, 21),
+    ],
+)
+async def test_current_temperature_unit_mismatch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+    unit_system: UnitSystem,
+    setpoint_value: float,
+    setpoint_unit: str,
+    current_value: float,
+    current_unit: str,
+    expected_current: float,
+    expected_target: float,
+) -> None:
+    """Test current temperature is converted when its unit differs from setpoints."""
+    hass.config.units = unit_system
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    _update_values(node_state, SETPOINTS, setpoint_value, {"unit": setpoint_unit})
+    _update_values(node_state, AIR_TEMPERATURE, current_value, {"unit": current_unit})
+    await _add_node(hass, client, node_state)
+
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state
-    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 17.7
-    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.2
-
-    # US customary system: 17.7 C should convert to 63.9 F (not stay 17.7 F)
-    hass.config.units = US_CUSTOMARY_SYSTEM
-    node.receive_event(
-        Event(
-            type="value updated",
-            data={
-                "source": "node",
-                "event": "value updated",
-                "nodeId": 13,
-                "args": {
-                    "commandClassName": "Multilevel Sensor",
-                    "commandClass": 49,
-                    "endpoint": 1,
-                    "property": "Air temperature",
-                    "propertyName": "Air temperature",
-                    "newValue": 17.7,
-                    "prevValue": 17.7,
-                },
-            },
-        )
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == expected_current
     )
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_target
+    )
+
+
+@pytest.mark.usefixtures("integration")
+async def test_current_temperature_unit_metadata_updated(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_state: NodeDataType,
+) -> None:
+    """Test current temperature stops converting when its unit changes."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
+    _update_values(node_state, AIR_TEMPERATURE, 17.7, {"unit": "°C"})
+    node = await _add_node(hass, client, node_state)
+
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 63.9
-    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 72
 
-    # When the sensor later switches to reporting in Fahrenheit, stop converting
     node.receive_event(
         Event(
             type="metadata updated",
@@ -1719,66 +1815,21 @@ async def test_current_temperature_unit_mismatch_celsius_to_fahrenheit(
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 61.7
 
 
-async def test_current_temperature_unit_mismatch_fahrenheit_to_celsius(
-    hass: HomeAssistant,
-    client: MagicMock,
-    climate_radio_thermostat_ct100_plus_state: NodeDataType,
-    integration: MockConfigEntry,
-) -> None:
-    """Test current temperature in Fahrenheit is converted when setpoints are Celsius."""
-    hass.config.units = METRIC_SYSTEM
-    node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
-    for value_data in node_state["values"]:
-        if value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT:
-            value_data["value"] = 21
-            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
-        elif (
-            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
-            and value_data["property"] == "Air temperature"
-        ):
-            value_data["value"] = 63.9
-            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
-
-    node = Node(client, node_state)
-    client.driver.controller.emit("node added", {"node": node})
-    await hass.async_block_till_done()
-
-    state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
-    assert state
-    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 17.7
-    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
-
-
+@pytest.mark.usefixtures("integration")
 async def test_setpoint_unit_mismatch(
     hass: HomeAssistant,
     client: MagicMock,
     climate_radio_thermostat_ct100_plus_state: NodeDataType,
-    integration: MockConfigEntry,
 ) -> None:
     """Test mismatched units between heating and cooling setpoints."""
     hass.config.units = US_CUSTOMARY_SYSTEM
     node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
-    for value_data in node_state["values"]:
-        if (
-            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
-            and value_data["propertyKey"] == 1
-        ):
-            value_data["value"] = 68
-            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
-        elif (
-            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
-            and value_data["propertyKey"] == 2
-        ):
-            value_data["value"] = 25
-            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
-            value_data["metadata"]["min"] = 15
-            value_data["metadata"]["max"] = 30
-        elif value_data["commandClass"] == CommandClass.THERMOSTAT_MODE:
-            value_data["value"] = 3  # AUTO / heat_cool
-
-    node = Node(client, node_state)
-    client.driver.controller.emit("node added", {"node": node})
-    await hass.async_block_till_done()
+    _update_values(node_state, HEATING_SETPOINT, 68, {"unit": "°F"})
+    _update_values(
+        node_state, COOLING_SETPOINT, 25, {"unit": "°C", "min": 15, "max": 30}
+    )
+    _update_values(node_state, THERMOSTAT_MODE, 3)  # AUTO / heat_cool
+    node = await _add_node(hass, client, node_state)
 
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state
@@ -1841,60 +1892,35 @@ async def test_setpoint_unit_mismatch(
     assert client.async_send_command.call_args_list[0][0][0]["value"] == 25.0
 
 
+@pytest.mark.usefixtures("integration")
 async def test_dynamic_current_temperature_unit_mismatch(
     hass: HomeAssistant,
     client: MagicMock,
     climate_heatit_z_trm3_state: NodeDataType,
-    integration: MockConfigEntry,
 ) -> None:
     """Test DynamicCurrentTempClimate converts current temp when unit mismatches."""
     node_state = copy.deepcopy(climate_heatit_z_trm3_state)
-    for value_data in node_state["values"]:
-        if (
-            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
-            and value_data["property"] == "Air temperature"
-            and value_data["endpoint"] == 4
-        ):
-            value_data["value"] = 68
-            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
-
-    node = Node(client, node_state)
-    client.driver.controller.emit("node added", {"node": node})
-    await hass.async_block_till_done()
+    _update_values(node_state, AIR_TEMPERATURE | {"endpoint": 4}, 68, {"unit": "°F"})
+    await _add_node(hass, client, node_state)
 
     state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
     assert state
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.0
 
 
+@pytest.mark.usefixtures("integration")
 async def test_setpoint_unit_mismatch_celsius_to_fahrenheit_rounding(
     hass: HomeAssistant,
     client: MagicMock,
     climate_radio_thermostat_ct100_plus_state: NodeDataType,
-    integration: MockConfigEntry,
 ) -> None:
     """Test writing a Fahrenheit setpoint when entity native unit is Celsius."""
     hass.config.units = METRIC_SYSTEM
     node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
-    for value_data in node_state["values"]:
-        if (
-            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
-            and value_data["propertyKey"] == 1
-        ):
-            value_data["value"] = 20
-            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
-        elif (
-            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
-            and value_data["propertyKey"] == 2
-        ):
-            value_data["value"] = 77
-            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
-        elif value_data["commandClass"] == CommandClass.THERMOSTAT_MODE:
-            value_data["value"] = 2  # COOL
-
-    node = Node(client, node_state)
-    client.driver.controller.emit("node added", {"node": node})
-    await hass.async_block_till_done()
+    _update_values(node_state, HEATING_SETPOINT, 20, {"unit": "°C"})
+    _update_values(node_state, COOLING_SETPOINT, 77, {"unit": "°F"})
+    _update_values(node_state, THERMOSTAT_MODE, 2)  # COOL
+    await _add_node(hass, client, node_state)
 
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state
@@ -1914,64 +1940,40 @@ async def test_setpoint_unit_mismatch_celsius_to_fahrenheit_rounding(
     assert client.async_send_command.call_args_list[0][0][0]["value"] == 74.0
 
 
+@pytest.mark.usefixtures("integration")
 async def test_current_temperature_missing_unit_metadata(
     hass: HomeAssistant,
     client: MagicMock,
     climate_radio_thermostat_ct100_plus_state: NodeDataType,
-    integration: MockConfigEntry,
 ) -> None:
     """Test missing unit metadata on current temp assumes entity native unit."""
     hass.config.units = US_CUSTOMARY_SYSTEM
     node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
-    for value_data in node_state["values"]:
-        if (
-            value_data["commandClass"] == CommandClass.SENSOR_MULTILEVEL
-            and value_data["property"] == "Air temperature"
-        ):
-            value_data["value"] = 70
-            value_data["metadata"]["unit"] = None
-
-    node = Node(client, node_state)
-    client.driver.controller.emit("node added", {"node": node})
-    await hass.async_block_till_done()
+    _update_values(node_state, AIR_TEMPERATURE, 70, {"unit": None})
+    await _add_node(hass, client, node_state)
 
     state = hass.states.get(CLIMATE_RADIO_THERMOSTAT_ENTITY)
     assert state
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 70
 
 
+@pytest.mark.usefixtures("integration")
 async def test_heat_cool_mixed_unit_cooling_setpoint_clamps_to_own_minimum(
     hass: HomeAssistant,
     client: MagicMock,
     climate_radio_thermostat_ct100_plus_state: NodeDataType,
-    integration: MockConfigEntry,
 ) -> None:
     """Test a cooling request at its own minimum is not clamped by heating limits."""
     hass.config.units = METRIC_SYSTEM
     node_state = copy.deepcopy(climate_radio_thermostat_ct100_plus_state)
-    for value_data in node_state["values"]:
-        if (
-            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
-            and value_data["propertyKey"] == 1
-        ):
-            value_data["value"] = 20
-            value_data["metadata"]["unit"] = UnitOfTemperature.CELSIUS
-            value_data["metadata"]["min"] = 5
-            value_data["metadata"]["max"] = 35
-        elif (
-            value_data["commandClass"] == CommandClass.THERMOSTAT_SETPOINT
-            and value_data["propertyKey"] == 2
-        ):
-            value_data["value"] = 77
-            value_data["metadata"]["unit"] = UnitOfTemperature.FAHRENHEIT
-            value_data["metadata"]["min"] = 60.2
-            value_data["metadata"]["max"] = 85.3
-        elif value_data["commandClass"] == CommandClass.THERMOSTAT_MODE:
-            value_data["value"] = 3  # AUTO / heat_cool
-
-    node = Node(client, node_state)
-    client.driver.controller.emit("node added", {"node": node})
-    await hass.async_block_till_done()
+    _update_values(
+        node_state, HEATING_SETPOINT, 20, {"unit": "°C", "min": 5, "max": 35}
+    )
+    _update_values(
+        node_state, COOLING_SETPOINT, 77, {"unit": "°F", "min": 60.2, "max": 85.3}
+    )
+    _update_values(node_state, THERMOSTAT_MODE, 3)  # AUTO / heat_cool
+    await _add_node(hass, client, node_state)
 
     client.async_send_command.reset_mock()
     await hass.services.async_call(

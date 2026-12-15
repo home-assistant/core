@@ -296,8 +296,6 @@ AGENTS.md @home-assistant/core
 /tests/components/brother/ @bieniu
 /homeassistant/components/brottsplatskartan/ @gjohansson-ST
 /tests/components/brottsplatskartan/ @gjohansson-ST
-/homeassistant/components/brunt/ @eavanvalkenburg
-/tests/components/brunt/ @eavanvalkenburg
 /homeassistant/components/bryant_evolution/ @danielsmyers
 /tests/components/bryant_evolution/ @danielsmyers
 /homeassistant/components/bsblan/ @liudger
@@ -561,6 +559,8 @@ AGENTS.md @home-assistant/core
 /tests/components/engie_be/ @DaanVervacke
 /homeassistant/components/enigma2/ @autinerd
 /tests/components/enigma2/ @autinerd
+/homeassistant/components/enocean/ @henningkerstan
+/tests/components/enocean/ @henningkerstan
 /homeassistant/components/enphase_envoy/ @bdraco @cgarwood @catsmanac
 /tests/components/enphase_envoy/ @bdraco @cgarwood @catsmanac
 /homeassistant/components/entur_public_transport/ @hfurubotten @SanderBlom
@@ -1072,8 +1072,8 @@ AGENTS.md @home-assistant/core
 /tests/components/knocki/ @joostlek @jgatto1 @JakeBosh
 /homeassistant/components/knx/ @Julius2342 @farmio @marvin-w
 /tests/components/knx/ @Julius2342 @farmio @marvin-w
-/homeassistant/components/kodi/ @OnFreund
-/tests/components/kodi/ @OnFreund
+/homeassistant/components/kodi/ @OnFreund @olympia @kel-mo
+/tests/components/kodi/ @OnFreund @olympia @kel-mo
 /homeassistant/components/kostal_plenticore/ @stegm
 /tests/components/kostal_plenticore/ @stegm
 /homeassistant/components/kraken/ @eifinger
@@ -1139,6 +1139,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/linkplay/ @Velleman
 /tests/components/linkplay/ @Velleman
 /homeassistant/components/linux_battery/ @fabaff
+/tests/components/linux_battery/ @fabaff
 /homeassistant/components/litejet/ @joncar
 /tests/components/litejet/ @joncar
 /homeassistant/components/litellm/ @luismalves

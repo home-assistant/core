@@ -31,6 +31,10 @@ class FakeDiscovery:
         """Initialize socket server."""
         self.sock = Mock()
 
+    def clean_up(self) -> None:
+        """Close socket."""
+        self.sock = None
+
     async def broadcast_msg(self, wait_for: int = 0):
         """Search for devices, return mocked data."""
 

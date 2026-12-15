@@ -28,7 +28,7 @@ from homeassistant.components.homekit.type_switches import (
 )
 from homeassistant.components.input_number import (
     DOMAIN as INPUT_NUMBER_DOMAIN,
-    SERVICE_SET_VALUE as INPUT_NUMBER_SERVICE_SET_VALUE,
+    InputNumberService,
 )
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
@@ -796,7 +796,7 @@ async def test_valve_switch_with_set_duration_characteristic(
 
     # Simulate setting duration from HomeKit
     call_set_value = async_mock_service(
-        hass, INPUT_NUMBER_DOMAIN, INPUT_NUMBER_SERVICE_SET_VALUE
+        hass, INPUT_NUMBER_DOMAIN, InputNumberService.SET_VALUE
     )
     acc.char_set_duration.client_update_value(300)
     await hass.async_block_till_done()
@@ -885,7 +885,7 @@ async def test_valve_switch_with_duration_characteristics(
     async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
     # Mock input_number service for set_duration calls
     call_set_value = async_mock_service(
-        hass, INPUT_NUMBER_DOMAIN, INPUT_NUMBER_SERVICE_SET_VALUE
+        hass, INPUT_NUMBER_DOMAIN, InputNumberService.SET_VALUE
     )
 
     acc = ValveSwitch(

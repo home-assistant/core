@@ -1184,12 +1184,12 @@
     "step": {
       "init": {
         "data": {
-          "ble_scanner_mode": "Bluetooth scanner mode"
+          "ble_scanner_mode": "Bluetooth scanning mode"
         },
         "data_description": {
-          "ble_scanner_mode": "The scanner mode to use for Bluetooth scanning."
+          "ble_scanner_mode": "Auto is recommended for most setups. The device listens passively and only briefly switches to active when needed, saving battery on your Bluetooth devices."
         },
-        "description": "Auto is recommended for most setups; the Shelly listens passively and only briefly switches to active when needed, saving battery on your Bluetooth devices."
+        "description": "Enable Bluetooth scanning to use this device as a Bluetooth proxy for Home Assistant. This adds an entry for the device under the Bluetooth integration; disabling scanning removes it."
       }
     }
   },

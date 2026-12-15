@@ -4,12 +4,15 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import override
 
+from homeassistant.components import conversation
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import collection, entity_registry as er, restore_state
+from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 
 from .const import OPTION_PREFERRED
+from .pipeline import async_get_conversation_entity_pipelines
 from .runtime import KEY_ASSIST_PIPELINE, AssistDevice
 from .vad import VadSensitivity
 
@@ -20,14 +23,34 @@ def indexed_select_key(key: str, index: int) -> str:
 
 
 @callback
+def _pipeline_names(hass: HomeAssistant) -> dict[str, str]:
+    """Return the name of each pipeline that a select can choose, by ID.
+
+    The stored pipelines come first. A conversation entity that hears and
+    speaks itself follows, unless its name is already in use.
+    """
+    pipeline_store = hass.data[KEY_ASSIST_PIPELINE].pipeline_store
+    names = {item.id: item.name for item in pipeline_store.async_items()}
+    used_names = set(names.values())
+    for pipeline in async_get_conversation_entity_pipelines(hass):
+        if pipeline.name not in used_names:
+            names[pipeline.id] = pipeline.name
+            used_names.add(pipeline.name)
+    return names
+
+
+@callback
 def _pipeline_id_by_name(hass: HomeAssistant, name: str) -> str | None:
     """Return the ID of the pipeline with this name."""
     if name == OPTION_PREFERRED:
         # The option wins over a pipeline with the same name
         return None
-    pipeline_store = hass.data[KEY_ASSIST_PIPELINE].pipeline_store
     return next(
-        (item.id for item in pipeline_store.async_items() if item.name == name),
+        (
+            pipeline_id
+            for pipeline_id, pipeline_name in _pipeline_names(hass).items()
+            if pipeline_name == name
+        ),
         None,
     )
 
@@ -113,6 +136,19 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
         self.async_on_remove(
             pipeline_store.async_add_change_set_listener(self._pipelines_updated)
         )
+        self.async_on_remove(
+            async_track_state_change_filtered(
+                self.hass,
+                TrackStates(False, set(), {conversation.DOMAIN}),
+                self._conversation_entity_updated,
+            ).async_remove
+        )
+
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_registry_updated
+            )
+        )
 
         if (extra_data := await self.async_get_last_extra_data()) is not None:
             self._pipeline_id = extra_data.as_dict().get("pipeline_id")
@@ -147,20 +183,45 @@ class AssistPipelineSelect(SelectEntity, restore_state.RestoreEntity):
         self.async_write_ha_state()
 
     @callback
+    def _conversation_entity_updated(self, event: Event[EventStateChangedData]) -> None:
+        """Handle a new, changed or removed conversation entity."""
+        previous = (self._attr_options, self._attr_current_option)
+        self._update_options()
+        if previous != (self._attr_options, self._attr_current_option):
+            self.async_write_ha_state()
+
+    @callback
+    def _entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Follow the chosen conversation entity to its new entity ID."""
+        if (
+            event.data["action"] == "update"
+            and "old_entity_id" in event.data
+            and event.data["old_entity_id"] == self._pipeline_id
+        ):
+            self._pipeline_id = event.data["entity_id"]
+
+    @callback
     def _update_options(self) -> None:
         """Handle pipeline update."""
-        pipeline_store = self.hass.data[KEY_ASSIST_PIPELINE].pipeline_store
-        options = [OPTION_PREFERRED]
-        options.extend(sorted(item.name for item in pipeline_store.async_items()))
-        self._attr_options = options
+        names = _pipeline_names(self.hass)
+        self._attr_options = [OPTION_PREFERRED, *sorted(names.values())]
 
-        if self._pipeline_id is not None and (
-            pipeline := pipeline_store.data.get(self._pipeline_id)
+        if (name := names.get(self._pipeline_id or "")) is not None:
+            self._attr_current_option = name
+            return
+
+        # A conversation entity can load after this select. Keep it as the
+        # choice while it is registered. Until it loads, the preferred pipeline
+        # runs.
+        if not (
+            self._pipeline_id is not None
+            and self._pipeline_id.startswith(f"{conversation.DOMAIN}.")
+            and er.async_get(self.hass).async_get(self._pipeline_id)
         ):
-            self._attr_current_option = pipeline.name
-        else:
             self._pipeline_id = None
-            self._attr_current_option = OPTION_PREFERRED
+        self._attr_current_option = OPTION_PREFERRED
 
 
 class VadSensitivitySelect(SelectEntity, restore_state.RestoreEntity):

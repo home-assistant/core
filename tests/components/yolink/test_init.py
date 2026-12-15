@@ -8,9 +8,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yolink.auth_mgr import YoLinkAuthMgr
 from yolink.const import OAUTH2_TOKEN
-from yolink.exception import YoLinkAuthFailError, YoLinkClientError
-from yolink.home_manager import YoLinkHomeInfo
+from yolink.exception import (
+    YoLinkAuthFailError,
+    YoLinkClientError,
+    YoLinkConnectionError,
+)
 
+from homeassistant.components.yolink.api import YoLinkHomeInfo
 from homeassistant.components.yolink.const import (
     AUTH_TYPE_OAUTH,
     AUTH_TYPE_UAC,
@@ -120,9 +124,8 @@ async def test_uac_setup_and_unload(
 
     # The credentials of the entry are the ones the manager authenticates with.
     mock_uac_auth_mgr.assert_called_once_with(ANY, TEST_UAID, TEST_SECRET_KEY)
-    mock_yolink_home.return_value.async_setup.assert_awaited_once_with(
-        mock_uac_auth_mgr.return_value, ANY
-    )
+    mock_yolink_home.assert_called_once_with(mock_uac_auth_mgr.return_value)
+    mock_yolink_home.return_value.async_setup.assert_awaited_once_with(ANY)
 
     assert await hass.config_entries.async_unload(mock_uac_config_entry.entry_id)
     assert mock_uac_config_entry.state is ConfigEntryState.NOT_LOADED
@@ -160,8 +163,9 @@ async def test_uac_entries_are_isolated(
     second_home = second_entry.runtime_data.home_instance
     assert first_home is not second_home
 
-    first_auth = first_home.async_setup.await_args.args[0]
-    second_auth = second_home.async_setup.await_args.args[0]
+    first_call, second_call = mock_yolink_home.call_args_list
+    first_auth = first_call.args[0]
+    second_auth = second_call.args[0]
     assert first_auth is not second_auth
 
     assert await hass.config_entries.async_unload(second_entry.entry_id)
@@ -254,6 +258,7 @@ async def test_migrate_keeps_token_refreshed_by_the_lookup(
     "lookup_error",
     [
         pytest.param(YoLinkClientError("-1003", "Request failed"), id="client_error"),
+        pytest.param(YoLinkConnectionError(), id="connection_error"),
         pytest.param(TimeoutError(), id="timeout"),
     ],
 )
