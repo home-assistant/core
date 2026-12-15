@@ -576,14 +576,14 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
     for source in sources:
         source_result = ValidationIssues()
         result.sources.append(source_result)
-        ENERGY_RESOURCES[source["resource"]].validate_source(
-            ctx, source, sources, source_result
-        )
+        if (resource := ENERGY_RESOURCES.get(source["resource"])) is not None:
+            resource.validate_source(ctx, source, sources, source_result)
 
     for device in manager.data["devices"]:
         device_result = ValidationIssues()
         result.devices.append(device_result)
-        ENERGY_RESOURCES[device["resource"]].validate_device(ctx, device, device_result)
+        if (resource := ENERGY_RESOURCES.get(device["resource"])) is not None:
+            resource.validate_device(ctx, device, device_result)
 
     for fixed_cost in manager.data["fixed_costs"]:
         fixed_cost_result = ValidationIssues()

@@ -210,7 +210,9 @@ class SensorManager:
         to_remove: dict[str, EnergyRateSensor],
     ) -> None:
         """Process the rate transform sensor of a source."""
-        rate_spec = ENERGY_RESOURCES[energy_source["resource"]].rate_unit_class
+        if (resource := ENERGY_RESOURCES.get(energy_source["resource"])) is None:
+            return
+        rate_spec = resource.rate_unit_class
         rate_config = energy_source.get("rate_config")
         if rate_spec and rate_config and self._needs_power_sensor(rate_config):
             self._create_or_keep_rate_sensor(

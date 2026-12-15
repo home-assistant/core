@@ -204,8 +204,12 @@ async def test_validate_custom_resource_price_unit_mismatch(
     )
     await ctx.async_run()
 
-    mismatch_issue = issues.issues.get("entity_pellets_price_unit_mismatch")
-    affected = mismatch_issue.affected_entities if mismatch_issue else set()
+    affected = {
+        entity
+        for issue_type, issue in issues.issues.items()
+        if issue_type == "entity_pellets_price_unit_mismatch"
+        for entity in issue.affected_entities
+    }
     assert affected == expected_entities
 
 
@@ -388,3 +392,37 @@ async def test_rate_sensor_inverts_flow_rate(
         == UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR
     )
     assert float(state.state) == pytest.approx(-3.0)
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_unknown_resource_skipped(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test an unknown stored resource does not break setup or validation."""
+    hass_storage[data.STORAGE_KEY] = {
+        "version": data.STORAGE_VERSION,
+        "minor_version": data.STORAGE_MINOR_VERSION,
+        "data": {
+            **data.EnergyManager.default_preferences(),
+            "sources": [
+                {
+                    "resource": "unknown_future_resource",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.future",
+                }
+            ],
+            "devices": [
+                {
+                    "resource": "unknown_future_resource",
+                    "stat_consumption": "sensor.future_device",
+                }
+            ],
+        },
+    }
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    validation = await validate.async_validate(hass)
+    assert validation.as_dict()["sources"] == [[]]
+    assert validation.as_dict()["devices"] == [[]]
