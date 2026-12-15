@@ -8,16 +8,16 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "already_discovered": "All discovered resources are already configured. No changes were made.",
       "discovery_complete": "Discovery completed. Newly discovered resources have been added. Existing resources have not been changed.",
+      "discovery_failed": "Could not complete resource discovery. Your configuration has not been changed.",
       "discovery_unavailable": "Discovery requires the integration to be loaded and connected to the alarm panel. Check the connection settings and try again.",
-      "nothing_found": "No partitions, zones, or outputs were found. Your configuration has not been changed.",
-      "scan_failed": "Could not complete the discovery scan. Your configuration has not been changed."
+      "nothing_found": "No partitions, zones, or outputs were found. Your configuration has not been changed."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "connection_initialization_failed": "Successfully connected, but failed to read data from the panel. Please check the integration encryption key is correct if your panel requires encryption.",
+      "discovery_failed": "Could not complete resource discovery.",
       "nothing_found": "No partitions, zones, or outputs were found.",
       "panel_busy": "Successfully connected, but alarm panel reports it's busy. Please check no other connections are active.",
-      "scan_failed": "Could not complete the discovery scan.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "progress": {
@@ -43,7 +43,7 @@
       "discover_resources": {
         "title": "Discover resources"
       },
-      "finish_scan": {
+      "finish_initial_discovery": {
         "description": "Continue to set up the panel without adding discovered resources. You can add them manually later.",
         "title": "Continue without discovery results"
       },

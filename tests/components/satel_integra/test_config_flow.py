@@ -111,7 +111,7 @@ async def test_setup_flow(
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "finish_scan"
+    assert result["step_id"] == "finish_initial_discovery"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == MOCK_CONFIG_DATA[CONF_HOST]
@@ -177,14 +177,14 @@ async def test_setup_connection_failed(
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "finish_scan"
+    assert result["step_id"] == "finish_initial_discovery"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["next_flow"][0] is FlowType.OPTIONS_FLOW
     assert mock_setup_entry.call_count == 1
 
 
-async def _start_scan(hass: HomeAssistant) -> ConfigFlowResult:
+async def _start_discovery(hass: HomeAssistant) -> ConfigFlowResult:
     """Submit the connection form to start discovery."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -208,7 +208,7 @@ async def test_setup_adds_discovered_partitions(
         SatelPartitionInfo(device_number=5, name="", type_code=0, object_assignment=1),
     ]
 
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
@@ -258,7 +258,7 @@ async def test_setup_adds_discovered_zones(
             device_number=7, name="Spare", type_code=1, partition_assignment=None
         ),
     ]
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
@@ -291,7 +291,7 @@ async def test_setup_adds_discovered_outputs(
         SatelOutputInfo(device_number=6, name="Shutter up", type_code=105),
         SatelOutputInfo(device_number=7, name="Shutter down", type_code=106),
     ]
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
@@ -345,7 +345,7 @@ async def test_setup_adds_discovered_resources_from_all_categories(
         SatelOutputInfo(device_number=5, name="Light relay", type_code=25),
     ]
 
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result.get("type") is FlowResultType.SHOW_PROGRESS
     await hass.async_block_till_done()
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -370,7 +370,7 @@ async def test_setup_adds_discovered_resources_from_all_categories(
     assert hass.states.get("switch.light_relay") is not None
 
 
-async def test_scan_reports_progress_for_each_category(
+async def test_discovery_reports_progress_for_each_category(
     hass: HomeAssistant, mock_satel: AsyncMock
 ) -> None:
     """Show the current category and report progress within it."""
@@ -398,10 +398,11 @@ async def test_scan_reports_progress_for_each_category(
     mock_satel.scan_zones.side_effect = scan
     mock_satel.scan_outputs.side_effect = scan
 
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     flow_id = result["flow_id"]
     try:
         assert result["progress_action"] == "connecting"
+        assert result["step_id"] == "resource_discovery"
         for action in ("scanning_partitions", "scanning_zones", "scanning_outputs"):
             assert await asyncio.wait_for(progress.get(), timeout=1) == 0.25
             assert refresh.is_set()
@@ -417,7 +418,11 @@ async def test_scan_reports_progress_for_each_category(
 
 @pytest.mark.parametrize(
     ("failed_scan", "expected_error"),
-    [(None, "nothing_found"), ("partitions", "scan_failed"), ("zones", "scan_failed")],
+    [
+        (None, "nothing_found"),
+        ("partitions", "discovery_failed"),
+        ("zones", "discovery_failed"),
+    ],
 )
 async def test_setup_can_continue_without_discovery_results(
     hass: HomeAssistant,
@@ -437,7 +442,7 @@ async def test_setup_can_continue_without_discovery_results(
             )
         ]
         mock_satel.scan_zones.side_effect = SatelNoResponseError
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     await hass.async_block_till_done()
     assert mock_satel.close.await_count == 2
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
@@ -473,7 +478,7 @@ async def test_cancel_partition_scan_closes_connection(
 
     hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESS_UPDATE, report_progress)
     mock_satel.scan_partitions.side_effect = scan
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     try:
         await asyncio.wait_for(progress.wait(), timeout=1)
@@ -954,6 +959,59 @@ async def test_cannot_create_same_subentry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    ("exception", "reason"),
+    [(None, "nothing_found"), (SatelNoResponseError(), "discovery_failed")],
+)
+async def test_reconfigure_discovery_steps(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    exception: Exception | None,
+    reason: str,
+) -> None:
+    """Use shared discovery progress and the existing-entry completion path."""
+    await setup_integration(hass, mock_config_entry)
+    mock_satel.connected = True
+    mock_satel.scan_zones.side_effect = exception
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "discover_resources"}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "resource_discovery"
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    mock_satel.close.assert_not_called()
+
+
+async def test_reconfigure_discovery_rejects_replaced_controller(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Do not apply scan results after the runtime controller has been replaced."""
+    await setup_integration(hass, mock_config_entry)
+    mock_satel.connected = True
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "discover_resources"}
+    )
+    await hass.async_block_till_done()
+    client = mock_config_entry.runtime_data.client
+    client.controller = AsyncMock()
+    try:
+        result = await hass.config_entries.flow.async_configure(result["flow_id"])
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "discovery_unavailable"
+        assert not mock_config_entry.subentries
+        mock_satel.close.assert_not_called()
+    finally:
+        client.controller = mock_satel
+
+
 async def test_reconfigure_flow_success(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
@@ -1148,7 +1206,7 @@ async def test_partition_discovery_rechecks_host_before_creating_entry(
             device_number=1, name="House", type_code=0, object_assignment=1
         )
     ]
-    result = await _start_scan(hass)
+    result = await _start_discovery(hass)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     mock_config_entry.add_to_hass(hass)
     await hass.async_block_till_done()

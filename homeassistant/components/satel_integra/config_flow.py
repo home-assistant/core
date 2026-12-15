@@ -54,7 +54,7 @@ from .const import (
     SUBENTRY_TYPE_SWITCHABLE_OUTPUT,
     SUBENTRY_TYPE_ZONE,
 )
-from .coordinator import SatelConfigEntry, SatelIntegraData
+from .coordinator import SatelConfigEntry
 
 _LOGGER = logging.getLogger(__package__)
 
@@ -244,7 +244,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     _connection_data: dict[str, Any]
     _scan_task: asyncio.Task[ScanResult | None] | None = None
     _scan_action = "connecting"
-    _discovery_data: SatelIntegraData | None = None
+    _scan_controller: AsyncSatel | None = None
 
     @staticmethod
     @callback
@@ -294,7 +294,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._scan_task = self.hass.async_create_task(
                     self._async_scan(), eager_start=False
                 )
-                return await self.async_step_scan()
+                return await self.async_step_resource_discovery()
 
         return self.async_show_form(
             step_id="user",
@@ -302,22 +302,22 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_scan(
+    async def async_step_resource_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Scan the panel with progress reporting."""
+        """Discover panel resources with progress reporting."""
         assert self._scan_task is not None
         if self._scan_task.done():
             return self.async_show_progress_done(
                 next_step_id=(
-                    "finish_discovery"
+                    "finish_reconfigure_discovery"
                     if self.source == SOURCE_RECONFIGURE
-                    else "finish_scan"
+                    else "finish_initial_discovery"
                 )
             )
 
         return self.async_show_progress(
-            step_id="scan",
+            step_id="resource_discovery",
             progress_action=self._scan_action,
             progress_task=self._scan_task,
         )
@@ -368,7 +368,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             return None
         return partitions, zones, outputs
 
-    async def async_step_finish_scan(
+    async def async_step_finish_initial_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add discovered resources, or allow setup without discovery results."""
@@ -380,8 +380,10 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         subentries = _scan_result_to_subentries(result) if result is not None else []
         if not subentries:
             return self.async_show_form(
-                step_id="finish_scan",
-                errors={"base": "scan_failed" if result is None else "nothing_found"},
+                step_id="finish_initial_discovery",
+                errors={
+                    "base": "discovery_failed" if result is None else "nothing_found"
+                },
             )
         return self._async_create_panel_entry(subentries)
 
@@ -427,32 +429,34 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             or not entry.runtime_data.client.controller.connected
         ):
             return self.async_abort(reason="discovery_unavailable")
-        self._discovery_data = entry.runtime_data
+
+        self._scan_controller = entry.runtime_data.client.controller
         self._scan_task = self.hass.async_create_task(
-            self._async_scan_resources(entry.runtime_data.client.controller),
+            self._async_scan_resources(self._scan_controller),
             eager_start=False,
         )
         self._scan_action = "scanning_partitions"
-        return await self.async_step_scan()
+        return await self.async_step_resource_discovery()
 
-    async def async_step_finish_discovery(
+    async def async_step_finish_reconfigure_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add missing resources after a complete discovery scan."""
         entry = self._get_reconfigure_entry()
         if (
             entry.state is not ConfigEntryState.LOADED
-            or entry.runtime_data is not self._discovery_data
+            or entry.runtime_data.client.controller is not self._scan_controller
         ):
             return self.async_abort(reason="discovery_unavailable")
         assert self._scan_task is not None
+
         try:
             result = self._scan_task.result()
         except Exception:
             _LOGGER.exception("Unexpected error during discovery scan")
-            return self.async_abort(reason="scan_failed")
+            return self.async_abort(reason="discovery_failed")
         if result is None:
-            return self.async_abort(reason="scan_failed")
+            return self.async_abort(reason="discovery_failed")
         subentries = _scan_result_to_subentries(result)
         if not subentries:
             return self.async_abort(reason="nothing_found")
