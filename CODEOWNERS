@@ -477,8 +477,8 @@ AGENTS.md @home-assistant/core
 /tests/components/duckdns/ @tr4nt0r
 /homeassistant/components/duco/ @ronaldvdmeer
 /tests/components/duco/ @ronaldvdmeer
-/homeassistant/components/duotecno/ @cereal2nd
-/tests/components/duotecno/ @cereal2nd
+/homeassistant/components/duotecno/ @cereal2nd @coorenskevin
+/tests/components/duotecno/ @cereal2nd @coorenskevin
 /homeassistant/components/dvla/ @jampez77
 /tests/components/dvla/ @jampez77
 /homeassistant/components/dwd_weather_warnings/ @runningman84 @stephan192
@@ -559,6 +559,8 @@ AGENTS.md @home-assistant/core
 /tests/components/engie_be/ @DaanVervacke
 /homeassistant/components/enigma2/ @autinerd
 /tests/components/enigma2/ @autinerd
+/homeassistant/components/enocean/ @henningkerstan
+/tests/components/enocean/ @henningkerstan
 /homeassistant/components/enphase_envoy/ @bdraco @cgarwood @catsmanac
 /tests/components/enphase_envoy/ @bdraco @cgarwood @catsmanac
 /homeassistant/components/entur_public_transport/ @hfurubotten @SanderBlom

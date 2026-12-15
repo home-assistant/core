@@ -21,23 +21,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
 from . import AxisConfigEntry
-from .entity import AxisEventDescription, AxisEventEntity
+from .entity import AxisEventDescription, AxisEventEntity, event_id_is_int
 from .hub import AxisHub
 
 
 @dataclass(frozen=True, kw_only=True)
 class AxisBinarySensorDescription(AxisEventDescription, BinarySensorEntityDescription):
     """Axis binary sensor entity description."""
-
-
-@callback
-def event_id_is_int(event_id: str) -> bool:
-    """Make sure event ID is int."""
-    try:
-        _ = int(event_id)
-    except ValueError:
-        return False
-    return True
 
 
 @callback

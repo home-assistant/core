@@ -13,6 +13,7 @@ from modbus_connection import (
 from modbus_connection.mock import MockModbusUnit
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.e3dc.const import DOMAIN, SCAN_INTERVAL, UNIT_ID
@@ -21,11 +22,13 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from . import MOCK_SERIAL, seed, seed_identity
 
 PV_POWER = "sensor.e3_dc_s10_x_pv_power"
+METER_2_POWER = "sensor.power_meter_2_power"
 
 
 async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
@@ -185,3 +188,128 @@ async def test_lost_connection_makes_sensors_unavailable(
     await _poll(hass, freezer)
 
     assert hass.states.get(PV_POWER).state == "5321"
+
+
+def _device(
+    device_registry: dr.DeviceRegistry, entry: MockConfigEntry, identifier: str
+) -> dr.AnyDeviceEntry | None:
+    """Return the device or child device of the config entry with this identifier."""
+    return device_registry.async_get_device_by_identifier(
+        (DOMAIN, identifier), entry.entry_id
+    ) or device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, identifier), entry.entry_id
+    )
+
+
+async def _remove_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    entry: MockConfigEntry,
+    identifier: str,
+) -> bool:
+    """Remove the device of the config entry with this identifier, and return whether that worked."""
+    assert await async_setup_component(hass, "config", {})
+    device = _device(device_registry, entry, identifier)
+    assert device is not None
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+    return response["success"]
+
+
+@pytest.mark.parametrize(
+    ("holding", "identifier", "removable"),
+    [
+        pytest.param({}, MOCK_SERIAL, False, id="power_station"),
+        pytest.param({}, f"{MOCK_SERIAL}_inverter_1", False, id="own_inverter"),
+        pytest.param({}, f"{MOCK_SERIAL}_power_meter_2", False, id="reported_meter"),
+        pytest.param(
+            {40109: 0},  # Power meter slot 1 not installed
+            f"{MOCK_SERIAL}_power_meter_2",
+            True,
+            id="gone_meter",
+        ),
+        pytest.param(
+            {41052: 0},  # Inverter slot 1 voltage L1, disconnected
+            f"{MOCK_SERIAL}_inverter_2",
+            True,
+            id="gone_inverter",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_get_unit")
+async def test_only_parts_no_longer_reported_can_be_removed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    mock_unit: MockModbusUnit,
+    mock_config_entry: MockConfigEntry,
+    holding: dict[int, int | list[int]],
+    identifier: str,
+    removable: bool,
+) -> None:
+    """Test a power meter or additional inverter can be removed once the power station no longer reports it."""
+    seed(mock_unit, {41052: 2302})  # Inverter slot 1 voltage L1, connected
+    mock_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    seed(mock_unit, holding)
+    await _poll(hass, freezer)
+
+    assert (
+        await _remove_device(
+            hass, hass_ws_client, device_registry, mock_config_entry, identifier
+        )
+        is removable
+    )
+    assert (
+        _device(device_registry, mock_config_entry, identifier) is None
+    ) is removable
+
+
+@pytest.mark.usefixtures("mock_get_unit")
+async def test_a_removed_meter_comes_back_without_a_restart(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_unit: MockModbusUnit,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test removing a power meter does not bar it from being added again."""
+    seed(mock_unit, {40109: 0})  # Power meter slot 1 not installed
+    await _poll(hass, freezer)
+    assert await _remove_device(
+        hass,
+        hass_ws_client,
+        device_registry,
+        init_integration,
+        f"{MOCK_SERIAL}_power_meter_2",
+    )
+    assert entity_registry.async_get(METER_2_POWER) is None
+
+    seed(mock_unit, {40109: 2})  # Power meter slot 1 measures an additional feeder
+    await _poll(hass, freezer)
+
+    assert entity_registry.async_get(METER_2_POWER) is not None
+    assert hass.states.get(METER_2_POWER).state != STATE_UNAVAILABLE
+
+
+async def test_a_part_is_removable_while_the_entry_is_unloaded(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    device_registry: dr.DeviceRegistry,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test a power meter can be removed while the integration is not loaded."""
+    await hass.config_entries.async_unload(init_integration.entry_id)
+
+    assert await _remove_device(
+        hass,
+        hass_ws_client,
+        device_registry,
+        init_integration,
+        f"{MOCK_SERIAL}_power_meter_2",
+    )
