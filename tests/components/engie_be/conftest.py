@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
+from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioengiebelgium import (
@@ -206,7 +207,7 @@ def build_contracts(*, dynamic: bool = False) -> EnergyContractsResponse:
 
 
 def build_vehicles() -> ElectricVehiclesResponse:
-    """Build vehicles: one usable, and four that must not get an entity."""
+    """Build one vehicle with a Smart Charge session and four without one."""
     smart = VehicleCapabilities(smart_charging=True)
     return ElectricVehiclesResponse(
         items=(
@@ -221,15 +222,34 @@ def build_vehicles() -> ElectricVehiclesResponse:
             ElectricVehicle(
                 id=VEHICLE_WITHOUT_SESSION_ID,
                 active=True,
+                model_name="Zoe",
+                display_name="Second car",
+                brand_name="Renault",
                 capabilities=smart,
             ),
             ElectricVehicle(
                 id=VEHICLE_WITHOUT_SMART_CHARGING_ID,
                 active=True,
+                model_name="e-Up!",
+                display_name="Non-smart car",
+                brand_name="Volkswagen",
                 capabilities=VehicleCapabilities(smart_charging=False),
             ),
-            ElectricVehicle(id=VEHICLE_INACTIVE_ID, active=False, capabilities=smart),
-            ElectricVehicle(id=VEHICLE_WITHOUT_CAPABILITIES_ID, active=True),
+            ElectricVehicle(
+                id=VEHICLE_INACTIVE_ID,
+                active=False,
+                model_name="i3",
+                display_name="Sold car",
+                brand_name="BMW",
+                capabilities=smart,
+            ),
+            ElectricVehicle(
+                id=VEHICLE_WITHOUT_CAPABILITIES_ID,
+                active=True,
+                model_name="Leaf",
+                display_name="Basic car",
+                brand_name="Nissan",
+            ),
         )
     )
 
@@ -248,7 +268,7 @@ def build_charge_settings(
 def build_charge_settings_for_vehicle(vehicle_id: int) -> ChargingSessionChargeSettings:
     """Return the settings, or a 404 for a vehicle without a Smart Charge session."""
     if vehicle_id == VEHICLE_WITHOUT_SESSION_ID:
-        raise EngieBeCommunicationError("not found", status=404)
+        raise EngieBeCommunicationError("not found", status=HTTPStatus.NOT_FOUND)
     return build_charge_settings()
 
 

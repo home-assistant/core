@@ -35,7 +35,7 @@ from .coordinator import (
     EngieBeVehiclesCoordinator,
     invalid_auth_error,
     mask_identifier,
-    vehicle_ids,
+    vehicle_ids_from_identifiers,
 )
 
 _PLATFORMS: list[Platform] = [
@@ -208,7 +208,7 @@ def _async_remove_stale_devices(
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
     ):
-        if vehicle_ids(device_entry.identifiers):
+        if vehicle_ids_from_identifiers(device_entry.identifiers):
             continue
         if device_entry.identifiers.isdisjoint(identifiers):
             device_registry.async_remove_device(device_entry.id)
@@ -428,10 +428,10 @@ def _raise_if_removal_not_allowed(entry: EngieBeConfigEntry) -> None:
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: EngieBeConfigEntry, device_entry: dr.AnyDeviceEntry
 ) -> bool:
-    """Allow removing the device of a business agreement that is no longer active."""
+    """Allow removing the device of a vehicle or agreement that ENGIE no longer lists."""
     _raise_if_removal_not_allowed(entry)
     runtime_data = entry.runtime_data
-    if removed_vehicle_ids := vehicle_ids(device_entry.identifiers):
+    if removed_vehicle_ids := vehicle_ids_from_identifiers(device_entry.identifiers):
         vehicles = runtime_data.vehicles
         if not vehicles.last_update_success or vehicles.data is None:
             raise HomeAssistantError(
@@ -441,7 +441,7 @@ async def async_remove_config_entry_device(
         if not removed_vehicle_ids.isdisjoint(vehicles.data):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="remove_device_active_vehicle",
+                translation_key="remove_device_listed_vehicle",
             )
         return True
     bans = {ban for domain, ban in device_entry.identifiers if domain == DOMAIN}

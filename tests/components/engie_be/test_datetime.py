@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
 from aioengiebelgium import (
@@ -31,6 +32,7 @@ from homeassistant.components.datetime import (
 from homeassistant.components.engie_be.const import (
     DOMAIN,
     RELATIONS_SCAN_INTERVAL,
+    VEHICLE_DEVICE_PREFIX,
     VEHICLES_SCAN_INTERVAL,
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
@@ -42,6 +44,7 @@ from homeassistant.setup import async_setup_component
 from .conftest import (
     VEHICLE_ID,
     VEHICLE_WITHOUT_SESSION_ID,
+    VEHICLE_WITHOUT_SMART_CHARGING_ID,
     build_charge_settings,
     build_charge_settings_for_vehicle,
     build_vehicles,
@@ -49,7 +52,31 @@ from .conftest import (
 )
 
 ENTITY_ID = "datetime.my_car_departure_time"
+VEHICLE_DEVICE_ID = f"{VEHICLE_DEVICE_PREFIX}{VEHICLE_ID}"
 NOW = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
+
+
+async def _async_set_departure(hass: HomeAssistant, value: datetime) -> None:
+    """Set the departure time of the test entity through its service."""
+    await hass.services.async_call(
+        DATETIME_DOMAIN,
+        DateTimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            DateTimeServiceArgument.DATETIME: value.isoformat(),
+        },
+        blocking=True,
+    )
+
+
+def entity_id_of(hass: HomeAssistant, vehicle_id: int) -> str:
+    """Return the entity id of a vehicle's departure time entity."""
+    entity_registry = er.async_get(hass)
+    entity_id = entity_registry.async_get_entity_id(
+        "datetime", "engie_be", f"{vehicle_id}_departure_time"
+    )
+    assert entity_id is not None
+    return entity_id
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +100,7 @@ async def test_entities(
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test only the active Smart Charge vehicle with a session gets an entity."""
+    """Test every active vehicle gets an entity, unavailable without a session."""
     with patch("homeassistant.components.engie_be._PLATFORMS", [Platform.DATETIME]):
         await setup_entry(hass, mock_config_entry)
 
@@ -93,15 +120,7 @@ async def test_set_value(
     )
     await setup_entry(hass, mock_config_entry)
 
-    await hass.services.async_call(
-        DATETIME_DOMAIN,
-        DateTimeService.SET_VALUE,
-        {
-            TargetKey.ENTITY_ID: ENTITY_ID,
-            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
-        },
-        blocking=True,
-    )
+    await _async_set_departure(hass, new_departure)
 
     client.async_update_latest_charging_session_charge_settings.assert_awaited_once_with(
         VEHICLE_ID,
@@ -137,21 +156,43 @@ async def test_set_value_keeps_settings_changed_since_last_poll(
         )
     )
 
-    await hass.services.async_call(
-        DATETIME_DOMAIN,
-        DateTimeService.SET_VALUE,
-        {
-            TargetKey.ENTITY_ID: ENTITY_ID,
-            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
-        },
-        blocking=True,
-    )
+    await _async_set_departure(hass, new_departure)
 
     client.async_update_latest_charging_session_charge_settings.assert_awaited_once_with(
         VEHICLE_ID,
         departure_time_override=new_departure,
         target_battery_level=90,
         direct=True,
+    )
+
+
+async def test_set_value_without_direct_flag(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test a settings response without a direct flag writes smart charging."""
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    await setup_entry(hass, mock_config_entry)
+    client.async_get_latest_charging_session_charge_settings.side_effect = [
+        ChargingSessionChargeSettings(
+            target_battery_level=80,
+            departure_time_override=NOW + timedelta(days=1),
+            direct=None,
+        )
+    ]
+    client.async_update_latest_charging_session_charge_settings.return_value = (
+        build_charge_settings(new_departure)
+    )
+
+    await _async_set_departure(hass, new_departure)
+
+    client.async_update_latest_charging_session_charge_settings.assert_awaited_once_with(
+        VEHICLE_ID,
+        departure_time_override=new_departure,
+        target_battery_level=80,
+        direct=False,
     )
 
 
@@ -183,19 +224,10 @@ async def test_set_value_vehicle_removed_during_write(
     )
     client.async_get_latest_charging_session_charge_settings.reset_mock()
 
-    await hass.services.async_call(
-        DATETIME_DOMAIN,
-        DateTimeService.SET_VALUE,
-        {
-            TargetKey.ENTITY_ID: ENTITY_ID,
-            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
-        },
-        blocking=True,
-    )
+    await _async_set_departure(hass, new_departure)
     await hass.async_block_till_done()
 
-    # One call before the write, then the requested refresh reads ENGIE again
-    assert client.async_get_latest_charging_session_charge_settings.await_count > 1
+    assert client.async_get_latest_charging_session_charge_settings.await_count == 3
     assert VEHICLE_ID in coordinator.data
 
 
@@ -203,7 +235,8 @@ async def test_set_value_vehicle_removed_during_write(
     "latest",
     [
         pytest.param(
-            EngieBeCommunicationError("not found", status=404), id="not-found"
+            EngieBeCommunicationError("not found", status=HTTPStatus.NOT_FOUND),
+            id="not-found",
         ),
         pytest.param(
             ChargingSessionChargeSettings(target_battery_level=None),
@@ -223,15 +256,7 @@ async def test_set_value_without_active_session(
     client.async_get_latest_charging_session_charge_settings.side_effect = [latest]
 
     with pytest.raises(HomeAssistantError, match="no active Smart Charge session"):
-        await hass.services.async_call(
-            DATETIME_DOMAIN,
-            DateTimeService.SET_VALUE,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                DateTimeServiceArgument.DATETIME: (NOW + timedelta(days=1)).isoformat(),
-            },
-            blocking=True,
-        )
+        await _async_set_departure(hass, NOW + timedelta(days=1))
 
     client.async_update_latest_charging_session_charge_settings.assert_not_awaited()
 
@@ -246,17 +271,7 @@ async def test_set_value_too_far(
     await setup_entry(hass, mock_config_entry)
 
     with pytest.raises(ServiceValidationError, match="at most 7 days"):
-        await hass.services.async_call(
-            DATETIME_DOMAIN,
-            DateTimeService.SET_VALUE,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                DateTimeServiceArgument.DATETIME: (
-                    NOW + timedelta(days=7, hours=1)
-                ).isoformat(),
-            },
-            blocking=True,
-        )
+        await _async_set_departure(hass, NOW + timedelta(days=7, hours=1))
 
     client.async_update_latest_charging_session_charge_settings.assert_not_awaited()
 
@@ -295,15 +310,7 @@ async def test_set_value_error(
     before = hass.states.get(ENTITY_ID)
 
     with pytest.raises(HomeAssistantError, match=message):
-        await hass.services.async_call(
-            DATETIME_DOMAIN,
-            DateTimeService.SET_VALUE,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                DateTimeServiceArgument.DATETIME: (NOW + timedelta(days=1)).isoformat(),
-            },
-            blocking=True,
-        )
+        await _async_set_departure(hass, NOW + timedelta(days=1))
 
     assert hass.states.get(ENTITY_ID) == before
 
@@ -320,7 +327,7 @@ async def test_unavailable_without_session(
     assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
 
     client.async_get_latest_charging_session_charge_settings.side_effect = (
-        EngieBeCommunicationError("not found", status=404)
+        EngieBeCommunicationError("not found", status=HTTPStatus.NOT_FOUND)
     )
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -336,22 +343,17 @@ async def test_unavailable_without_session(
     assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
 
 
-async def test_entity_added_when_session_starts(
+async def test_entity_becomes_available_when_session_starts(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
-    entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a vehicle that gets a Smart Charge session later gets its entity."""
+    """Test the entity of a vehicle without a session becomes available once one starts."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
-    assert (
-        entity_registry.async_get_entity_id(
-            "datetime", "engie_be", f"{VEHICLE_WITHOUT_SESSION_ID}_departure_time"
-        )
-        is None
-    )
+    entity_id = entity_id_of(hass, VEHICLE_WITHOUT_SESSION_ID)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
     client.async_get_latest_charging_session_charge_settings.side_effect = (
         lambda _vehicle_id: build_charge_settings()
@@ -360,12 +362,7 @@ async def test_entity_added_when_session_starts(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert (
-        entity_registry.async_get_entity_id(
-            "datetime", "engie_be", f"{VEHICLE_WITHOUT_SESSION_ID}_departure_time"
-        )
-        is not None
-    )
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
 
 
 async def test_vehicles_error_makes_entity_unavailable(
@@ -461,9 +458,33 @@ async def test_vehicle_device_kept_on_relations_poll(
     await hass.async_block_till_done()
 
     assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
     )
     assert hass.states.get(ENTITY_ID) is not None
+
+
+async def test_remove_device_of_vehicle_without_smart_charging(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a vehicle listed without smart charging keeps its device."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_entry(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{VEHICLE_DEVICE_PREFIX}{VEHICLE_WITHOUT_SMART_CHARGING_ID}"),
+        mock_config_entry.entry_id,
+    )
+    assert device is not None
+
+    response = await (await hass_ws_client(hass)).remove_device(device.id)
+
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "This vehicle is still listed in your ENGIE account. It can be removed once"
+        " ENGIE no longer lists it"
+    )
 
 
 async def test_remove_vehicle_device(
@@ -474,11 +495,12 @@ async def test_remove_vehicle_device(
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a vehicle device can only be removed once its session is gone."""
+    """Test a vehicle device can only be removed once ENGIE no longer lists it."""
+    client = mock_engie_client.return_value
     assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
     )
     assert device is not None
     ws_client = await hass_ws_client(hass)
@@ -486,13 +508,11 @@ async def test_remove_vehicle_device(
     response = await ws_client.remove_device(device.id)
     assert not response["success"]
     assert response["error"]["message"] == (
-        "This vehicle still has a Smart Charge session at ENGIE. It can be removed"
-        " once the session is gone"
+        "This vehicle is still listed in your ENGIE account. It can be removed once"
+        " ENGIE no longer lists it"
     )
 
-    mock_engie_client.return_value.async_get_latest_charging_session_charge_settings.side_effect = EngieBeCommunicationError(
-        "not found", status=404
-    )
+    client.async_get_electric_vehicles.return_value = ElectricVehiclesResponse()
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -502,14 +522,13 @@ async def test_remove_vehicle_device(
     assert device_registry.async_get(device.id) is None
     assert hass.states.get(ENTITY_ID) is None
 
-    # A later session adds the vehicle again without reloading the entry
-    mock_engie_client.return_value.async_get_latest_charging_session_charge_settings.side_effect = build_charge_settings_for_vehicle
+    client.async_get_electric_vehicles.return_value = build_vehicles()
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
     )
     assert hass.states.get(ENTITY_ID) is not None
 
@@ -542,15 +561,7 @@ async def test_refresh_during_write_keeps_new_departure(
     client.async_update_latest_charging_session_charge_settings.return_value = (
         build_charge_settings(new_departure)
     )
-    await hass.services.async_call(
-        DATETIME_DOMAIN,
-        DateTimeService.SET_VALUE,
-        {
-            TargetKey.ENTITY_ID: ENTITY_ID,
-            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
-        },
-        blocking=True,
-    )
+    await _async_set_departure(hass, new_departure)
     release.set()
     await hass.async_block_till_done()
 
@@ -558,7 +569,7 @@ async def test_refresh_during_write_keeps_new_departure(
     assert state.state == new_departure.isoformat() != old_state
 
 
-async def test_remove_vehicle_device_while_sessions_unknown(
+async def test_remove_vehicle_device_while_vehicles_unknown(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
@@ -571,17 +582,10 @@ async def test_remove_vehicle_device_while_sessions_unknown(
     assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
     )
     assert device is not None
 
-    # The session ends, then ENGIE becomes unreachable
-    client.async_get_latest_charging_session_charge_settings.side_effect = (
-        EngieBeCommunicationError("not found", status=404)
-    )
-    freezer.tick(VEHICLES_SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
     client.async_get_electric_vehicles.side_effect = EngieBeCommunicationError("boom")
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -591,8 +595,8 @@ async def test_remove_vehicle_device_while_sessions_unknown(
     response = await ws_client.remove_device(device.id)
     assert not response["success"]
     assert response["error"]["message"] == (
-        "The Smart Charge sessions of your vehicles could not be checked. Try again"
-        " once ENGIE Belgium is reachable"
+        "The vehicles of your ENGIE account could not be checked. Try again once"
+        " ENGIE Belgium is reachable"
     )
     assert device_registry.async_get(device.id) is not None
 
@@ -606,7 +610,7 @@ async def test_disabled_entity_comes_back_after_device_removal(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test removing the device of a disabled entity lets a later session add it again."""
+    """Test removing the device of a disabled entity lets a later poll add it again."""
     client = mock_engie_client.return_value
     assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
@@ -616,28 +620,23 @@ async def test_disabled_entity_comes_back_after_device_removal(
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY_ID) is None
 
-    client.async_get_latest_charging_session_charge_settings.side_effect = (
-        EngieBeCommunicationError("not found", status=404)
-    )
+    client.async_get_electric_vehicles.return_value = ElectricVehiclesResponse()
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
     )
     assert device is not None
     response = await (await hass_ws_client(hass)).remove_device(device.id)
     assert response["success"]
     assert entity_registry.async_get(ENTITY_ID) is None
 
-    client.async_get_latest_charging_session_charge_settings.side_effect = (
-        build_charge_settings_for_vehicle
-    )
+    client.async_get_electric_vehicles.return_value = build_vehicles()
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    # The registry restores the user's choice to keep it disabled
     entry = entity_registry.async_get(ENTITY_ID)
     assert entry is not None
     assert entry.disabled_by is er.RegistryEntryDisabler.USER

@@ -27,7 +27,7 @@ from aioengiebelgium import (
 )
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import async_track_utc_time_change
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -79,6 +79,21 @@ def _raise_update_errors() -> Iterator[None]:
         raise invalid_auth_error() from err
     except EngieBeError as err:
         raise _cannot_connect() from err
+
+
+@contextmanager
+def _raise_action_errors() -> Iterator[None]:
+    """Turn client errors of a user action into the matching Home Assistant errors."""
+    try:
+        yield
+    except EngieBeAuthenticationError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="invalid_auth"
+        ) from err
+    except EngieBeError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="cannot_connect"
+        ) from err
 
 
 def _brussels_day(slot: EpexSlot) -> date:
@@ -497,13 +512,14 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
 
 @dataclass
 class EngieBeVehicleData:
-    """Smart Charge state of one electric vehicle."""
+    """State of one electric vehicle listed in the ENGIE Smart app."""
 
     vehicle: ElectricVehicle
+    has_session: bool
     departure: datetime | None
 
 
-def vehicle_ids(identifiers: Iterable[tuple[str, str]]) -> set[int]:
+def vehicle_ids_from_identifiers(identifiers: Iterable[tuple[str, str]]) -> set[int]:
     """Return the ids of the vehicles that device identifiers stand for."""
     return {
         int(identifier.removeprefix(VEHICLE_DEVICE_PREFIX))
@@ -552,13 +568,34 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         )
         return True
 
+    async def async_set_departure_time(
+        self, vehicle_id: int, departure: datetime
+    ) -> None:
+        """Set the departure time of the latest session, keeping its current settings."""
+        with _raise_action_errors():
+            latest = await self._async_fetch_charge_settings(vehicle_id)
+        if latest is None or latest.target_battery_level is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_session"
+            )
+        client = self.client
+        with _raise_action_errors():
+            updated = await client.async_update_latest_charging_session_charge_settings(
+                vehicle_id,
+                departure_time_override=departure,
+                target_battery_level=latest.target_battery_level,
+                direct=bool(latest.direct),
+            )
+        if not self.async_set_departure(vehicle_id, updated.departure_time_override):
+            await self.async_request_refresh()
+
     async def _async_fetch_charge_settings(
-        self, vehicle: ElectricVehicle
+        self, vehicle_id: int
     ) -> ChargingSessionChargeSettings | None:
         """Return the settings of the latest session, or None without a Smart Charge session."""
         try:
             return await self.client.async_get_latest_charging_session_charge_settings(
-                vehicle.id
+                vehicle_id
             )
         except EngieBeCommunicationError as err:
             if err.status == HTTPStatus.NOT_FOUND:
@@ -567,25 +604,33 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
 
     @override
     async def _async_update_data(self) -> dict[int, EngieBeVehicleData]:
-        """Fetch the Smart Charge vehicles and the settings of their latest session."""
+        """Fetch the account's vehicles and the Smart Charge settings of their latest session."""
         data: dict[int, EngieBeVehicleData] = {}
         started = self._write_generation
         with _raise_update_errors():
             for account_number in self.relations.customer_account_numbers:
                 vehicles = await self.client.async_get_electric_vehicles(account_number)
                 for vehicle in vehicles.items:
+                    if not vehicle.active:
+                        continue
+                    settings: ChargingSessionChargeSettings | None = None
                     if (
-                        not vehicle.active
-                        or vehicle.capabilities is None
-                        or not vehicle.capabilities.smart_charging
+                        vehicle.capabilities is not None
+                        and vehicle.capabilities.smart_charging
                     ):
-                        continue
-                    settings = await self._async_fetch_charge_settings(vehicle)
-                    if settings is None or settings.target_battery_level is None:
-                        continue
+                        settings = await self._async_fetch_charge_settings(vehicle.id)
+                    has_session = False
+                    departure: datetime | None = None
+                    if (
+                        settings is not None
+                        and settings.target_battery_level is not None
+                    ):
+                        has_session = True
+                        departure = settings.departure_time_override
                     data[vehicle.id] = EngieBeVehicleData(
                         vehicle=vehicle,
-                        departure=settings.departure_time_override,
+                        has_session=has_session,
+                        departure=departure,
                     )
         # A write that finished while this refresh was reading is newer than
         # what it read; a write from before the refresh started is already in it

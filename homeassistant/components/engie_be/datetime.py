@@ -1,18 +1,11 @@
 """Datetime platform for the ENGIE Belgium integration."""
 
 from datetime import datetime, timedelta
-from http import HTTPStatus
 from typing import TYPE_CHECKING, override
-
-from aioengiebelgium import (
-    EngieBeAuthenticationError,
-    EngieBeCommunicationError,
-    EngieBeError,
-)
 
 from homeassistant.components.datetime import DateTimeEntity
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -20,7 +13,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import ATTRIBUTION, DOMAIN, VEHICLE_DEVICE_PREFIX
-from .coordinator import EngieBeVehicleData, EngieBeVehiclesCoordinator, vehicle_ids
+from .coordinator import (
+    EngieBeVehicleData,
+    EngieBeVehiclesCoordinator,
+    vehicle_ids_from_identifiers,
+)
 
 if TYPE_CHECKING:
     from . import EngieBeConfigEntry
@@ -36,7 +33,7 @@ async def async_setup_entry(
     entry: EngieBeConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up a departure time entity for each Smart Charge vehicle."""
+    """Set up a departure time entity for each vehicle."""
     coordinator = entry.runtime_data.vehicles
     known_vehicles: set[int] = set()
 
@@ -58,12 +55,14 @@ async def async_setup_entry(
     def _async_device_removed(
         event: Event[dr.EventDeviceRegistryUpdatedData],
     ) -> None:
-        """Let a later session add the entity of a removed vehicle device again."""
+        """Let a later poll add the entity of a removed vehicle device again."""
         if event.data["action"] != "remove":
             return
         device = event.data["device"]
         if device["config_entry_id"] == entry.entry_id:
-            known_vehicles.difference_update(vehicle_ids(device["identifiers"]))
+            known_vehicles.difference_update(
+                vehicle_ids_from_identifiers(device["identifiers"])
+            )
 
     entry.async_on_unload(coordinator.async_add_listener(_async_add_vehicles))
     entry.async_on_unload(
@@ -101,8 +100,9 @@ class EngieBeDepartureTime(
     @property
     @override
     def available(self) -> bool:
-        """Return True while the vehicle has a Smart Charge session."""
-        return super().available and self._vehicle_id in self.coordinator.data
+        """Return True while the vehicle has an active Smart Charge session."""
+        vehicle = self.coordinator.data.get(self._vehicle_id)
+        return super().available and vehicle is not None and vehicle.has_session
 
     @property
     @override
@@ -119,40 +119,4 @@ class EngieBeDepartureTime(
                 translation_key="departure_too_far",
                 translation_placeholders={"days": str(MAX_DEPARTURE_AHEAD.days)},
             )
-        client = self.coordinator.client
-        try:
-            latest = await client.async_get_latest_charging_session_charge_settings(
-                self._vehicle_id
-            )
-            target_battery_level = latest.target_battery_level
-            if target_battery_level is None:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="no_active_session"
-                )
-            updated = await client.async_update_latest_charging_session_charge_settings(
-                self._vehicle_id,
-                departure_time_override=value,
-                target_battery_level=target_battery_level,
-                direct=bool(latest.direct),
-            )
-        except EngieBeAuthenticationError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="invalid_auth"
-            ) from err
-        except EngieBeCommunicationError as err:
-            if err.status == HTTPStatus.NOT_FOUND:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="no_active_session"
-                ) from err
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="cannot_connect"
-            ) from err
-        except EngieBeError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="cannot_connect"
-            ) from err
-        if not self.coordinator.async_set_departure(
-            self._vehicle_id, updated.departure_time_override
-        ):
-            # A refresh removed the vehicle while the write was in flight
-            await self.coordinator.async_request_refresh()
+        await self.coordinator.async_set_departure_time(self._vehicle_id, value)

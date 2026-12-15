@@ -396,14 +396,14 @@
     "remove_device_active_agreement": {
       "message": "This household still has an active agreement at ENGIE. To remove it, delete the ENGIE Belgium integration."
     },
-    "remove_device_active_vehicle": {
-      "message": "This vehicle still has a Smart Charge session at ENGIE. It can be removed once the session is gone."
+    "remove_device_listed_vehicle": {
+      "message": "This vehicle is still listed in your ENGIE account. It can be removed once ENGIE no longer lists it."
     },
     "remove_device_not_loaded": {
       "message": "ENGIE Belgium is not loaded. Try again once the integration is running."
     },
     "remove_device_vehicles_unknown": {
-      "message": "The Smart Charge sessions of your vehicles could not be checked. Try again once ENGIE Belgium is reachable."
+      "message": "The vehicles of your ENGIE account could not be checked. Try again once ENGIE Belgium is reachable."
     }
   },
   "selector": {
