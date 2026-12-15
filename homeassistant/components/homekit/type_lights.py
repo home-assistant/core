@@ -89,11 +89,9 @@ COLOR_MODES_WITH_WHITES = {ColorMode.RGBW, ColorMode.RGBWW, ColorMode.WHITE}
 class _LightServiceDelegate(ServiceDelegate):  # type: ignore[misc]
     """Run the light's grouped writes through the service delegate API.
 
-    Chains the delegate the service already has — the adaptive lighting
-    colour-write gate when the controller is wired, the default legacy
-    wrapper otherwise — so a manual colour write still disarms adaptive
-    lighting, then forwards the values by characteristic name to
-    ``_set_chars`` like the legacy setter did.
+    Runs the delegate the service came with, so a manual colour write stops
+    adaptive lighting, then forwards the values by characteristic name to
+    ``_set_chars``.
     """
 
     def __init__(

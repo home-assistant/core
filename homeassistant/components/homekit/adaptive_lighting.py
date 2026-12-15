@@ -162,8 +162,8 @@ class AdaptiveLightingController:
     def stop(self) -> None:
         """Cancel the timers and the state tracking on accessory teardown.
 
-        The stored schedule is kept, like the previous implementation: a
-        bridge reload restores it through :meth:`schedule_restore`.
+        The schedule stays stored, and :meth:`schedule_restore` resumes it
+        after a bridge reload.
         """
         self._lib.stop()
         if self._cancel_state is not None:
