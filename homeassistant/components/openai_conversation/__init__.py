@@ -2,7 +2,7 @@
 
 from types import MappingProxyType
 
-from chatgpt_connect import AuthenticationError, ChatGPTError, Credentials
+from chatgpt_connect import AuthenticationError, ChatGPTError
 import openai
 
 # The client imports its responses and audio resources lazily on first use,
@@ -22,7 +22,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType, Undefined
 
-from .chatgpt import async_chatgpt_client, async_chatgpt_models, uses_chatgpt
+from .chatgpt import async_setup_chatgpt_client, uses_chatgpt
 from .const import (
     CONF_CHAT_MODEL,
     CONF_REASONING_SUMMARY,
@@ -66,16 +66,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> No
     auth = None
     try:
         if uses_chatgpt(entry):
-            auth = await async_chatgpt_client(
-                hass, Credentials.from_dict(entry.data), entry
-            )
+            auth = await async_setup_chatgpt_client(hass, entry)
             client = auth.sdk
-            await async_chatgpt_models(client)
         else:
             client = await async_api_key_client(hass, entry.data[CONF_API_KEY])
+    except (openai.AuthenticationError, AuthenticationError) as err:
+        raise ConfigEntryAuthFailed from err
     except (openai.OpenAIError, ChatGPTError) as err:
-        if isinstance(err, (openai.AuthenticationError, AuthenticationError)):
-            raise ConfigEntryAuthFailed from err
         raise ConfigEntryNotReady from err
 
     entry.runtime_data = client

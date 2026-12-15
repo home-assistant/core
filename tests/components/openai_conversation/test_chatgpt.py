@@ -1,7 +1,8 @@
 """Test ChatGPT plan authentication through Home Assistant and the OpenAI SDK."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Generator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 import json
 from unittest.mock import AsyncMock, patch
@@ -283,6 +284,17 @@ async def test_plan_assist(
     assert reasoning["encrypted_content"] == "AAABBB"
 
 
+def _refresh_response(version: int) -> httpx2.Response:
+    return httpx2.Response(
+        200,
+        json={
+            "access_token": f"access-{version}",
+            "refresh_token": f"refresh-{version}",
+            "expires_in": 3600,
+        },
+    )
+
+
 async def test_rotate(
     hass: HomeAssistant,
     plan_entry: ConfigEntry,
@@ -293,14 +305,7 @@ async def test_rotate(
     client = plan_entry.runtime_data
     transport.reset_mock()
     transport.side_effect = [
-        httpx2.Response(
-            200,
-            json={
-                "access_token": "access-2",
-                "refresh_token": "refresh-2",
-                "expires_in": 3600,
-            },
-        ),
+        _refresh_response(2),
         httpx2.Response(200, json=CATALOG),
         httpx2.Response(200, json=CATALOG),
     ]
@@ -324,6 +329,100 @@ async def test_rotate(
         == second.headers["authorization"]
         == "Bearer access-2"
     )
+
+
+@asynccontextmanager
+async def _pending_refresh(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    transport: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> AsyncIterator[None]:
+    """Pause a real SDK request until the entry has started reloading."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def refresh(request: httpx2.Request) -> httpx2.Response:
+        started.set()
+        await release.wait()
+        return _refresh_response(2)
+
+    freezer.tick(timedelta(hours=1))
+    transport.reset_mock()
+    transport.side_effect = refresh
+    pending = hass.async_create_task(entry.runtime_data.models.with_raw_response.list())
+    try:
+        await started.wait()
+        yield
+    finally:
+        release.set()
+        await pending
+
+
+async def test_reload_during_refresh(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A refresh spanning an entry reload must also own the next rotation."""
+    async with _pending_refresh(hass, plan_entry, transport, freezer):
+        transport.side_effect = [
+            httpx2.Response(200, json=CATALOG),
+            httpx2.Response(200, json=CATALOG),
+            _refresh_response(3),
+            httpx2.Response(200, json=CATALOG),
+        ]
+        await hass.config_entries.async_unload(plan_entry.entry_id)
+        setup = hass.async_create_task(
+            hass.config_entries.async_setup(plan_entry.entry_id), eager_start=True
+        )
+    assert await setup
+    assert plan_entry.data["refresh_token"] == "refresh-2"
+
+    freezer.tick(timedelta(hours=1))
+    await plan_entry.runtime_data.models.with_raw_response.list()
+    await hass.async_block_till_done()
+    first, original, reloaded, second, latest = [
+        call.args[0] for call in transport.await_args_list
+    ]
+    assert parse_qs(first.content.decode())["refresh_token"] == ["refresh-1"]
+    assert (
+        original.headers["authorization"]
+        == reloaded.headers["authorization"]
+        == "Bearer access-2"
+    )
+    assert parse_qs(second.content.decode())["refresh_token"] == ["refresh-2"]
+    assert latest.headers["authorization"] == "Bearer access-3"
+    assert plan_entry.data["refresh_token"] == "refresh-3"
+
+
+async def test_reauth_during_refresh(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    signing_key: rsa.RSAPrivateKey,
+) -> None:
+    """An old client's late response cannot replace a new sign-in."""
+    original = plan_entry.runtime_data
+    async with _pending_refresh(hass, plan_entry, transport, freezer):
+        step = await start_reauth_flow(hass, plan_entry)
+        transport.side_effect = [
+            *_login_responses(step, signing_key),
+            httpx2.Response(200, json=CATALOG),
+            httpx2.Response(200, json=CATALOG),
+        ]
+        result = await hass.config_entries.flow.async_configure(
+            step["flow_id"], _callback(step)
+        )
+        assert result["reason"] == "reauth_successful"
+        signed_in = plan_entry.data
+
+    await hass.async_block_till_done()
+    assert plan_entry.state is ConfigEntryState.LOADED
+    assert plan_entry.runtime_data is not original
+    assert plan_entry.data is signed_in
 
 
 @pytest.mark.parametrize(
@@ -407,7 +506,7 @@ async def test_change_plan_model(
     result = await hass.config_entries.subentries.async_configure(step["flow_id"], {})
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
-    assert plan_entry.runtime_data is not client
+    assert plan_entry.runtime_data is client
     assert sub.data[CONF_CHAT_MODEL] == "gpt-6.3-astra"
     assert sub.data[CONF_LLM_HASS_API] == [llm.LLM_API_ASSIST]
 
@@ -447,6 +546,53 @@ async def test_model_picker_errors(
     assert bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == (
         reason == "invalid_auth"
     )
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param(httpx2.Response(503), id="outage"),
+        pytest.param(httpx2.Response(200, json={"models": []}), id="empty"),
+    ],
+)
+async def test_reload_without_catalog(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    response: httpx2.Response,
+    mock_create_stream: AsyncMock,
+) -> None:
+    """Keep saved models usable while the plan catalog is unavailable."""
+    transport.side_effect = [response]
+    assert await hass.config_entries.async_reload(plan_entry.entry_id)
+    await hass.async_block_till_done()
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert hass.states.get("ai_task.openai_ai_task") is not None
+    mock_create_stream.return_value = [
+        create_message_item(id="msg_A", text="Done", output_index=0)
+    ]
+    result = await conversation.async_converse(
+        hass, "Hello", None, Context(), agent_id="conversation.openai_conversation"
+    )
+    assert result.response.speech["plain"]["speech"] == "Done"
+    assert mock_create_stream.call_args.kwargs["model"] == MODEL
+
+
+async def test_refresh_unavailable_on_reload(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A failed refresh of an expired grant still needs a retry."""
+    freezer.tick(timedelta(hours=1))
+    transport.reset_mock()
+    transport.side_effect = [httpx2.Response(503)]
+    assert not await hass.config_entries.async_reload(plan_entry.entry_id)
+    await hass.async_block_till_done()
+    assert plan_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    transport.assert_awaited_once()
 
 
 async def test_invalid_account_on_reload(

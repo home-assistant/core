@@ -2,8 +2,10 @@
 
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
+from weakref import WeakValueDictionary
 
 from chatgpt_connect import (
+    AuthenticationError,
     AuthorizationRequest,
     ChatGPTClient,
     ChatGPTError,
@@ -18,11 +20,17 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import instance_id
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import SelectOptionDict
+from homeassistant.util.hass_dict import HassKey
 
-from .const import DOMAIN, UNSUPPORTED_MODELS
+from .const import DOMAIN, LOGGER, UNSUPPORTED_MODELS
 
 if TYPE_CHECKING:
     from . import OpenAIConfigEntry
+
+
+_CLIENTS: HassKey[WeakValueDictionary[str, ChatGPTClient]] = HassKey(
+    f"{DOMAIN}.chatgpt_clients"
+)
 
 
 def uses_chatgpt(entry: OpenAIConfigEntry) -> bool:
@@ -63,6 +71,28 @@ async def async_chatgpt_client(
         credentials, http_client=get_async_client(hass), on_update=save
     )
     await hass.async_add_executor_job(client.sdk.platform_headers)
+    return client
+
+
+async def async_setup_chatgpt_client(
+    hass: HomeAssistant, entry: OpenAIConfigEntry
+) -> ChatGPTClient:
+    """Share a pending refresh across reloads of the same credentials."""
+    credentials = Credentials.from_dict(entry.data)
+    clients = hass.data.setdefault(_CLIENTS, WeakValueDictionary())
+    client = clients.get(entry.entry_id)
+    if client is None or client.credentials != credentials:
+        client = await async_chatgpt_client(hass, credentials, entry)
+        clients[entry.entry_id] = client
+
+    # Refresh failures still require setup recovery. Only the catalog is optional.
+    await client.access_token()
+    try:
+        await list_models(client.sdk)
+    except AuthenticationError:
+        raise
+    except ChatGPTError as err:
+        LOGGER.debug("Could not check the ChatGPT model catalog: %s", err)
     return client
 
 
