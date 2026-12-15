@@ -688,5 +688,7 @@ class TemplateEntity(AbstractTemplateEntity):
 
     async def async_update(self) -> None:
         """Call for forced update."""
-        assert self._template_result_info
+        if self._template_result_info is None:
+            # Not started yet, the templates render once started
+            return
         self._template_result_info.async_refresh()

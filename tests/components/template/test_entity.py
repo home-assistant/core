@@ -10,8 +10,14 @@ from homeassistant.components.cover import CoverState
 from homeassistant.components.light import ColorMode
 from homeassistant.components.template import DOMAIN, entity as abstract_entity
 from homeassistant.components.template.const import TemplateService
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.const import EVENT_STATE_CHANGED, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.core import (
+    CoreState,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.setup import async_setup_component
 
 
@@ -120,13 +126,7 @@ async def test_reload_rendered_value_not_replaced_by_restored_value(
     assert state.state == STATE_ON
     assert state.attributes["brightness"] == 102
 
-    with patch(
-        "homeassistant.config.load_yaml_config_file",
-        autospec=True,
-        return_value=make_config(153),
-    ):
-        await hass.services.async_call(DOMAIN, TemplateService.RELOAD, blocking=True)
-        await hass.async_block_till_done()
+    await _reload(hass, make_config(153))
 
     state = hass.states.get("light.test_light")
     # The optimistic state is restored, the template result is kept
@@ -434,6 +434,7 @@ async def test_values_without_template_not_restored(
     new_config: dict,
     entity_id: str,
     expected_attributes: dict,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test values that only came from the old configuration are not restored."""
     assert await async_setup_component(hass, DOMAIN, old_config)
@@ -444,6 +445,9 @@ async def test_values_without_template_not_restored(
     state = hass.states.get(entity_id)
     for attribute, value in expected_attributes.items():
         assert state.attributes.get(attribute) == value
+    # Templates sharing a template string are applied in setup order, so a
+    # temperature is validated against its updated range
+    assert "expected a number between" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -529,3 +533,40 @@ async def test_cover_motion_not_restored_without_state_template(
     await apply_config(hass, _config("cover", position="{{ 100 }}"))
 
     assert hass.states.get("cover.test").state == CoverState.OPEN
+
+
+async def test_forced_update_before_templates_start(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a forced update between the first state write and the template start."""
+    config = _config("sensor", state="{{ 42 }}")
+    assert await async_setup_component(hass, DOMAIN, config)
+    await hass.async_block_till_done()
+
+    forced_updates = []
+
+    @callback
+    def _force_update(event: Event[EventStateChangedData]) -> None:
+        """Force an update inline on the first state write after the reload."""
+        unsub()
+        entity = hass.data["sensor"].get_entity("sensor.test")
+        forced_updates.append(
+            hass.async_create_task(entity.async_update_ha_state(True), eager_start=True)
+        )
+
+    unsub = hass.bus.async_listen(
+        EVENT_STATE_CHANGED,
+        _force_update,
+        event_filter=callback(
+            lambda data: (
+                data["entity_id"] == "sensor.test"
+                and data["old_state"].state == STATE_UNAVAILABLE
+            )
+        ),
+    )
+
+    await _reload(hass, config)
+
+    assert len(forced_updates) == 1
+    assert "Update for sensor.test fails" not in caplog.text
+    assert hass.states.get("sensor.test").state == "42"
