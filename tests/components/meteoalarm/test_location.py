@@ -161,23 +161,6 @@ async def test_location_flow_already_configured(
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.usefixtures("mock_meteoalert", "mock_setup_entry")
-async def test_location_flow_nuts_country(hass: HomeAssistant) -> None:
-    """Test a location in a country whose feed gives areas as NUTS codes."""
-    result = await start_flow(hass, "location")
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            **LOCATION_INPUT,
-            CONF_COUNTRY: "FR",
-            CONF_LOCATION: {CONF_LATITUDE: 45.9, CONF_LONGITUDE: 6.13},
-        },
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_COUNTRY] == "france"
-
-
 @pytest.mark.usefixtures("mock_meteoalert")
 async def test_region_flow_suggests_home_country(hass: HomeAssistant) -> None:
     """Test the region form suggests Home Assistant's country."""

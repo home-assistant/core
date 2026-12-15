@@ -52,12 +52,7 @@ def _unique_id(data: Mapping[str, Any]) -> str:
 
 
 def _location_title(hass: HomeAssistant, latitude: float, longitude: float) -> str:
-    """Return the title for a location: home's name, or its coordinates.
-
-    The entity ID comes from the title, so it says MeteoAlarm too, as in
-    binary_sensor.meteoalarm_home: a place name alone doesn't say what the
-    sensor is.
-    """
+    """Return the title for a location: home's name, or its coordinates."""
     if (latitude, longitude) == (hass.config.latitude, hass.config.longitude):
         return f"MeteoAlarm {hass.config.location_name}"
     return f"MeteoAlarm {latitude:.4f}, {longitude:.4f}"
