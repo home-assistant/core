@@ -4,7 +4,7 @@ from pyemby import EmbyAuthError, EmbyConnectionError, EmbyServer
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT, CONF_SSL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -39,6 +39,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> None
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     emby.start()
     entry.async_on_unload(emby.stop)
+    # Config entries are not unloaded when Home Assistant stops.
+    entry.async_on_unload(hass.async_add_shutdown_job(HassJob(emby.stop)))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> None:

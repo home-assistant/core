@@ -38,6 +38,19 @@ async def test_setup_and_unload(
     mock_emby_server.stop.assert_awaited_once_with()
 
 
+async def test_stop_on_shutdown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test the connection stops when Home Assistant stops."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.async_stop()
+
+    mock_emby_server.stop.assert_awaited_once_with()
+
+
 @pytest.mark.parametrize(
     ("exception", "state"),
     [
