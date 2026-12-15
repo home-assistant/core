@@ -279,7 +279,9 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
                 for todo_list in self.api.todo_lists:
                     try:
                         await self.refresh_todo_list_items(todo_list.id)
-                    except Exception:  # noqa: BLE001
+                    except Exception as err:  # noqa: BLE001
+                        if isinstance(err.__cause__, CannotAuthenticate):
+                            raise ConfigEntryAuthFailed from err
                         LOGGER.debug(
                             "Failed to refresh list %s during poll",
                             todo_list.id,
