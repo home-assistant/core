@@ -459,6 +459,7 @@ async def test_migrate_legacy_source(
 async def test_migrate_keeps_cost_sensor(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
     entity_registry: er.EntityRegistry,
     manager: EnergyManager,
 ) -> None:
@@ -487,7 +488,10 @@ async def test_migrate_keeps_cost_sensor(
     assert entity_registry.async_get(cost_entity_id).unique_id == (
         f"{meter.id}_heat_cost"
     )
-    assert hass.data[DOMAIN]["cost_sensors"] == {meter.entity_id: cost_entity_id}
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id({"type": "energy/info"})
+    msg = await ws_client.receive_json()
+    assert msg["result"]["cost_sensors"] == {meter.entity_id: cost_entity_id}
     assert hass.states.get(f"{cost_entity_id}_2") is None
     assert hass.states.get(cost_entity_id).state == "0.0"
 
