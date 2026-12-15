@@ -41,7 +41,7 @@ for hook in "$hooks_dir/pre-commit" "$hooks_dir/pre-commit.legacy"; do
   fi
 done
 
-prek install
+prek install --scope repo
 
 hass --script ensure_config -c config
 
