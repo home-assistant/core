@@ -26,6 +26,7 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
+from homeassistant.components.overkiz.config_flow import OverkizConfigFlow
 from homeassistant.components.overkiz.const import (
     DOMAIN,
     LOCAL_REAUTH_RETRY_INTERVAL,
@@ -214,6 +215,7 @@ def mock_local_config_entry() -> MockConfigEntry:
             "hub": TEST_SERVER,
             "api_type": "local",
         },
+        minor_version=OverkizConfigFlow.MINOR_VERSION,
     )
 
 
