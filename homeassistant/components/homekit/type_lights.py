@@ -188,8 +188,9 @@ class MultiLight(HomeAccessory):
     @override
     def async_update_state(self, new_state: State) -> None:
         """Sync every lightbulb, since the group state does not describe them."""
-        # Editing a group helper makes it unavailable, which the base reload check skips
-        if group_member_ids(new_state) != self.member_ids:
+        # Editing a group helper makes it unavailable, which the base reload check skips.
+        # Without members, it was built while unavailable or is not a group at all.
+        if not self.member_ids or group_member_ids(new_state) != self.member_ids:
             self.async_reload()
             return
         for member_id, lightbulb in self.lightbulbs.items():

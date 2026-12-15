@@ -196,6 +196,27 @@ async def test_multi_outlet(
     mock_reload.assert_called_once()
 
 
+async def test_multi_outlet_built_while_unavailable(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a multi outlet built while unavailable reloads once it comes back."""
+    hass.states.async_set("switch.strip", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.member_chars == {}
+
+    # A switch group comes back with its members, and any other switch without them
+    for attrs in ({ATTR_ENTITY_ID: ["switch.outlet_1"]}, {}):
+        with patch.object(acc, "async_reload") as mock_reload:
+            hass.states.async_set("switch.strip", STATE_UNAVAILABLE)
+            await hass.async_block_till_done()
+            hass.states.async_set("switch.strip", STATE_ON, attrs)
+            await hass.async_block_till_done()
+        mock_reload.assert_called_once()
+
+
 async def test_multi_outlet_repeated_member(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

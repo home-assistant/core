@@ -56,6 +56,7 @@ from homeassistant.const import (
     CONF_TYPE,
     LIGHT_LUX,
     PERCENTAGE,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
     UnitOfTemperature,
@@ -134,6 +135,13 @@ def test_customize_options(config, name) -> None:
         ("Fan", "fan.test", "on", {}, {}),
         ("Light", "light.test", "on", {}, {}),
         ("Light", "light.test", "on", {}, {CONF_TYPE: TYPE_MULTI_LIGHT}),
+        (
+            "MultiLight",
+            "light.test",
+            STATE_UNAVAILABLE,
+            {},
+            {CONF_TYPE: TYPE_MULTI_LIGHT},
+        ),
         (
             "MultiLight",
             "light.test",
@@ -472,6 +480,13 @@ def test_type_sensors(type_name, entity_id, state, attrs) -> None:
             {CONF_TYPE: TYPE_MULTI_OUTLET},
         ),
         ("Outlet", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_OUTLET}),
+        (
+            "MultiOutlet",
+            "switch.test",
+            STATE_UNAVAILABLE,
+            {},
+            {CONF_TYPE: TYPE_MULTI_OUTLET},
+        ),
         (
             "MultiSwitch",
             "switch.test",

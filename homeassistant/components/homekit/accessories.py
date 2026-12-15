@@ -282,6 +282,13 @@ def _async_resolve_climate_type(
     return None
 
 
+def _may_be_group(state: State) -> bool:
+    """Return if the entity is a group, or is unavailable and not listing members yet."""
+    return state.state == STATE_UNAVAILABLE or bool(
+        state.attributes.get(ATTR_ENTITY_ID)
+    )
+
+
 def get_accessory(  # noqa: C901
     hass: HomeAssistant, driver: HomeDriver, state: State, aid: int | None, config: dict
 ) -> HomeAccessory | None:
@@ -350,9 +357,7 @@ def get_accessory(  # noqa: C901
 
     elif state.domain == LIGHT_DOMAIN:
         # Only a light group has members to show as lightbulbs
-        if config.get(CONF_TYPE) == TYPE_MULTI_LIGHT and state.attributes.get(
-            ATTR_ENTITY_ID
-        ):
+        if config.get(CONF_TYPE) == TYPE_MULTI_LIGHT and _may_be_group(state):
             a_type = "MultiLight"
         else:
             a_type = "Light"
@@ -428,9 +433,7 @@ def get_accessory(  # noqa: C901
         if switch_type := config.get(CONF_TYPE):
             a_type = SWITCH_TYPES[switch_type]
             # Only a switch group has members to show as outlets or switches
-            if a_type in ("MultiOutlet", "MultiSwitch") and not state.attributes.get(
-                ATTR_ENTITY_ID
-            ):
+            if a_type in ("MultiOutlet", "MultiSwitch") and not _may_be_group(state):
                 a_type = a_type.removeprefix("Multi")
         elif (
             state.attributes.get(EntityStateAttribute.DEVICE_CLASS)

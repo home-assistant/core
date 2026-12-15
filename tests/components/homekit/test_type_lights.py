@@ -321,6 +321,27 @@ async def test_multi_light_member_recovers_with_new_capabilities(
     mock_reload.assert_called_once()
 
 
+async def test_multi_light_built_while_unavailable(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """Test a multi light built while unavailable reloads once it comes back."""
+    hass.states.async_set("light.bar", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.lightbulbs == {}
+
+    # A light group comes back with its members, and any other light without them
+    for attrs in ({ATTR_ENTITY_ID: ["light.front"]}, {}):
+        with patch.object(acc, "async_reload") as mock_reload:
+            hass.states.async_set("light.bar", STATE_UNAVAILABLE)
+            await hass.async_block_till_done()
+            hass.states.async_set("light.bar", STATE_ON, attrs)
+            await hass.async_block_till_done()
+        mock_reload.assert_called_once()
+
+
 async def test_multi_light_repeated_member(hass: HomeAssistant, hk_driver) -> None:
     """Test a member listed twice in a light group gets one lightbulb."""
     attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}

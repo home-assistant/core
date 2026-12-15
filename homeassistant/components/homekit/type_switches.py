@@ -238,8 +238,11 @@ class MultiOutlet(HomeAccessory):
     @override
     def async_update_state(self, new_state: State) -> None:
         """Sync every member, since the group state only says if any is on."""
-        # Editing a group helper makes it unavailable, which the base reload check skips
-        if group_member_ids(new_state) != list(self.member_chars):
+        # Editing a group helper makes it unavailable, which the base reload check skips.
+        # Without members, it was built while unavailable or is not a group at all.
+        if not self.member_chars or group_member_ids(new_state) != list(
+            self.member_chars
+        ):
             self.async_reload()
             return
         for member_id, char in self.member_chars.items():
