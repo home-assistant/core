@@ -2461,6 +2461,10 @@ DELETE_SINGLE = {**DELETE, "uid": "single"}
             caldav_requests.exceptions.ConnectionError(),
             "Error talking to the CalDAV server",
         ),
+        (
+            caldav_requests.exceptions.ChunkedEncodingError(),
+            "Error talking to the CalDAV server",
+        ),
     ],
 )
 @pytest.mark.usefixtures("setup_config_entry")

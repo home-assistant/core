@@ -409,11 +409,7 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="event_changed"
             ) from err
-        except (
-            caldav_requests.exceptions.ConnectionError,
-            caldav_requests.exceptions.Timeout,
-            DAVError,
-        ) as err:
+        except (caldav_requests.exceptions.RequestException, DAVError) as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="request_error"
             ) from err
