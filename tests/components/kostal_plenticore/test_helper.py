@@ -8,6 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.kostal_plenticore.const import DOMAIN
+from homeassistant.components.kostal_plenticore.helper import PlenticoreDataFormatter
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -63,3 +64,16 @@ async def test_plenticore_async_setup(
         name="scb",
         sw_version="IOC: 01.45 MC: 01.46",
     )
+
+
+@pytest.mark.parametrize(
+    "formatter",
+    [
+        PlenticoreDataFormatter.format_inverter_state,
+        PlenticoreDataFormatter.format_em_manager_state,
+    ],
+)
+@pytest.mark.parametrize("state", [None, "invalid"])
+def test_format_state_invalid(formatter, state: str | None) -> None:
+    """Test that an invalid state value is reported as unknown."""
+    assert formatter(state) is None
