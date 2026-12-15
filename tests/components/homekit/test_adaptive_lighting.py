@@ -85,7 +85,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     CommonServiceArgument,
 )
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -2473,6 +2473,55 @@ async def _curve_tick(hass: HomeAssistant, acc: Light) -> None:
     assert acc.adaptive_lighting is not None
     acc.adaptive_lighting.discard_applied()
     acc.adaptive_lighting.update_now()
+
+
+async def test_a_point_of_the_curve_is_not_reported_as_a_command(
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+) -> None:
+    """The curve writes every minute, which is no request from the person."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    await _curve_tick(hass, acc)
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 2
+    assert not events
+
+
+@pytest.mark.parametrize(
+    "tick_after_the_write",
+    [
+        pytest.param(False, id="the person alone"),
+        pytest.param(True, id="with a point of the curve"),
+    ],
+)
+async def test_a_write_of_the_person_is_reported_as_a_command(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    tick_after_the_write: bool,
+) -> None:
+    """A batch keeps its event when a person wrote part of it."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    call_turn_on.clear()
+
+    await _send_chars(hk_driver, acc, {"brightness": 30})
+    ticks = [_curve_tick] * tick_after_the_write
+    for tick in ticks:
+        await tick(hass, acc)
+    await _wait_for_light_coalesce(hass)
+
+    assert len(call_turn_on) == 1
+    assert (
+        LightServiceArgument.COLOR_TEMP_KELVIN in call_turn_on[0].data
+    ) is tick_after_the_write
+    assert len(events) == 1
 
 
 async def _start_a_schedule_with_a_slow_write(

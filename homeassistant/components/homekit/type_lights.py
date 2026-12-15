@@ -640,6 +640,7 @@ class Light(HomeAccessory):
             command.sets_colour,
             command.turn_on_token,
             command.turn_off_token,
+            fire_event=not command.curve_only,
         )
 
     def _async_light_params(
@@ -727,10 +728,12 @@ class Light(HomeAccessory):
         sets_colour: bool,
         turn_on_token: int | None = None,
         turn_off_token: int | None = None,
+        *,
+        fire_event: bool = True,
     ) -> bool:
         """Call the light service and let adaptive lighting know if it failed."""
         succeeded = await self.async_call_service_and_wait(
-            LIGHT_DOMAIN, service, params, value
+            LIGHT_DOMAIN, service, params, value, fire_event=fire_event
         )
         if (
             turn_off_token is not None

@@ -807,8 +807,12 @@ class HomeAccessory(Accessory):  # type: ignore[misc]
         service: str,
         service_data: dict[str, Any],
         value: Any | None = None,
+        *,
+        fire_event: bool = True,
     ) -> bool:
         """Fire event and call service, returning True when it succeeded.
+
+        A write nobody asked for from HomeKit passes fire_event=False.
 
         blocking=True so the handler's exception reaches us (the
         non-blocking path swallows it); on failure we resync so pyhap's
@@ -823,7 +827,8 @@ class HomeAccessory(Accessory):  # type: ignore[misc]
         }
         context = Context()
 
-        self.hass.bus.async_fire(EVENT_HOMEKIT_CHANGED, event_data, context=context)
+        if fire_event:
+            self.hass.bus.async_fire(EVENT_HOMEKIT_CHANGED, event_data, context=context)
 
         try:
             await self.hass.services.async_call(
