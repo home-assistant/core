@@ -20,21 +20,16 @@ from .const import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
 
-# How long a point of the curve waits behind the call in flight before it
-# expires.
+# How long a curve point waits behind the call in flight.
 LIGHT_COMMAND_WAIT_TIMEOUT = 10
 
-# How long the queue waits for a call that has not returned before it lets the
-# next command go. The call itself is never cancelled.
+# How long before the next command goes. The call is not cancelled.
 LIGHT_CALL_ABANDON_TIMEOUT = 30
 
-# How long a requested power state counts while the light has not confirmed
-# it. A light that is polled can confirm late or never.
+# A polled light can confirm a power request late or never.
 POWER_CONFIRM_TIMEOUT = 15
 
-# How long the curve waits after a turn-off the light has not confirmed. Twice
-# the polling interval of lights, since a point written too early switches the
-# light back on.
+# Twice the polling interval of lights: an early curve point relights the light.
 CURVE_HOLD_AFTER_OFF = 60
 
 # Characteristics that only describe colour, never on/off intent.
@@ -46,8 +41,7 @@ class LightCommand:
     """What a coalesced batch of characteristic writes asks of the light."""
 
     service: str
-    # The characteristics the person (or the curve) wrote, kept as intent so
-    # the service data is built when the command is sent, from the newest state.
+    # Kept as written: the service data is built when the command is sent.
     char_values: dict[str, Any] = field(default_factory=dict)
     # Whether the colour temperature in char_values is the curve's.
     curve: bool = False
@@ -117,12 +111,8 @@ class _ExpiringFlag:
 class LightCommandSlot:
     """Send the commands for one light one at a time.
 
-    The call in flight is never cancelled: an integration may already have
-    sent it to the device, and cancelling only hides the outcome. A newer
-    command waits for it instead, and a single waiting place keeps the
-    newest intent, so a slow light never builds up a backlog. A point of the
-    curve that waits longer than LIGHT_COMMAND_WAIT_TIMEOUT expires, since it
-    is stale by then; what a person asked for keeps waiting for the call.
+    A call in flight is never cancelled. One waiting place keeps the newest
+    intent, so a slow light builds up no backlog.
     """
 
     def __init__(
@@ -136,24 +126,20 @@ class LightCommandSlot:
         self._run = run
         self._discard_curve = discard_curve
         self._active: asyncio.Task[bool] | None = None
-        # What was asked of the power of the light and the entity has not
-        # confirmed yet. It lives here, not on the accessory, so a reload does
-        # not forget an Off that is still in flight. The tokens tell a request
-        # from a newer one when its call ends.
+        # Unconfirmed power requests live here to survive a reload. The tokens
+        # tell a request from a newer one when its call ends.
         self.pending_turn_on = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
         self.turn_on_token = 0
         self.pending_turn_off = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
         self.curve_hold = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
-        # The call of the newest turn-off has not returned. Bounded as well,
-        # for a call that never does.
+        # The newest turn-off has not returned. Bounded, as it may never.
         self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
         self.turn_off_token = 0
         self._active_service: str | None = None
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
-        # The calls the queue stopped waiting for, which may still reach the
-        # light after what was sent since, and what a person asked for since.
+        # Abandoned calls may still land, so what came after them is kept.
         self._abandoned: set[asyncio.Task[bool]] = set()
         self._sent_since_abandon: LightCommand | None = None
 
@@ -191,8 +177,7 @@ class LightCommandSlot:
     def request_turn_off(self, *, confirmable: bool) -> int:
         """Start the guards of a turn-off and return its token.
 
-        A light that is off already sends no state to confirm it, so colours of
-        a person are not held back then.
+        A light already off confirms nothing, so it holds no colour back.
         """
         self.pending_turn_on.clear()
         self.pending_turn_off.clear()
@@ -259,11 +244,7 @@ class LightCommandSlot:
         run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
         discard_curve: Callable[[], None],
     ) -> None:
-        """Hand the slot to the accessory that replaced the previous one.
-
-        What still waits is sent by the new accessory, built from its own
-        capabilities.
-        """
+        """Hand the slot to the replacement accessory, which sends what waits."""
         self._run = run
         self._discard_curve = discard_curve
 
@@ -297,8 +278,7 @@ class LightCommandSlot:
 
     def _start(self, command: LightCommand) -> None:
         if self._abandoned and command.curve:
-            # A light that has not answered would gather one more call for
-            # each point of the curve, so only what a person asked for is sent.
+            # No more curve calls pile up on a light that has not answered.
             self._discard_curve()
             if (person := command.without_curve()) is None:
                 return
@@ -372,8 +352,7 @@ class LightCommandSlot:
             return command
         if waiting.service == LightService.TURN_OFF:
             if command.curve_only:
-                # Something else switched the light on while the turn-off was
-                # waiting, and a point of the curve must not undo it.
+                # A curve point must not undo a waiting turn-off.
                 self._discard_curve()
                 return waiting
             return command
@@ -397,8 +376,7 @@ class LightCommandSlot:
                 command.service, person, turn_on_token=command.turn_on_token
             )
         elif waiting.curve and person.keys() & (COLOR_ONLY_CHARS | {CHAR_BRIGHTNESS}):
-            # The point was computed for a colour and brightness that the
-            # person has since replaced.
+            # The person replaced what the point was computed for.
             if not command.curve:
                 self._discard_curve()
             char_values.pop(CHAR_COLOR_TEMPERATURE, None)
@@ -438,10 +416,8 @@ def async_get_light_command_slot(
     adaptive: bool,
 ) -> LightCommandSlot:
     """Return the queue of a light for a new accessory."""
-    # The commands of an adaptive light outlive the accessory: a reload
-    # creates a replacement while a call of the old one may still be in
-    # flight. The other lights send each command on its own, unless they
-    # replace an adaptive one, whose queue has to drain first.
+    # Only the queue of an adaptive light outlives its accessory, for a call
+    # that may still be in flight when the replacement is created.
     slots: dict[tuple[str, str], LightCommandSlot] = hass.data.setdefault(
         DATA_LIGHT_COMMANDS, {}
     )
