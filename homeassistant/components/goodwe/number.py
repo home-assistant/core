@@ -226,10 +226,7 @@ class InverterNumberEntity(NumberEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="setting_rejected",
-                translation_placeholders={
-                    "value": f"{native_value:g}",
-                    "reason": err.message,
-                },
+                translation_placeholders={"value": f"{native_value:g}"},
             ) from err
         except InverterError as err:
             raise HomeAssistantError(

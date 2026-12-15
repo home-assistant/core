@@ -144,7 +144,7 @@ class InverterSwitchEntity(SwitchEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="setting_rejected",
-                translation_placeholders={"value": str(value), "reason": err.message},
+                translation_placeholders={"value": str(value)},
             ) from err
         except InverterError as err:
             raise HomeAssistantError(

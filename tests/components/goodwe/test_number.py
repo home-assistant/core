@@ -369,9 +369,6 @@ async def test_set_fast_charging_soc_rejected(
         )
 
     assert exc_info.value.translation_key == "setting_rejected"
-    assert exc_info.value.translation_placeholders == {
-        "value": "10",
-        "reason": "ILLEGAL DATA VALUE",
-    }
+    assert exc_info.value.translation_placeholders == {"value": "10"}
     mock_inverter.write_setting.assert_called_once_with("fast_charging_soc", 10)
     assert hass.states.get("number.goodwe_fast_charging_target_soc").state == "90.0"
