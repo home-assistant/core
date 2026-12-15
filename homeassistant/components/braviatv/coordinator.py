@@ -315,7 +315,7 @@ class BraviaTVCoordinator(DataUpdateCoordinator[None]):
         try:
             api_info = await self.client.get_api_info(["system"])
         except BraviaNotFound:
-            # A TV without the guide service answers 404
+            # pybravia raises BraviaNotFound when the TV answers 404
             return False
         return {
             api["name"] for service in api_info for api in service["apis"]
