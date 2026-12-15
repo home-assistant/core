@@ -260,7 +260,6 @@ def _indexed_energy_data(index: int) -> tuple[TuyaSensorEntityDescription, ...]:
             state_class=SensorStateClass.TOTAL_INCREASING,
             native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
             channel_index=index,
-            channel_condition=_has_multiple_phase_channels,
         )
         for direction in ("forward", "reverse")
     )
