@@ -2,7 +2,7 @@
   "domain": "hikvision",
   "name": "Hikvision",
   "categories": ["security_safety.cameras"],
-  "codeowners": ["@mezz64", "@ptarjan"],
+  "codeowners": ["@mezz64", "@ptarjan", "@webysther"],
   "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/hikvision",
