@@ -229,7 +229,7 @@ async def test_auth_code_of_removed_login(
     users = await hass.auth.async_get_users()
     provider = hass.auth.get_auth_provider("insecure_example", None)
 
-    with patch.object(provider, "async_can_create_user", return_value=False):
+    with patch.object(provider, "async_login_exists", return_value=False):
         resp = await client.post(
             "/auth/token",
             data={

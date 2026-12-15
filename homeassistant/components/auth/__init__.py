@@ -539,7 +539,12 @@ class LinkUserView(HomeAssistantView):
 
         # No-op if credential is already linked to the user it will be linked to
         if linked_user != user:
-            await hass.auth.async_link_user(user, entry.credentials)
+            try:
+                await hass.auth.async_link_user(user, entry.credentials)
+            except StaleCredentialsError:
+                return self.json_message(
+                    "Invalid code", status_code=HTTPStatus.BAD_REQUEST
+                )
         return self.json_message("User linked")
 
 

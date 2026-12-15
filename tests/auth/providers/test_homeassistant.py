@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import probatio
 import pytest
+from pytest_homeassistant.common import MockUser
 
 from homeassistant import data_entry_flow
 from homeassistant.auth import (
@@ -92,15 +93,15 @@ async def test_new_users_populate_values(
         ),
     ],
 )
-@pytest.mark.usefixtures("hass_owner_user")
 async def test_no_user_for_login_removed_while_checked(
     hass: HomeAssistant,
     local_auth: hass_auth.HassAuthProvider,
+    hass_owner_user: MockUser,
     remove_login: Callable[
         [HomeAssistant, hass_auth.HassAuthProvider, User], Awaitable[None]
     ],
 ) -> None:
-    """Test a login removed while its password is checked creates no user."""
+    """Test a login removed while its password is checked gets no user."""
     await local_auth.async_add_auth("test-user", "test-pass")
     credentials = await local_auth.async_get_or_create_credentials(
         {"username": "test-user"}
@@ -135,6 +136,9 @@ async def test_no_user_for_login_removed_while_checked(
     with pytest.raises(StaleCredentialsError):
         await hass.auth.async_get_or_create_user(result["result"])
     assert await hass.auth.async_get_users() == users
+    with pytest.raises(StaleCredentialsError):
+        await hass.auth.async_link_user(hass_owner_user, result["result"])
+    assert hass_owner_user.credentials == []
 
 
 async def test_changing_password_raises_invalid_user(data: hass_auth.Data) -> None:

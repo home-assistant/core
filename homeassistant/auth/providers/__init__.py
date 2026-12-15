@@ -132,11 +132,12 @@ class AuthProvider:
         """
         raise NotImplementedError
 
-    async def async_can_create_user(self, credentials: Credentials) -> bool:
-        """Return if a user can still be created for new credentials.
+    @callback
+    def async_login_exists(self, credentials: Credentials) -> bool:
+        """Return if the login that new credentials were issued for still exists.
 
-        Checked when the user is created, which is after the login that issued
-        the credentials was checked.
+        Checked right before the credentials are given to a user, which is after
+        the login was checked.
         """
         return True
 

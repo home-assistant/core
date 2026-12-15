@@ -373,12 +373,13 @@ class HassAuthProvider(AuthProvider):
         """Get extra info for this credential."""
         return UserMeta(name=credentials.data["username"], is_active=True)
 
+    @callback
     @override
-    async def async_can_create_user(self, credentials: Credentials) -> bool:
+    def async_login_exists(self, credentials: Credentials) -> bool:
         """Return if the username of the credentials still has a password."""
+        # Credentials are only issued once the data is loaded.
         if self.data is None:
-            await self.async_initialize()
-            assert self.data is not None
+            return False
 
         username = self.data.normalize_username(credentials.data["username"])
         return any(

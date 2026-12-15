@@ -335,12 +335,11 @@ class AuthManager:
             ):
                 raise DuplicateCredentialsError
 
-            # The login was checked when the credentials were issued, and may have
-            # been removed or renamed since, which also unlinks its credentials.
-            if not await auth_provider.async_can_create_user(credentials):
-                raise StaleCredentialsError
-
             info = await auth_provider.async_user_meta_for_credentials(credentials)
+
+            # The login may have been removed or renamed since it was checked.
+            if not auth_provider.async_login_exists(credentials):
+                raise StaleCredentialsError
 
             user = await self._store.async_create_user(
                 credentials=credentials,
@@ -363,6 +362,14 @@ class AuthManager:
             return
         if linked_user is not None:
             raise ValueError("Credential is already linked to a user")
+
+        # The login may have been removed or renamed since it was checked.
+        if (
+            credentials.is_new
+            and (provider := self._async_get_auth_provider(credentials)) is not None
+            and not provider.async_login_exists(credentials)
+        ):
+            raise StaleCredentialsError
 
         await self._store.async_link_user(user, credentials)
 
