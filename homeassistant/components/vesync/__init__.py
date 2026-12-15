@@ -68,6 +68,8 @@ async def async_setup_entry(
     )
     try:
         await manager.login()
+        await manager.update()
+        await manager.check_firmware()
     except VeSyncLoginError as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
@@ -80,9 +82,6 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="api_response_error"
         ) from err
-
-    await manager.update()
-    await manager.check_firmware()
 
     config_entry.runtime_data = VeSyncDataCoordinator(hass, config_entry, manager)
 

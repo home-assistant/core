@@ -54,6 +54,27 @@ async def test_async_setup_entry_login_errors(
     assert config_entry.state is expected_state
 
 
+@pytest.mark.parametrize("method", ["update", "check_firmware"])
+@pytest.mark.parametrize(
+    "exception",
+    [VeSyncAPIResponseError("Mock error"), VeSyncServerError("Mock error")],
+)
+async def test_async_setup_entry_errors_after_login(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    manager: VeSync,
+    method: str,
+    exception: Exception,
+) -> None:
+    """Test setup is retried when a request after the login fails."""
+    setattr(manager, method, AsyncMock(side_effect=exception))
+
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
 async def test_async_setup_entry__no_devices(
     hass: HomeAssistant, config_entry: ConfigEntry, manager: VeSync
 ) -> None:
