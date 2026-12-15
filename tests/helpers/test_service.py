@@ -1757,7 +1757,10 @@ async def test_call_logs_each_failed_entity(
         side_effect=HomeAssistantError("Request failed")
     )
 
-    with pytest.raises(HomeAssistantError, match="Device did not respond"):
+    # The entities are called in set order, so either error can be raised
+    with pytest.raises(
+        HomeAssistantError, match="Device did not respond|Request failed"
+    ):
         await service.entity_service_call(
             hass,
             mock_entities,
