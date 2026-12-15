@@ -1272,7 +1272,6 @@
         "abort": {
           "cannot_connect": "Home Assistant could not connect to the MQTT broker through the unix socket. Make sure the Mosquitto broker app is running, then try again.",
           "discovery_unavailable": "[%key:component::mqtt::issues::unix_socket_unavailable::fix_flow::abort::discovery_unavailable%]",
-          "entry_changed": "[%key:component::mqtt::issues::unix_socket_unavailable::fix_flow::abort::entry_changed%]",
           "socket_unavailable": "The Mosquitto broker app does not offer a unix socket that Home Assistant can reach. Make sure the `unix_socket` option of the app is turned on and the app is running, then try again."
         },
         "step": {
@@ -1287,8 +1286,7 @@
     "unix_socket_unavailable": {
       "fix_flow": {
         "abort": {
-          "discovery_unavailable": "The Mosquitto broker app does not report its connection details. Make sure the app is running, then try again.",
-          "entry_changed": "The MQTT broker settings changed while this repair was open. Check the repair again."
+          "discovery_unavailable": "The Mosquitto broker app does not report its connection details. Make sure the app is running, then try again."
         },
         "step": {
           "confirm": {
