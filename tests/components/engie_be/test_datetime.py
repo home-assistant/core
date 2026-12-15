@@ -15,6 +15,7 @@ from aioengiebelgium import (
     EngieBeError,
     EngieBeInvalidResponseError,
     VehicleChargeState,
+    VehicleChargeStatus,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -37,6 +38,7 @@ from homeassistant.components.engie_be.const import (
     VEHICLE_DEVICE_PREFIX,
     VEHICLES_SCAN_INTERVAL,
 )
+from homeassistant.components.engie_be.datetime import departure_time_unique_id
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -77,7 +79,7 @@ def entity_id_of(hass: HomeAssistant, vehicle_id: int) -> str:
     """Return the entity id of a vehicle's departure time entity."""
     entity_registry = er.async_get(hass)
     entity_id = entity_registry.async_get_entity_id(
-        "datetime", "engie_be", f"{vehicle_id}_smart_charge_departure_time"
+        "datetime", "engie_be", departure_time_unique_id(vehicle_id)
     )
     assert entity_id is not None
     return entity_id
@@ -425,7 +427,7 @@ async def test_unavailable_while_unplugged(
     """Test the entity ignores the finished session ENGIE keeps serving while unplugged."""
     client = mock_engie_client.return_value
     client.async_get_electric_vehicles.return_value = _vehicles_with_charge_status(
-        "unplugged"
+        VehicleChargeStatus.UNPLUGGED
     )
     await setup_entry(hass, mock_config_entry)
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
@@ -452,7 +454,7 @@ async def test_set_value_while_unplugged(
     """
     client = mock_engie_client.return_value
     client.async_get_electric_vehicles.return_value = _vehicles_with_charge_status(
-        "unplugged"
+        VehicleChargeStatus.UNPLUGGED
     )
     await setup_entry(hass, mock_config_entry)
     client.async_get_latest_charging_session_charge_settings.side_effect = (
@@ -624,7 +626,7 @@ async def test_vehicle_without_smart_charging_gets_no_entity(
 ) -> None:
     """Test a vehicle without Smart Charge support gets no departure time entity."""
     await setup_entry(hass, mock_config_entry)
-    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_smart_charge_departure_time"
+    unique_id = departure_time_unique_id(VEHICLE_WITHOUT_SMART_CHARGING_ID)
     assert entity_registry.async_get_entity_id("datetime", DOMAIN, unique_id) is None
     assert (
         device_registry.async_get_device_by_identifier(
@@ -648,7 +650,7 @@ async def test_entity_added_when_smart_charging_supported(
     """Test a vehicle gets its entity once ENGIE reports Smart Charge support."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
-    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_smart_charge_departure_time"
+    unique_id = departure_time_unique_id(VEHICLE_WITHOUT_SMART_CHARGING_ID)
     assert entity_registry.async_get_entity_id("datetime", DOMAIN, unique_id) is None
 
     client.async_get_electric_vehicles.return_value = (

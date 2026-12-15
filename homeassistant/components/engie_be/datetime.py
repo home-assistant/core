@@ -75,6 +75,11 @@ async def async_setup_entry(
     _async_add_vehicles()
 
 
+def departure_time_unique_id(vehicle_id: int) -> str:
+    """Return the unique id of a vehicle's Smart Charge departure time entity."""
+    return f"{vehicle_id}_smart_charge_departure_time"
+
+
 class EngieBeDepartureTime(
     CoordinatorEntity[EngieBeVehiclesCoordinator], DateTimeEntity
 ):
@@ -93,7 +98,7 @@ class EngieBeDepartureTime(
         super().__init__(coordinator)
         self._vehicle_id = vehicle_id
         vehicle = coordinator.data[vehicle_id].vehicle
-        self._attr_unique_id = f"{vehicle_id}_smart_charge_departure_time"
+        self._attr_unique_id = departure_time_unique_id(vehicle_id)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{VEHICLE_DEVICE_PREFIX}{vehicle_id}")},
             manufacturer=vehicle.brand_name,
