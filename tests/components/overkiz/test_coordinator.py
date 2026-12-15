@@ -1,5 +1,6 @@
 """Tests for the Overkiz data update coordinator."""
 
+from collections.abc import Callable
 from datetime import timedelta
 import logging
 from unittest.mock import Mock, patch
@@ -10,6 +11,7 @@ from pyoverkiz.enums import ExecutionState, OverkizState, Server
 from pyoverkiz.exceptions import (
     InvalidEventListenerIdError,
     MaintenanceError,
+    NotAuthenticatedError,
     ServiceUnavailableError,
     SomfyServiceError,
     TooManyConcurrentRequestsError,
@@ -26,16 +28,22 @@ from homeassistant.components.cover import (
 )
 from homeassistant.components.overkiz.const import (
     DOMAIN,
+    LOCAL_REAUTH_RETRY_INTERVAL,
     RATE_LIMIT_RETRY_AFTER,
     UPDATE_INTERVAL,
     UPDATE_INTERVAL_ALL_ASSUMED_STATE,
     UPDATE_INTERVAL_EXECUTION,
+    UPDATE_INTERVAL_LOCAL,
     UPDATE_INTERVAL_SAUTER_SMART_CONTROL,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from . import DEFAULT_SETUP_FIXTURE
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
@@ -50,7 +58,14 @@ from .helpers import (
     gateway_alive_event,
     gateway_down_event,
 )
-from .test_config_flow import TEST_EMAIL, TEST_GATEWAY_ID, TEST_PASSWORD
+from .test_config_flow import (
+    TEST_EMAIL,
+    TEST_GATEWAY_ID,
+    TEST_HOST,
+    TEST_PASSWORD,
+    TEST_SERVER,
+    TEST_TOKEN,
+)
 
 TEMPERATURE_SENSOR = FixtureDevice(
     "setup/cloud_nexity_rail_din_europe.json",
@@ -160,6 +175,154 @@ async def test_transient_error_is_retried(
     await hass.async_block_till_done()
 
     assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == initial_state.state
+
+
+def reject_event_fetch(client: MockOverkizClient) -> None:
+    """Let the gateway reject the token when fetching events."""
+    client.fetch_events.side_effect = NotAuthenticatedError("Not authenticated")
+
+
+def reject_relogin(client: MockOverkizClient) -> None:
+    """Let the gateway drop the connection, then reject the token on relogin."""
+    client.fetch_events.side_effect = ServerDisconnectedError()
+    client.login.side_effect = NotAuthenticatedError("Not authenticated")
+
+
+def accept_token(client: MockOverkizClient) -> None:
+    """Let the gateway accept the token again."""
+    client.fetch_events.side_effect = None
+    client.fetch_events.return_value = []
+    client.login.side_effect = None
+
+
+TOKEN_REJECTIONS = [
+    pytest.param(reject_event_fetch, id="fetch_events"),
+    pytest.param(reject_relogin, id="relogin_after_disconnect"),
+]
+
+
+@pytest.fixture
+def mock_local_config_entry() -> MockConfigEntry:
+    """Return a Somfy config entry set up via the Local API."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=TEST_GATEWAY_ID,
+        data={
+            "host": TEST_HOST,
+            "token": TEST_TOKEN,
+            "verify_ssl": True,
+            "hub": TEST_SERVER,
+            "api_type": "local",
+        },
+    )
+
+
+async def async_setup_local_integration(
+    hass: HomeAssistant, entry: MockConfigEntry, client: MockOverkizClient
+) -> None:
+    """Set up the integration via the Local API."""
+    entry.add_to_hass(hass)
+    client.set_setup_fixture(TEMPERATURE_SENSOR.fixture)
+
+    with patch(
+        "homeassistant.components.overkiz.create_local_client", return_value=client
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def async_poll(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, interval: timedelta
+) -> None:
+    """Let the coordinator poll once after the given interval."""
+    freezer.tick(interval)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+def reauth_flows(hass: HomeAssistant, entry: MockConfigEntry) -> list:
+    """Return the reauth flows in progress for the entry."""
+    return list(entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
+
+
+def reauth_issue(
+    issue_registry: ir.IssueRegistry, entry: MockConfigEntry
+) -> ir.IssueEntry | None:
+    """Return the repair issue asking to reauthenticate the entry."""
+    return issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"config_entry_reauth_{DOMAIN}_{entry.entry_id}"
+    )
+
+
+@pytest.mark.parametrize("reject", TOKEN_REJECTIONS)
+async def test_local_token_rejection_asks_for_reauth_until_accepted(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_local_config_entry: MockConfigEntry,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    reject: Callable[[MockOverkizClient], None],
+) -> None:
+    """A rejected local token asks for reauth until the gateway accepts it again."""
+    await async_setup_local_integration(hass, mock_local_config_entry, mock_client)
+    initial_state = hass.states.get(TEMPERATURE_SENSOR.entity_id)
+
+    reject(mock_client)
+    await async_poll(hass, freezer, UPDATE_INTERVAL_LOCAL)
+
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == STATE_UNAVAILABLE
+    assert len(reauth_flows(hass, mock_local_config_entry)) == 1
+    assert reauth_issue(issue_registry, mock_local_config_entry)
+
+    # A gateway that has finished booting accepts the same token again.
+    accept_token(mock_client)
+    await async_poll(hass, freezer, LOCAL_REAUTH_RETRY_INTERVAL)
+
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == initial_state.state
+    assert not reauth_flows(hass, mock_local_config_entry)
+    assert not reauth_issue(issue_registry, mock_local_config_entry)
+
+
+async def test_rejected_local_token_is_retried_slowly(
+    hass: HomeAssistant,
+    mock_local_config_entry: MockConfigEntry,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A rejected local token is retried at the reauth retry interval."""
+    await async_setup_local_integration(hass, mock_local_config_entry, mock_client)
+
+    reject_event_fetch(mock_client)
+    await async_poll(hass, freezer, UPDATE_INTERVAL_LOCAL)
+    mock_client.fetch_events.reset_mock()
+
+    await async_poll(hass, freezer, UPDATE_INTERVAL_LOCAL)
+
+    assert mock_client.fetch_events.await_count == 0
+
+    await async_poll(hass, freezer, LOCAL_REAUTH_RETRY_INTERVAL - UPDATE_INTERVAL_LOCAL)
+
+    assert mock_client.fetch_events.await_count == 1
+    assert len(reauth_flows(hass, mock_local_config_entry)) == 1
+
+
+async def test_cloud_session_rejection_stops_polling(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A cloud session rejected after relogin asks for reauth and stops polling."""
+    entry = await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    reject_event_fetch(mock_client)
+    await async_poll(hass, freezer, UPDATE_INTERVAL)
+    mock_client.fetch_events.reset_mock()
+
+    await async_poll(hass, freezer, LOCAL_REAUTH_RETRY_INTERVAL)
+
+    assert len(reauth_flows(hass, entry)) == 1
+    assert mock_client.fetch_events.await_count == 0
 
 
 async def test_rate_limit_delays_next_refresh(
