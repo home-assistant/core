@@ -1,8 +1,9 @@
 """Tests for the WeatherFlow integration setup and lifecycle."""
 
+import json
 from unittest.mock import patch
 
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
 from pytest_homeassistant.typing import WebSocketGenerator
 from pyweatherflowudp.aioudp import LocalEndpoint
 
@@ -13,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
-from . import setup_integration
+from . import HUB_ADDRESS, setup_integration
 
 
 async def test_setup_entry_listener_error(
@@ -96,3 +97,45 @@ async def test_remove_config_entry_device(
     response = await ws_client.remove_device(stale_device.id)
     assert response["success"]
     assert device_registry.async_get(stale_device.id) is None
+
+
+async def test_multiple_stations_single_entry(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_udp_endpoint: LocalEndpoint,
+) -> None:
+    """Test a single config entry handles multiple WeatherFlow stations."""
+    await setup_integration(hass, mock_config_entry, mock_udp_endpoint)
+
+    second_device = await async_load_json_object_fixture(
+        hass, "device.json", "weatherflow"
+    )
+    second_device["serial_number"] = "ST-00000002"
+    second_device["hub_sn"] = "HB-00000002"
+
+    second_obs = await async_load_json_object_fixture(
+        hass, "obs_st.json", "weatherflow"
+    )
+    second_obs["serial_number"] = "ST-00000002"
+    second_obs["hub_sn"] = "HB-00000002"
+    second_obs["obs"][0][7] = 15.5
+
+    for payload in (second_device, second_obs):
+        mock_udp_endpoint.feed_datagram(json.dumps(payload).encode(), HUB_ADDRESS)
+    await hass.async_block_till_done()
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "ST-00000001"), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "ST-00000002"), mock_config_entry.entry_id
+        )
+        is not None
+    )
+    assert hass.states.get("sensor.st_00000001_temperature").state == "22.37"
+    assert hass.states.get("sensor.st_00000002_temperature").state == "15.5"

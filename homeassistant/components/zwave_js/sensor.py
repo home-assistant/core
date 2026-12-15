@@ -414,6 +414,12 @@ async def async_setup_entry(
     def async_add_sensor(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Sensor."""
         if isinstance(info, NewZwaveDiscoveryInfo):
+            # prevent duplicate entities for values that are
+            # already represented as binary sensors
+            if issubclass(info.entity_class, NewZWaveNotificationSensor) and (
+                is_valid_notification_binary_sensor(info)
+            ):
+                return
             async_add_entities([info.entity_class(config_entry, driver, info)])
             return
 
@@ -436,22 +442,12 @@ async def async_setup_entry(
                     data.unit_of_measurement,
                 )
             )
-        elif info.platform_hint == "notification":
-            # prevent duplicate entities for values that are
-            # already represented as binary sensors
-            if is_valid_notification_binary_sensor(info):
-                return
-            entities.append(
-                ZWaveListSensor(config_entry, driver, info, entity_description)
-            )
         elif info.platform_hint == "config_parameter":
             entities.append(
                 ZWaveConfigParameterSensor(
                     config_entry, driver, info, entity_description
                 )
             )
-        else:
-            entities.append(ZwaveSensor(config_entry, driver, info, entity_description))
 
         async_add_entities(entities)
 
@@ -586,8 +582,13 @@ class ZWaveNumericSensor(ZwaveSensor):
         return float(self.info.primary_value.value)
 
 
-class NewZWaveNumericSensor(ZWaveBaseEntity, SensorEntity):
-    """Representation of a Z-Wave Numeric sensor."""
+class NewZWaveSensor(ZWaveBaseEntity, SensorEntity):
+    """Representation of a Z-Wave sensor that shows the raw value.
+
+    This class itself shows no state labels and has no unit, so use it
+    directly only for values that zwave-js defines without states and
+    without a unit. Subclasses add units or states.
+    """
 
     _attr_force_update = True
 
@@ -602,6 +603,25 @@ class NewZWaveNumericSensor(ZWaveBaseEntity, SensorEntity):
         entity_description = info.entity_description
         if not entity_description.name or entity_description.name is Undefined:
             self._attr_name = self.generate_name(include_value_name=True)
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        return self.info.primary_value.value
+
+
+class NewZWaveNumericSensor(NewZWaveSensor):
+    """Representation of a Z-Wave Numeric sensor."""
+
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(config_entry, driver, info)
         self._scale_type = self._get_scale_type()
 
     def _get_scale_type(self) -> IntEnum | None:
@@ -710,17 +730,6 @@ class ZWaveListSensor(ZwaveSensor):
         )
 
         # Entity class attributes
-        # Notification sensors use the notification event label as the name
-        # (property_key_name/metadata.label, falling back to property_name)
-        # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/notifications.json
-        if info.platform_hint == "notification":
-            self._attr_name = self.generate_name(
-                alternate_value_name=(
-                    info.primary_value.property_key_name
-                    or info.primary_value.metadata.label
-                    or info.primary_value.property_name
-                )
-            )
         if self.info.primary_value.metadata.states:
             self._attr_device_class = SensorDeviceClass.ENUM
             self._attr_options = list(info.primary_value.metadata.states.values())
@@ -813,6 +822,71 @@ class NewZWaveListSensor(ZWaveBaseEntity, SensorEntity):
         return {ATTR_VALUE: value}
 
 
+class NewZWaveNotificationSensor(NewZWaveSensor):
+    """Representation of a Z-Wave Notification CC sensor.
+
+    Whether the sensor is an enum sensor is decided when it is created,
+    from the metadata states of the value.
+    """
+
+    def __init__(
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(config_entry, driver, info)
+        # Notification sensors use the notification event label as the name
+        # (property_key_name/metadata.label, falling back to property_name)
+        # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/notifications.json
+        self._attr_name = self.generate_name(
+            alternate_value_name=(
+                info.primary_value.property_key_name
+                or info.primary_value.metadata.label
+                or info.primary_value.property_name
+            )
+        )
+        if states := info.primary_value.metadata.states:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = list(states.values())
+
+    @callback
+    @override
+    def should_rediscover_on_metadata_update(self) -> bool:
+        """Check if metadata states have changed.
+
+        A config update can add or remove states at runtime, so the entity is
+        then removed and added again as an enum or a plain sensor.
+        """
+        return list(self.info.primary_value.metadata.states.values()) != (
+            self.options or []
+        )
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return state of the sensor."""
+        value = self.info.primary_value.value
+        if (options := self.options) is None:
+            return value
+        state = self.info.primary_value.metadata.states.get(str(value))
+        if state is None or state not in options:
+            # An enum sensor can't show a value the metadata has no state for.
+            # The raw value is still in the 'value' attribute.
+            return None
+        return str(state)
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the device specific state attributes."""
+        if (value := self.info.primary_value.value) is None:
+            return None
+        # add the value's int value as property for multi-value (list) items
+        return {ATTR_VALUE: value}
+
+
 class ZWaveConfigParameterSensor(ZWaveListSensor):
     """Representation of a Z-Wave config parameter sensor."""
 
@@ -837,15 +911,6 @@ class ZWaveConfigParameterSensor(ZWaveListSensor):
             alternate_value_name=self.info.primary_value.property_name,
             additional_info=[property_key_name] if property_key_name else None,
         )
-
-    @property
-    @override
-    def extra_state_attributes(self) -> dict[str, str] | None:
-        """Return the device specific state attributes."""
-        if (value := self.info.primary_value.value) is None:
-            return None
-        # add the value's int value as property for multi-value (list) items
-        return {ATTR_VALUE: value}
 
 
 class ZWaveNodeStatusSensor(ZWaveNodeBaseEntity, SensorEntity):
@@ -1732,21 +1797,6 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     NewZWaveDiscoverySchema(
         platform=Platform.SENSOR,
         primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.INDICATOR},
-            type={ValueType.NUMBER},
-            readable=True,
-            writeable=False,
-        ),
-        entity_class=NewZWaveNumericSensor,
-        entity_description=SensorEntityDescription(
-            key="indicator",
-            entity_category=EntityCategory.DIAGNOSTIC,
-            entity_registry_enabled_default=False,
-        ),
-    ),
-    NewZWaveDiscoverySchema(
-        platform=Platform.SENSOR,
-        primary_value=ZWaveValueDiscoverySchema(
             command_class={CommandClass.BASIC},
             type={ValueType.NUMBER},
             property={CURRENT_VALUE_PROPERTY},
@@ -1756,5 +1806,60 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
         entity_description=SensorEntityDescription(
             key="basic_current_value", name="Basic"
         ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_ALARM},
+            property={"severity"},
+            type={ValueType.NUMBER},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="sensor_alarm_severity",
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SENSOR_ALARM},
+            property={"duration"},
+            type={ValueType.NUMBER},
+        ),
+        entity_class=NewZWaveNumericSensor,
+        entity_description=SensorEntityDescription(
+            key="sensor_alarm_duration",
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+        ),
+    ),
+    # alarmType, alarmLevel (Notification CC)
+    # No allow_multi: the fallback notification schema below must not get the
+    # value. zwave-js defines these values without states, so the Notification
+    # CC idle button never matches them.
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            property={"alarmType", "alarmLevel"},
+            type={ValueType.NUMBER},
+        ),
+        entity_class=NewZWaveSensor,
+        entity_description=SensorEntityDescription(
+            key="notification_alarm",
+            entity_registry_enabled_default=False,
+        ),
+    ),
+    # fallback sensors within Notification CC
+    # allow_multi so the Notification CC idle button also gets the value
+    NewZWaveDiscoverySchema(
+        platform=Platform.SENSOR,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.NOTIFICATION},
+            type={ValueType.NUMBER},
+        ),
+        allow_multi=True,
+        entity_class=NewZWaveNotificationSensor,
+        entity_description=SensorEntityDescription(key="notification"),
     ),
 ]

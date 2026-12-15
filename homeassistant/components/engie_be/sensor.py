@@ -248,6 +248,8 @@ class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEnti
         data = self.coordinator.data
         slot = data.slots[self._ean, self._direction, self._slot_code]
         price = slot.price_value_excl_vat if self._excl_vat else slot.price_value
+        if price is None:
+            return None
         if self._per_cubic_meter:
             return price * data.gas_conversion_coefficients[bare_ean(self._ean)]
         return price
@@ -349,7 +351,7 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
 
     def next_slot(self) -> EpexSlot | None:
         """Return the slot covering one granularity step from now."""
-        step = timedelta(minutes=self.entity_description.granularity.value)
+        step = timedelta(minutes=self.entity_description.granularity.minutes)
         return epex_slot_covering(self._slots(), dt_util.utcnow() + step)
 
     def extreme_slot(self, choose: Callable[..., EpexSlot]) -> EpexSlot | None:
