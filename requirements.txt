@@ -30,9 +30,9 @@ hass-nabucasa==2.10.0
 hassil==3.13.1
 home-assistant-bluetooth==2.0.0
 home-assistant-intents==2026.12.1
-httpx2==2.18.0
+httpx2==2.18.1
 ifaddr==0.2.0
-infrared-protocols==10.9.0
+infrared-protocols==10.10.0
 Jinja2==3.1.6
 lru-dict==1.4.1
 meteorjson-orjson==0.1.0
@@ -55,7 +55,7 @@ PyYAML==6.0.4
 requests==2.34.2
 rf-protocols==4.3.0
 securetar==2026.10.0
-SQLAlchemy==2.1.9
+SQLAlchemy==2.1.10
 standard-aifc==3.13.0
 standard-telnetlib==3.13.0
 truststore==0.10.4
