@@ -67,6 +67,7 @@ from .exceptions import (
     AppRepositoryError,
     CoreRepositoryError,
     DownloadFailedError,
+    DownloadTooLargeError,
     ExecutionInProgressError,
     ExpectedError,
     GitHubAnonymousRateLimitError,
@@ -1090,7 +1091,12 @@ class MarketplaceManager:
                     LOGGER.debug("Download of %s failed: %r", url, exception)
                 else:
                     LOGGER.exception("Download of %s failed", url)
-                raise DownloadFailedError(url) from exception
+                raise DownloadFailedError(
+                    url,
+                    size_limit=exception.limit
+                    if isinstance(exception, DownloadTooLargeError)
+                    else None,
+                ) from exception
 
             failure = DownloadFailedError(url, status=status)
             if final and handle_rate_limit and status == 429:

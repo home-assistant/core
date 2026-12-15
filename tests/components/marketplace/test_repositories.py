@@ -818,6 +818,16 @@ async def test_get_repository_manifest(
             id="unreachable",
         ),
         pytest.param(
+            mocked_response(
+                MANIFEST_URL,
+                content=b"",
+                headers={"Content-Length": str(MAX_DOWNLOAD_SIZE + 1)},
+            ),
+            "version_repository_manifest_too_large",
+            {"url": MANIFEST_URL, "limit": str(MAX_DOWNLOAD_SIZE)},
+            id="too-large",
+        ),
+        pytest.param(
             mocked_response(MANIFEST_URL, content=b"<html>"),
             "version_repository_manifest_invalid",
             {},

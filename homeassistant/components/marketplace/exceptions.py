@@ -47,20 +47,40 @@ class CatalogContentUnresolvedError(MarketplaceError):
     """
 
 
+class DownloadTooLargeError(MarketplaceError):
+    """For a response that is larger than the limit for it."""
+
+    def __init__(self, url: str, limit: int) -> None:
+        """Initialize the exception."""
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key="download_too_large",
+            translation_placeholders={"url": url, "limit": str(limit)},
+        )
+        self.limit = limit
+
+
 class DownloadFailedError(MarketplaceError):
     """For a file that could not be downloaded.
 
-    The status is what the endpoint answered, None when it did not answer.
+    The status is what the endpoint answered, None when it did not answer. The
+    size limit is the one the file is larger than, None when it is not.
     """
 
     def __init__(
-        self, url: str, *, status: int | None = None, timed_out: bool = False
+        self,
+        url: str,
+        *,
+        status: int | None = None,
+        timed_out: bool = False,
+        size_limit: int | None = None,
     ) -> None:
         """Initialize the exception."""
         super().__init__(f"Could not download {url}")
         self.url = url
         self.status = status
         self.timed_out = timed_out
+        self.size_limit = size_limit
 
 
 class RepositoryManifestUnreadableError(MarketplaceError):
@@ -85,6 +105,9 @@ class RepositoryManifestUnreadableError(MarketplaceError):
         elif failure.timed_out:
             translation_key = "version_repository_manifest_timeout"
             placeholders["url"] = failure.url
+        elif failure.size_limit is not None:
+            translation_key = "version_repository_manifest_too_large"
+            placeholders |= {"url": failure.url, "limit": str(failure.size_limit)}
         else:
             translation_key = "version_repository_manifest_unreachable"
             placeholders["url"] = failure.url

@@ -23,6 +23,7 @@ from homeassistant.components.marketplace.base import (
 from homeassistant.components.marketplace.const import (
     CONF_WARNING_ACCEPTED,
     DOMAIN,
+    MAX_DOWNLOAD_SIZE,
     WARNING_VERSION,
 )
 from homeassistant.components.marketplace.enums import (
@@ -857,31 +858,46 @@ async def test_download_that_fails_gives_nothing(
 
 
 @pytest.mark.parametrize(
-    ("response", "status", "timed_out"),
+    ("response", "status", "timed_out", "size_limit"),
     [
         pytest.param(
             mocked_response(DOWNLOAD_URL, status=HTTPStatus.NOT_FOUND),
             HTTPStatus.NOT_FOUND,
             False,
+            None,
             id="status",
         ),
         pytest.param(
             mocked_response(DOWNLOAD_URL, status=HTTPStatus.TOO_MANY_REQUESTS),
             HTTPStatus.TOO_MANY_REQUESTS,
             False,
+            None,
             id="rate_limit",
         ),
         pytest.param(
             AiohttpClientMockResponse("get", URL(DOWNLOAD_URL), exc=TimeoutError),
             None,
             True,
+            None,
             id="timeout",
         ),
         pytest.param(
             AiohttpClientMockResponse("get", URL(DOWNLOAD_URL), exc=ClientError),
             None,
             False,
+            None,
             id="exception",
+        ),
+        pytest.param(
+            mocked_response(
+                DOWNLOAD_URL,
+                content=b"",
+                headers={"Content-Length": str(MAX_DOWNLOAD_SIZE + 1)},
+            ),
+            None,
+            False,
+            MAX_DOWNLOAD_SIZE,
+            id="too_large",
         ),
     ],
 )
@@ -891,6 +907,7 @@ async def test_download_that_fails_tells_why(
     response: AiohttpClientMockResponse,
     status: HTTPStatus | None,
     timed_out: bool,
+    size_limit: int | None,
 ) -> None:
     """Test a download that fails can tell what went wrong."""
     response_mocker.add(DOWNLOAD_URL, response, keep=True)
@@ -903,6 +920,7 @@ async def test_download_that_fails_tells_why(
     assert exc_info.value.url == DOWNLOAD_URL
     assert exc_info.value.status == status
     assert exc_info.value.timed_out is timed_out
+    assert exc_info.value.size_limit == size_limit
 
 
 async def test_register_skips_what_it_was_told_to(
