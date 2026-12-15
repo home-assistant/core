@@ -446,9 +446,9 @@ async def test_set_value_while_unplugged(
 ) -> None:
     """Test Home Assistant skips the write while the vehicle is unplugged.
 
-    Entity services never reach an unavailable entity, and the coordinator still
-    refuses the write itself, so a session that ends between a poll and the write
-    cannot be updated either.
+    Entity services never reach an unavailable entity, and the coordinator
+    refuses the write once the poll has seen the unplug. A vehicle that
+    unplugs between two polls passes the gate until the next poll.
     """
     client = mock_engie_client.return_value
     client.async_get_electric_vehicles.return_value = _vehicles_with_charge_status(
@@ -493,6 +493,38 @@ async def test_vehicles_error_makes_entity_unavailable(
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
     assert device_registry.async_get(device.id) is not None
+
+
+async def test_set_value_vehicle_missing_from_last_poll(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test the write passes on the session settings alone without a polled vehicle.
+
+    A failed vehicles poll leaves the coordinator without the vehicle, so the
+    plug check is skipped and the write must not be blocked.
+    """
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    client.async_update_latest_charging_session_charge_settings.return_value = (
+        build_charge_settings(new_departure)
+    )
+    await setup_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data.vehicles
+    coordinator.async_set_updated_data({})
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        lambda _vehicle_id: build_charge_settings(new_departure)
+    )
+
+    await coordinator.async_set_departure_time(VEHICLE_ID, new_departure)
+
+    client.async_update_latest_charging_session_charge_settings.assert_awaited_once_with(
+        VEHICLE_ID,
+        departure_time_override=new_departure,
+        target_battery_level=80,
+        direct=False,
+    )
 
 
 async def test_vehicles_auth_error_starts_reauth(
@@ -943,7 +975,7 @@ async def test_relations_poll_without_accounts_keeps_vehicles(
     assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
 
 
-async def test_restart_without_accounts_keeps_vehicle_devices(
+async def test_restart_without_accounts_keeps_vehicles_and_refuses_removal(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
@@ -951,7 +983,11 @@ async def test_restart_without_accounts_keeps_vehicle_devices(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a restart whose first relations response lists no accounts keeps the vehicles."""
+    """Test a restart whose first relations response lists no accounts.
+
+    The vehicle devices and entities survive the restart, and removing a
+    vehicle device is refused while no accounts are discovered.
+    """
     client = mock_engie_client.return_value
     assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)

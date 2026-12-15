@@ -23,6 +23,7 @@ from aioengiebelgium import (
     Peak,
     PriceSlot,
     ServicePoint,
+    VehicleChargeStatus,
     bare_ean,
 )
 
@@ -88,7 +89,7 @@ def _raise_action_errors(
 ) -> Iterator[None]:
     """Turn client errors of a user action into the matching Home Assistant errors.
 
-    Start reauth when the login has expired instead of waiting for the next poll.
+    Start reauth when the login has expired.
     """
     try:
         yield
@@ -540,9 +541,6 @@ def vehicle_ids_from_identifiers(identifiers: Iterable[tuple[str, str]]) -> set[
     }
 
 
-_UNPLUGGED = "unplugged"
-
-
 def _active_session(
     vehicle: ElectricVehicle | None,
     settings: ChargingSessionChargeSettings | None,
@@ -551,12 +549,15 @@ def _active_session(
 
     ENGIE keeps serving the charge settings of a finished session while the
     cable is unplugged, so a session only counts until the vehicle reports
-    being unplugged.
+    being unplugged. Without a vehicle to check, the settings alone decide.
     """
     if settings is None or settings.target_battery_level is None:
         return None
     charge_state = vehicle.charge_state if vehicle is not None else None
-    if charge_state is not None and charge_state.status == _UNPLUGGED:
+    if (
+        charge_state is not None
+        and charge_state.status == VehicleChargeStatus.UNPLUGGED
+    ):
         return None
     return settings
 
@@ -597,6 +598,8 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
 
         Smart Charge always sends the departure, battery target and direct flag
         together, so the session's current settings are read and sent along.
+        The plug status comes from the last vehicles poll, so an unplug since
+        then only surfaces on the refresh the write requests.
         """
         with _raise_action_errors(self.hass, self.config_entry):
             settings = await self._async_fetch_charge_settings(vehicle_id)
@@ -620,9 +623,9 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                 target_battery_level=session.target_battery_level,
                 direct=bool(session.direct),
             )
-        if (data := self.data) is not None and vehicle_id in data:
-            data[vehicle_id] = replace(
-                data[vehicle_id], departure=updated.departure_time_override
+        if (current := self.data) is not None and vehicle_id in current:
+            current[vehicle_id] = replace(
+                current[vehicle_id], departure=updated.departure_time_override
             )
             self.async_update_listeners()
         await self.async_refresh()
