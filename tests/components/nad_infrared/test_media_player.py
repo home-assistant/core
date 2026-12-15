@@ -17,11 +17,9 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -47,7 +45,12 @@ def platforms() -> list[Platform]:
 
 @pytest.mark.parametrize(
     "device_type",
-    list(NADDeviceType),
+    [
+        NADDeviceType.RECEIVER,
+        NADDeviceType.AMPLIFIER,
+        NADDeviceType.CD_PLAYER,
+        NADDeviceType.CASSETTE_DECK,
+    ],
     indirect=True,
 )
 @pytest.mark.usefixtures("init_integration")
@@ -132,8 +135,8 @@ async def test_media_player_select_source(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
         "input_1",
         "input_2",
         "input_3",
@@ -229,8 +232,8 @@ async def test_restores_state_source_and_sound_mode(
     )
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_INPUT_SOURCE] == "input_3"
-    assert state.attributes[ATTR_SOUND_MODE] == "neo6_cinema"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "input_3"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "neo6_cinema"
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -239,7 +242,7 @@ async def test_initial_state_unknown_when_no_restore(hass: HomeAssistant) -> Non
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_INPUT_SOURCE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE) is None
 
 
 @pytest.mark.parametrize("device_type", [NADDeviceType.AMPLIFIER], indirect=True)
@@ -320,8 +323,8 @@ async def test_select_sound_mode(
     assert mock_infrared_emitter_entity.send_command_calls == [expected_code]
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SOUND_MODE] == sound_mode
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == [
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == sound_mode
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
         "pliix_movie",
         "pliix_music",
         "dolby_surround_ex",
@@ -484,3 +487,16 @@ async def test_cassette_deck_action_sends_correct_code(
     state = hass.states.get(CASSETTE_DECK_ENTITY_ID)
     assert state is not None
     assert state.state == expected_state
+
+
+@pytest.mark.parametrize("device_type", [NADDeviceType.TUNER], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_no_media_player_for_tuner(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A tuner only gets buttons, not a media player."""
+    assert not er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )

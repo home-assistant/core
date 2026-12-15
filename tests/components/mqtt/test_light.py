@@ -246,7 +246,7 @@ from homeassistant.components.mqtt.light.schema_basic import (
     VALUE_TEMPLATE_KEYS,
 )
 from homeassistant.components.mqtt.models import PublishPayloadType
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_OFF, STATE_ON, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant, State
 
 from tests.components.light import common
@@ -488,7 +488,7 @@ async def test_controlling_state_via_topic(
         state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
         == color_modes
     )
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     state = hass.states.get("light.test")
@@ -670,7 +670,7 @@ async def test_controlling_color_mode_state_via_topic(
         state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
         == color_modes
     )
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_color_temp/status", "ON")
     async_fire_mqtt_message(hass, "test_light_color_temp/brightness/status", "70")
@@ -909,7 +909,7 @@ async def test_invalid_state_via_topic(
     assert state.attributes.get("effect") is None
     assert state.attributes.get("hs_color") is None
     assert state.attributes.get("xy_color") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     async_fire_mqtt_message(hass, "test_light_rgb/color_mode/status", "rgb")
@@ -1018,7 +1018,7 @@ async def test_brightness_controlling_scale(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("brightness") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_scale/status", "on")
 
@@ -1068,7 +1068,7 @@ async def test_brightness_from_rgb_controlling_scale(
     state = hass.states.get("light.test")
     assert state.state == STATE_UNKNOWN
     assert state.attributes.get("brightness") is None
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_scale_rgb/status", "on")
     async_fire_mqtt_message(hass, "test_scale_rgb/rgb/status", "255,0,0")
@@ -1307,7 +1307,7 @@ async def test_sending_mqtt_commands_and_optimistic(
         state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
         == color_modes
     )
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "light.test", effect="colorloop")
     mqtt_mock.async_publish.assert_has_calls(
@@ -2543,7 +2543,7 @@ async def test_on_command_white(
         state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
         == color_modes
     )
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await common.async_turn_on(hass, "light.test", brightness=192)
     mqtt_mock.async_publish.assert_has_calls(
@@ -2669,7 +2669,7 @@ async def test_explicit_color_mode(
         state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
         == color_modes
     )
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     state = hass.states.get("light.test")
@@ -2859,7 +2859,7 @@ async def test_explicit_color_mode_templated(
         state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
         == color_modes
     )
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "test_light_rgb/status", "1")
     state = hass.states.get("light.test")
@@ -2976,7 +2976,7 @@ async def test_white_state_update(
         state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES)
         == color_modes
     )
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(
         hass,

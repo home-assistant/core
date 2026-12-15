@@ -30,16 +30,7 @@ from homeassistant.helpers.issue_registry import (
 from .const import DOMAIN, TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription, get_child_device_info
-
-
-def _has_multiple_switch_channels(device: CustomerDevice, channels: int) -> bool:
-    """Return if the device reports more than one indexed switch channel."""
-    return (
-        sum(
-            f"switch_{index}" in device.status_range for index in range(1, channels + 1)
-        )
-        > 1
-    )
+from .util import has_multiple_switch_channels
 
 
 def _channel_switches(
@@ -55,7 +46,7 @@ def _channel_switches(
             translation_key=translation_key,
             device_class=device_class,
             channel_index=index,
-            channel_condition=lambda device: _has_multiple_switch_channels(
+            channel_condition=lambda device: has_multiple_switch_channels(
                 device, channels
             ),
         )
@@ -79,7 +70,7 @@ class TuyaDeprecatedSwitchEntityDescription(TuyaSwitchEntityDescription):
     breaks_in_ha_version: str
 
 
-SWITCHES: dict[DeviceCategory, tuple[TuyaSwitchEntityDescription, ...]] = {
+SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
     DeviceCategory.BH: (
         TuyaSwitchEntityDescription(
             key=DPCode.START,
@@ -991,7 +982,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up tuya sensors dynamically through tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
     entity_registry = er.async_get(hass)
 
     @callback
@@ -999,7 +991,7 @@ async def async_setup_entry(
         """Discover and add a discovered tuya sensor."""
         entities: list[TuyaSwitchEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := SWITCHES.get(device.category):
                 parent_device_id = dr.async_get_device_id_by_identifier(
                     hass, (DOMAIN, device.id), config_entry_id=entry.entry_id
@@ -1021,7 +1013,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)

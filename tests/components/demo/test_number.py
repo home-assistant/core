@@ -7,15 +7,13 @@ import probatio
 import pytest
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberMode,
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import ATTR_MODE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -54,28 +52,30 @@ def test_setup_params(hass: HomeAssistant) -> None:
 def test_default_setup_params(hass: HomeAssistant) -> None:
     """Test the setup with default parameters."""
     state = hass.states.get(ENTITY_VOLUME)
-    assert state.attributes.get(ATTR_MIN) == 0.0
-    assert state.attributes.get(ATTR_MAX) == 100.0
-    assert state.attributes.get(ATTR_STEP) == 1.0
-    assert state.attributes.get(ATTR_MODE) == NumberMode.SLIDER
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 100.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1.0
+    assert (
+        state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.SLIDER
+    )
 
     state = hass.states.get(ENTITY_PWM)
-    assert state.attributes.get(ATTR_MIN) == 0.0
-    assert state.attributes.get(ATTR_MAX) == 1.0
-    assert state.attributes.get(ATTR_STEP) == 0.01
-    assert state.attributes.get(ATTR_MODE) == NumberMode.BOX
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 0.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 0.01
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.BOX
 
     state = hass.states.get(ENTITY_LARGE_RANGE)
-    assert state.attributes.get(ATTR_MIN) == 1.0
-    assert state.attributes.get(ATTR_MAX) == 1000.0
-    assert state.attributes.get(ATTR_STEP) == 1.0
-    assert state.attributes.get(ATTR_MODE) == NumberMode.AUTO
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 1000.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.AUTO
 
     state = hass.states.get(ENTITY_SMALL_RANGE)
-    assert state.attributes.get(ATTR_MIN) == 1.0
-    assert state.attributes.get(ATTR_MAX) == 255.0
-    assert state.attributes.get(ATTR_STEP) == 1.0
-    assert state.attributes.get(ATTR_MODE) == NumberMode.AUTO
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MIN) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MAX) == 255.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.MODE) == NumberMode.AUTO
 
 
 async def test_set_value_bad_attr(hass: HomeAssistant) -> None:

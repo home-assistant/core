@@ -33,7 +33,7 @@ class TuyaCameraEntityDescription(TuyaEntityDescription, CameraEntityDescription
     """Describes a Tuya camera entity."""
 
 
-CAMERAS: dict[DeviceCategory, TuyaCameraEntityDescription] = {
+CAMERAS: dict[str, TuyaCameraEntityDescription] = {
     DeviceCategory.CDSXJ: TuyaCameraEntityDescription(key=""),
     DeviceCategory.DGHSXJ: TuyaCameraEntityDescription(key=""),
     DeviceCategory.SP: TuyaCameraEntityDescription(key=""),
@@ -46,14 +46,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya cameras dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya camera."""
         entities: list[TuyaCameraEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if description := CAMERAS.get(device.category):
                 entities.append(
                     TuyaCameraEntity(
@@ -63,7 +64,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
