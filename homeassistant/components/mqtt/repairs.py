@@ -160,8 +160,8 @@ class MQTTUnixSocketUnavailable(RepairsFlow):
             ):
                 return self.async_abort(reason="discovery_unavailable")
             entry = self.hass.config_entries.async_get_entry(self.entry_id)
-            if TYPE_CHECKING:
-                assert entry is not None
+            if entry is None or entry.data.get(CONF_BROKER) != self.broker:
+                return self.async_abort(reason="entry_changed")
             self.hass.config_entries.async_update_entry(
                 entry,
                 data=entry.data
@@ -212,9 +212,10 @@ class MQTTUnixSocketAvailable(RepairsFlow):
             ):
                 return self.async_abort(reason="socket_unavailable")
             entry = self.hass.config_entries.async_get_entry(self.entry_id)
-            if TYPE_CHECKING:
-                assert entry is not None
-            socket_data = entry.data | {
+            if entry is None or entry.data.get(CONF_BROKER) != self.broker:
+                return self.async_abort(reason="entry_changed")
+            entry_data = dict(entry.data)
+            socket_data = entry_data | {
                 CONF_SOCKET: discovery[CONF_SOCKET],
                 CONF_USE_UNIX_SOCKET: True,
             }
@@ -229,6 +230,10 @@ class MQTTUnixSocketAvailable(RepairsFlow):
                 can_connect = False
             if not can_connect:
                 return self.async_abort(reason="cannot_connect")
+            if (
+                entry := self.hass.config_entries.async_get_entry(self.entry_id)
+            ) is None or dict(entry.data) != entry_data:
+                return self.async_abort(reason="entry_changed")
             self.hass.config_entries.async_update_entry(entry, data=socket_data)
             return self.async_create_entry(data={})
 

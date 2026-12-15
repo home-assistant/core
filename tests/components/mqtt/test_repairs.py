@@ -1383,6 +1383,131 @@ async def test_unix_socket_available_fix_flow_probe_without_client_id(
     assert entry.data["client_id"] == "my-client"
 
 
+async def test_unix_socket_unavailable_fix_flow_entry_reconfigured(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the repair does not overwrite a broker selected while it was open."""
+    assert await async_setup_component(hass, "repairs", {})
+    entry = await _async_setup_entry(hass, mqtt_mock_entry, SOCKET_ENTRY_DATA)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "unix_socket_unavailable",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        data={"entry_id": entry.entry_id, "host": "core-mosquitto"},
+        translation_key="unix_socket_unavailable",
+        translation_placeholders={"broker": "core-mosquitto"},
+    )
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, "unix_socket_unavailable")
+    reconfigured_data = SOCKET_ENTRY_DATA | {CONF_BROKER: "other-broker"}
+    hass.config_entries.async_update_entry(entry, data=reconfigured_data)
+
+    with patch(
+        "homeassistant.components.mqtt.repairs.get_addon_manager",
+        return_value=_addon_manager(ADDON_DISCOVERY, None),
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "entry_changed"
+    assert dict(entry.data) == reconfigured_data
+
+
+async def test_unix_socket_available_fix_flow_entry_reconfigured(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the repair does not overwrite a broker selected while it was open."""
+    assert await async_setup_component(hass, "repairs", {})
+    entry = await _async_setup_entry(hass, mqtt_mock_entry, NETWORK_ENTRY_DATA)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "unix_socket_available",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        data={"entry_id": entry.entry_id, "host": "core-mosquitto"},
+        translation_key="unix_socket_available",
+    )
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, "unix_socket_available")
+    reconfigured_data = NETWORK_ENTRY_DATA | {CONF_BROKER: "other-broker"}
+    hass.config_entries.async_update_entry(entry, data=reconfigured_data)
+
+    with (
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=_addon_manager(SOCKET_DISCOVERY, None),
+        ),
+        patch("pathlib.Path.is_socket", return_value=True),
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "entry_changed"
+    assert dict(entry.data) == reconfigured_data
+
+
+async def test_unix_socket_available_fix_flow_entry_changed_during_probe(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the repair does not overwrite settings changed during the probe."""
+    assert await async_setup_component(hass, "repairs", {})
+    entry = await _async_setup_entry(hass, mqtt_mock_entry, NETWORK_ENTRY_DATA)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "unix_socket_available",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        data={"entry_id": entry.entry_id, "host": "core-mosquitto"},
+        translation_key="unix_socket_available",
+    )
+    changed_data = NETWORK_ENTRY_DATA | {"password": "new-pass"}
+
+    executor_job = hass.async_add_executor_job
+    mock_try_connection = MagicMock(return_value=True)
+
+    async def _async_executor_job(func: Callable[..., Any], *args: Any) -> Any:
+        if func is not mock_try_connection:
+            return await executor_job(func, *args)
+        hass.config_entries.async_update_entry(entry, data=changed_data)
+        return func(*args)
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, "unix_socket_available")
+    with (
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=_addon_manager(SOCKET_DISCOVERY, None),
+        ),
+        patch("pathlib.Path.is_socket", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            mock_try_connection,
+        ),
+        patch.object(hass, "async_add_executor_job", _async_executor_job),
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "entry_changed"
+    assert dict(entry.data) == changed_data
+
+
 async def test_unix_socket_available_issue_kept_without_discovery(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,

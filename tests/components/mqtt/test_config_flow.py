@@ -7103,3 +7103,5 @@ async def test_reconfigure_unix_socket_errors(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
