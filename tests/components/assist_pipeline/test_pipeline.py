@@ -2637,35 +2637,34 @@ async def _async_provide_test_tool(
     )
 
 
-@pytest.mark.usefixtures("init_components")
-async def test_waiting_phrase_after_tool_call(
+async def _async_run_pipeline_with_tool_call(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    mock_chat_session: chat_session.ChatSession,
+    session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
-) -> None:
-    """Test a tool call without text does not keep a slow agent from the phrase."""
+    deltas_before_pause: list[conversation.AssistantContentDeltaDict],
+    deltas_after_pause: list[conversation.AssistantContentDeltaDict],
+    speech: str,
+    **kwargs: Any,
+) -> tuple[WaitingPhraseRun, AsyncMock]:
+    """Run a pipeline with an agent that calls a tool and pauses for the delay."""
     mock_tool = _mock_test_tool()
 
     async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
         await _async_provide_test_tool(chat_log, agent_id)
 
         async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
-            yield {
-                "role": "assistant",
-                "tool_calls": [
-                    llm.ToolInput(tool_name="test_tool", tool_args={}, id="tool_id")
-                ],
-            }
+            for delta in deltas_before_pause:
+                yield delta
             await _async_pass_waiting_phrase_delay(hass, freezer)
-            yield {"role": "assistant"}
-            yield {"content": WAITING_ANSWER}
+            for delta in deltas_after_pause:
+                yield delta
 
         async for _content in chat_log.async_add_delta_content_stream(
             agent_id, deltas()
         ):
             pass
-        return WAITING_ANSWER
+        return speech
 
     with patch(
         "homeassistant.components.llm.async_get_tools",
@@ -2674,66 +2673,61 @@ async def test_waiting_phrase_after_tool_call(
     ):
         run = await _async_run_waiting_phrase_pipeline(
             hass,
-            mock_chat_session,
+            session,
             mock_tts_entity,
             _mock_agent_converse(hass, behavior),
+            **kwargs,
         )
-
-    assert await _async_read_tts_stream(hass, run.events) == (
-        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
-    )
-    mock_tool.async_call.assert_awaited_once()
-    progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
-    assert progress.count({"tts_start_streaming": True}) == 1
+    return run, mock_tool
 
 
+@pytest.mark.parametrize(
+    ("deltas_before_pause", "answer_after_pause", "spoken"),
+    [
+        pytest.param(
+            [{"role": "assistant", "tool_calls": [TOOL_CALL]}],
+            WAITING_ANSWER,
+            f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}",
+            id="tool_call_without_text",
+        ),
+        pytest.param(
+            [{"role": "assistant"}, {"content": "\n\n"}, {"tool_calls": [TOOL_CALL]}],
+            WAITING_ANSWER,
+            f"{WAITING_PHRASE}\n\n\n\n{WAITING_ANSWER}",
+            id="whitespace_and_tool_call",
+        ),
+        pytest.param(
+            [{"role": "assistant"}, {"content": "It is "}, {"tool_calls": [TOOL_CALL]}],
+            "25 degrees.",
+            WAITING_ANSWER,
+            id="text_and_tool_call",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("init_components")
-async def test_waiting_phrase_after_whitespace_and_tool_call(
+async def test_waiting_phrase_with_tool_call(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
+    deltas_before_pause: list[conversation.AssistantContentDeltaDict],
+    answer_after_pause: str,
+    spoken: str,
 ) -> None:
-    """Test whitespace before a tool call does not keep a slow agent from the phrase."""
-    mock_tool = _mock_test_tool()
-
-    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
-        await _async_provide_test_tool(chat_log, agent_id)
-
-        async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
-            yield {"role": "assistant"}
-            yield {"content": "\n\n"}
-            yield {
-                "tool_calls": [
-                    llm.ToolInput(tool_name="test_tool", tool_args={}, id="tool_id")
-                ]
-            }
-            await _async_pass_waiting_phrase_delay(hass, freezer)
-            yield {"role": "assistant"}
-            yield {"content": WAITING_ANSWER}
-
-        async for _content in chat_log.async_add_delta_content_stream(
-            agent_id, deltas()
-        ):
-            pass
-        return WAITING_ANSWER
-
-    with patch(
-        "homeassistant.components.llm.async_get_tools",
-        new_callable=AsyncMock,
-        return_value=LLMTools(tools=[mock_tool]),
-    ):
-        run = await _async_run_waiting_phrase_pipeline(
-            hass,
-            mock_chat_session,
-            mock_tts_entity,
-            _mock_agent_converse(hass, behavior),
-        )
+    """Test only text before a tool call keeps a slow agent from the phrase."""
+    run, mock_tool = await _async_run_pipeline_with_tool_call(
+        hass,
+        freezer,
+        mock_chat_session,
+        mock_tts_entity,
+        deltas_before_pause,
+        [{"role": "assistant"}, {"content": answer_after_pause}],
+        WAITING_ANSWER,
+    )
 
     mock_tool.async_call.assert_awaited_once()
-    assert await _async_read_tts_stream(hass, run.events) == (
-        f"{WAITING_PHRASE}\n\n\n\n{WAITING_ANSWER}"
-    )
+    assert await _async_read_tts_stream(hass, run.events) == spoken
+    assert "".join(run.received_tts) == spoken
     progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
     assert progress.count({"tts_start_streaming": True}) == 1
 
@@ -2782,6 +2776,7 @@ async def test_waiting_phrase_after_whitespace_and_tool_call(
 @pytest.mark.usefixtures("init_components")
 async def test_whitespace_before_tool_call_without_waiting_phrase(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
     deltas_before_tool_result: list[conversation.AssistantContentDeltaDict],
@@ -2790,36 +2785,17 @@ async def test_whitespace_before_tool_call_without_waiting_phrase(
 ) -> None:
     """Test only text, not whitespace, before a tool call starts the stream."""
     answer = "".join(chunks) or WAITING_ANSWER
-    mock_tool = _mock_test_tool()
 
-    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
-        await _async_provide_test_tool(chat_log, agent_id)
-
-        async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
-            for delta in deltas_before_tool_result:
-                yield delta
-            yield {"role": "assistant"}
-            for chunk in chunks:
-                yield {"content": chunk}
-
-        async for _content in chat_log.async_add_delta_content_stream(
-            agent_id, deltas()
-        ):
-            pass
-        return answer
-
-    with patch(
-        "homeassistant.components.llm.async_get_tools",
-        new_callable=AsyncMock,
-        return_value=LLMTools(tools=[mock_tool]),
-    ):
-        run = await _async_run_waiting_phrase_pipeline(
-            hass,
-            mock_chat_session,
-            mock_tts_entity,
-            _mock_agent_converse(hass, behavior),
-            waiting_phrases=(),
-        )
+    run, mock_tool = await _async_run_pipeline_with_tool_call(
+        hass,
+        freezer,
+        mock_chat_session,
+        mock_tts_entity,
+        deltas_before_tool_result,
+        [{"role": "assistant"}, *({"content": chunk} for chunk in chunks)],
+        answer,
+        waiting_phrases=(),
+    )
 
     mock_tool.async_call.assert_awaited_once()
     assert _started_streaming(run.events) is streamed
@@ -2894,56 +2870,6 @@ async def test_no_waiting_phrase_after_text_started(
     assert WAITING_PHRASE not in "".join(run.received_tts)
     progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
     assert progress.count({"tts_start_streaming": True}) == streaming_events
-
-
-@pytest.mark.usefixtures("init_components")
-async def test_no_waiting_phrase_after_text_and_tool_call(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_chat_session: chat_session.ChatSession,
-    mock_tts_entity: MockTTSEntity,
-) -> None:
-    """Test no phrase is spoken when text and a tool call started the stream."""
-    mock_tool = _mock_test_tool()
-
-    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
-        await _async_provide_test_tool(chat_log, agent_id)
-
-        async def deltas() -> AsyncGenerator[conversation.AssistantContentDeltaDict]:
-            yield {"role": "assistant"}
-            yield {"content": "It is "}
-            yield {
-                "tool_calls": [
-                    llm.ToolInput(tool_name="test_tool", tool_args={}, id="tool_id")
-                ]
-            }
-            await _async_pass_waiting_phrase_delay(hass, freezer)
-            yield {"role": "assistant"}
-            yield {"content": "25 degrees."}
-
-        async for _content in chat_log.async_add_delta_content_stream(
-            agent_id, deltas()
-        ):
-            pass
-        return WAITING_ANSWER
-
-    with patch(
-        "homeassistant.components.llm.async_get_tools",
-        new_callable=AsyncMock,
-        return_value=LLMTools(tools=[mock_tool]),
-    ):
-        run = await _async_run_waiting_phrase_pipeline(
-            hass,
-            mock_chat_session,
-            mock_tts_entity,
-            _mock_agent_converse(hass, behavior),
-        )
-
-    mock_tool.async_call.assert_awaited_once()
-    assert await _async_read_tts_stream(hass, run.events) == WAITING_ANSWER
-    assert WAITING_PHRASE not in "".join(run.received_tts)
-    progress = _event_data(run.events, PipelineEventType.INTENT_PROGRESS)
-    assert progress.count({"tts_start_streaming": True}) == 1
 
 
 @pytest.mark.parametrize(
