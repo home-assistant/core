@@ -1259,7 +1259,7 @@ gps3==0.33.3
 grandstream-home-api==0.1.7
 
 # homeassistant.components.gree
-greeclimate==4.3.1
+greeclimate==4.3.6
 
 # homeassistant.components.greencell
 greencell_client==1.0.3
@@ -1378,7 +1378,7 @@ homekit-audio-proxy==1.2.1
 homelink-integration-api==0.1.0
 
 # homeassistant.components.homematicip_cloud
-homematicip==2.23.1
+homematicip==2.24.0
 
 # homeassistant.components.homevolt
 homevolt==0.7.0
@@ -1459,7 +1459,7 @@ influxdb-client==1.50.0
 influxdb==5.3.2
 
 # homeassistant.components.infrared
-infrared-protocols==10.9.0
+infrared-protocols==10.10.0
 
 # homeassistant.components.inkbird
 inkbird-ble==1.7.1
@@ -2239,7 +2239,7 @@ pycsspeechtts==1.0.8
 pycync==0.6.1
 
 # homeassistant.components.daikin
-pydaikin==2.24.3
+pydaikin==2.24.4
 
 # homeassistant.components.danfoss_air
 pydanfossair==1.0.0
@@ -2576,7 +2576,7 @@ pyoctoprintapi==0.1.14
 pyombi==0.1.10
 
 # homeassistant.components.omie
-pyomie==1.2.2
+pyomie==1.2.4
 
 # homeassistant.components.openuv
 pyopenuv==2023.02.0
@@ -3075,7 +3075,7 @@ rfk101py==0.0.1
 rflink==0.0.68
 
 # homeassistant.components.ring
-ring-doorbell==0.11.1
+ring-doorbell==0.11.2
 
 # homeassistant.components.fleetgo
 ritassist==0.9.2
