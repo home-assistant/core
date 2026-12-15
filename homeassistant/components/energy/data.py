@@ -1142,6 +1142,22 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         await super()._async_write_data(data)
         self.persisted = data["data"]
 
+    def holds(self, data: EnergyPreferences) -> bool | None:
+        """Check the file holds exactly what saving data writes; None if absent."""
+        try:
+            on_disk = Path(self.path).read_bytes()
+        except FileNotFoundError:
+            return None
+        _mode, encoded = self._prepare_data(
+            {
+                "version": self.version,
+                "minor_version": self.minor_version,
+                "key": self.key,
+                "data": data,
+            }
+        )
+        return on_disk == (encoded.encode() if isinstance(encoded, str) else encoded)
+
     @override
     async def _async_migrate_func(
         self,
@@ -1325,12 +1341,9 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
         os.link(self.path, preserved, follow_symlinks=False)
         return preserved
 
-    def restore_after_setup_failure(self, preserved: str, native_path: str) -> None:
-        """Restore the old snapshot only if native preferences did not land."""
-        try:
-            os.lstat(native_path)
-        except FileNotFoundError:
-            os.replace(preserved, self.path)
+    def restore_after_setup_failure(self, preserved: str) -> None:
+        """Put the old snapshot back after native preferences failed to land."""
+        os.replace(preserved, self.path)
 
     def _is_recoverable(self, path: str, *, decode_error_only: bool = False) -> bool:
         """Treat bytes that cannot be read as possibly recoverable."""
@@ -1648,11 +1661,13 @@ class EnergyManager:
     ) -> None:
         """Apply preferences under lock, optionally replacing individual source types.
 
-        A partial_save error means native preferences committed and thermal
-        retirement must be retried using the current preferences.
+        A partial_save error means the native preferences changed on disk.
+        Reload the current preferences before retrying.
         """
         async with self._update_lock:
             if self.data is None:
+                # Any first native save would skip retiring unreadable orphan links.
+                self._require_thermal_storage()
                 data = EnergyManager.default_preferences()
             else:
                 data = self.data.copy()
@@ -1826,27 +1841,60 @@ class EnergyManager:
             reset_orphans=reset_orphans,
         )
 
+    async def _async_restore_thermal_snapshot(self, preserved: str | None) -> None:
+        """Put back the thermal snapshot replaced by a failed initial setup."""
+        if preserved is None:
+            return
+        try:
+            await self._hass.async_add_executor_job(
+                self._thermal_store.restore_after_setup_failure, preserved
+            )
+        except OSError:
+            self._thermal_storage_available = False
+            _LOGGER.warning(
+                "Unable to restore the previous thermal snapshot; "
+                "it remains available at %s. Restart Home Assistant before "
+                "editing Energy preferences",
+                preserved,
+                exc_info=True,
+            )
+
     async def _async_save_initial_preferences(
-        self, preferences: EnergyPreferences, preserved: str | None
+        self,
+        preferences: EnergyPreferences,
+        systems: dict[str, ThermalSystem],
+        preserved: str | None,
     ) -> None:
-        """Restore the previous thermal snapshot if initial setup cannot save."""
+        """Match live state to what a failed initial save left on disk."""
         try:
             await self._store.async_save_immediately(preferences)
-        except OSError, WriteError, SerializationError, RuntimeError:
-            if preserved is not None:
-                try:
-                    await self._hass.async_add_executor_job(
-                        self._thermal_store.restore_after_setup_failure,
-                        preserved,
-                        self._store.path,
-                    )
-                except OSError:
-                    _LOGGER.warning(
-                        "Unable to restore the previous thermal snapshot; "
-                        "it remains available at %s",
-                        preserved,
-                        exc_info=True,
-                    )
+        except (OSError, WriteError, SerializationError, RuntimeError) as err:
+            try:
+                landed = await self._hass.async_add_executor_job(
+                    self._store.holds, preferences
+                )
+            except OSError, SerializationError, RuntimeError:
+                landed = False
+            if landed is None:
+                await self._async_restore_thermal_snapshot(preserved)
+            elif landed:
+                # The bytes may not be durable, so rewrite them later.
+                self._async_save(preferences)
+                self._thermal_systems = systems
+                self._thermal_prune_pending = False
+                raise ThermalSystemError(
+                    "partial_save",
+                    "Energy preferences changed on disk, but the write reported "
+                    "an error. Reload Energy preferences before retrying.",
+                ) from err
+            else:
+                self._thermal_storage_available = False
+                _LOGGER.warning(
+                    "Unable to confirm what was saved to %s; restart Home Assistant "
+                    "before editing Energy preferences (previous thermal snapshot: %s)",
+                    self._store.path,
+                    preserved or "none",
+                )
             raise
 
     async def _async_commit_thermal_systems(
@@ -1927,6 +1975,8 @@ class EnergyManager:
                         RuntimeError,
                     ) as err:
                         if preferences is None or not native_first:
+                            # Native preferences were not attempted yet.
+                            await self._async_restore_thermal_snapshot(preserved)
                             retry_pending_preferences()
                             raise
                         # Native membership is already durable. Keep removed
@@ -1946,7 +1996,9 @@ class EnergyManager:
                         ) from err
 
                 if preferences is not None and reset_orphans:
-                    await self._async_save_initial_preferences(preferences, preserved)
+                    await self._async_save_initial_preferences(
+                        preferences, systems, preserved
+                    )
 
                 self._thermal_systems = systems
                 self._thermal_prune_pending = False
