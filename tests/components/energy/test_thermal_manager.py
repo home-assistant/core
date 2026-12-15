@@ -336,7 +336,7 @@ async def test_failed_thermal_write_after_replace_blocks_stale_mutations(
         pytest.raises(data.ThermalSystemError, match="Restart Home Assistant") as err,
     ):
         await manager.async_mutate_thermal_system(OUTPUT, old["revision"], None)
-    assert err.value.code == "partial_save"
+    assert err.value.code == "storage_unavailable"
 
     with pytest.raises(data.ThermalSystemError) as err:
         await manager.async_mutate_thermal_system(
