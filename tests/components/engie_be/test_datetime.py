@@ -714,6 +714,31 @@ async def test_relations_poll_without_accounts_keeps_vehicles(
     assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
 
 
+async def test_restart_without_accounts_keeps_vehicle_devices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a restart whose first relations response lists no accounts keeps the vehicles."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+
+    client.async_get_customer_account_relations.return_value = CustomerAccountRelations(
+        accounts=()
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(device.id) is not None
+    assert entity_registry.async_get(ENTITY_ID) is not None
+
+
 async def test_refresh_during_write_keeps_written_vehicle(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

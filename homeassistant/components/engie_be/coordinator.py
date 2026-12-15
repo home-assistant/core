@@ -650,11 +650,12 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                             else None
                         ),
                     )
-        device_registry = dr.async_get(self.hass)
-        for device_entry in dr.async_entries_for_config_entry(
-            device_registry, self.config_entry.entry_id
-        ):
-            vehicle_ids = vehicle_ids_from_identifiers(device_entry.identifiers)
-            if vehicle_ids and vehicle_ids.isdisjoint(data):
-                device_registry.async_remove_device(device_entry.id)
+        if self.relations.customer_account_numbers:
+            device_registry = dr.async_get(self.hass)
+            for device_entry in dr.async_entries_for_config_entry(
+                device_registry, self.config_entry.entry_id
+            ):
+                vehicle_ids = vehicle_ids_from_identifiers(device_entry.identifiers)
+                if vehicle_ids and vehicle_ids.isdisjoint(data):
+                    device_registry.async_remove_device(device_entry.id)
         return data
