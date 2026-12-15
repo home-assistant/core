@@ -47,7 +47,8 @@ class TokenManager(AbstractTokenManager, AbstractSessionManager):
         super().__init__(*args, **kwargs)
 
         self._store: Store[_TokenStoreT] = Store(hass, STORAGE_VER, STORAGE_KEY)
-        self._store_initialized = not use_cache  # True once cache loaded first time
+        # True once the cache is loaded, or if it isn't used
+        self._store_initialized = not use_cache
         self._use_cache = use_cache
 
     @override
