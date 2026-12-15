@@ -489,7 +489,7 @@ async def test_reconfigure(hass: HomeAssistant, coils: dict[int, Any]) -> None:
 
     result = await entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == "reconfigure_modbus"
     assert "model" not in result["data_schema"].schema
 
     result = await hass.config_entries.flow.async_configure(

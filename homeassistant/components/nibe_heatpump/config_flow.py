@@ -277,15 +277,17 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change the Modbus connection to the pump.
-
-        The model isn't part of the form: it decides which entities exist.
-        """
+        """Handle reconfiguration of the connection."""
         entry = self._get_reconfigure_entry()
-        if entry.data[CONF_CONNECTION_TYPE] != CONF_CONNECTION_TYPE_MODBUS:
-            # Testing a NibeGW connection needs the listening port the entry holds
-            return self.async_abort(reason="reconfigure_nibegw_unsupported")
+        if entry.data[CONF_CONNECTION_TYPE] == CONF_CONNECTION_TYPE_MODBUS:
+            return await self.async_step_reconfigure_modbus()
+        return self.async_abort(reason="reconfigure_nibegw_unsupported")
 
+    async def async_step_reconfigure_modbus(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the Modbus connection to the pump."""
+        entry = self._get_reconfigure_entry()
         errors = {}
         if user_input is not None:
             connection = {
@@ -302,15 +304,15 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
             except Exception:  # noqa: BLE001
                 LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
-            else:
-                # Another flow may have added the same pump while this one connected
+
+            if not errors:
                 self._async_abort_entries_match(connection)
                 return self.async_update_reload_and_abort(
                     entry, data_updates=connection
                 )
 
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="reconfigure_modbus",
             data_schema=self.add_suggested_values_to_schema(
                 STEP_MODBUS_CONNECTION_SCHEMA, user_input or entry.data
             ),
