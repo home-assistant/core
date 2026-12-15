@@ -1,6 +1,6 @@
 """Test Kostal Plenticore helper."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from pykoplenti import ApiClient, ExtendedApiClient, VersionData
@@ -74,6 +74,8 @@ async def test_plenticore_async_setup(
     ],
 )
 @pytest.mark.parametrize("state", [None, "invalid"])
-def test_format_state_invalid(formatter, state: str | None) -> None:
+def test_format_state_invalid(
+    formatter: Callable[[str | None], str | None], state: str | None
+) -> None:
     """Test that an invalid state value is reported as unknown."""
     assert formatter(state) is None
