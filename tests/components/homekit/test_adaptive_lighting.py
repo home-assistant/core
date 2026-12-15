@@ -59,11 +59,13 @@ from homeassistant.components.homekit.const import (
     SERV_LIGHTBULB,
     SIGNAL_RELOAD_ENTITIES,
 )
+from homeassistant.components.homekit.light_commands import (
+    LIGHT_CALL_ABANDON_TIMEOUT,
+    LIGHT_COMMAND_WAIT_TIMEOUT,
+)
 from homeassistant.components.homekit.services import HomeKitService
 from homeassistant.components.homekit.type_lights import (
     CHANGE_COALESCE_TIME_WINDOW,
-    LIGHT_CALL_ABANDON_TIMEOUT,
-    LIGHT_COMMAND_WAIT_TIMEOUT,
     Light,
 )
 from homeassistant.components.light import (
