@@ -602,9 +602,8 @@ async def async_validate(hass: HomeAssistant) -> EnergyPreferencesValidation:
     for source in sources:
         source_result = ValidationIssues()
         result.energy_sources.append(source_result)
-        SOURCE_TYPE_TO_RESOURCE[source["type"]].validate_source(
-            ctx, source, sources, source_result
-        )
+        if (resource := SOURCE_TYPE_TO_RESOURCE.get(source["type"])) is not None:
+            resource.validate_source(ctx, source, sources, source_result)
 
     for resource in ENERGY_RESOURCES.values():
         device_results: list[ValidationIssues] = getattr(

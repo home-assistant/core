@@ -207,7 +207,9 @@ class SensorManager:
     ) -> None:
         """Process the rate transform sensor of a source."""
         source_type: str = energy_source["type"]
-        rate_spec = SOURCE_TYPE_TO_RESOURCE[source_type].rate_unit_class
+        if (resource := SOURCE_TYPE_TO_RESOURCE.get(source_type)) is None:
+            return
+        rate_spec = resource.rate_unit_class
         power_config = energy_source.get("power_config")
         if rate_spec and power_config and self._needs_power_sensor(power_config):
             self._create_or_keep_rate_sensor(
