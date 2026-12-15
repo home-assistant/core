@@ -1,7 +1,7 @@
 """Test the Kostal Plenticore Solar Inverter select platform."""
 
 from datetime import timedelta
-from unittest.mock import Mock, call
+from unittest.mock import Mock, _Call, call
 
 from pykoplenti import SettingsData
 import pytest
@@ -200,11 +200,31 @@ async def test_select_current_option(
 
 
 @pytest.mark.parametrize(
-    ("option", "enabled_data_id"),
+    ("option", "expected_calls"),
     [
-        ("none", None),
-        ("smart_battery_control", SMART_BATTERY_CONTROL),
-        ("time_control", TIME_CONTROL),
+        (
+            "none",
+            [
+                call("devices:local", {SMART_BATTERY_CONTROL: "0"}),
+                call("devices:local", {TIME_CONTROL: "0"}),
+            ],
+        ),
+        (
+            "smart_battery_control",
+            [
+                call("devices:local", {SMART_BATTERY_CONTROL: "0"}),
+                call("devices:local", {TIME_CONTROL: "0"}),
+                call("devices:local", {SMART_BATTERY_CONTROL: "1"}),
+            ],
+        ),
+        (
+            "time_control",
+            [
+                call("devices:local", {SMART_BATTERY_CONTROL: "0"}),
+                call("devices:local", {TIME_CONTROL: "0"}),
+                call("devices:local", {TIME_CONTROL: "1"}),
+            ],
+        ),
     ],
 )
 async def test_select_option(
@@ -214,7 +234,7 @@ async def test_select_option(
     mock_get_setting_values: dict[str, dict[str, str]],
     mock_plenticore_client: Mock,
     option: str,
-    enabled_data_id: str | None,
+    expected_calls: list[_Call],
 ) -> None:
     """Test selecting an option disables all settings and enables its setting."""
     await _setup_select(
@@ -233,10 +253,4 @@ async def test_select_option(
         blocking=True,
     )
 
-    expected_calls = [
-        call("devices:local", {SMART_BATTERY_CONTROL: "0"}),
-        call("devices:local", {TIME_CONTROL: "0"}),
-    ]
-    if enabled_data_id is not None:
-        expected_calls.append(call("devices:local", {enabled_data_id: "1"}))
     assert mock_plenticore_client.set_setting_values.call_args_list == expected_calls
