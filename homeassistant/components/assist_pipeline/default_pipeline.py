@@ -900,18 +900,23 @@ class _DefaultPipelineProcessor:
 
         async def tts_input_stream_generator() -> AsyncGenerator[str]:
             """Yield TTS input stream."""
-            # Concatenate all existing queue items. This only happens once the
-            # stream is read, so a failure to set it leaves the queue untouched.
-            parts: list[str | None] = [text]
-            while not tts_input_stream.empty():
-                parts.append(tts_input_stream.get_nowait())
-            yield "".join(
-                # At this point parts is only strings,
-                # None indicates end of queue
-                cast(list[str], parts)
-            )
+            if text:
+                yield text
             while (tts_input := await tts_input_stream.get()) is not None:
                 yield tts_input
+
+        # Concatenate all existing queue items
+        parts: list[str | None] = []
+        while not tts_input_stream.empty():
+            parts.append(tts_input_stream.get_nowait())
+        if parts:
+            tts_input_stream.put_nowait(
+                "".join(
+                    # At this point parts is only strings,
+                    # None indicates end of queue
+                    cast(list[str], parts)
+                )
+            )
 
         if TYPE_CHECKING:
             assert self.tts_stream is not None
