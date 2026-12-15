@@ -481,3 +481,55 @@ async def test_removing_an_entry_discards_what_would_be_repeated(
     await light.finish_all()
 
     assert light.sent == [_brightness(10), _brightness(20)]
+
+
+async def test_a_slow_light_is_not_sent_the_same_command_forever(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A repeat that is slow itself asks for no further repeat."""
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(0)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(1)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(2)
+
+    assert light.sent == [_brightness(10), _brightness(20), _brightness(20)]
+    assert not slot.busy
+    assert not slot.in_use
+
+
+@pytest.mark.parametrize(
+    "newest",
+    [
+        pytest.param(_turn_off(), id="off"),
+        pytest.param(_brightness(20), id="brightness"),
+    ],
+)
+async def test_the_newest_command_is_repeated_after_an_older_one_lands(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+    newest: LightCommand,
+) -> None:
+    """Only a call older than the newest request can leave the light behind."""
+    slot.submit(_brightness(10))
+    slot.submit(newest)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    await light.finish(1)
+    assert len(light.sent) == 2
+    await light.finish(0)
+
+    assert [(command.service, command.char_values) for command in light.sent] == [
+        (command.service, command.char_values)
+        for command in (_brightness(10), newest, newest)
+    ]
+    await light.finish_all()

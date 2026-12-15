@@ -48,6 +48,8 @@ class LightCommand:
     sets_colour: bool = False
     turn_on_token: int | None = None
     turn_off_token: int | None = None
+    # Whether it only repeats what was asked before, after a late call.
+    repeat: bool = field(default=False, compare=False)
 
     @property
     def curve_only(self) -> bool:
@@ -137,8 +139,11 @@ class LightCommandSlot:
         self._waiting_value: LightCommand | None = None
         self._expiry_timer: CALLBACK_TYPE | None = None
         self._abandon_timer: CALLBACK_TYPE | None = None
-        # Abandoned calls may still land, so what came after them is kept.
-        self._abandoned: set[asyncio.Task[bool]] = set()
+        # Abandoned calls may still land, so what came after them is kept,
+        # along with how many requests each one had seen when it was sent.
+        self._requests = 0
+        self._active_request = 0
+        self._abandoned: dict[asyncio.Task[bool], int] = {}
         self._sent_since_abandon: LightCommand | None = None
 
     @property
@@ -291,7 +296,11 @@ class LightCommandSlot:
     @callback
     def record(self, command: LightCommand) -> None:
         """Remember what is sent while an abandoned call may still land."""
-        if self._abandoned and (intent := command.without_curve()) is not None:
+        if (intent := command.without_curve()) is None:
+            return
+        if not command.repeat:
+            self._requests += 1
+        if self._abandoned:
             self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
 
     def _start(self, command: LightCommand) -> None:
@@ -307,6 +316,7 @@ class LightCommandSlot:
             return
         self._active = task
         self._active_service = command.service
+        self._active_request = self._requests
         self._abandon_timer = async_call_later(
             self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
         )
@@ -316,8 +326,8 @@ class LightCommandSlot:
     def _async_done(self, task: asyncio.Task[bool]) -> None:
         if task in self._abandoned:
             # Whatever came after it owns the slot now.
-            self._abandoned.discard(task)
-            self._send_again()
+            request = self._abandoned.pop(task)
+            self._send_again(overwrote_newer=request < self._requests)
             return
         if self._abandon_timer:
             self._abandon_timer()
@@ -329,25 +339,35 @@ class LightCommandSlot:
         """Stop waiting for a call that has not returned, without cancelling it."""
         self._abandon_timer = None
         if self._active is not None:
-            self._abandoned.add(self._active)
+            self._abandoned[self._active] = self._active_request
         self._release()
 
-    def _send_again(self) -> None:
-        """Repeat what was asked since a call that has only now landed."""
+    def _send_again(self, *, overwrote_newer: bool) -> None:
+        """Repeat what was asked since a call that has only now landed.
+
+        A call of the newest request leaves the light as asked, which is what
+        ends the repeats.
+        """
         intent = self._sent_since_abandon
         if not self._abandoned:
             self._sent_since_abandon = None
         # The late call may have overwritten the colour of the curve too.
         self._discard_curve()
-        if intent is None:
+        if intent is None or not overwrote_newer:
             return
-        intent = replace(intent, char_values=dict(intent.char_values))
+        intent = replace(intent, char_values=dict(intent.char_values), repeat=True)
         if self._active is None:
             self._start(intent)
             return
         # What waits is newer than what is repeated.
-        waiting = self._waiting
-        self._waiting = intent if waiting is None else self._merge(intent, waiting)
+        if (waiting := self._waiting) is None:
+            self._waiting = intent
+            return
+        # A request that waits is still one to count, a curve point is not.
+        self._waiting = replace(
+            self._merge(intent, waiting),
+            repeat=waiting.repeat or waiting.curve_only,
+        )
 
     def _release(self) -> None:
         """Free the slot for the next command, the one waiting first."""
@@ -415,6 +435,8 @@ class LightCommandSlot:
             char_values,
             curve=curve and CHAR_COLOR_TEMPERATURE in char_values,
             sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
+            # A curve point joining a repeat asks for nothing new.
+            repeat=waiting.repeat and command.curve_only,
             turn_on_token=(
                 command.turn_on_token
                 if command.turn_on_token is not None
