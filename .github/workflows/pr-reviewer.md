@@ -246,5 +246,6 @@ When `task.review` is false, post nothing, call `noop` with a one-line reason, a
 
     completed-review: true
     model: <model>
+    commit: ${{ needs.prepare.outputs.head_sha }}
     </details>
     ```
