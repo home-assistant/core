@@ -1,10 +1,10 @@
 """Tesla Fleet helper functions."""
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-from tesla_fleet_api.exceptions import TeslaFleetError
+from tesla_fleet_api.exceptions import TeslaFleetError, VehicleOffline
 
 from homeassistant.exceptions import HomeAssistantError
 
@@ -53,9 +53,26 @@ async def handle_command(command: Awaitable[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
-async def handle_vehicle_command(command: Awaitable[dict[str, Any]]) -> Any:
+async def _send_vehicle_command(
+    vehicle: TeslaFleetVehicleData,
+    command: Callable[[], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Send a vehicle command, waking the vehicle and retrying once if it is asleep."""
+    try:
+        return await command()
+    except VehicleOffline:
+        # The vehicle fell asleep after the last poll
+        vehicle.coordinator.data["state"] = TeslaFleetState.ASLEEP
+        await wake_up_vehicle(vehicle)
+        return await command()
+
+
+async def handle_vehicle_command(
+    vehicle: TeslaFleetVehicleData,
+    command: Callable[[], Awaitable[dict[str, Any]]],
+) -> Any:
     """Handle a vehicle command."""
-    result = await handle_command(command)
+    result = await handle_command(_send_vehicle_command(vehicle, command))
     if (response := result.get("response")) is None:
         if error := result.get("error"):
             # No response with error

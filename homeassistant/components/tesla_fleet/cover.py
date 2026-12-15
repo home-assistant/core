@@ -81,7 +81,7 @@ class TeslaFleetWindowEntity(TeslaFleetVehicleEntity, CoverEntity):
         """Vent windows."""
         await self.wake_up_if_asleep()
         await handle_vehicle_command(
-            self.api.window_control(command=WindowCommand.VENT)
+            self.vehicle, lambda: self.api.window_control(command=WindowCommand.VENT)
         )
         self._attr_is_closed = False
         self.async_write_ha_state()
@@ -91,7 +91,7 @@ class TeslaFleetWindowEntity(TeslaFleetVehicleEntity, CoverEntity):
         """Close windows."""
         await self.wake_up_if_asleep()
         await handle_vehicle_command(
-            self.api.window_control(command=WindowCommand.CLOSE)
+            self.vehicle, lambda: self.api.window_control(command=WindowCommand.CLOSE)
         )
         self._attr_is_closed = True
         self.async_write_ha_state()
@@ -124,7 +124,7 @@ class TeslaFleetChargePortEntity(TeslaFleetVehicleEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open charge port."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.charge_port_door_open())
+        await handle_vehicle_command(self.vehicle, self.api.charge_port_door_open)
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -132,7 +132,7 @@ class TeslaFleetChargePortEntity(TeslaFleetVehicleEntity, CoverEntity):
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close charge port."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.charge_port_door_close())
+        await handle_vehicle_command(self.vehicle, self.api.charge_port_door_close)
         self._attr_is_closed = True
         self.async_write_ha_state()
 
@@ -160,7 +160,9 @@ class TeslaFleetFrontTrunkEntity(TeslaFleetVehicleEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open front trunk."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.actuate_trunk(Trunk.FRONT))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.api.actuate_trunk(Trunk.FRONT)
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -191,7 +193,9 @@ class TeslaFleetRearTrunkEntity(TeslaFleetVehicleEntity, CoverEntity):
         """Open rear trunk."""
         if self.is_closed is not False:
             await self.wake_up_if_asleep()
-            await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
+            await handle_vehicle_command(
+                self.vehicle, lambda: self.api.actuate_trunk(Trunk.REAR)
+            )
             self._attr_is_closed = False
             self.async_write_ha_state()
 
@@ -200,7 +204,9 @@ class TeslaFleetRearTrunkEntity(TeslaFleetVehicleEntity, CoverEntity):
         """Close rear trunk."""
         if self.is_closed is not True:
             await self.wake_up_if_asleep()
-            await handle_vehicle_command(self.api.actuate_trunk(Trunk.REAR))
+            await handle_vehicle_command(
+                self.vehicle, lambda: self.api.actuate_trunk(Trunk.REAR)
+            )
             self._attr_is_closed = True
             self.async_write_ha_state()
 
@@ -239,7 +245,9 @@ class TeslaFleetSunroofEntity(TeslaFleetVehicleEntity, CoverEntity):
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open sunroof."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.sun_roof_control(SunRoofCommand.VENT))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.api.sun_roof_control(SunRoofCommand.VENT)
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()
 
@@ -247,7 +255,9 @@ class TeslaFleetSunroofEntity(TeslaFleetVehicleEntity, CoverEntity):
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close sunroof."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.sun_roof_control(SunRoofCommand.CLOSE))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.api.sun_roof_control(SunRoofCommand.CLOSE)
+        )
         self._attr_is_closed = True
         self.async_write_ha_state()
 
@@ -255,6 +265,8 @@ class TeslaFleetSunroofEntity(TeslaFleetVehicleEntity, CoverEntity):
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Close sunroof."""
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.sun_roof_control(SunRoofCommand.STOP))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.api.sun_roof_control(SunRoofCommand.STOP)
+        )
         self._attr_is_closed = False
         self.async_write_ha_state()

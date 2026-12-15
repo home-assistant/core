@@ -30,6 +30,7 @@ from . import assert_entities, setup_platform
 from .const import (
     COMMAND_ERRORS,
     COMMAND_IGNORED_REASON,
+    COMMAND_OK,
     VEHICLE_ASLEEP,
     VEHICLE_DATA_ALT,
     VEHICLE_ONLINE,
@@ -387,6 +388,53 @@ async def test_asleep_or_offline(
     )
     await hass.async_block_till_done()
     mock_wake_up.assert_called_once()
+
+
+async def test_asleep_since_last_poll(
+    hass: HomeAssistant,
+    mock_wake_up: AsyncMock,
+    normal_config_entry: MockConfigEntry,
+) -> None:
+    """Tests a command wakes a vehicle that fell asleep after the last poll."""
+
+    await setup_platform(hass, normal_config_entry, [Platform.CLIMATE])
+    entity_id = "climate.test_climate"
+
+    # The last poll found the vehicle online, but it has fallen asleep since
+    with patch(
+        "tesla_fleet_api.tesla.VehicleFleet.auto_conditioning_start",
+        side_effect=[VehicleOffline, COMMAND_OK],
+    ) as mock_on:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_ON,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+    mock_wake_up.assert_called_once()
+    assert mock_on.call_count == 2
+    assert (state := hass.states.get(entity_id))
+    assert state.state == HVACMode.HEAT_COOL
+
+    # The command is sent only once more after waking the vehicle
+    mock_wake_up.reset_mock()
+    with (
+        patch(
+            "tesla_fleet_api.tesla.VehicleFleet.auto_conditioning_stop",
+            side_effect=VehicleOffline,
+        ) as mock_off,
+        pytest.raises(
+            HomeAssistantError, match="Command failed: The vehicle is not 'online'."
+        ),
+    ):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_OFF,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+    mock_wake_up.assert_called_once()
+    assert mock_off.call_count == 2
 
 
 async def test_climate_noscope(
