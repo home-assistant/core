@@ -736,6 +736,67 @@ async def test_cover_retarget_keeps_sender(
 
 
 @pytest.mark.parametrize(
+    ("target", "payload", "elapsed", "recent"),
+    [
+        pytest.param(70, 76, 3, True, id="new-target"),
+        pytest.param(80, 51, 3, True, id="same-target"),
+        pytest.param(70, 76, 5.5, False, id="timer-does-not-renew"),
+    ],
+)
+async def test_repeated_cover_group_command(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    freezer: FrozenDateTimeFactory,
+    target: int,
+    payload: int,
+    elapsed: float,
+    recent: bool,
+) -> None:
+    """Only a new group command renews the cause from the same automation run."""
+    await knx.setup_integration(
+        {
+            "cover": [
+                {
+                    "name": "test",
+                    "position_address": ["2/0/3", "2/0/9"],
+                    "position_state_address": "2/0/4",
+                    "travelling_time_down": 10,
+                },
+                {"name": "central", "position_address": "2/0/9"},
+            ]
+        },
+        state_updater=False,
+    )
+    await knx.receive_response("2/0/4", (0,))
+    context = Context()
+
+    async def set_target(position: int) -> None:
+        await hass.services.async_call(
+            "cover",
+            "set_cover_position",
+            {"entity_id": "cover.central", "position": position},
+            blocking=True,
+            context=context,
+        )
+
+    await set_target(80)
+    await knx.assert_write("2/0/9", (51,))
+    freezer.tick(timedelta(seconds=2))
+    await knx.receive_write("2/0/4", (51,), source="1.1.40")
+    freezer.tick(timedelta(seconds=4))
+    await set_target(target)
+    await knx.assert_write("2/0/9", (payload,))
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=elapsed - 1))
+    await knx.receive_write("2/0/4", (payload + 3,), source="1.1.40")
+    state = hass.states.get(COVER_ENTITY_ID)
+    assert state.attributes["current_position"] == target - 1
+    assert (state.context is context) is recent
+
+
+@pytest.mark.parametrize(
     ("first_target", "first_address", "delay", "reuse_context"),
     [
         pytest.param(

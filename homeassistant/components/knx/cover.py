@@ -5,6 +5,7 @@ from typing import Any, override
 
 from xknx import XKNX
 from xknx.devices import Cover as XknxCover
+from xknx.telegram import Telegram
 
 from homeassistant import config_entries
 from homeassistant.components.cover import (
@@ -88,6 +89,7 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
 
     _travel_context: Context | None = None
     _travel_context_until: float = 0
+    _travel_telegram: Telegram | None = None
     _travel_end_confirmed = False
     _tilt_context: Context | None = None
     _tilt_context_until: float = 0
@@ -103,13 +105,12 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
     @override
     def _context_for_update(self, context: Context) -> Context:
         """Keep position and angle feedback tied to their respective commands."""
-        if not self._device.last_update.from_state_address:
-            if (
-                context is not self._travel_context
-                and context is not self._tilt_context
-            ):
-                return super()._context_for_update(context)
-            return context
+        update = self._device.last_update
+        if not update.from_state_address:
+            # Travel timer updates reuse the original telegram.
+            if update.telegram is self._travel_telegram:
+                return context
+            return super()._context_for_update(context)
         if isinstance(context, KnxTelegramContext):
             if self._is_tilt_update():
                 if (
@@ -152,11 +153,13 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
             return
         if (
             self._travel_end_confirmed
+            and telegram is self._travel_telegram
             and context is self._travel_context
             and not self._device.is_traveling()
         ):
             # The final timer can still run after the actuator confirmed the end.
             return
+        self._travel_telegram = telegram
         self._travel_end_confirmed = False
         # Timer callbacks carry the movement cause, even after a newer tilt action.
         service_until = (
