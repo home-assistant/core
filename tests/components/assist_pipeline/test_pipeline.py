@@ -105,6 +105,7 @@ from .conftest import (
 
 WAITING_PHRASE = "One moment."
 WAITING_ANSWER = "It is 25 degrees."
+WAITING_ERROR = "Sorry, something went wrong."
 WAITING_INPUT = "What is the temperature"
 
 AgentBehavior = Callable[[conversation.ChatLog, str], Awaitable[str]]
@@ -2212,9 +2213,12 @@ async def _async_pass_waiting_phrase_delay(
 
 
 def _mock_agent_converse(
-    hass: HomeAssistant, behavior: AgentBehavior
+    hass: HomeAssistant, behavior: AgentBehavior, *, error: bool = False
 ) -> Callable[..., Awaitable[conversation.ConversationResult]]:
-    """Return a conversation function that answers with the behavior."""
+    """Return a conversation function that answers with the behavior.
+
+    With error, the result is an error response, as a failed agent gives.
+    """
 
     async def converse(**kwargs: Any) -> conversation.ConversationResult:
         with (
@@ -2225,7 +2229,10 @@ def _mock_agent_converse(
         ):
             speech = await behavior(chat_log, kwargs["agent_id"])
         response = intent.IntentResponse(language=hass.config.language)
-        response.async_set_speech(speech)
+        if error:
+            response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, speech)
+        else:
+            response.async_set_speech(speech)
         return conversation.ConversationResult(
             response=response, conversation_id=chat_log.conversation_id
         )
@@ -2992,6 +2999,83 @@ async def test_waiting_phrase_failing_to_start_leaves_run_without_phrase(
     assert not _started_streaming(run.events)
     assert await _async_read_tts_stream(hass, run.events) == WAITING_ANSWER
     assert len(_event_data(run.events, PipelineEventType.TTS_END)) == 1
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_before_error_after_partial_answer(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the error of an agent that failed after a few words is spoken."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_pass_waiting_phrase_delay(hass, freezer)
+        await _stream_answer(chat_log, agent_id, ["It", " is"])
+        return WAITING_ERROR
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, behavior, error=True),
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\nIt is {WAITING_ERROR}"
+    )
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_error_after_partial_answer_without_waiting_phrase(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the error of an agent that failed after a few words is spoken."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _stream_answer(chat_log, agent_id, ["It", " is"])
+        return WAITING_ERROR
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, behavior, error=True),
+        waiting_phrases=(),
+    )
+
+    assert not _started_streaming(run.events)
+    assert await _async_read_tts_stream(hass, run.events) == WAITING_ERROR
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_error_already_streamed_is_spoken_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test an error the agent streamed itself is not queued again."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        await _async_pass_waiting_phrase_delay(hass, freezer)
+        await _stream_answer(chat_log, agent_id, [f"Error: {WAITING_ERROR}"])
+        return WAITING_ERROR
+
+    run = await _async_run_waiting_phrase_pipeline(
+        hass,
+        mock_chat_session,
+        mock_tts_entity,
+        _mock_agent_converse(hass, behavior, error=True),
+    )
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\nError: {WAITING_ERROR}"
+    )
 
 
 @pytest.mark.usefixtures("init_components")

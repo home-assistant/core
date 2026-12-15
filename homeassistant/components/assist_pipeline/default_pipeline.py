@@ -102,6 +102,7 @@ class _DefaultPipelineProcessor:
     _stt_last_timestamp_ms: int | None = field(init=False, default=None)
     _sent_stt_vad_end: bool = field(init=False, default=False)
     _spoke_waiting_phrase: bool = field(init=False, default=False)
+    _queued_answer_text: str = field(init=False, default="")
     intent_agent: conversation.AgentInfo | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
@@ -658,6 +659,7 @@ class _DefaultPipelineProcessor:
                 if content := delta.get("content"):
                     tts_input_stream.put_nowait(content)
                     last_assistant_content = content
+                    self._queued_answer_text += content
 
                 if self._streamed_response_text:
                     return
@@ -797,15 +799,10 @@ class _DefaultPipelineProcessor:
                         speech = conversation_result.response.speech.get(
                             "plain", {}
                         ).get("speech", "")
-                        # The waiting phrase started the response before the
-                        # agent streamed any text, so the answer follows it
-                        if (
-                            tts_input_stream is not None
-                            and self._spoke_waiting_phrase
-                            and not last_assistant_content
-                            and speech
-                        ):
-                            tts_input_stream.put_nowait(speech)
+                        if tts_input_stream is not None:
+                            self._async_queue_unstreamed_speech(
+                                tts_input_stream, conversation_result.response, speech
+                            )
                     finally:
                         if cancel_waiting_phrase is not None:
                             cancel_waiting_phrase()
@@ -851,6 +848,29 @@ class _DefaultPipelineProcessor:
             self._conversation_data.continue_conversation_agent = agent_id
 
         return (speech, all_targets_in_satellite_area)
+
+    @callback
+    def _async_queue_unstreamed_speech(
+        self,
+        tts_input_stream: asyncio.Queue[str | None],
+        response: intent.IntentResponse,
+        speech: str,
+    ) -> None:
+        """Queue the speech of a response that follows a waiting phrase."""
+        if not (self._spoke_waiting_phrase and speech):
+            return
+
+        if not self._queued_answer_text:
+            # The waiting phrase started the response before the agent streamed
+            # any text, so the answer follows it
+            tts_input_stream.put_nowait(speech)
+        elif (
+            response.response_type is intent.IntentResponseType.ERROR
+            and speech not in self._queued_answer_text
+        ):
+            # The response already streams, so text-to-speech would not speak
+            # the error of an agent that failed midway
+            tts_input_stream.put_nowait(f" {speech}")
 
     @callback
     def _async_speak_waiting_phrase(
