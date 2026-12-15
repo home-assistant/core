@@ -205,7 +205,7 @@ aioambient==2024.08.0
 aioanylist==1.0.4
 
 # homeassistant.components.apcupsd
-aioapcaccess==1.0.0
+aioapcaccess==1.1.1
 
 # homeassistant.components.aquacell
 aioaquacell==1.0.0
@@ -232,7 +232,7 @@ aioazuredevops==2.2.2
 aiobafi6==0.9.0
 
 # homeassistant.components.bambu_lab
-aiobambulab==0.1.0
+aiobambulab==0.2.0
 
 # homeassistant.components.amazon_polly
 # homeassistant.components.aws
@@ -2465,7 +2465,7 @@ pykwb==0.0.8
 pylacrosse==0.4
 
 # homeassistant.components.lamarzocco
-pylamarzocco==2.6.0
+pylamarzocco==2.6.1
 
 # homeassistant.components.lastfm
 pylast==7.2.0
@@ -3216,7 +3216,7 @@ snapcast==2.3.8
 soco==0.32.6
 
 # homeassistant.components.sofar
-sofar-modbus==0.33.2
+sofar-modbus==0.34.0
 
 # homeassistant.components.solaredge
 solaredge-web==0.5.1

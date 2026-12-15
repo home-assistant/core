@@ -58,7 +58,13 @@ from .const import (
 from .coordinator import ViCareCoordinator
 from .services import async_setup_services
 from .types import ViCareConfigEntry, ViCareData, ViCareDevice
-from .utils import get_device_identifier, get_device_name, get_device_serial, get_rooms
+from .utils import (
+    get_circuits,
+    get_device_identifier,
+    get_device_name,
+    get_device_serial,
+    get_rooms,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -223,7 +229,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ViCareConfigEntry) -> No
         await coordinator.async_config_entry_first_refresh()
 
     await _async_register_zigbee_gateway_devices(hass, entry)
-    await _async_register_room_control_devices(hass, entry)
+    await _async_register_parent_devices(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -258,15 +264,24 @@ async def _async_register_zigbee_gateway_devices(
         )
 
 
-async def _async_register_room_control_devices(
+def _has_child_devices(device: ViCareDevice) -> bool:
+    """Return whether the device has rooms or heating circuits."""
+    if isinstance(device.api, RoomControl):
+        return bool(get_rooms(device.api))
+    return bool(get_circuits(device.api))
+
+
+async def _async_register_parent_devices(
     hass: HomeAssistant, entry: ViCareConfigEntry
 ) -> None:
-    """Register room controls, which may have no entity, before their rooms."""
+    """Register devices before their rooms and heating circuits.
+
+    A room control may have no entity of its own, and a platform may add a
+    circuit entity before any entity of the device itself.
+    """
     device_registry = dr.async_get(hass)
     for device in entry.runtime_data.devices:
-        if not isinstance(device.api, RoomControl):
-            continue
-        if not await hass.async_add_executor_job(get_rooms, device.api):
+        if not await hass.async_add_executor_job(_has_child_devices, device):
             continue
         model = device.config.getModel().replace("_", " ")
         device_registry.async_get_or_create(
