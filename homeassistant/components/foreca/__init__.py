@@ -50,18 +50,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ForecaConfigEntry) -> No
             hass, entry, subentry, client
         )
         await precipitation_totals.async_refresh()
-        location = coordinators[subentry.subentry_id] = ForecaLocationCoordinators(
+        coordinators[subentry.subentry_id] = ForecaLocationCoordinators(
             weather=weather,
             observation=observation,
             air_quality=air_quality,
             precipitation_totals=precipitation_totals,
         )
-        if subentry.data.get(CONF_TRACK_HOME):
-            entry.async_on_unload(location.async_follow_home(hass))
 
     entry.runtime_data = coordinators
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # A settled home refreshes only the data entities listen to, so following
+    # starts once the entities exist.
+    for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_LOCATION):
+        if subentry.data.get(CONF_TRACK_HOME):
+            location = coordinators[subentry.subentry_id]
+            entry.async_on_unload(location.async_follow_home(hass))
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ForecaConfigEntry) -> None:
