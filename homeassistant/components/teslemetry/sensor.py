@@ -6,9 +6,13 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, override
 
-from aiopowerwall import component_float, current_power, pv_string_current
 from tesla_fleet_api import firmware_at_least
 from tesla_fleet_api.const import Scope
+from tesla_fleet_api.tesla.powerwall import (
+    component_float,
+    current_power,
+    pv_string_current,
+)
 from teslemetry_stream import TeslemetryStream, TeslemetryStreamVehicle
 from teslemetry_stream.const import CreditsEvent
 
@@ -1585,6 +1589,7 @@ ENERGY_LIVE_DESCRIPTIONS: tuple[TeslemetryEnergySensorEntityDescription, ...] = 
         suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
         suggested_display_precision=2,
         device_class=SensorDeviceClass.POWER,
+        value_fn=lambda value: value or 0,
     ),
     TeslemetryEnergySensorEntityDescription(
         key="generator_power",
@@ -1798,6 +1803,10 @@ async def async_setup_entry(
         or (
             description.key == "percentage_charged"
             and energysite.info_coordinator.data.get("components_battery")
+        )
+        or (
+            description.key == "grid_services_power"
+            and energysite.info_coordinator.data.get("components_grid_services_enabled")
         )
     )
 

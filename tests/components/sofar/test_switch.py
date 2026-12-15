@@ -15,15 +15,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sofar.const import DOMAIN, PACKS_SCAN_INTERVAL
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -75,8 +68,8 @@ async def test_pv_entities(
 @pytest.mark.parametrize(
     ("remote_on", "service", "initial", "final"),
     [
-        pytest.param(False, SERVICE_TURN_ON, STATE_OFF, STATE_ON, id="turn_on"),
-        pytest.param(True, SERVICE_TURN_OFF, STATE_ON, STATE_OFF, id="turn_off"),
+        pytest.param(False, SwitchService.TURN_ON, STATE_OFF, STATE_ON, id="turn_on"),
+        pytest.param(True, SwitchService.TURN_OFF, STATE_ON, STATE_OFF, id="turn_off"),
     ],
 )
 async def test_remote_switch_toggle(
@@ -99,7 +92,7 @@ async def test_remote_switch_toggle(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert (state := hass.states.get(entity_id)) is not None
@@ -120,7 +113,7 @@ async def test_turn_on_modbus_error(
     with pytest.raises(ModbusError, match="busy"):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )

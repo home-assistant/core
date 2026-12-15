@@ -13,7 +13,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import nws
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.nws.const import (
     DEFAULT_SCAN_INTERVAL,
@@ -23,7 +23,7 @@ from homeassistant.components.weather import (
     ATTR_CONDITION_CLEAR_NIGHT,
     ATTR_CONDITION_SUNNY,
     DOMAIN as WEATHER_DOMAIN,
-    SERVICE_GET_FORECASTS,
+    WeatherService,
 )
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -300,7 +300,7 @@ async def test_entity_refresh(hass: HomeAssistant, mock_simple_nws, no_sensor) -
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {"entity_id": "weather.nws_35_75_abc"},
         blocking=True,
     )
@@ -356,7 +356,7 @@ async def test_new_config_entry(
 @pytest.mark.parametrize(
     ("service"),
     [
-        SERVICE_GET_FORECASTS,
+        WeatherService.GET_FORECASTS,
     ],
 )
 async def test_forecast_service(

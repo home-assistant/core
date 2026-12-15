@@ -17,14 +17,20 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.datetime import ATTR_DATETIME, DOMAIN as DATETIME_DOMAIN
-from homeassistant.components.engie_be.const import VEHICLES_SCAN_INTERVAL
+from homeassistant.components.engie_be.const import (
+    DOMAIN,
+    RELATIONS_SCAN_INTERVAL,
+    VEHICLES_SCAN_INTERVAL,
+)
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from .conftest import (
     VEHICLE_ID,
@@ -421,3 +427,58 @@ async def test_entity_added_after_failed_setup_refresh(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID) is not None
+
+
+async def test_vehicle_device_kept_on_relations_poll(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the household sync does not remove the vehicle device."""
+    await setup_entry(hass, mock_config_entry)
+
+    freezer.tick(RELATIONS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+    )
+    assert hass.states.get(ENTITY_ID) is not None
+
+
+async def test_remove_vehicle_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a vehicle device can only be removed once its session is gone."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_entry(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+    )
+    assert device is not None
+    ws_client = await hass_ws_client(hass)
+
+    response = await ws_client.remove_device(device.id)
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "This vehicle still has a Smart Charge session at ENGIE. It can be removed"
+        " once the session is gone"
+    )
+
+    mock_engie_client.return_value.async_get_latest_charging_session_charge_settings.side_effect = EngieBeCommunicationError(
+        "not found", status=404
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    response = await ws_client.remove_device(device.id)
+    assert response["success"]
+    assert device_registry.async_get(device.id) is None

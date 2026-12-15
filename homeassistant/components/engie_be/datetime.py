@@ -19,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, DOMAIN, MAX_DEPARTURE_AHEAD
+from .const import ATTRIBUTION, DOMAIN, MAX_DEPARTURE_AHEAD, VEHICLE_DEVICE_PREFIX
 from .coordinator import EngieBeVehicleData, EngieBeVehiclesCoordinator
 
 if TYPE_CHECKING:
@@ -73,7 +73,7 @@ class EngieBeDepartureTime(
         vehicle = coordinator.data[vehicle_id].vehicle
         self._attr_unique_id = f"{vehicle_id}_departure_time"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"vehicle_{vehicle_id}")},
+            identifiers={(DOMAIN, f"{VEHICLE_DEVICE_PREFIX}{vehicle_id}")},
             manufacturer=vehicle.brand_name,
             model=vehicle.model_name,
             name=vehicle.display_name or vehicle.model_name,

@@ -15,6 +15,7 @@ from voip_utils import (
     VoipDatagramProtocol,
 )
 
+from homeassistant.components import conversation
 from homeassistant.components.assist_pipeline import (
     Pipeline,
     PipelineNotFound,
@@ -22,7 +23,7 @@ from homeassistant.components.assist_pipeline import (
     select as pipeline_select,
 )
 from homeassistant.const import __version__
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .const import CHANNELS, DOMAIN, RATE, RTP_AUDIO_SETTINGS, WIDTH
 
@@ -30,6 +31,24 @@ if TYPE_CHECKING:
     from .devices import VoIPDevices
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@callback
+def _pipeline_handles_audio(hass: HomeAssistant, pipeline: Pipeline) -> bool:
+    """Return whether the pipeline can hear the caller and speak a response."""
+    if pipeline.stt_engine is not None and pipeline.tts_engine is not None:
+        return True
+
+    # A conversation entity that hears and speaks itself runs without engines,
+    # but not with only one
+    if pipeline.stt_engine is not None or pipeline.tts_engine is not None:
+        return False
+    agent_info = conversation.async_get_agent_info(hass, pipeline.conversation_engine)
+    return (
+        agent_info is not None
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
+    )
 
 
 def make_protocol(
@@ -47,11 +66,7 @@ def make_protocol(
     except PipelineNotFound:
         pipeline = None
 
-    if (
-        (pipeline is None)
-        or (pipeline.stt_engine is None)
-        or (pipeline.tts_engine is None)
-    ):
+    if pipeline is None or not _pipeline_handles_audio(hass, pipeline):
         # Play pre-recorded message instead of failing
         return PreRecordMessageProtocol(
             hass,
