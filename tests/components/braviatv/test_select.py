@@ -18,7 +18,7 @@ from homeassistant.components.braviatv.coordinator import (
     POWER_SAVING_MODE_SETTLE_TIME,
     SCAN_INTERVAL,
 )
-from homeassistant.components.media_player import ATTR_INPUT_SOURCE
+from homeassistant.components.media_player import MediaPlayerEntityStateAttribute
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectService,
@@ -108,7 +108,7 @@ async def test_select_not_supported(
     assert entity_registry.async_get(ENTITY_ID) is None
     state = hass.states.get("media_player.bravia_tv_model")
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE] == "HDMI 1"
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "HDMI 1"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
