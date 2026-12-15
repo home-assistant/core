@@ -621,6 +621,54 @@ class ControllerEvents:
             lambda: defaultdict(set)
         )
         self.node_events = NodeEvents(hass, self)
+        self._pending_areas: set[str] = set()
+        self.config_entry.async_on_unload(
+            hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._async_cancel_pending_area
+            )
+        )
+
+    @callback
+    def _async_cancel_pending_area(
+        self, event: Event[dr.EventDeviceRegistryUpdatedData]
+    ) -> None:
+        """Respect area edits during inclusion, even if the area was cleared."""
+        data = event.data
+        device_id = data["device_id"]
+        if data["action"] == "remove":
+            self._pending_areas.discard(device_id)
+            self._set_placeholder_area_cleared(device_id, False)
+            return
+        if data["action"] != "update" or "area_id" not in data["changes"]:
+            return
+
+        self._pending_areas.discard(device_id)
+        device = self.dev_reg.async_get(device_id)
+        if (
+            device
+            and device.config_entry_id == self.config_entry.entry_id
+            and any(
+                domain == DOMAIN and identifier.startswith("provision_")
+                for domain, identifier in device.identifiers
+            )
+        ):
+            self._set_placeholder_area_cleared(device_id, device.area_id is None)
+
+    @callback
+    def _set_placeholder_area_cleared(self, device_id: str, cleared: bool) -> None:
+        """Remember explicit clears across restarts until SmartStart inclusion."""
+        entry = self.config_entry
+        ids = entry.data.get("cleared_smart_start_areas", ())
+        if (device_id in ids) == cleared:
+            return
+        data = dict(entry.data)
+        if cleared:
+            data["cleared_smart_start_areas"] = [*ids, device_id]
+        elif len(ids) == 1:
+            del data["cleared_smart_start_areas"]
+        else:
+            data["cleared_smart_start_areas"] = [i for i in ids if i != device_id]
+        self.hass.config_entries.async_update_entry(entry, data=data)
 
     @callback
     def remove_device(self, device: dr.AnyDeviceEntry) -> None:
@@ -646,6 +694,11 @@ class ControllerEvents:
         )
 
         await self.async_check_pre_provisioned_device(node)
+
+        # Status and ping entities can register the device before discovery.
+        new_node = not node.ready and not self.dev_reg.async_get_device_by_identifier(
+            get_device_id(self.driver_events.driver, node), self.config_entry.entry_id
+        )
 
         if node.is_controller_node:
             # Create a controller status sensor for each device
@@ -696,7 +749,9 @@ class ControllerEvents:
 
         # we do submit the node to device registry so user has
         # some visual feedback that something is (in the process of) being added
-        await self.async_register_node_in_dev_reg(node)
+        device = await self.async_register_node_in_dev_reg(node)
+        if new_node and device.area_id is None:
+            self._pending_areas.add(device.id)
 
     @callback
     def async_on_node_removed(self, event: dict) -> None:
@@ -710,6 +765,7 @@ class ControllerEvents:
         )
         # We assert because we know the device exists
         assert device
+        self._pending_areas.discard(device.id)
         if reason in (RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED):
             self.discovered_value_ids.pop(device.id, None)
 
@@ -828,6 +884,13 @@ class ControllerEvents:
                     pre_provisioned_device.id,
                     new_identifiers=new_identifiers,
                 )
+                if (
+                    pre_provisioned_device.area_id is None
+                    and pre_provisioned_device.id
+                    not in self.config_entry.data.get("cleared_smart_start_areas", ())
+                ):
+                    self._pending_areas.add(pre_provisioned_device.id)
+                self._set_placeholder_area_cleared(pre_provisioned_device.id, False)
 
     async def async_register_node_in_dev_reg(self, node: ZwaveNode) -> dr.DeviceEntry:
         """Register node in dev reg."""
@@ -903,6 +966,15 @@ class ControllerEvents:
             suggested_area=node.location or Undefined,
             via_device_id=via_device_id,
         )
+
+        # The registry only applies suggested_area when creating a device.
+        if node.ready and device.id in self._pending_areas:
+            self._pending_areas.remove(device.id)
+            if device.area_id is None and node.location:
+                area = ar.async_get(self.hass).async_get_or_create(node.location)
+                updated = self.dev_reg.async_update_device(device.id, area_id=area.id)
+                assert updated is not None
+                device = updated
 
         async_dispatcher_send(self.hass, EVENT_DEVICE_ADDED_TO_REGISTRY, device)
 

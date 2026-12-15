@@ -2040,6 +2040,202 @@ async def test_suggested_area(
     assert device.area_id is not None
 
 
+@pytest.mark.parametrize(
+    ("location_at_add", "edit", "expected_area"),
+    [
+        pytest.param(True, None, "front_yard", id="location-at-add"),
+        pytest.param(False, None, "front_yard", id="location-at-ready"),
+        pytest.param(False, "assign", "kitchen", id="manual-area"),
+        pytest.param(False, "clear", None, id="cleared-area"),
+        pytest.param(False, "rename", "front_yard", id="renamed"),
+    ],
+)
+async def test_suggested_area_on_reinclusion(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    hank_binary_switch_state: NodeDataType,
+    location_at_add: bool,
+    edit: str | None,
+    expected_area: str | None,
+) -> None:
+    """Re-include a switch whose location may arrive only after the interview."""
+    driver = client.driver
+    state = deepcopy(hank_binary_switch_state)
+    state["name"] = "Christmas Lights"
+    state["location"] = "Front Yard"
+    driver.controller.nodes[state["nodeId"]] = Node(client, state)
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.front_yard_christmas_lights")
+
+    driver.receive_event(
+        Event(
+            "node removed",
+            {
+                "source": "controller",
+                "event": "node removed",
+                "node": state,
+                "reason": 0,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    assert not hass.states.get("switch.front_yard_christmas_lights")
+
+    # Exclusion and re-inclusion assign the same physical switch a new node ID.
+    node_id = state["nodeId"] + 1
+    state["nodeId"] = state["endpoints"][0]["nodeId"] = node_id
+    pending = deepcopy(state)
+    pending["ready"] = False
+    pending["values"] = []
+    if not location_at_add:
+        del pending["location"]
+    driver.receive_event(
+        Event(
+            "node added",
+            {
+                "source": "controller",
+                "event": "node added",
+                "node": pending,
+                "result": {},
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    node = driver.controller.nodes[node_id]
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(driver, node), entry.entry_id
+    )
+    assert device
+    assert device.area_id == ("front_yard" if location_at_add else None)
+    if edit == "rename":
+        device_registry.async_update_device(device.id, name_by_user="Garden Lights")
+    elif edit:
+        kitchen = area_registry.async_create("Kitchen")
+        device_registry.async_update_device(device.id, area_id=kitchen.id)
+        if edit == "clear":
+            device_registry.async_update_device(device.id, area_id=None)
+
+    driver.receive_event(
+        Event(
+            "ready",
+            {"source": "node", "event": "ready", "nodeId": node_id, "nodeState": state},
+        )
+    )
+    await hass.async_block_till_done()
+    assert node.location == "Front Yard"
+    updated = device_registry.async_get(device.id)
+    assert updated
+    assert updated.area_id == expected_area
+    prefix = f"{expected_area}_" if expected_area else ""
+    name = "garden_lights" if edit == "rename" else "christmas_lights"
+    assert hass.states.get(f"switch.{prefix}{name}")
+
+
+@pytest.mark.parametrize(
+    ("initial_area", "clear", "expected_area"),
+    [
+        pytest.param(False, False, "front_yard", id="unassigned"),
+        pytest.param(True, False, "kitchen", id="assigned"),
+        pytest.param(True, True, None, id="cleared-before-inclusion"),
+        pytest.param(False, True, None, id="assigned-then-cleared-before-inclusion"),
+    ],
+)
+async def test_smart_start_late_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    hank_binary_switch_state: NodeDataType,
+    initial_area: bool,
+    clear: bool,
+    expected_area: str | None,
+) -> None:
+    """Use the interview location only if the placeholder area was never set."""
+    device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={(DOMAIN, "provision_test")},
+    )
+    device_registry.async_update_device(
+        device.id,
+        name_by_user="Porch Light",
+        area_id=area_registry.async_create("Kitchen").id if initial_area else None,
+    )
+    if clear:
+        if not initial_area:
+            device_registry.async_update_device(
+                device.id, area_id=area_registry.async_create("Kitchen").id
+            )
+        device_registry.async_update_device(device.id, area_id=None)
+        await hass.async_block_till_done()
+        assert device.id in integration.data["cleared_smart_start_areas"]
+
+    provisioning = ProvisioningEntry.from_dict(
+        {
+            "dsk": "test",
+            "securityClasses": [SecurityClass.S2_UNAUTHENTICATED],
+            "device_id": device.id,
+        }
+    )
+    # On reload, the controller must still list the pending SmartStart device.
+    with patch(
+        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
+        return_value=[provisioning],
+    ):
+        await hass.config_entries.async_reload(integration.entry_id)
+        await hass.async_block_till_done()
+    assert integration.state is ConfigEntryState.LOADED
+    assert device_registry.async_get(device.id)
+    if clear:
+        assert device.id in integration.data["cleared_smart_start_areas"]
+
+    state = deepcopy(hank_binary_switch_state)
+    pending = deepcopy(state)
+    pending["ready"] = False
+    pending["values"] = []
+    with patch(
+        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry",
+        return_value=provisioning,
+    ):
+        client.driver.receive_event(
+            Event(
+                "node added",
+                {
+                    "source": "controller",
+                    "event": "node added",
+                    "node": pending,
+                    "result": {},
+                },
+            )
+        )
+        await hass.async_block_till_done()
+
+    state["location"] = "Front Yard"
+    client.driver.receive_event(
+        Event(
+            "ready",
+            {
+                "source": "node",
+                "event": "ready",
+                "nodeId": state["nodeId"],
+                "nodeState": state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    updated = device_registry.async_get(device.id)
+    assert updated
+    assert updated.area_id == expected_area
+    prefix = f"{expected_area}_" if expected_area else ""
+    assert hass.states.get(f"switch.{prefix}porch_light")
+    assert "cleared_smart_start_areas" not in integration.data
+
+
 async def test_node_removed(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
