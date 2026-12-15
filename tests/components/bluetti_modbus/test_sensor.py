@@ -34,8 +34,7 @@ async def test_sensors(
     snapshot: SnapshotAssertion,
 ) -> None:
     """All sensor entities and their states match the snapshot."""
-    with patch("homeassistant.components.bluetti_modbus.PLATFORMS", [Platform.SENSOR]):
-        await setup_integration(hass, mock_config_entry)
+    await setup_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
