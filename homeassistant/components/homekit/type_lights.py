@@ -501,19 +501,7 @@ class Light(HomeAccessory):
         # Read before an On in this batch arms the flag again.
         turn_on_was_pending = bool(slot.pending_turn_on)
         if wants_turn_on:
-            # A light that is already on sends no state event to confirm the
-            # request. An Off the entity has not confirmed yet means the state
-            # still reads on although the light is about to go off, unless that
-            # Off was never sent. A repeated On keeps what is pending.
-            if entity_on and slot.holds_unsent_turn_off_only:
-                slot.pending_turn_on.clear()
-            elif slot.pending_turn_on or not entity_on or slot.turn_off_blocks_curve:
-                slot.pending_turn_on.set()
-            # A newer turn-on supersedes an off that was still waiting for the
-            # entity: an on state never clears it.
-            slot.forget_turn_off()
-            slot.turn_on_token += 1
-            turn_on_token = slot.turn_on_token
+            turn_on_token = slot.request_turn_on(entity_on=entity_on)
 
         if CHAR_BRIGHTNESS in char_values:
             if char_values[CHAR_BRIGHTNESS] == 0:

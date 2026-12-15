@@ -311,6 +311,55 @@ async def test_a_forgotten_turn_off_blocks_nothing(slot: LightCommandSlot) -> No
     assert not slot.in_use
 
 
+@pytest.mark.parametrize(
+    ("entity_on", "is_pending"),
+    [pytest.param(False, True, id="off"), pytest.param(True, False, id="on")],
+)
+async def test_a_turn_on_waits_for_a_light_that_reads_off(
+    slot: LightCommandSlot, entity_on: bool, is_pending: bool
+) -> None:
+    """A light already on sends nothing to confirm it."""
+    slot.request_turn_on(entity_on=entity_on)
+
+    assert bool(slot.pending_turn_on) is is_pending
+    slot.pending_turn_on.clear()
+
+
+async def test_a_turn_on_waits_while_an_off_may_still_land(
+    slot: LightCommandSlot,
+) -> None:
+    """The on state is stale, and the newer request drops the Off."""
+    slot.request_turn_off(confirmable=True)
+    slot.request_turn_on(entity_on=True)
+
+    assert slot.pending_turn_on
+    assert not slot.turn_off_blocks_colour
+    assert not slot.turn_off_blocks_curve
+    slot.pending_turn_on.clear()
+
+
+async def test_an_off_that_was_never_sent_leaves_nothing_to_confirm(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """The light never stopped being on."""
+    slot.submit(_brightness(10))
+    slot.request_turn_off(confirmable=True)
+    slot.submit(_turn_off())
+    slot.request_turn_on(entity_on=True)
+
+    assert not slot.pending_turn_on
+    await light.finish_all()
+
+
+async def test_each_turn_on_has_its_own_token(slot: LightCommandSlot) -> None:
+    """A late failure of an older On can be told apart."""
+    first_token = slot.request_turn_on(entity_on=True)
+    second_token = slot.request_turn_on(entity_on=True)
+
+    assert first_token != second_token
+    assert slot.turn_on_token == second_token
+
+
 async def test_each_turn_off_has_its_own_token(slot: LightCommandSlot) -> None:
     """A late result of an older Off can be told apart."""
     first_token = slot.request_turn_off(confirmable=True)

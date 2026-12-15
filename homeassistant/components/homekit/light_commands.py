@@ -172,6 +172,20 @@ class LightCommandSlot:
         )
 
     @callback
+    def request_turn_on(self, *, entity_on: bool) -> int:
+        """Expect the light to confirm a turn-on and return its token."""
+        # A light already on confirms nothing, unless an Off that was sent
+        # still makes its state stale. A repeated On keeps what is pending.
+        if entity_on and self.holds_unsent_turn_off_only:
+            self.pending_turn_on.clear()
+        elif self.pending_turn_on or not entity_on or self.turn_off_blocks_curve:
+            self.pending_turn_on.set()
+        # An on state never clears an Off that waits for its confirmation.
+        self.forget_turn_off()
+        self.turn_on_token += 1
+        return self.turn_on_token
+
+    @callback
     def request_turn_off(self, *, confirmable: bool) -> int:
         """Start the guards of a turn-off and return its token.
 
