@@ -1,7 +1,7 @@
 {
   "config": {
     "abort": {
-      "wrong_account": "The credentials are for a different account; use those of the account that was set up"
+      "unique_id_mismatch": "The credentials are for a different account; use those of the account that was set up"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",

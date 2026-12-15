@@ -228,6 +228,6 @@ async def test_reauth_flow_wrong_account(
         )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "wrong_account"
+    assert result["reason"] == "unique_id_mismatch"
     assert entry.data == config
     assert hass_storage[DOMAIN] == CACHED_TOKENS

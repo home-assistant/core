@@ -159,7 +159,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if error is None:
                 await self.async_set_unique_id(user_id)
-                self._abort_if_unique_id_mismatch(reason="wrong_account")
+                self._abort_if_unique_id_mismatch()
                 await self._token_manager.save_cache_to_store()
                 return self.async_update_reload_and_abort(
                     entry, data_updates=user_input
