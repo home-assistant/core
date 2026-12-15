@@ -40,11 +40,8 @@ CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
 # change.
 NODE_DEVICE_CLUSTER_IDS: set[int] = {EveCluster.id}
 
-# Electrical measurement clusters whose entities stay on the node device, also
-# on an endpoint that splits into a child device, when that endpoint's Power
-# Topology cluster reports the Node Topology feature (see `_has_node_topology`).
-# E.g. a multi-relay module whose only Electrical Sensor endpoint, measuring the
-# whole module, also hosts one of its relays.
+# Electrical measurement clusters whose entities stay on the node device when
+# the endpoint's Power Topology reports Node Topology, see `_has_node_topology`.
 ELECTRICAL_MEASUREMENT_CLUSTER_IDS: set[int] = {
     clusters.ElectricalPowerMeasurement.id,
     clusters.ElectricalEnergyMeasurement.id,
