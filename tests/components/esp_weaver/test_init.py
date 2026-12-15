@@ -1,9 +1,11 @@
 """Tests for setting up and unloading an ESP-Weaver config entry."""
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aioespweaver.client.device_api import ESPWeaverApi
 from aioespweaver.exceptions import DeviceConnectionError
 from aioespweaver.identity import entity_unique_id
 from freezegun.api import FrozenDateTimeFactory
@@ -11,7 +13,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.esp_weaver.const import DOMAIN
+from homeassistant.components.esp_weaver.const import CONF_NODE_ID, DOMAIN
+from homeassistant.components.esp_weaver.data import DATA_KEY
 from homeassistant.components.esp_weaver.profiles import OPTION_PROFILE, STORAGE_KEY
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
@@ -383,3 +386,102 @@ async def test_stored_profile_that_no_longer_passes_the_schema(
     assert hass_storage[STORAGE_KEY]["data"]["products"] == {
         "espressif/lightbulb@0": record
     }
+
+
+@pytest.mark.usefixtures("mock_client")
+async def test_concurrent_unload_keeps_shared_api_until_last_teardown(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that concurrent unloads keep the shared API alive until the last finishes."""
+    second_node_id = "node456"
+    second_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=second_node_id,
+        title="Floor lamp",
+        data={**mock_config_entry.data, CONF_NODE_ID: second_node_id},
+        options=dict(mock_config_entry.options),
+    )
+    await setup_integration(hass, mock_config_entry)
+    await setup_integration(hass, second_entry)
+
+    api = hass.data[DATA_KEY].api
+    assert api is not None
+
+    second_entered = asyncio.Event()
+    allow_second_finish = asyncio.Event()
+    original_unregister = ESPWeaverApi.unregister_device
+
+    async def gated_unregister(self: ESPWeaverApi, node_id: str) -> None:
+        if node_id == second_node_id:
+            second_entered.set()
+            await allow_second_finish.wait()
+        await original_unregister(self, node_id)
+
+    with (
+        patch.object(ESPWeaverApi, "unregister_device", gated_unregister),
+        patch.object(api, "cleanup", wraps=api.cleanup) as cleanup_spy,
+    ):
+        second_unload = asyncio.create_task(
+            hass.config_entries.async_unload(second_entry.entry_id)
+        )
+        await second_entered.wait()
+
+        first_result = await hass.config_entries.async_unload(
+            mock_config_entry.entry_id
+        )
+        assert first_result is True
+        cleanup_spy.assert_not_awaited()
+        assert DATA_KEY in hass.data
+
+        allow_second_finish.set()
+        second_result = await second_unload
+        assert second_result is True
+        cleanup_spy.assert_awaited_once()
+        assert DATA_KEY not in hass.data
+
+
+@pytest.mark.usefixtures("mock_client")
+async def test_setup_during_api_cleanup_uses_fresh_domain_data(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that domain data is dropped before awaiting API cleanup."""
+    second_node_id = "node456"
+    second_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=second_node_id,
+        title="Floor lamp",
+        data={**mock_config_entry.data, CONF_NODE_ID: second_node_id},
+        options=dict(mock_config_entry.options),
+    )
+    await setup_integration(hass, mock_config_entry)
+    closing_api = hass.data[DATA_KEY].api
+    assert closing_api is not None
+
+    cleanup_started = asyncio.Event()
+    allow_cleanup_finish = asyncio.Event()
+    original_cleanup = closing_api.cleanup
+
+    async def gated_cleanup() -> None:
+        cleanup_started.set()
+        await allow_cleanup_finish.wait()
+        await original_cleanup()
+
+    with patch.object(closing_api, "cleanup", side_effect=gated_cleanup):
+        unload_task = asyncio.create_task(
+            hass.config_entries.async_unload(mock_config_entry.entry_id)
+        )
+        await cleanup_started.wait()
+
+        assert DATA_KEY not in hass.data
+
+        await setup_integration(hass, second_entry)
+        fresh_data = hass.data[DATA_KEY]
+        assert fresh_data.api is not None
+        assert fresh_data.api is not closing_api
+
+        allow_cleanup_finish.set()
+        assert await unload_task is True
+
+    assert second_entry.state is ConfigEntryState.LOADED
+    assert hass.data[DATA_KEY] is fresh_data
+    assert fresh_data.api_owners == {second_entry.entry_id}

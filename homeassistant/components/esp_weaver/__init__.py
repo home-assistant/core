@@ -10,7 +10,7 @@ from aioespweaver.profiles import DeviceIdentity, EntityBinding, resolve_binding
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import (
@@ -22,13 +22,7 @@ from .const import (
 )
 from .coordinator import ESPConfigEntry, ESPDataUpdateCoordinator
 from .data import DATA_KEY, DomainData, domain_data, drop_domain_data
-from .host import (
-    HomeAssistantHost,
-    active_entries,
-    entry_for_node,
-    fire_property_events,
-    waiting_entries,
-)
+from .host import HomeAssistantHost, entry_for_node, fire_property_events
 from .profiles import (
     async_prune_store,
     async_registry_for_candidate,
@@ -49,15 +43,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ESPConfigEntry) -> None:
     """
     node_id = entry.data[CONF_NODE_ID]
 
-    data = domain_data(hass)
-    api = await _get_or_create_api(hass, data)
-
     # Only the content the device was bound to; nothing is substituted. Without
     # it this raises ConfigEntryError and the entry fails to set up. The same
     # content is read for what the device page says the device is.
-    product = await async_stored_product_for_entry(hass, entry)
-    await async_registry_for_candidate(hass, product)
+    try:
+        product = await async_stored_product_for_entry(hass, entry)
+        await async_registry_for_candidate(hass, product)
+    except ConfigEntryError:
+        await _async_release_owner(hass, entry.entry_id)
+        raise
+
     identity = DeviceIdentity.of(node_id, product, hass.config.language)
+
+    data = domain_data(hass)
+    api = await _get_or_create_api(hass, data)
+    data.api_owners.add(entry.entry_id)
 
     properties = await _async_read_node(hass, entry, api)
 
@@ -72,7 +72,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ESPConfigEntry) -> None:
     entry.runtime_data = coordinator
     _register_device(hass, entry, node_id, identity)
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        await _async_release_owner(hass, entry.entry_id)
+        raise
 
     # Nothing from here on may raise: Home Assistant does not unload forwarded
     # platforms when setup fails, so a retry would forward them twice and
@@ -153,28 +157,19 @@ def _async_release_when_disabled(hass: HomeAssistant, entry: ESPConfigEntry) -> 
         hass.loop.call_soon(stop_watching)
         if entry.state is ConfigEntryState.NOT_LOADED and entry.disabled_by:
             hass.async_create_task(
-                _async_release_if_unused(hass), f"{DOMAIN} release device API"
+                _async_release_owner(hass, entry.entry_id),
+                f"{DOMAIN} release device API",
             )
 
     stop_watching = entry.async_on_state_change(_state_changed)
 
 
-def _in_use(hass: HomeAssistant, besides: ESPConfigEntry | None = None) -> bool:
-    """Say whether any entry, other than ``besides``, needs the device API.
-
-    One that is set up or setting up shares it, and one whose node did not
-    answer is listened for on its mDNS browser. An entry that failed for
-    good, or was unloaded or disabled, holds nothing.
-    """
-    return any(
-        besides is None or other.entry_id != besides.entry_id
-        for other in (*active_entries(hass), *waiting_entries(hass))
-    )
-
-
-async def _async_release_if_unused(hass: HomeAssistant) -> None:
-    """Drop the device API and the profile caches if no entry needs them."""
-    if _in_use(hass) or (data := hass.data.get(DATA_KEY)) is None:
+async def _async_release_owner(hass: HomeAssistant, entry_id: str) -> None:
+    """Release an entry's claim on the shared API, cleaning up after the last."""
+    if (data := hass.data.get(DATA_KEY)) is None:
+        return
+    data.api_owners.discard(entry_id)
+    if data.api_owners:
         return
     # Forgotten before the API is closed, which takes a while: an entry set
     # up in the meantime starts from nothing rather than on what is closing.
@@ -254,8 +249,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ESPConfigEntry) -> None
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
     node_id = entry.data[CONF_NODE_ID]
-    data = domain_data(hass)
-    api = data.api
+    data = hass.data.get(DATA_KEY)
+    api = data.api if data is not None else None
 
     # The coordinator stops before its device goes: a reconnection attempt
     # still running would otherwise find the registry empty under it.
@@ -268,8 +263,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ESPConfigEntry) -> None
             # Said out loud, but not allowed to stop the rest of the teardown.
             _LOGGER.error("Error unregistering device %s: %s", node_id, err)
 
-    if not _in_use(hass, besides=entry):
-        await _cleanup_integration(hass, api)
+    await _async_release_owner(hass, entry.entry_id)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ESPConfigEntry) -> None:
@@ -279,14 +273,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: ESPConfigEntry) -> None
     was kept for it is let go of here.
     """
     await async_prune_store(hass)
-    await _async_release_if_unused(hass)
-
-
-async def _cleanup_integration(
-    hass: HomeAssistant,
-    api: ESPWeaverApi | None,
-) -> None:
-    """Drop the device API and profile caches once no entry needs them."""
-    if api:
-        await api.cleanup()
-    drop_domain_data(hass)
+    await _async_release_owner(hass, entry.entry_id)

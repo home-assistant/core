@@ -24,7 +24,7 @@ def profile_dir(tmp_path: Path) -> Generator[Path]:
         vendor,
     )
     (vendor / "broken.yaml").write_text("version: 1\nvendor: [", encoding="utf-8")
-    (vendor / "codepage.yaml").write_bytes("vendor: caf\xe9".encode("latin-1"))
+    (vendor / "codepage.yaml").write_bytes("vendor: \xe9".encode("latin-1"))
     (vendor / ".backup.yaml").write_text("", encoding="utf-8")
     with patch("esp_weaver_profiles.VENDORS_DIR", tmp_path):
         yield tmp_path

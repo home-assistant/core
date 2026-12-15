@@ -192,9 +192,10 @@ class ESPWeaverBindingEntity(ESPWeaverBaseEntity):
         )
 
     async def _resync(self) -> None:
-        """Ask the device for its real state after an optimistic write went wrong.
+        """Ask the device for its real state after a write went wrong.
 
-        Now, not at the next debounced refresh: the wrong value is showing.
+        Now, not at the next debounced refresh: the device may have changed
+        state or gone out of reach.
         """
         await self.coordinator.async_refresh()
 
@@ -245,7 +246,7 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
         return self._binding.commands(values)
 
     async def _apply(self, values: dict[str, Any]) -> None:
-        """Send one combined write and adopt it without waiting for the echo.
+        """Send one combined write and adopt it once the device accepts it.
 
         One write, so a light told to turn on at a brightness never briefly
         shows the old one. Only attributes the device has a parameter for are
@@ -255,9 +256,9 @@ class ESPWeaverCompositeEntity(ESPWeaverBindingEntity):
             HomeAssistantError: If the device can take none of it.
         """
         payload = self._write_payload(values)
+        await self._send(payload)
         self._values.update(self._binding.accepted(values))
         self.async_write_ha_state()
-        await self._send(payload)
 
 
 class ESPWeaverPoweredEntity(ESPWeaverCompositeEntity):

@@ -57,19 +57,6 @@ def entry_for_node(hass: HomeAssistant, node_id: str) -> ESPConfigEntry | None:
     )
 
 
-def waiting_entries(hass: HomeAssistant) -> list[ESPConfigEntry]:
-    """Return the entries whose node did not answer, left for a retry.
-
-    They hold no session, but the mDNS browser is kept for them: their node
-    announcing itself is what sets them up before the retry comes round.
-    """
-    return [
-        entry
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if entry.state is ConfigEntryState.SETUP_RETRY
-    ]
-
-
 def active_entries(hass: HomeAssistant) -> list[ESPConfigEntry]:
     """Return the entries that are set up or setting up.
 

@@ -1,6 +1,6 @@
 """What the integration keeps in ``hass.data``, as one typed object."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant, callback
@@ -20,10 +20,11 @@ class DomainData:
     """What the integration holds for the lifetime of a run.
 
     The device API and the profile caches are shared by every entry, read on
-    first use, and dropped once no entry is set up or waiting for its node.
+    first use, and dropped once no entry owns the API anymore.
     """
 
     api: ESPWeaverApi | None = None
+    api_owners: set[str] = field(default_factory=set)
     store: ProfileStore | None = None
     # The registries already built, over the library's service layer.
     registries: RegistryCache | None = None

@@ -270,6 +270,7 @@ async def test_write_to_a_node_that_is_gone(
         }
     )
 
+    states = async_capture_events(hass, EVENT_STATE_CHANGED)
     with pytest.raises(HomeAssistantError) as raised:
         await hass.services.async_call(
             LIGHT_DOMAIN,
@@ -280,7 +281,8 @@ async def test_write_to_a_node_that_is_gone(
     await hass.async_block_till_done()
 
     assert raised.value.translation_key == "write_failed"
-    assert _state(hass) != STATE_UNAVAILABLE
+    assert states == []
+    assert _state(hass) == STATE_ON
 
     await _pass(hass, GRACE)
 
