@@ -62,12 +62,11 @@ from .const import (
     CONF_MIN_COLOR_TEMP_KELVIN,
     CONF_RGB_BELOW_KELVIN,
     CONF_WARM_RGB_COLOR,
-    DATA_LIGHT_COMMANDS,
     PROP_MAX_VALUE,
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .light_commands import COLOR_ONLY_CHARS, LightCommand, LightCommandSlot
+from .light_commands import COLOR_ONLY_CHARS, LightCommand, async_get_light_command_slot
 from .util import get_min_max
 
 if TYPE_CHECKING:
@@ -169,31 +168,14 @@ class Light(HomeAccessory):
         # temperature. WHITE and RGBW lights also get the characteristic, but
         # with a single value, so there is no curve to follow.
         self._adaptive_lighting_enabled = self._supports_adaptive_lighting(color_modes)
-        # The commands of an adaptive light outlive the accessory: a reload
-        # creates a replacement while a call of the old one may still be in
-        # flight. The other lights send each command on its own, unless they
-        # replace an adaptive one, whose queue has to drain first.
-        slots: dict[tuple[str, str], LightCommandSlot] = self.hass.data.setdefault(
-            DATA_LIGHT_COMMANDS, {}
+        self._light_commands = async_get_light_command_slot(
+            self.hass,
+            self.driver.entry_id,
+            self.entity_id,
+            self._async_run_light_command,
+            self._async_discard_curve,
+            adaptive=self._adaptive_lighting_enabled,
         )
-        slot_key = (self.driver.entry_id, self.entity_id)
-        if (slot := slots.get(slot_key)) is None:
-            slot = LightCommandSlot(
-                self.hass,
-                self._async_run_light_command,
-                self._async_discard_curve,
-            )
-            if self._adaptive_lighting_enabled:
-                slots[slot_key] = slot
-        else:
-            if not self._adaptive_lighting_enabled:
-                # No curve runs here, so its point left behind is not sent.
-                slot.drop_curve()
-            slot.attach(
-                self._async_run_light_command,
-                self._async_discard_curve,
-            )
-        self._light_commands = slot
         if self._adaptive_lighting_enabled:
             self.chars.extend(ADAPTIVE_LIGHTING_CHARS)
 

@@ -9,7 +9,13 @@ from homeassistant.components.light import LightService
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 
-from .const import CHAR_BRIGHTNESS, CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION
+from .const import (
+    CHAR_BRIGHTNESS,
+    CHAR_COLOR_TEMPERATURE,
+    CHAR_HUE,
+    CHAR_SATURATION,
+    DATA_LIGHT_COMMANDS,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -419,3 +425,45 @@ class LightCommandSlot:
                 else waiting.turn_on_token
             ),
         )
+
+
+@callback
+def async_get_light_command_slot(
+    hass: HomeAssistant,
+    entry_id: str,
+    entity_id: str,
+    run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
+    discard_curve: Callable[[], None],
+    *,
+    adaptive: bool,
+) -> LightCommandSlot:
+    """Return the queue of a light for a new accessory."""
+    # The commands of an adaptive light outlive the accessory: a reload
+    # creates a replacement while a call of the old one may still be in
+    # flight. The other lights send each command on its own, unless they
+    # replace an adaptive one, whose queue has to drain first.
+    slots: dict[tuple[str, str], LightCommandSlot] = hass.data.setdefault(
+        DATA_LIGHT_COMMANDS, {}
+    )
+    slot_key = (entry_id, entity_id)
+    if (slot := slots.get(slot_key)) is None:
+        slot = LightCommandSlot(hass, run, discard_curve)
+        if adaptive:
+            slots[slot_key] = slot
+        return slot
+    if not adaptive:
+        # No curve runs here, so its point left behind is not sent.
+        slot.drop_curve()
+    slot.attach(run, discard_curve)
+    return slot
+
+
+@callback
+def async_drop_light_commands(
+    hass: HomeAssistant, entry_id: str, *, keep_in_use: bool
+) -> None:
+    """Forget the light command queues of a config entry."""
+    slots = hass.data.get(DATA_LIGHT_COMMANDS, {})
+    for key, slot in list(slots.items()):
+        if key[0] == entry_id and not (keep_in_use and slot.in_use):
+            del slots[key]
