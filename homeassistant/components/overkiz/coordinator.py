@@ -117,7 +117,6 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._is_local_api = (
             config_entry.data.get(CONF_API_TYPE, APIType.CLOUD) == APIType.LOCAL
         )
-        self._reauth_requested = False
 
         self.is_stateless = all(
             device.identifier.protocol in (Protocol.RTS, Protocol.INTERNAL)
@@ -210,7 +209,6 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         # A local gateway rejects valid tokens for a while after it boots, with
         # the same response it gives for a revoked token. Ask for reauth, but
         # keep polling slowly, as the token may work again on its own.
-        self._reauth_requested = True
         self.config_entry.async_start_reauth(self.hass)
         return UpdateFailed(
             "Gateway rejected the token.",
@@ -219,9 +217,10 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
     def _end_reauth(self) -> None:
         """Drop the reauth request once the token works again on its own."""
-        if not self._reauth_requested:
+        # Also drops a request from a failed setup attempt, made by an
+        # earlier coordinator.
+        if not self._is_local_api:
             return
-        self._reauth_requested = False
         for flow in self.config_entry.async_get_active_flows(
             self.hass, {SOURCE_REAUTH}
         ):

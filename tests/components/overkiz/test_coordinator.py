@@ -283,6 +283,34 @@ async def test_local_token_rejection_asks_for_reauth_until_accepted(
     assert not reauth_issue(issue_registry, mock_local_config_entry)
 
 
+async def test_reauth_from_failed_setup_is_dropped_once_token_works(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_local_config_entry: MockConfigEntry,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A reauth asked for by a failed setup attempt is dropped by the next one."""
+    reject_event_fetch(mock_client)
+    await async_setup_local_integration(hass, mock_local_config_entry, mock_client)
+
+    assert mock_local_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert len(reauth_flows(hass, mock_local_config_entry)) == 1
+
+    accept_token(mock_client)
+    with patch(
+        "homeassistant.components.overkiz.create_local_client",
+        return_value=mock_client,
+    ):
+        await async_poll(hass, freezer, LOCAL_REAUTH_RETRY_INTERVAL)
+        # The retried setup imports the platforms in the executor.
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_local_config_entry.state is ConfigEntryState.LOADED
+    assert not reauth_flows(hass, mock_local_config_entry)
+    assert not reauth_issue(issue_registry, mock_local_config_entry)
+
+
 async def test_rejected_local_token_is_retried_slowly(
     hass: HomeAssistant,
     mock_local_config_entry: MockConfigEntry,
