@@ -205,7 +205,7 @@ aioambient==2024.08.0
 aioanylist==1.0.4
 
 # homeassistant.components.apcupsd
-aioapcaccess==1.0.0
+aioapcaccess==1.1.1
 
 # homeassistant.components.aquacell
 aioaquacell==1.0.0
