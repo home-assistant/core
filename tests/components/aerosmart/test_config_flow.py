@@ -20,7 +20,10 @@ from homeassistant.components.aerosmart.const import (
     TYPE_SERIAL,
     TYPE_TCP,
 )
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -202,15 +205,23 @@ async def test_fractional_connection_values_are_rejected(
     mock_setup_entry.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(OSError("unreachable"), id="unreachable"),
+        pytest.param(ModbusDeviceInUseError("in use"), id="device_in_use"),
+    ],
+)
 @pytest.mark.usefixtures("mock_modbus_unit_ventilation", "mock_modbus_unit_heat_pump")
 async def test_cannot_connect(
     hass: HomeAssistant,
     mock_modbus_api: MockModbusApi,
     mock_setup_entry: AsyncMock,
+    error: Exception,
 ) -> None:
-    """An unreachable unit shows a form error instead of aborting."""
+    """A unit that cannot be reached shows a form error instead of aborting."""
     working_side_effect = mock_modbus_api.temporary_unit.side_effect
-    mock_modbus_api.temporary_unit.side_effect = OSError("unreachable")
+    mock_modbus_api.temporary_unit.side_effect = error
 
     flow_id = await _start_flow(hass, TYPE_TCP)
     result = await hass.config_entries.flow.async_configure(
