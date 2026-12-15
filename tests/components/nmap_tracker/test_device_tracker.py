@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import timedelta
-from threading import Event
+from threading import Event as ThreadingEvent
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
@@ -24,8 +24,9 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     EntityStateAttribute,
 )
-from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.core import CoreState, Event, EventStateChangedData, HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 
 from . import CLIENT_MAC, scan_result
 
@@ -352,7 +353,7 @@ async def test_unload_during_first_scan(
     assert hass.states.get(ENTITY_ID).state == STATE_HOME
 
     scan_started = asyncio.Event()
-    release_scan = Event()
+    release_scan = ThreadingEvent()
 
     def scan_without_client(
         *, hosts: str, arguments: str, timeout: int
@@ -375,4 +376,61 @@ async def test_unload_during_first_scan(
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_other_entry_discovers_client_during_first_scan(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_port_scanner: MagicMock,
+) -> None:
+    """Test a pending first scan does not block another entry's discovery."""
+    await _async_setup_at_startup(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+
+    scan_started = asyncio.Event()
+    release_scan = ThreadingEvent()
+
+    def scan_without_client(
+        *, hosts: str, arguments: str, timeout: int
+    ) -> dict[str, dict[str, object]]:
+        hass.loop.call_soon_threadsafe(scan_started.set)
+        release_scan.wait()
+        return {"scan": {}}
+
+    overlapping_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options=mock_config_entry.options,
+        version=1,
+        minor_version=2,
+    )
+    overlapping_entry.add_to_hass(hass)
+    mock_port_scanner.scan.side_effect = scan_without_client
+    try:
+        assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        async with asyncio.timeout(5):
+            await scan_started.wait()
+
+        mock_port_scanner.scan.side_effect = None
+        state_changed = asyncio.Event()
+
+        async def async_state_changed(event: Event[EventStateChangedData]) -> None:
+            state_changed.set()
+
+        unsubscribe = async_track_state_change_event(
+            hass, ENTITY_ID, async_state_changed
+        )
+        try:
+            assert await hass.config_entries.async_setup(overlapping_entry.entry_id)
+            async with asyncio.timeout(5):
+                await state_changed.wait()
+        finally:
+            unsubscribe()
+    finally:
+        release_scan.set()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == STATE_HOME
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     assert hass.states.get(ENTITY_ID).state == STATE_HOME

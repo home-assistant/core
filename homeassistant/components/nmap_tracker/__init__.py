@@ -249,10 +249,6 @@ class NmapDeviceScanner:
     @callback
     def async_start(self, hass: HomeAssistant) -> None:
         """Start the scanner."""
-        # Keep overlapping scanners from claiming known devices between scan attempts.
-        for mac_address in self._known_mac_addresses:
-            self.devices.config_entry_owner.setdefault(mac_address, self._entry_id)
-
         self._entry.async_on_unload(self._async_stop)
         self._entry.async_on_unload(
             async_track_time_interval(
@@ -303,6 +299,11 @@ class NmapDeviceScanner:
                 await self._async_run_nmap_scan()
             except PortScannerError as ex:
                 _LOGGER.error("Nmap scanning failed: %s", ex)
+                if not self._stopping and not self._finished_first_scan:
+                    for mac_address in self._known_mac_addresses:
+                        self.devices.config_entry_owner.setdefault(
+                            mac_address, self._entry_id
+                        )
                 return
 
         if not self._stopping and not self._finished_first_scan:
