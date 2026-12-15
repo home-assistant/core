@@ -356,7 +356,6 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
     @override
     async def async_shutdown(self) -> None:
         """Shutdown coordinator and unsubscribe update listeners."""
-        await self.map_coordinator.async_shutdown()
         await super().async_shutdown()
         for unsub in self._unsubs:
             unsub()
