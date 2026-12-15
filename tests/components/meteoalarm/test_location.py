@@ -277,6 +277,8 @@ async def test_setup_location_keeps_stored_areas(
 
     assert location_entry.state is ConfigEntryState.LOADED
     assert location_entry.data[CONF_GEOCODES] == GEOCODES
+    # The failed update isn't repeated during setup
+    assert mock_update_geocodes.call_count == 1
 
 
 @pytest.mark.usefixtures("mock_meteoalert")

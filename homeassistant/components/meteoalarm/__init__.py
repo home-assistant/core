@@ -24,16 +24,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: MeteoAlarmConfigEntry) -
     )
     coordinator = MeteoAlarmCoordinator(hass, entry, api)
 
-    if CONF_LATITUDE in entry.data:
+    if CONF_LATITUDE in entry.data and CONF_GEOCODES not in entry.data:
+        # Without any areas, warnings given only as EMMA_ID codes would be
+        # missed. Once stored, the coordinator keeps them up to date.
         try:
             await coordinator.async_update_geocodes()
         except (ServerError, UnexpectedError) as err:
-            # Without any areas, warnings given only as EMMA_ID codes would be
-            # missed; stored ones are kept until the next try
-            if CONF_GEOCODES not in entry.data:
-                raise ConfigEntryNotReady(
-                    f"Error fetching the MeteoAlarm areas: {err}"
-                ) from err
+            raise ConfigEntryNotReady(
+                f"Error fetching the MeteoAlarm areas: {err}"
+            ) from err
 
     await coordinator.async_config_entry_first_refresh()
 
