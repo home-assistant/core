@@ -1,6 +1,7 @@
 """Support to enter a value into a text box."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 from typing import Any, override
 
@@ -13,28 +14,34 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_UNIT_OF_MEASUREMENT,
     MAX_LENGTH_STATE_STATE,
-    SERVICE_RELOAD,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
 
 from .const import (
-    ATTR_VALUE,
+    _DEPRECATED_ATTR_VALUE as _DEPRECATED_ATTR_VALUE,
+    _DEPRECATED_SERVICE_SET_VALUE as _DEPRECATED_SERVICE_SET_VALUE,
     CONF_INITIAL,
     CONF_MAX,
     CONF_MIN,
     CONF_PATTERN,
     DATA_INPUT_TEXT,
     DOMAIN,
-    SERVICE_SET_VALUE,
     InputTextService,
     InputTextServiceArgument,
 )
 from .entity import InputText
 from .services import async_setup_services
+
+_DEPRECATED_SERVICE_RELOAD = DeprecatedConstantEnum(InputTextService.RELOAD, "2028.2.0")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -189,3 +196,9 @@ class InputTextStorageCollection(collection.DictStorageCollection):
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
         return {CONF_ID: item[CONF_ID]} | update_data
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

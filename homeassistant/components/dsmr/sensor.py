@@ -80,6 +80,7 @@ class DSMRSensorEntityDescription(SensorEntityDescription):
     is_gas: bool = False
     is_water: bool = False
     is_heat: bool = False
+    is_event_counter: bool = False
     obis_reference: str
 
 
@@ -142,6 +143,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5B",
             "5L",
             "5EONHU",
+            "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
         },
@@ -159,6 +161,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5B",
             "5L",
             "5EONHU",
+            "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
         },
@@ -169,7 +172,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="electricity_used_tariff_3",
         translation_key="electricity_used_tariff_3",
         obis_reference="ELECTRICITY_USED_TARIFF_3",
-        dsmr_versions={"5EONHU"},
+        dsmr_versions={"5EONHU", "5ESOLT"},
         force_update=True,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -178,7 +181,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="electricity_used_tariff_4",
         translation_key="electricity_used_tariff_4",
         obis_reference="ELECTRICITY_USED_TARIFF_4",
-        dsmr_versions={"5EONHU"},
+        dsmr_versions={"5EONHU", "5ESOLT"},
         force_update=True,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -194,6 +197,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5B",
             "5L",
             "5EONHU",
+            "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
         },
@@ -211,6 +215,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5B",
             "5L",
             "5EONHU",
+            "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
         },
@@ -221,7 +226,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="electricity_delivered_tariff_3",
         translation_key="electricity_delivered_tariff_3",
         obis_reference="ELECTRICITY_DELIVERED_TARIFF_3",
-        dsmr_versions={"5EONHU"},
+        dsmr_versions={"5EONHU", "5ESOLT"},
         force_update=True,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -230,7 +235,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="electricity_delivered_tariff_4",
         translation_key="electricity_delivered_tariff_4",
         obis_reference="ELECTRICITY_DELIVERED_TARIFF_4",
-        dsmr_versions={"5EONHU"},
+        dsmr_versions={"5EONHU", "5ESOLT"},
         force_update=True,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -290,6 +295,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -299,6 +305,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -308,6 +315,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -317,6 +325,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -326,6 +335,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -335,6 +345,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -344,6 +355,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -353,6 +365,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        is_event_counter=True,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     DSMRSensorEntityDescription(
@@ -433,7 +446,15 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="electricity_imported_total",
         translation_key="electricity_imported_total",
         obis_reference="ELECTRICITY_IMPORTED_TOTAL",
-        dsmr_versions={"5L", "5S", "Q3D", "5EONHU", "MSn", "SAGEMCOM_T210_D_R"},
+        dsmr_versions={
+            "5L",
+            "5S",
+            "Q3D",
+            "5EONHU",
+            "5ESOLT",
+            "MSn",
+            "SAGEMCOM_T210_D_R",
+        },
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
@@ -441,7 +462,15 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="electricity_exported_total",
         translation_key="electricity_exported_total",
         obis_reference="ELECTRICITY_EXPORTED_TOTAL",
-        dsmr_versions={"5L", "5S", "Q3D", "5EONHU", "MSn", "SAGEMCOM_T210_D_R"},
+        dsmr_versions={
+            "5L",
+            "5S",
+            "Q3D",
+            "5EONHU",
+            "5ESOLT",
+            "MSn",
+            "SAGEMCOM_T210_D_R",
+        },
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
@@ -1166,8 +1195,12 @@ class DSMREntity(SensorEntity):
         with suppress(TypeError, ValueError):
             value = round(float(value), DEFAULT_PRECISION)
 
-        # Make sure we do not return a zero value for an energy sensor
-        if not value and self.state_class == SensorStateClass.TOTAL_INCREASING:
+        # A zero meter reading is invalid, but event counters can be zero
+        if (
+            not value
+            and self.state_class == SensorStateClass.TOTAL_INCREASING
+            and not self.entity_description.is_event_counter
+        ):
             return None
 
         return value

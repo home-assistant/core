@@ -25,6 +25,7 @@ from homeassistant.components.intesis_modbus.const import (
     CONF_UNIT_ID,
     DOMAIN,
 )
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE, Platform
 from homeassistant.core import HomeAssistant
@@ -208,12 +209,15 @@ async def test_vane_at_init_value_defaults_to_no_vane(hass: HomeAssistant) -> No
         pytest.param(0x1000, "LG", id="lg"),
         pytest.param(0x1400, "Hitachi", id="hitachi"),
         pytest.param(0x1200, "Samsung", id="samsung"),
+        pytest.param(0x2B00, "Hisense", id="hisense"),
+        pytest.param(0x0500, "Mitsubishi Electric", id="mitsubishi_electric"),
+        pytest.param(0x0D00, "Fujitsu", id="fujitsu"),
     ],
 )
-async def test_untabled_brand_aborts(
+async def test_unsupported_brand_aborts(
     hass: HomeAssistant, mock_setup_entry: AsyncMock, device_id: int, brand: str
 ) -> None:
-    """A gateway of a brand without code tables is refused by name."""
+    """A gateway of a brand the integration does not support is refused by name."""
     connection = _seeded()
     connection.for_unit(1).holding[49] = device_id
     with _patch_temporary_unit(connection):
@@ -300,10 +304,22 @@ async def test_cannot_connect(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_unrelated_error_is_not_reported_as_port_in_use(
+    hass: HomeAssistant,
+) -> None:
+    """Only the dedicated error means the port is in use with other settings."""
+    with (
+        patch(TARGET, return_value=_RaisingTemporaryUnit(HomeAssistantError("other"))),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await _submit_link(hass)
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_serial_port_in_use_with_other_settings(hass: HomeAssistant) -> None:
     """A port held by another entry with other link settings cannot be probed."""
     with patch(
-        TARGET, return_value=_RaisingTemporaryUnit(HomeAssistantError("in use"))
+        TARGET, return_value=_RaisingTemporaryUnit(ModbusDeviceInUseError("in use"))
     ):
         result = await _submit_link(hass)
     assert result["type"] is FlowResultType.FORM
@@ -619,7 +635,7 @@ async def test_reconfigure_recovers_from_a_port_in_use(
     mock_config_entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, mock_config_entry)
     with patch(
-        TARGET, return_value=_RaisingTemporaryUnit(HomeAssistantError("in use"))
+        TARGET, return_value=_RaisingTemporaryUnit(ModbusDeviceInUseError("in use"))
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOVED_INPUT
