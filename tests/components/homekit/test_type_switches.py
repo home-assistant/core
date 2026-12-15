@@ -59,6 +59,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_OPEN,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     CommonServiceArgument,
     EntityStateAttribute,
     TargetKey,
@@ -215,6 +216,33 @@ async def test_multi_outlet_built_while_unavailable(
             hass.states.async_set("switch.strip", STATE_ON, attrs)
             await hass.async_block_till_done()
         mock_reload.assert_called_once()
+
+
+async def test_multi_outlet_member_unavailable(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a member keeps its last value while unavailable or unknown."""
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set(
+        "switch.strip", STATE_ON, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    for state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        hass.states.async_set("switch.outlet_1", state)
+        await hass.async_block_till_done()
+        assert acc.member_chars["switch.outlet_1"].value is True
+
+    # The group update syncs every member, which skips them the same way
+    hass.states.async_set(
+        "switch.strip", STATE_OFF, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    assert acc.member_chars["switch.outlet_1"].value is True
 
 
 async def test_multi_outlet_repeated_member(

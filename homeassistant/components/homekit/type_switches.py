@@ -50,6 +50,8 @@ from homeassistant.const import (
     STATE_ON,
     STATE_OPEN,
     STATE_OPENING,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
     TargetKey,
 )
@@ -229,10 +231,7 @@ class MultiOutlet(HomeAccessory):
     @callback
     def _async_update_member_event(self, event: Event[EventStateChangedData]) -> None:
         """Handle state change event listener callback."""
-        if new_state := event.data["new_state"]:
-            self.member_chars[event.data["entity_id"]].set_value(
-                new_state.state == STATE_ON
-            )
+        self._async_update_member(event.data["entity_id"], event.data["new_state"])
 
     @callback
     @override
@@ -245,9 +244,14 @@ class MultiOutlet(HomeAccessory):
         ):
             self.async_reload()
             return
-        for member_id, char in self.member_chars.items():
-            if (member_state := self.hass.states.get(member_id)) is not None:
-                char.set_value(member_state.state == STATE_ON)
+        for member_id in self.member_chars:
+            self._async_update_member(member_id, self.hass.states.get(member_id))
+
+    @callback
+    def _async_update_member(self, member_id: str, state: State | None) -> None:
+        """Sync a member, keeping its last value while unavailable like a single outlet."""
+        if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            self.member_chars[member_id].set_value(state.state == STATE_ON)
 
 
 @TYPES.register("MultiSwitch")

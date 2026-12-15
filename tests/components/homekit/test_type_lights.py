@@ -309,8 +309,9 @@ async def test_multi_light_member_recovers_with_new_capabilities(
 
     # A light that comes back the way it was built does not reload the accessory
     with patch.object(acc, "async_reload") as mock_reload:
-        hass.states.async_set("light.front", STATE_UNAVAILABLE)
-        await hass.async_block_till_done()
+        for state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            hass.states.async_set("light.front", state)
+            await hass.async_block_till_done()
         hass.states.async_set("light.front", STATE_OFF, attrs)
         await hass.async_block_till_done()
         mock_reload.assert_not_called()

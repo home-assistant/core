@@ -19,7 +19,7 @@ from homeassistant.components.light import (
     color_supported,
     color_temp_supported,
 )
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -191,22 +191,23 @@ class MultiLight(HomeAccessory):
 
     @callback
     def _async_update_members(self, member_states: list[State | None]) -> None:
-        """Sync available members, or reload when a lightbulb is missing or outdated."""
-        available = [
+        """Sync known members, or reload when a lightbulb is missing or outdated."""
+        known = [
             state
             for state in member_states
-            if state is not None and state.state != STATE_UNAVAILABLE
+            if state is not None
+            and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
         ]
         # We compare with the state each lightbulb was built from, because a light that
         # was unavailable at startup gets its color modes once it comes back
         if any(
             (lightbulb := self.lightbulbs.get(state.entity_id)) is None
             or lightbulb.capabilities != light_capabilities(state)
-            for state in available
+            for state in known
         ):
             self.async_reload()
             return
-        for state in available:
+        for state in known:
             self.lightbulbs[state.entity_id].async_update_state(state)
 
 
