@@ -42,8 +42,8 @@ class _NoSystemsError(Exception):
 
 async def _async_log_in(
     hass: HomeAssistant, username: str, password: str
-) -> tuple[ec2.EvohomeClient, TokenManager]:
-    """Log in with the credentials, and return the account's client.
+) -> tuple[str, TokenManager]:
+    """Log in with the credentials, and return the account's user id.
 
     The new tokens aren't cached until the flow accepts the account.
     """
@@ -58,7 +58,7 @@ async def _async_log_in(
     if not any(loc.tcs for loc in client.locations):
         raise _NoSystemsError
 
-    return client, token_manager
+    return client.user_id, token_manager
 
 
 class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -66,7 +66,6 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    _client: ec2.EvohomeClient
     _token_manager: TokenManager
 
     async def _async_validate(
@@ -75,7 +74,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         """Check the credentials, and return the user id or the reason they failed."""
 
         try:
-            self._client, self._token_manager = await _async_log_in(
+            user_id, self._token_manager = await _async_log_in(
                 self.hass, username, password
             )
         except ec2.BadUserCredentialsError:
@@ -89,7 +88,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected exception")
             return None, "unknown"
-        return self._client.user_id, None
+        return user_id, None
 
     @override
     async def async_step_user(
