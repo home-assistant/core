@@ -1,10 +1,12 @@
 """Tests for JVC Projector config entry."""
 
 from datetime import timedelta
-from unittest.mock import AsyncMock
+import logging
+from unittest.mock import AsyncMock, patch
 
 from jvcprojector import (
     JvcProjectorCommandError,
+    JvcProjectorConnectionError,
     JvcProjectorTimeoutError,
     command as cmd,
 )
@@ -57,16 +59,70 @@ async def test_coordinator_device_on(
 
 @pytest.mark.parametrize(
     "mock_device",
-    [{"fixture_override": {cmd.Power: JvcProjectorTimeoutError}}],
+    [
+        pytest.param(
+            {"fixture_override": {cmd.Power: JvcProjectorTimeoutError}}, id="timeout"
+        ),
+        pytest.param(
+            {"fixture_override": {cmd.Power: JvcProjectorConnectionError}},
+            id="connection",
+        ),
+    ],
     indirect=True,
 )
 async def test_coordinator_setup_connect_error(
     hass: HomeAssistant,
     mock_device: AsyncMock,
     mock_integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test coordinator connect error."""
     assert mock_integration.state is ConfigEntryState.SETUP_RETRY
+    # The integration is set up in a fixture, so its logs are in the setup phase.
+    assert not [r for r in caplog.get_records("setup") if r.levelno >= logging.ERROR]
+
+
+async def test_coordinator_connection_error_during_update(
+    hass: HomeAssistant,
+    mock_device: AsyncMock,
+    mock_integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a connection error marks entities unavailable without retries or errors."""
+    assert mock_integration.state is ConfigEntryState.LOADED
+    status = "sensor.jvc_projector_status"
+    state = hass.states.get(status)
+    assert state is not None
+    assert state.state == "on"
+
+    initial_get = mock_device.get.side_effect
+    mock_device.get.reset_mock()
+    mock_device.get.side_effect = JvcProjectorConnectionError("network unreachable")
+
+    with patch(
+        "homeassistant.components.jvc_projector.coordinator.TIMEOUT_SLEEP", 0.01
+    ):
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=INTERVAL_FAST.seconds + 1)
+        )
+        await hass.async_block_till_done()
+
+    assert mock_device.get.call_count == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "is unavailable: network unreachable" in caplog.text
+    state = hass.states.get(status)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    mock_device.get.side_effect = initial_get
+    async_fire_time_changed(
+        hass, utcnow() + timedelta(seconds=2 * (INTERVAL_FAST.seconds + 1))
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(status)
+    assert state is not None
+    assert state.state == "on"
 
 
 @pytest.mark.parametrize(
