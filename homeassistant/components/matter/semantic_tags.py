@@ -41,6 +41,9 @@ SWITCH_NEXT = 0x05
 SWITCH_PREVIOUS = 0x06
 SWITCH_ENTER_OK = 0x07
 SWITCH_CUSTOM = 0x08
+SWITCH_OPEN = 0x09
+SWITCH_CLOSE = 0x0A
+SWITCH_STOP = 0x0B
 
 # Due to variances in labeling implementations, labels are vendor and product specific.
 # This dictionary defines which labels to use for specific vendor/product combinations.
@@ -115,6 +118,9 @@ SWITCH_KEYS: dict[frozenset[int], str] = {
     frozenset({SWITCH_NEXT}): "switch_next",
     frozenset({SWITCH_PREVIOUS}): "switch_previous",
     frozenset({SWITCH_ENTER_OK}): "switch_enter_ok",
+    frozenset({SWITCH_OPEN}): "switch_open",
+    frozenset({SWITCH_CLOSE}): "switch_close",
+    frozenset({SWITCH_STOP}): "switch_stop",
     frozenset({SWITCH_ON, SWITCH_UP}): "switch_up",
     frozenset({SWITCH_OFF, SWITCH_DOWN}): "switch_down",
 }
@@ -305,7 +311,7 @@ def _vendor_label_names(
     }
     keyed_names = [name for name in keyed.values() if name is not None]
     if len(keyed_names) == len(keyed) and (
-        len({name.translation_key == "channel" for name in keyed_names}) == 1
+        len({name.translation_key == NUMBER_KEY_CHANNEL for name in keyed_names}) == 1
     ):
         return {
             endpoint_id: name for endpoint_id, name in keyed.items() if name is not None

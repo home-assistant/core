@@ -99,6 +99,9 @@
     "row_column": {
       "name": "Row {row}, column {column}"
     },
+    "switch_close": {
+      "name": "Close"
+    },
     "switch_down": {
       "name": "Down"
     },
@@ -114,8 +117,14 @@
     "switch_on": {
       "name": "On"
     },
+    "switch_open": {
+      "name": "Open"
+    },
     "switch_previous": {
       "name": "Previous"
+    },
+    "switch_stop": {
+      "name": "Stop"
     },
     "switch_toggle": {
       "name": "Toggle"

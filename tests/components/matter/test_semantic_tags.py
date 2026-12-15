@@ -28,7 +28,9 @@ NAMESPACE_COMMON_NUMBER = 0x07
 NAMESPACE_COMMON_POSITION = 0x08
 NAMESPACE_SWITCHES = 0x43
 LEFT, RIGHT, TOP, BOTTOM, MIDDLE, ROW, COLUMN = range(7)
-ON, OFF, TOGGLE, UP, DOWN, NEXT, PREVIOUS, ENTER_OK, CUSTOM = range(9)
+ON, OFF, TOGGLE, UP, DOWN, NEXT, PREVIOUS, ENTER_OK, CUSTOM, OPEN, CLOSE, STOP = range(
+    12
+)
 
 TP_LINK_DUAL_OUTDOOR_PLUG = {"0/40/2": 4488, "0/40/4": 259}
 
@@ -653,6 +655,18 @@ def test_null_manufacturer_code_is_standard(mfg_code: Any) -> None:
             id="toggle_enter_ok",
         ),
         pytest.param(
+            _switches(OPEN),
+            _switches(CLOSE),
+            {1: _key("switch_open"), 2: _key("switch_close")},
+            id="open_close",
+        ),
+        pytest.param(
+            _switches(STOP),
+            _switches(OPEN),
+            {1: _key("switch_stop"), 2: _key("switch_open")},
+            id="stop_open",
+        ),
+        pytest.param(
             [*_switches(UP), _tag(NAMESPACE_SWITCHES, CUSTOM, "button 1")],
             [*_switches(DOWN), _tag(NAMESPACE_SWITCHES, CUSTOM, "button 2")],
             {1: _key("switch_up"), 2: _key("switch_down")},
@@ -740,4 +754,25 @@ def test_numbered_buttons_and_outlets_dont_collide() -> None:
         4: _key("button", number="1"),
         5: _key("button", number="2"),
         6: _key("button", number="3"),
+    }
+
+
+def test_buttons_colliding_with_outlets_dont_split() -> None:
+    """Test outlets still split when buttons carry the same position names."""
+    node = create_node_from_fixture(
+        "tapo_smart_wi_fi_power_strip",
+        {
+            "1/29/4": _position(TOP),
+            "2/29/4": _position(MIDDLE),
+            "3/29/4": _position(BOTTOM),
+            **_generic_switches(4, 5, 6),
+            "4/29/4": _position(TOP),
+            "5/29/4": _position(MIDDLE),
+            "6/29/4": _position(BOTTOM),
+        },
+    )
+    assert get_child_device_names(node) == {
+        1: _key("position_top"),
+        2: _key("position_middle"),
+        3: _key("position_bottom"),
     }

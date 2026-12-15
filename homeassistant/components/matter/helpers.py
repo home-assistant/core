@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from .models import MatterEntityInfo
 
 
-# Output device types whose named sibling endpoints split into child devices.
+# Device types whose named sibling endpoints split into child devices.
 # Limited to the types we have multi-endpoint fixtures for.
 CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
     GenericSwitch,
@@ -213,6 +213,15 @@ def _endpoint_maps_to_node_device(endpoint: MatterEndpoint) -> bool:
     )
 
 
+def _names_collide(
+    names: dict[int, ChildDeviceName], other: dict[int, ChildDeviceName]
+) -> bool:
+    """Return if two groups share a child device name."""
+    return not {name.comparison_key for name in names.values()}.isdisjoint(
+        name.comparison_key for name in other.values()
+    )
+
+
 def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
     """Return the child device name of every endpoint of the node that splits.
 
@@ -221,7 +230,8 @@ def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
     plug. A group splits into child devices only when one name source (semantic
     tags or vendor labels) names every endpoint of the group with distinct names,
     and those names don't collide with the names of another group of the node.
-    An endpoint that isn't in the result doesn't split.
+    When a group of buttons collides with a group of outputs, only the buttons
+    don't split. An endpoint that isn't in the result doesn't split.
     """
     groups: list[list[MatterEndpoint]] = []
     for endpoint in node.endpoints.values():
@@ -237,30 +247,33 @@ def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
         groups = [group for group in groups if group not in linked]
         groups.append([endpoint, *(other for group in linked for other in group)])
 
-    group_names = [
-        names
-        for group in groups
-        if len(group) > 1
-        and (
-            names := resolve_group_names(
-                group,
-                NUMBER_KEY_BUTTON
-                if all(GenericSwitch in endpoint.device_types for endpoint in group)
-                else NUMBER_KEY_CHANNEL,
-            )
-        )
-        is not None
-    ]
-    child_device_names: dict[int, ChildDeviceName] = {}
-    for names in group_names:
-        keys = {name.comparison_key for name in names.values()}
-        if any(
-            other is not names
-            and keys & {name.comparison_key for name in other.values()}
-            for other in group_names
-        ):
+    output_names: list[dict[int, ChildDeviceName]] = []
+    button_names: list[dict[int, ChildDeviceName]] = []
+    for group in groups:
+        if len(group) < 2:
             continue
-        child_device_names.update(names)
+        is_button_group = all(
+            GenericSwitch in endpoint.device_types for endpoint in group
+        )
+        names = resolve_group_names(
+            group, NUMBER_KEY_BUTTON if is_button_group else NUMBER_KEY_CHANNEL
+        )
+        if names is not None:
+            (button_names if is_button_group else output_names).append(names)
+
+    child_device_names: dict[int, ChildDeviceName] = {}
+    for names in output_names:
+        if not any(
+            other is not names and _names_collide(names, other)
+            for other in output_names
+        ):
+            child_device_names.update(names)
+    for names in button_names:
+        if not any(
+            other is not names and _names_collide(names, other)
+            for other in (*output_names, *button_names)
+        ):
+            child_device_names.update(names)
     return child_device_names
 
 
