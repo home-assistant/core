@@ -1232,12 +1232,20 @@ async def test_send_message_no_chat_id_error(
     assert err.value.translation_placeholders == {"bot_name": "Mock Title"}
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param(CommonServiceArgument.CONFIG_ENTRY_ID, id="config_entry_id"),
+        pytest.param(CommonServiceArgument.ENTITY_ID, id="entity_id"),
+    ],
+)
 async def test_send_message_config_entry_error(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
     mock_external_calls: None,
+    target: str,
 ) -> None:
-    """Test send message config entry error."""
+    """Test send message to a bot that is not loaded, by entry or notify entity."""
     mock_broadcast_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1245,12 +1253,16 @@ async def test_send_message_config_entry_error(
     await hass.config_entries.async_unload(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    target_values = {
+        CommonServiceArgument.CONFIG_ENTRY_ID: mock_broadcast_config_entry.entry_id,
+        CommonServiceArgument.ENTITY_ID: "notify.mock_chat_2",
+    }
     with pytest.raises(ServiceValidationError) as err:
         await hass.services.async_call(
             DOMAIN,
             TelegramBotService.SEND_MESSAGE,
             {
-                CommonServiceArgument.CONFIG_ENTRY_ID: mock_broadcast_config_entry.entry_id,
+                target: target_values[target],
                 TelegramBotServiceArgument.MESSAGE: "mock message",
             },
             blocking=True,
@@ -1258,35 +1270,6 @@ async def test_send_message_config_entry_error(
         )
 
     await hass.async_block_till_done()
-    assert err.value.translation_key == "entry_not_loaded"
-    assert err.value.translation_placeholders == {"telegram_bot": "Mock Title"}
-
-
-async def test_send_message_notify_entity_entry_not_loaded(
-    hass: HomeAssistant,
-    mock_broadcast_config_entry: MockConfigEntry,
-    mock_external_calls: None,
-) -> None:
-    """Test send message to a notify entity of a bot that is not loaded."""
-    mock_broadcast_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    await hass.config_entries.async_unload(mock_broadcast_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    with pytest.raises(ServiceValidationError) as err:
-        await hass.services.async_call(
-            DOMAIN,
-            TelegramBotService.SEND_MESSAGE,
-            {
-                CommonServiceArgument.ENTITY_ID: "notify.mock_chat_2",
-                TelegramBotServiceArgument.MESSAGE: "mock message",
-            },
-            blocking=True,
-            return_response=True,
-        )
-
     assert err.value.translation_key == "entry_not_loaded"
     assert err.value.translation_placeholders == {"telegram_bot": "Mock Title"}
 
