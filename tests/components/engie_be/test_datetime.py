@@ -431,7 +431,7 @@ async def test_unavailable_while_unplugged(
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     client.async_get_electric_vehicles.return_value = _vehicles_with_charge_status(
-        "charging"
+        "plugged_in_charging"
     )
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)
