@@ -2041,13 +2041,18 @@ async def test_suggested_area(
 
 
 @pytest.mark.parametrize(
-    ("location_at_add", "edit", "expected_area"),
+    ("scenario", "edit", "expected_area"),
     [
-        pytest.param(True, None, "front_yard", id="location-at-add"),
-        pytest.param(False, None, "front_yard", id="location-at-ready"),
-        pytest.param(False, "assign", "kitchen", id="manual-area"),
-        pytest.param(False, "clear", None, id="cleared-area"),
-        pytest.param(False, "rename", "front_yard", id="renamed"),
+        pytest.param("early", None, "front_yard", id="location-at-add"),
+        pytest.param("late", None, "front_yard", id="location-at-ready"),
+        pytest.param("late", "assign", "kitchen", id="manual-area"),
+        pytest.param("late", "clear", None, id="cleared-area"),
+        pytest.param("late", "rename", "front_yard", id="renamed"),
+        pytest.param("reload", None, "front_yard", id="reload-during-interview"),
+        pytest.param("reload", "assign", "kitchen", id="reload-assigned"),
+        pytest.param("reload", "clear", None, id="reload-cleared"),
+        pytest.param("restore", None, None, id="restore-cleared"),
+        pytest.param("re-add", "clear", None, id="clear-exclude-before-ready"),
     ],
 )
 async def test_suggested_area_on_reinclusion(
@@ -2056,7 +2061,7 @@ async def test_suggested_area_on_reinclusion(
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
     hank_binary_switch_state: NodeDataType,
-    location_at_add: bool,
+    scenario: str,
     edit: str | None,
     expected_area: str | None,
 ) -> None:
@@ -2071,6 +2076,14 @@ async def test_suggested_area_on_reinclusion(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get("switch.front_yard_christmas_lights")
+    if scenario == "restore":
+        original = device_registry.async_get_device_by_identifier(
+            get_device_id(driver, driver.controller.nodes[state["nodeId"]]),
+            entry.entry_id,
+        )
+        assert original and original.area_id == "front_yard"
+        device_registry.async_update_device(original.id, area_id=None)
+        await hass.async_block_till_done()
 
     driver.receive_event(
         Event(
@@ -2086,8 +2099,12 @@ async def test_suggested_area_on_reinclusion(
     await hass.async_block_till_done()
     assert not hass.states.get("switch.front_yard_christmas_lights")
 
-    # Exclusion and re-inclusion assign the same physical switch a new node ID.
-    node_id = state["nodeId"] + 1
+    if scenario == "restore":
+        assert device_registry.async_get(original.id) is None
+        node_id = state["nodeId"]
+    else:
+        node_id = state["nodeId"] + 1
+    location_at_add = scenario == "early"
     state["nodeId"] = state["endpoints"][0]["nodeId"] = node_id
     pending = deepcopy(state)
     pending["ready"] = False
@@ -2112,6 +2129,8 @@ async def test_suggested_area_on_reinclusion(
     )
     assert device
     assert device.area_id == ("front_yard" if location_at_add else None)
+    if scenario == "restore":
+        assert device.id == original.id
     if edit == "rename":
         device_registry.async_update_device(device.id, name_by_user="Garden Lights")
     elif edit:
@@ -2119,6 +2138,51 @@ async def test_suggested_area_on_reinclusion(
         device_registry.async_update_device(device.id, area_id=kitchen.id)
         if edit == "clear":
             device_registry.async_update_device(device.id, area_id=None)
+
+    if scenario == "re-add":
+        await hass.async_block_till_done()
+        assert not node.ready
+        assert "inclusion_areas" not in entry.data
+        driver.receive_event(
+            Event(
+                "node removed",
+                {
+                    "source": "controller",
+                    "event": "node removed",
+                    "node": pending,
+                    "reason": 0,
+                },
+            )
+        )
+        await hass.async_block_till_done()
+        assert device_registry.async_get(device.id) is None
+        driver.receive_event(
+            Event(
+                "node added",
+                {
+                    "source": "controller",
+                    "event": "node added",
+                    "node": deepcopy(pending),
+                    "result": {},
+                },
+            )
+        )
+        await hass.async_block_till_done()
+        node = driver.controller.nodes[node_id]
+        assert not node.ready
+        restored = device_registry.async_get_device_by_identifier(
+            get_device_id(driver, node), entry.entry_id
+        )
+        assert restored and restored.id == device.id
+        assert restored.area_id is None
+
+    if scenario == "reload":
+        await hass.async_block_till_done()
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        assert not node.ready
+        assert device_registry.async_get(device.id)
 
     driver.receive_event(
         Event(
@@ -2130,7 +2194,10 @@ async def test_suggested_area_on_reinclusion(
     assert node.location == "Front Yard"
     updated = device_registry.async_get(device.id)
     assert updated
-    assert updated.area_id == expected_area
+    assert updated.area_id == expected_area, hass.states.async_entity_ids("switch")
+    assert "inclusion_areas" not in entry.data
+    if scenario == "restore":
+        return  # Restored entities may keep their previous entity IDs.
     prefix = f"{expected_area}_" if expected_area else ""
     name = "garden_lights" if edit == "rename" else "christmas_lights"
     assert hass.states.get(f"switch.{prefix}{name}")
@@ -2173,7 +2240,7 @@ async def test_smart_start_late_area(
             )
         device_registry.async_update_device(device.id, area_id=None)
         await hass.async_block_till_done()
-        assert device.id in integration.data["cleared_smart_start_areas"]
+        assert integration.data["inclusion_areas"][device.id] == "cleared"
 
     provisioning = ProvisioningEntry.from_dict(
         {
@@ -2192,7 +2259,7 @@ async def test_smart_start_late_area(
     assert integration.state is ConfigEntryState.LOADED
     assert device_registry.async_get(device.id)
     if clear:
-        assert device.id in integration.data["cleared_smart_start_areas"]
+        assert integration.data["inclusion_areas"][device.id] == "cleared"
 
     state = deepcopy(hank_binary_switch_state)
     pending = deepcopy(state)
@@ -2233,7 +2300,7 @@ async def test_smart_start_late_area(
     assert updated.area_id == expected_area
     prefix = f"{expected_area}_" if expected_area else ""
     assert hass.states.get(f"switch.{prefix}porch_light")
-    assert "cleared_smart_start_areas" not in integration.data
+    assert "inclusion_areas" not in integration.data
 
 
 async def test_node_removed(
