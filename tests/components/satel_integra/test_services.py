@@ -32,16 +32,16 @@ async def warsaw_time_zone(hass: HomeAssistant) -> None:
     await hass.config.async_set_time_zone("Europe/Warsaw")
 
 
-async def _set_time(hass: HomeAssistant, **data: Any) -> None:
+async def _set_date_time(hass: HomeAssistant, **data: Any) -> None:
     await hass.services.async_call(
         DOMAIN,
-        "set_time",
+        "set_date_time",
         {CommonServiceArgument.CONFIG_ENTRY_ID: MOCK_ENTRY_ID, **data},
         blocking=True,
     )
 
 
-async def test_set_time_defaults_to_now(
+async def test_set_date_time_defaults_to_now(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -51,7 +51,7 @@ async def test_set_time_defaults_to_now(
     await setup_integration(hass, mock_config_entry)
     freezer.move_to("2026-11-22 13:04:05+00:00")
 
-    await _set_time(hass)
+    await _set_date_time(hass)
 
     mock_satel.set_panel_time.assert_awaited_once_with(
         MOCK_CODE, datetime(2026, 11, 22, 14, 4, 5), wait_for_result=True
@@ -65,7 +65,7 @@ async def test_set_time_defaults_to_now(
         ("2026-07-01T10:30:00+00:00", datetime(2026, 7, 1, 12, 30, 0)),
     ],
 )
-async def test_set_time_with_datetime(
+async def test_set_date_time_with_datetime(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -75,14 +75,14 @@ async def test_set_time_with_datetime(
     """Test a given time is set as local wall-clock time."""
     await setup_integration(hass, mock_config_entry)
 
-    await _set_time(hass, datetime=value)
+    await _set_date_time(hass, datetime=value)
 
     mock_satel.set_panel_time.assert_awaited_once_with(
         MOCK_CODE, expected, wait_for_result=True
     )
 
 
-async def test_set_time_requires_code(
+async def test_set_date_time_requires_code(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -97,13 +97,13 @@ async def test_set_time_requires_code(
     await hass.async_block_till_done()
 
     with pytest.raises(ServiceValidationError) as err:
-        await _set_time(hass)
+        await _set_date_time(hass)
 
     assert err.value.translation_key == "missing_clock_access_code"
     mock_satel.set_panel_time.assert_not_awaited()
 
 
-async def test_set_time_no_access(
+async def test_set_date_time_no_access(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -116,12 +116,12 @@ async def test_set_time_no_access(
     )
 
     with pytest.raises(ServiceValidationError) as err:
-        await _set_time(hass)
+        await _set_date_time(hass)
 
     assert err.value.translation_key == "command_no_access"
 
 
-async def test_set_time_entry_not_loaded(
+async def test_set_date_time_entry_not_loaded(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -131,7 +131,7 @@ async def test_set_time_entry_not_loaded(
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
 
     with pytest.raises(ServiceValidationError) as err:
-        await _set_time(hass)
+        await _set_date_time(hass)
 
     assert err.value.translation_key == "service_config_entry_not_loaded"
     mock_satel.set_panel_time.assert_not_awaited()

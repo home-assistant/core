@@ -322,7 +322,7 @@
     }
   },
   "services": {
-    "set_time": {
+    "set_date_time": {
       "description": "Sets the date and time on the alarm panel.",
       "fields": {
         "config_entry_id": {

@@ -1,4 +1,4 @@
-set_time:
+set_date_time:
   fields:
     config_entry_id:
       required: true

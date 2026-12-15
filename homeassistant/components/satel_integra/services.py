@@ -19,7 +19,7 @@ from .helpers import async_validate_command
 class SatelIntegraService(StrEnum):
     """Store keys for Satel Integra services."""
 
-    SET_TIME = "set_time"
+    SET_DATE_TIME = "set_date_time"
 
 
 class SatelIntegraServiceArgument(StrEnum):
@@ -28,7 +28,7 @@ class SatelIntegraServiceArgument(StrEnum):
     DATETIME = "datetime"
 
 
-SET_TIME_SCHEMA = probatio.Schema(
+SET_DATE_TIME_SCHEMA = probatio.Schema(
     {
         probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): cv.string,
         probatio.Optional(SatelIntegraServiceArgument.DATETIME): cv.datetime,
@@ -36,7 +36,7 @@ SET_TIME_SCHEMA = probatio.Schema(
 )
 
 
-async def async_set_time(call: ServiceCall) -> None:
+async def async_set_date_time(call: ServiceCall) -> None:
     """Set the date and time of a Satel Integra alarm panel."""
     config_entry: SatelConfigEntry = service.async_get_config_entry(
         call.hass, DOMAIN, call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
@@ -65,7 +65,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Set up the services for the Satel Integra integration."""
     hass.services.async_register(
         DOMAIN,
-        SatelIntegraService.SET_TIME,
-        async_set_time,
-        schema=SET_TIME_SCHEMA,
+        SatelIntegraService.SET_DATE_TIME,
+        async_set_date_time,
+        schema=SET_DATE_TIME_SCHEMA,
     )
