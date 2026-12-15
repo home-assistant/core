@@ -87,7 +87,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     CommonServiceArgument,
 )
-from homeassistant.core import Event, HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -774,6 +774,79 @@ async def test_a_light_without_capabilities_at_boot_is_rebuilt_when_they_appear(
     await hass.async_block_till_done()
 
     assert reloads == [("light.demo",)]
+
+
+@pytest.mark.parametrize(
+    ("changed_attributes", "expected_reloads", "expected_writes"),
+    [
+        pytest.param({}, [], 1, id="the same"),
+        pytest.param(
+            {
+                LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 2700,
+                LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 5000,
+            },
+            [("light.demo",)],
+            0,
+            id="another range",
+        ),
+        pytest.param(
+            {
+                LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+                    ColorMode.BRIGHTNESS
+                ]
+            },
+            [("light.demo",)],
+            0,
+            id="no colour temperature",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "make_light_unavailable",
+    [
+        pytest.param(
+            lambda hass: hass.states.async_set("light.demo", STATE_UNAVAILABLE),
+            id="unavailable",
+        ),
+        pytest.param(
+            lambda hass: hass.states.async_remove("light.demo"),
+            id="removed",
+        ),
+    ],
+)
+async def test_a_light_that_comes_back_different_is_rebuilt(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    make_light_unavailable: Callable[[HomeAssistant], None],
+    changed_attributes: dict[str, Any],
+    expected_reloads: list[tuple[str, ...]],
+    expected_writes: int,
+) -> None:
+    """The old controller does not keep writing to a range that is gone."""
+    acc = await _setup_light(hass, hk_driver)
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    await _write_control(hass, acc, TRANSITION_CONTROL_WRITE)
+    await _wait_for_light_coalesce(hass)
+    attributes = dict(hass.states.get("light.demo").attributes)
+    reloads: list[tuple[str, ...]] = []
+
+    def reload(entity_ids: tuple[str, ...]) -> None:
+        reloads.append(entity_ids)
+        acc.async_stop()
+
+    async_dispatcher_connect(
+        hass, SIGNAL_RELOAD_ENTITIES.format(hk_driver.entry_id), callback(reload)
+    )
+    make_light_unavailable(hass)
+    await hass.async_block_till_done()
+    call_turn_on.clear()
+
+    hass.states.async_set("light.demo", STATE_ON, attributes | changed_attributes)
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+
+    assert reloads == expected_reloads
+    assert len(call_turn_on) == expected_writes
 
 
 async def test_a_light_without_the_option_is_not_rebuilt_when_capabilities_appear(

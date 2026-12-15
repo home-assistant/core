@@ -140,6 +140,7 @@ class Light(HomeAccessory):
         state = self.hass.states.get(self.entity_id)
         assert state
         attributes = state.attributes
+        self._built_with = self._reload_values(attributes)
         self.color_modes = color_modes = (
             attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES) or []
         )
@@ -290,6 +291,10 @@ class Light(HomeAccessory):
             and (color_temp_supported(color_modes) or ColorMode.RGBWW in color_modes)
         )
 
+    def _reload_values(self, attributes: Mapping[str, Any]) -> list[Any]:
+        """Return the values whose change calls for a new accessory."""
+        return [attributes.get(name) for name in self._reload_on_change_attrs]
+
     @override
     @callback
     def async_update_event_state_callback(
@@ -311,19 +316,21 @@ class Light(HomeAccessory):
                 self._light_commands.curve_hold.clear()
             elif old_state is None or old_state.state != STATE_ON:
                 self._light_commands.pending_turn_on.clear()
-        if (
-            not self._adaptive_lighting_enabled
-            and new_state
-            and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
-            and self._supports_adaptive_lighting(
-                new_state.attributes.get(
-                    LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+        if new_state and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            if self._adaptive_lighting_enabled:
+                # The base class does not compare across an unavailable spell,
+                # and the controller would keep writing to the old range.
+                outdated = self._reload_values(new_state.attributes) != self._built_with
+            else:
+                outdated = self._supports_adaptive_lighting(
+                    new_state.attributes.get(
+                        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+                    )
+                    or []
                 )
-                or []
-            )
-        ):
-            self.async_reload()
-            return
+            if outdated:
+                self.async_reload()
+                return
         super().async_update_event_state_callback(event)
 
     @override
