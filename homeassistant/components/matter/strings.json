@@ -657,8 +657,30 @@
       "flow": {
         "name": "Flow"
       },
+      "grid_carbon_intensity": {
+        "name": "Grid carbon intensity"
+      },
+      "grid_carbon_level": {
+        "name": "Grid carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
+      },
       "hepa_filter_condition": {
         "name": "HEPA filter condition"
+      },
+      "local_carbon_intensity": {
+        "name": "Local carbon intensity"
+      },
+      "local_carbon_level": {
+        "name": "Local carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
       },
       "meter_protocol_version": {
         "name": "Meter protocol version"

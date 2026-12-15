@@ -5,6 +5,7 @@ import logging
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from pyicloud.exceptions import PyiCloudAPIResponseException
 from pyicloud.services.reminders.client import RemindersApiError
 import pytest
 from pytest_homeassistant.common import (
@@ -30,7 +31,7 @@ from homeassistant.components.todo import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 ENTITY_ID = "todo.test_icloud_account_groceries"
@@ -850,6 +851,27 @@ async def test_entry_loads_when_reminders_fail(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(ENTITY_ID) is None
+
+
+async def test_reminders_auth_error_is_an_auth_failure(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    reminders: MagicMock,
+) -> None:
+    """Test that a rejected session from Reminders is an auth failure.
+
+    A 421 is an authentication status, not an outage: turning it into a
+    generic update failure means no reauth flow, and therefore no repair,
+    is ever raised for a session that cannot reach any webservice.
+    """
+    await _setup(hass, config_entry)
+    coordinator = config_entry.runtime_data.reminders_coordinator
+    reminders.lists.side_effect = PyiCloudAPIResponseException(
+        "Authentication required for Account.", 421
+    )
+
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._async_update_data()
 
 
 async def test_zone_not_found_is_tolerated(
