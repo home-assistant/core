@@ -51,13 +51,7 @@ rules:
       This integration does not require any parameters during installation.
   entity-unavailable: done
   integration-owner: done
-  log-when-unavailable:
-    status: todo
-    comment: |
-      Without a coordinator the integration has no centralised logging when
-      the listener becomes unavailable. Individual entities do not log when
-      they transition to unavailable. A coordinator would satisfy this
-      automatically.
+  log-when-unavailable: done
   parallel-updates: done
   reauthentication-flow:
     status: exempt
