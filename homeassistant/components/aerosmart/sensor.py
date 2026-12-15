@@ -54,6 +54,12 @@ class AerosmartSensorEntityDescription(
 
 SENSOR_DESCRIPTIONS: tuple[AerosmartSensorEntityDescription, ...] = (
     AerosmartSensorEntityDescription(
+        key="active_fan_level",
+        translation_key="active_fan_level",
+        component="ventilation",
+        attribute="aktive_luefterstufe",
+    ),
+    AerosmartSensorEntityDescription(
         key="extract_air_fan_output",
         translation_key="extract_air_fan_output",
         component="fans",
