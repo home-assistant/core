@@ -622,6 +622,64 @@ async def test_refresh_during_write_keeps_new_departure(
     assert state.state == new_departure.isoformat() != old_state
 
 
+async def test_stale_refresh_during_write_is_corrected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the write's refresh replaces a busy poll that ends with the pre-write departure."""
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    await setup_entry(hass, mock_config_entry)
+    old_state = hass.states.get(ENTITY_ID).state
+
+    release = asyncio.Event()
+    reading = asyncio.Event()
+
+    async def _slow_vehicles(_account_number: str) -> ElectricVehiclesResponse:
+        """Hold the poll until the write reached ENGIE."""
+        reading.set()
+        await release.wait()
+        return build_vehicles()
+
+    stale_reads = 1
+
+    def _settings_after_write(vehicle_id: int) -> ChargingSessionChargeSettings:
+        """Answer the busy poll with the pre-write departure, later reads with the new one."""
+        nonlocal stale_reads
+        if vehicle_id == VEHICLE_ID:
+            if stale_reads:
+                stale_reads -= 1
+                return build_charge_settings()
+            return build_charge_settings(new_departure)
+        return build_charge_settings_for_vehicle(vehicle_id)
+
+    async def _write_then_release(
+        *_args: object, **_kwargs: object
+    ) -> ChargingSessionChargeSettings:
+        """Release the busy poll and let its settings reads answer the old departure."""
+        release.set()
+        client.async_get_latest_charging_session_charge_settings.side_effect = (
+            _settings_after_write
+        )
+        return build_charge_settings(new_departure)
+
+    client.async_get_electric_vehicles.side_effect = _slow_vehicles
+    client.async_update_latest_charging_session_charge_settings.side_effect = (
+        _write_then_release
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await reading.wait()
+
+    await _async_set_departure(hass, new_departure)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == new_departure.isoformat() != old_state
+
+
 async def test_remove_vehicle_device_while_vehicles_unknown(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -865,6 +923,7 @@ async def test_refresh_during_write_keeps_written_vehicle(
     await hass.async_block_till_done()
     coordinator = mock_config_entry.runtime_data.vehicles
     assert VEHICLE_ID in coordinator.data
+    assert misses == 0
 
     freezer.tick(VEHICLES_SCAN_INTERVAL)
     async_fire_time_changed(hass)

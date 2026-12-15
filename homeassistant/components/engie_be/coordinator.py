@@ -597,7 +597,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                 data[vehicle_id], departure=updated.departure_time_override
             )
             self.async_update_listeners()
-        await self.async_request_refresh()
+        await self.async_refresh()
 
     async def _async_fetch_charge_settings(
         self, vehicle_id: int
