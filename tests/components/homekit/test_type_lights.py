@@ -410,6 +410,12 @@ async def test_multi_light_write_to_unavailable_member(
     front = acc.lightbulbs["light.front"]
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
 
+    # A light that is off has no brightness, so it keeps the one it had while on
+    hass.states.async_set(
+        "light.front",
+        STATE_OFF,
+        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS]},
+    )
     hass.states.async_set("light.front", STATE_UNAVAILABLE)
     await hass.async_block_till_done()
     hk_driver.set_characteristics(
@@ -426,7 +432,7 @@ async def test_multi_light_write_to_unavailable_member(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on == []
-    assert (front.char_on.value, front.char_brightness.value) == (1, 100)
+    assert (front.char_on.value, front.char_brightness.value) == (0, 100)
 
 
 async def test_multi_light_repeated_member(

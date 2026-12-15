@@ -264,7 +264,6 @@ class Lightbulb:
         self.hass = accessory.hass
         self.entity_id = state.entity_id
         self.capabilities = light_capabilities(state)
-        self.last_state = state
         self.chars: list[str] = []
         self._event_timer: CALLBACK_TYPE | None = None
         self._pending_events: dict[str, Any] = {}
@@ -340,6 +339,13 @@ class Lightbulb:
             self.char_hue = serv_light.configure_char(CHAR_HUE, value=0)
             self.char_saturation = serv_light.configure_char(CHAR_SATURATION, value=75)
 
+        # We leave out the name, so restoring the values never undoes a rename
+        self.controls = [
+            char
+            for char in serv_light.characteristics
+            if char.display_name not in (CHAR_NAME, CHAR_CONFIGURED_NAME)
+        ]
+        self.last_values: dict[Characteristic, Any] = {}
         self.async_update_state(state)
         serv_light.setter_callback = self._set_chars
 
@@ -379,7 +385,8 @@ class Lightbulb:
         state = self.hass.states.get(self.entity_id)
         if state is not None and state.state == STATE_UNAVAILABLE:
             # The light service skips unavailable entities, so we show the last values again
-            self.async_update_state(self.last_state)
+            for char, value in self.last_values.items():
+                char.set_value(value)
             return
         events = []
         service = LightService.TURN_ON
@@ -461,7 +468,6 @@ class Lightbulb:
     @callback
     def async_update_state(self, new_state: State) -> None:
         """Update the lightbulb after a state change of the light entity."""
-        self.last_state = new_state
         # Handle State
         state = new_state.state
         attributes = new_state.attributes
@@ -535,3 +541,6 @@ class Lightbulb:
                 self.char_color_temp.set_value(round(color_temp, 0))
                 if color_mode_changed:
                     self.char_color_temp.notify()
+
+        # We save every value, since a light that is off leaves its brightness and color as is
+        self.last_values = {char: char.value for char in self.controls}
