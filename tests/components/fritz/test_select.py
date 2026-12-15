@@ -18,8 +18,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.fritz.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.components.fritz.profile import FritzProfileUnsupportedError
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -151,7 +151,10 @@ async def test_select_guest_wlan_device_switching(
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
     assert state is not None
     assert state.state == "unrestricted"
-    assert state.attributes[ATTR_OPTIONS] == ["standard", "unrestricted"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "standard",
+        "unrestricted",
+    ]
 
     # Move printer onto guest WLAN with default guest profile
     guest_data = deepcopy(MOCK_PROFILE_DATA)
@@ -173,7 +176,10 @@ async def test_select_guest_wlan_device_switching(
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
     assert state is not None
     assert state.state == "guest"
-    assert state.attributes[ATTR_OPTIONS] == ["guest", "unrestricted"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "guest",
+        "unrestricted",
+    ]
 
     # Guest device can switch to unrestricted (standard is excluded)
     await hass.services.async_call(
@@ -275,7 +281,10 @@ async def test_select_missing_profile_assignment_unknown(
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_OPTIONS] == ["standard", "unrestricted"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "standard",
+        "unrestricted",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -369,7 +378,7 @@ async def test_select_profile_fetch_failure_logs_once_and_recovers(
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert state.attributes[ATTR_OPTIONS] == []
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == []
     assert (
         sum(
             1
@@ -402,7 +411,10 @@ async def test_select_profile_fetch_failure_logs_once_and_recovers(
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
     assert state is not None
     assert state.state == "unrestricted"
-    assert state.attributes[ATTR_OPTIONS] == ["standard", "unrestricted"]
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "standard",
+        "unrestricted",
+    ]
     assert "Access profiles from FRITZ!Box are available again" in caplog.text
 
 
