@@ -90,8 +90,6 @@ class Data:
             hass, STORAGE_VERSION, STORAGE_KEY, private=True, atomic_writes=True
         )
         self._data: dict[str, list[dict[str, str]]] | None = None
-        # Usernames whose password isn't saved yet and may be removed again.
-        self._unsaved: set[str] = set()
 
     @callback
     def normalize_username(self, username: str) -> str:
@@ -125,7 +123,7 @@ class Data:
             if self.normalize_username(user["username"]) == username:
                 found = user
 
-        if found is None or username in self._unsaved:
+        if found is None:
             # check a hash to make timing the same as if user was found
             bcrypt.checkpw(b"foo", dummy)
             raise InvalidAuth
@@ -157,24 +155,14 @@ class Data:
         """
         self.add_hashed_auth(username, self.hash_password(password, True))
 
-    def add_hashed_auth(
-        self, username: str, hashed_password: bytes, *, saved: bool = True
-    ) -> None:
+    def add_hashed_auth(self, username: str, hashed_password: bytes) -> None:
         """Add a new user with a password hashed for storage.
 
-        A password that isn't saved can't log in until async_mark_saved.
         Raises InvalidUsername if the new username is invalid.
         """
         self.validate_new_username(username)
 
-        if not saved:
-            self._unsaved.add(username)
         self.users.append({"username": username, "password": hashed_password.decode()})
-
-    @callback
-    def async_mark_saved(self, username: str) -> None:
-        """Let a password added without being saved log in."""
-        self._unsaved.discard(username)
 
     @callback
     def async_remove_auth(self, username: str) -> None:
@@ -191,7 +179,6 @@ class Data:
             raise InvalidUser(translation_key="user_not_found")
 
         self.users.pop(index)
-        self._unsaved.discard(username)
 
     def change_password(self, username: str, new_password: str) -> None:
         """Update the password.
@@ -237,9 +224,6 @@ class Data:
         Raises InvalidUsername if the new username is invalid.
         """
         username = self.normalize_username(username)
-        # Unknown until saved, as its removal on a failed save goes by username.
-        if username in self._unsaved:
-            raise InvalidUser(translation_key="user_not_found")
         self.validate_new_username(new_username)
 
         for user in self.users:
@@ -254,12 +238,6 @@ class Data:
         """Save data."""
         if self._data is not None:
             await self._store.async_save(self._data)
-
-    @callback
-    def async_delay_save(self) -> None:
-        """Save data after the writes already running."""
-        if (data := self._data) is not None:
-            self._store.async_delay_save(lambda: data)
 
 
 @AUTH_PROVIDERS.register("homeassistant")
@@ -361,22 +339,15 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
-        # A login checking it before it is saved could outlive its removal.
-        self.data.add_hashed_auth(username, hashed_password, saved=False)
-        # Cancelling can't stop a write that already runs, so it keeps the store
-        # until it is done and the removal below is saved after it.
-        save = self.hass.async_create_task(self.data.async_save())
+        self.data.add_hashed_auth(username, hashed_password)
         try:
-            await asyncio.shield(save)
-        except BaseException:
+            await self.data.async_save()
+        except Exception:
             # Not kept either, so removing it again doesn't depend on saving.
             # Removing its user may have removed it already.
             with suppress(InvalidUser):
                 self.data.async_remove_auth(username)
-            # The write may have finished before a cancellation, so save the removal.
-            self.data.async_delay_save()
             raise
-        self.data.async_mark_saved(username)
 
     async def async_remove_auth(self, username: str) -> None:
         """Call remove_auth on data."""

@@ -257,80 +257,6 @@ async def test_add_auth_concurrent_same_username(
     assert [user["username"] for user in data.users] == ["test-user"]
 
 
-async def test_add_hashed_auth_cancelled_while_writing(
-    hass: HomeAssistant, data: hass_auth.Data, hass_storage: dict[str, Any]
-) -> None:
-    """Test a password whose adding is cancelled during the write isn't stored."""
-    provider = hass_auth.HassAuthProvider(
-        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
-    )
-    provider.data = data
-    hashed_password = await provider.async_hash_password("test-pass")
-    writing = asyncio.Event()
-    finish_write = asyncio.Event()
-    write = data._store._io.async_write
-
-    async def finish_then_write(mode: str, json_data: str | bytes) -> None:
-        await finish_write.wait()
-        await write(mode, json_data)
-
-    async def executor_write(mode: str, json_data: str | bytes) -> None:
-        writing.set()
-        # Cancelling the caller doesn't stop a write running in the executor.
-        await asyncio.shield(hass.async_create_task(finish_then_write(mode, json_data)))
-
-    with patch.object(data._store._io, "async_write", executor_write):
-        task = hass.async_create_task(
-            provider.async_add_hashed_auth("test-user", hashed_password)
-        )
-        await writing.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-        finish_write.set()
-        await hass.async_block_till_done()
-
-    assert hass_storage[hass_auth.STORAGE_KEY]["data"]["users"] == []
-    with pytest.raises(hass_auth.InvalidAuth):
-        data.validate_login("test-user", "test-pass")
-
-
-async def test_add_hashed_auth_cancelled_after_writing(
-    hass: HomeAssistant, data: hass_auth.Data, hass_storage: dict[str, Any]
-) -> None:
-    """Test a password written just before its adding is cancelled isn't kept."""
-    provider = hass_auth.HassAuthProvider(
-        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
-    )
-    provider.data = data
-    hashed_password = await provider.async_hash_password("test-pass")
-    finish_write = asyncio.Event()
-    write = data._store._io.async_write
-    task: asyncio.Task[None] | None = None
-
-    async def write_then_cancel(mode: str, json_data: str | bytes) -> None:
-        await finish_write.wait()
-        await write(mode, json_data)
-        # The cancellation arrives before the adding resumes after the write.
-        assert task is not None
-        if not task.done():
-            task.cancel()
-
-    with patch.object(data._store._io, "async_write", write_then_cancel):
-        task = hass.async_create_task(
-            provider.async_add_hashed_auth("test-user", hashed_password)
-        )
-        finish_write.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await hass.async_block_till_done()
-
-    assert hass_storage[hass_auth.STORAGE_KEY]["data"]["users"] == []
-    with pytest.raises(hass_auth.InvalidAuth):
-        data.validate_login("test-user", "test-pass")
-
-
 async def test_add_hashed_auth_removed_while_saving(
     hass: HomeAssistant, data: hass_auth.Data
 ) -> None:
@@ -366,39 +292,6 @@ async def test_add_hashed_auth_removed_while_saving(
 
     with pytest.raises(hass_auth.InvalidAuth):
         data.validate_login("test-user", "test-pass")
-
-
-async def test_add_hashed_auth_no_login_until_saved(
-    hass: HomeAssistant, data: hass_auth.Data
-) -> None:
-    """Test a password can't log in before it is saved, as it may be removed again."""
-    provider = hass_auth.HassAuthProvider(
-        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
-    )
-    provider.data = data
-    hashed_password = await provider.async_hash_password("test-pass")
-    writing = asyncio.Event()
-    finish_write = asyncio.Event()
-    write = data._store._io.async_write
-
-    async def slow_write(mode: str, json_data: str | bytes) -> None:
-        writing.set()
-        await finish_write.wait()
-        await write(mode, json_data)
-
-    with patch.object(data._store._io, "async_write", slow_write):
-        task = hass.async_create_task(
-            provider.async_add_hashed_auth("test-user", hashed_password)
-        )
-        await writing.wait()
-
-        with pytest.raises(hass_auth.InvalidAuth):
-            await provider.async_validate_login("test-user", "test-pass")
-
-        finish_write.set()
-        await task
-
-    await provider.async_validate_login("test-user", "test-pass")
 
 
 def test_change_username(data: hass_auth.Data) -> None:
@@ -441,40 +334,6 @@ async def test_change_username_not_normalized(
         hass_auth.InvalidUsername, match='Username "TEST-user " is not normalized'
     ):
         data.change_username("test-user", "TEST-user ")
-
-
-async def test_change_username_not_until_saved(
-    hass: HomeAssistant, data: hass_auth.Data
-) -> None:
-    """Test a username can't be changed before its password is saved."""
-    provider = hass_auth.HassAuthProvider(
-        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
-    )
-    provider.data = data
-    hashed_password = await provider.async_hash_password("test-pass")
-    writing = asyncio.Event()
-    finish_write = asyncio.Event()
-    write = data._store._io.async_write
-
-    async def slow_write(mode: str, json_data: str | bytes) -> None:
-        writing.set()
-        await finish_write.wait()
-        await write(mode, json_data)
-
-    with patch.object(data._store._io, "async_write", slow_write):
-        task = hass.async_create_task(
-            provider.async_add_hashed_auth("test-user", hashed_password)
-        )
-        await writing.wait()
-
-        with pytest.raises(hass_auth.InvalidUser):
-            data.change_username("test-user", "new-user")
-
-        finish_write.set()
-        await task
-
-    data.change_username("test-user", "new-user")
-    data.validate_login("new-user", "test-pass")
 
 
 async def _signed_in_user(

@@ -97,7 +97,7 @@ async def websocket_create(
         # that is removed again.
         try:
             await provider.async_add_hashed_auth(msg["username"], hashed_password)
-        except BaseException:
+        except Exception:
             await hass.auth.async_remove_credentials(credentials)
             raise
 

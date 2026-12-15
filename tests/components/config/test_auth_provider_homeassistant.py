@@ -303,8 +303,10 @@ async def test_delete_and_rename_wait_for_create(
                 "username": "new-user",
             }
         )
-        # Give the delete and the rename the chance to run during the create.
-        await asyncio.sleep(0)
+        # Commands start in order, so the delete and the rename have run as far
+        # as they can by the time the ping is answered.
+        await client.send_json({"id": 8, "type": "ping"})
+        assert await client.receive_json() == {"id": 8, "type": "pong"}
         finish_write.set()
         results = {
             result["id"]: result
@@ -313,6 +315,8 @@ async def test_delete_and_rename_wait_for_create(
         await hass.async_block_till_done()
 
     assert not results[5]["success"], results[5]
+    # Only finds the username once the create has removed it again.
+    assert not results[6]["success"], results[6]
     assert results[7]["success"], results[7]
     await local_auth.async_validate_login("new-user", "test-pass")
     with pytest.raises(prov_ha.InvalidAuth):
