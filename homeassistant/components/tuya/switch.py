@@ -70,7 +70,7 @@ class TuyaDeprecatedSwitchEntityDescription(TuyaSwitchEntityDescription):
     breaks_in_ha_version: str
 
 
-SWITCHES: dict[DeviceCategory, tuple[TuyaSwitchEntityDescription, ...]] = {
+SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
     DeviceCategory.BH: (
         TuyaSwitchEntityDescription(
             key=DPCode.START,

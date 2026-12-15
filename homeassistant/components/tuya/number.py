@@ -67,7 +67,7 @@ def _channel_countdowns(channels: int) -> tuple[TuyaNumberEntityDescription, ...
     )
 
 
-NUMBERS: dict[DeviceCategory, tuple[TuyaNumberEntityDescription, ...]] = {
+NUMBERS: dict[str, tuple[TuyaNumberEntityDescription, ...]] = {
     DeviceCategory.BH: (
         TuyaNumberEntityDescription(
             key=DPCode.TEMP_SET,

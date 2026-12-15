@@ -31,7 +31,7 @@ class TuyaValveEntityDescription(TuyaEntityDescription, ValveEntityDescription):
     """Describes a Tuya valve entity."""
 
 
-VALVES: dict[DeviceCategory, tuple[TuyaValveEntityDescription, ...]] = {
+VALVES: dict[str, tuple[TuyaValveEntityDescription, ...]] = {
     DeviceCategory.GGQ: (
         TuyaValveEntityDescription(
             key=DPCode.SWITCH,

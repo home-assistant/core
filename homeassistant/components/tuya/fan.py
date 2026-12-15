@@ -28,7 +28,7 @@ class TuyaFanEntityDescription(TuyaEntityDescription, FanEntityDescription):
     """Describes a Tuya fan entity."""
 
 
-FANS: dict[DeviceCategory, TuyaFanEntityDescription] = {
+FANS: dict[str, TuyaFanEntityDescription] = {
     DeviceCategory.CS: TuyaFanEntityDescription(key=""),
     DeviceCategory.FS: TuyaFanEntityDescription(key=""),
     DeviceCategory.FSD: TuyaFanEntityDescription(key=""),

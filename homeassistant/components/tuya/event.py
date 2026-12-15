@@ -39,7 +39,7 @@ class TuyaEventEntityDescription(TuyaEntityDescription, EventEntityDescription):
 # All descriptions can be found here. Mostly the Enum data types in the
 # default status set of each category (that don't have a set instruction)
 # end up being events.
-EVENTS: dict[DeviceCategory, tuple[TuyaEventEntityDescription, ...]] = {
+EVENTS: dict[str, tuple[TuyaEventEntityDescription, ...]] = {
     DeviceCategory.SP: (
         # Neither of these reports the doorbell being rung, which is what the
         # doorbell device class stands for; they carry what it sent along

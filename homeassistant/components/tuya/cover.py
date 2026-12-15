@@ -45,7 +45,7 @@ class TuyaCoverEntityDescription(TuyaEntityDescription, CoverEntityDescription):
     set_position: DPCode | None = None
 
 
-COVERS: dict[DeviceCategory, tuple[TuyaCoverEntityDescription, ...]] = {
+COVERS: dict[str, tuple[TuyaCoverEntityDescription, ...]] = {
     DeviceCategory.CKMKZQ: (
         TuyaCoverEntityDescription(
             key=DPCode.SWITCH_1,

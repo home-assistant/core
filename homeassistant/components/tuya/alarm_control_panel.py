@@ -35,7 +35,7 @@ class TuyaAlarmControlPanelEntityDescription(
     """Describes a Tuya alarm control panel entity."""
 
 
-ALARM: dict[DeviceCategory, TuyaAlarmControlPanelEntityDescription] = {
+ALARM: dict[str, TuyaAlarmControlPanelEntityDescription] = {
     DeviceCategory.MAL: TuyaAlarmControlPanelEntityDescription(
         key=DPCode.MASTER_MODE,
         name="Alarm",
