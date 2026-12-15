@@ -254,6 +254,17 @@ CONCENTRATION_LEVEL_MAP = {
     _tvoc.Enums.LevelValueEnum.kUnknownEnumValue: None,
 }
 
+CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR = "gCO2eq/kWh"
+
+_carbon_level = clusters.ElectricalGridConditions.Enums.ThreeLevelEnum
+CARBON_LEVEL_MAP = {
+    # enum with known Carbon Level values which we can translate
+    _carbon_level.kLow: "low",
+    _carbon_level.kMedium: "medium",
+    _carbon_level.kHigh: "high",
+    _carbon_level.kUnknownEnumValue: None,
+}
+
 EVE_CLUSTER_WEATHER_MAP = {
     # enum with known Weather state values which we can translate
     1: "sunny",
@@ -1475,6 +1486,72 @@ DISCOVERY_SCHEMAS = [
         allow_none_value=True,
         required_attributes=(
             clusters.ElectricalEnergyMeasurement.Attributes.CumulativeEnergyExported,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonIntensity",
+            translation_key="grid_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            device_to_ha=lambda x: x.gridCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonLevel",
+            translation_key="grid_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.gridCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonIntensity",
+            translation_key="local_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: x.localCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonLevel",
+            translation_key="local_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.localCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
         ),
     ),
     MatterDiscoverySchema(

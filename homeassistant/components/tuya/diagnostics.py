@@ -42,7 +42,8 @@ def _async_get_diagnostics(
     device: AnyDeviceEntry | None = None,
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     mqtt_connected = None
     if manager.mq.client:
@@ -58,12 +59,12 @@ def _async_get_diagnostics(
 
     if device:
         tuya_device_id = next(iter(device.identifiers))[1]
-        data |= _async_device_as_dict(hass, entry, manager.device_map[tuya_device_id])
+        data |= _async_device_as_dict(hass, entry, listener.devices[tuya_device_id])
     else:
         data.update(
             devices=[
                 _async_device_as_dict(hass, entry, device)
-                for device in manager.device_map.values()
+                for device in listener.devices.values()
             ]
         )
 
