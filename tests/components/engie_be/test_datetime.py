@@ -712,3 +712,68 @@ async def test_relations_poll_without_accounts_keeps_vehicles(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+
+
+async def test_refresh_during_write_keeps_written_vehicle(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a refresh that misses the session during a write keeps the vehicle."""
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    await setup_entry(hass, mock_config_entry)
+
+    release = asyncio.Event()
+    reading = asyncio.Event()
+
+    async def _slow_vehicles(_account_number: str) -> ElectricVehiclesResponse:
+        reading.set()
+        await release.wait()
+        return build_vehicles()
+
+    misses = 0
+
+    def _settings_after_write(vehicle_id: int) -> ChargingSessionChargeSettings:
+        """Answer with a 404 once, then with the settings ENGIE stored."""
+        nonlocal misses
+        if misses and vehicle_id == VEHICLE_ID:
+            misses -= 1
+            raise EngieBeCommunicationError("not found", status=HTTPStatus.NOT_FOUND)
+        if vehicle_id == VEHICLE_ID:
+            return build_charge_settings(new_departure)
+        return build_charge_settings_for_vehicle(vehicle_id)
+
+    async def _write_then_miss(
+        *_args: object, **_kwargs: object
+    ) -> ChargingSessionChargeSettings:
+        """Let the refresh proceed and miss the just-written session once."""
+        nonlocal misses
+        misses = 1
+        release.set()
+        client.async_get_latest_charging_session_charge_settings.side_effect = (
+            _settings_after_write
+        )
+        return build_charge_settings(new_departure)
+
+    client.async_get_electric_vehicles.side_effect = _slow_vehicles
+    client.async_update_latest_charging_session_charge_settings.side_effect = (
+        _write_then_miss
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await reading.wait()
+
+    await _async_set_departure(hass, new_departure)
+    await hass.async_block_till_done()
+    coordinator = mock_config_entry.runtime_data.vehicles
+    assert VEHICLE_ID in coordinator.data
+
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == new_departure.isoformat()
