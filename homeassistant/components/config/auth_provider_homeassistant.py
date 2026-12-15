@@ -12,15 +12,17 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.util.hass_dict import HassKey
 
-CREATE_LOCK: HassKey[asyncio.Lock] = HassKey(
-    "config_auth_provider_homeassistant_create_lock"
+# Held by the commands adding, removing or renaming a username, so the
+# rollback of a failed create can't remove a username taken over meanwhile.
+USERNAME_LOCK: HassKey[asyncio.Lock] = HassKey(
+    "config_auth_provider_homeassistant_username_lock"
 )
 
 
 @callback
 def async_setup(hass: HomeAssistant) -> bool:
     """Enable the Home Assistant views."""
-    hass.data[CREATE_LOCK] = asyncio.Lock()
+    hass.data[USERNAME_LOCK] = asyncio.Lock()
     websocket_api.async_register_command(hass, websocket_create)
     websocket_api.async_register_command(hass, websocket_delete)
     websocket_api.async_register_command(hass, websocket_change_password)
@@ -64,7 +66,7 @@ async def websocket_create(
 
     # Serialized, so a password that loses to a concurrent create is never
     # stored, not even until it is removed again.
-    async with hass.data[CREATE_LOCK]:
+    async with hass.data[USERNAME_LOCK]:
         # Checked up front to not store a password that can't be linked.
         if not hass.auth.async_can_link_credentials(user, provider):
             connection.send_error(
@@ -117,29 +119,31 @@ async def websocket_delete(
 ) -> None:
     """Delete username and related credential."""
     provider = auth_ha.async_get_provider(hass)
-    credentials = await provider.async_get_or_create_credentials(
-        {"username": msg["username"]}
-    )
+    async with hass.data[USERNAME_LOCK]:
+        credentials = await provider.async_get_or_create_credentials(
+            {"username": msg["username"]}
+        )
 
-    # if not new, an existing credential exists.
-    # Removing the credential will also remove the auth.
-    if not credentials.is_new:
-        user = await hass.auth.async_get_user_by_credentials(credentials)
-        if user is not None and user.is_owner:
-            connection.send_error(
-                msg["id"],
-                "cannot_delete_owner_credentials",
-                "Unable to delete the credentials of the owner",
-            )
+        # if not new, an existing credential exists.
+        # Removing the credential will also remove the auth.
+        if not credentials.is_new:
+            user = await hass.auth.async_get_user_by_credentials(credentials)
+            if user is not None and user.is_owner:
+                connection.send_error(
+                    msg["id"],
+                    "cannot_delete_owner_credentials",
+                    "Unable to delete the credentials of the owner",
+                )
+                return
+
+            # Deleting the password of this session ends it, so that waits for
+            # the result.
+            with connection.async_defer_auth_close():
+                await hass.auth.async_remove_credentials(credentials)
+                connection.send_result(msg["id"])
             return
 
-        # Deleting the password of this session ends it, so that waits for the result.
-        with connection.async_defer_auth_close():
-            await hass.auth.async_remove_credentials(credentials)
-            connection.send_result(msg["id"])
-        return
-
-    await provider.async_remove_auth(msg["username"])
+        await provider.async_remove_auth(msg["username"])
 
     connection.send_result(msg["id"])
 
@@ -246,17 +250,18 @@ async def websocket_admin_change_username(
         return
 
     provider = auth_ha.async_get_provider(hass)
-    found_credential = None
-    for credential in user.credentials:
-        if credential.auth_provider_type == provider.type:
-            found_credential = credential
-            break
+    async with hass.data[USERNAME_LOCK]:
+        found_credential = None
+        for credential in user.credentials:
+            if credential.auth_provider_type == provider.type:
+                found_credential = credential
+                break
 
-    if found_credential is None:
-        connection.send_error(
-            msg["id"], "credentials_not_found", "Credentials not found"
-        )
-        return
+        if found_credential is None:
+            connection.send_error(
+                msg["id"], "credentials_not_found", "Credentials not found"
+            )
+            return
 
-    await provider.async_change_username(found_credential, msg["username"])
+        await provider.async_change_username(found_credential, msg["username"])
     connection.send_result(msg["id"])

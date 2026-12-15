@@ -1,5 +1,6 @@
 """Test config entries API."""
 
+import asyncio
 from typing import Any
 from unittest.mock import patch
 
@@ -252,6 +253,70 @@ async def test_create_auth_concurrent(
     assert stored == ["test-user2"]
     with pytest.raises(prov_ha.InvalidAuth):
         await auth_provider.async_validate_login("test-user3", "test-pass")
+
+
+async def test_delete_and_rename_wait_for_create(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    local_auth: prov_ha.HassAuthProvider,
+    hass_admin_user: MockUser,
+    owner_access_token: str,
+) -> None:
+    """Test a failed create only removes its own password, not one renamed to it."""
+    client = await hass_ws_client(hass, owner_access_token)
+    user = MockUser().add_to_hass(hass)
+    io = local_auth.data._store._io
+    write = io.async_write
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+
+    async def first_write_fails(mode: str, json_data: str | bytes) -> None:
+        if not writing.is_set():
+            writing.set()
+            await finish_write.wait()
+            raise OSError("Disk full")
+        await write(mode, json_data)
+
+    with patch.object(io, "async_write", first_write_fails):
+        await client.send_json(
+            {
+                "id": 5,
+                "type": "config/auth_provider/homeassistant/create",
+                "user_id": user.id,
+                "username": "new-user",
+                "password": "new-pass",
+            }
+        )
+        await writing.wait()
+        await client.send_json(
+            {
+                "id": 6,
+                "type": "config/auth_provider/homeassistant/delete",
+                "username": "new-user",
+            }
+        )
+        await client.send_json(
+            {
+                "id": 7,
+                "type": "config/auth_provider/homeassistant/admin_change_username",
+                "user_id": hass_admin_user.id,
+                "username": "new-user",
+            }
+        )
+        # Give the delete and the rename the chance to run during the create.
+        await asyncio.sleep(0)
+        finish_write.set()
+        results = {
+            result["id"]: result
+            for result in [await client.receive_json() for _ in range(3)]
+        }
+        await hass.async_block_till_done()
+
+    assert not results[5]["success"], results[5]
+    assert results[7]["success"], results[7]
+    await local_auth.async_validate_login("new-user", "test-pass")
+    with pytest.raises(prov_ha.InvalidAuth):
+        await local_auth.async_validate_login("new-user", "new-pass")
 
 
 async def test_create_auth_owner_not_owner(
