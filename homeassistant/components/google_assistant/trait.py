@@ -144,6 +144,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.network import get_url
 from homeassistant.util import color as color_util, dt as dt_util
 from homeassistant.util.dt import utcnow
@@ -357,6 +358,16 @@ class _Trait(ABC):
         self.state = state
         self.config = config
 
+    # Set when supported_by_entity checks more than the state
+    depends_on_entity = False
+
+    def supported_by_entity(self) -> bool:
+        """Return if the entity behind the state supports the trait.
+
+        For checks that need more than the state, e.g. the entity itself.
+        """
+        return True
+
     def sync_attributes(self) -> dict[str, Any]:
         """Return attributes for a sync request."""
         raise NotImplementedError
@@ -457,6 +468,27 @@ class CameraStreamTrait(_Trait):
             return features & CameraEntityFeature.STREAM
 
         return False
+
+    depends_on_entity = True
+
+    @override
+    def supported_by_entity(self) -> bool:
+        """Return if the camera can play an HLS stream.
+
+        A camera that only streams over WebRTC has no HLS stream. The camera
+        is looked up whether or not it's on, as discovery doesn't depend on it.
+        """
+        if (
+            component := self.hass.data.get(DATA_INSTANCES, {}).get(CAMERA_DOMAIN)
+        ) is None or not isinstance(
+            camera_entity := component.get_entity(self.state.entity_id),
+            camera.Camera,
+        ):
+            return False
+        return (
+            camera.StreamType.HLS
+            in camera_entity.camera_capabilities.frontend_stream_types
+        )
 
     @override
     def sync_attributes(self) -> dict[str, Any]:

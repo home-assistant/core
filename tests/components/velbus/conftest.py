@@ -15,6 +15,7 @@ from velbusaio.channels import (
     SensorNumber,
     Temperature,
 )
+from velbusaio.config import ConfigParameter
 from velbusaio.module import Module
 from velbusaio.properties import (
     BusErrorTx,
@@ -32,6 +33,70 @@ from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 
 from .const import PORT_TCP
+
+
+def _mock_force_inhibit_flag(channel: AsyncMock, flag: str) -> None:
+    """Set a force/inhibit status flag on a spec'd channel mock."""
+    try:
+        getattr(channel, flag).return_value = False
+    except AttributeError:
+        setattr(channel, flag, MagicMock(return_value=False))
+
+
+def _mock_force_inhibit_params(
+    channel: AsyncMock,
+    *,
+    forced_on_key: str = "forced_on",
+    forced_off_key: str = "forced_off",
+) -> None:
+    """Attach inhibit / forced ConfigParameter mocks for switch platform tests."""
+    for flag in ("is_inhibit", "is_forced_on", "is_forced_off"):
+        _mock_force_inhibit_flag(channel, flag)
+    for setter in ("set_inhibit", "set_forced_on", "set_forced_off"):
+        if not hasattr(channel, setter):
+            setattr(channel, setter, AsyncMock())
+    try:
+        get_config_parameters = channel.get_config_parameters
+    except AttributeError:
+        get_config_parameters = MagicMock()
+        channel.get_config_parameters = get_config_parameters
+
+    async def _get_inhibit() -> bool:
+        return channel.is_inhibit()
+
+    async def _get_forced_on() -> bool:
+        return channel.is_forced_on()
+
+    async def _get_forced_off() -> bool:
+        return channel.is_forced_off()
+
+    channel_num = channel.get_channel_number.return_value
+    get_config_parameters.return_value = [
+        ConfigParameter(
+            key="inhibit",
+            label="Inhibit",
+            kind="bool",
+            getter=_get_inhibit,
+            setter=channel.set_inhibit,
+            channel=channel_num,
+        ),
+        ConfigParameter(
+            key=forced_on_key,
+            label="Forced on",
+            kind="bool",
+            getter=_get_forced_on,
+            setter=channel.set_forced_on,
+            channel=channel_num,
+        ),
+        ConfigParameter(
+            key=forced_off_key,
+            label="Forced off",
+            kind="bool",
+            getter=_get_forced_off,
+            setter=channel.set_forced_off,
+            channel=channel_num,
+        ),
+    ]
 
 
 @pytest.fixture(name="controller")
@@ -253,6 +318,7 @@ def mock_relay() -> AsyncMock:
     channel.get_module_type.return_value = 2
     channel.is_sub_device.return_value = True
     channel.is_on.return_value = True
+    _mock_force_inhibit_params(channel)
     return channel
 
 
@@ -468,7 +534,7 @@ def mock_lightsensor() -> AsyncMock:
     channel = AsyncMock(spec=LightValue)
     channel.get_categories.return_value = ["sensor"]
     channel.get_name.return_value = "LightSensor"
-    channel.get_property_key.return_value = "LightValue"
+    channel.get_property_key.return_value = "light_value"
     channel.get_module_address.return_value = 2
     # Properties always report channel number 0 (Property.get_channel_number)
     channel.get_channel_number.return_value = 0
@@ -522,6 +588,7 @@ def mock_dimmer() -> AsyncMock:
     channel.is_sub_device.return_value = True
     channel.is_on.return_value = False
     channel.get_dimmer_state.return_value = 33
+    _mock_force_inhibit_params(channel)
     return channel
 
 
@@ -545,6 +612,9 @@ def mock_cover() -> AsyncMock:
     channel.is_open.return_value = True
     channel.is_opening.return_value = False
     channel.is_closing.return_value = False
+    _mock_force_inhibit_params(
+        channel, forced_on_key="forced_up", forced_off_key="forced_down"
+    )
     return channel
 
 
@@ -568,6 +638,9 @@ def mock_cover_no_position() -> AsyncMock:
     channel.is_open.return_value = True
     channel.is_opening.return_value = True
     channel.is_closing.return_value = True
+    _mock_force_inhibit_params(
+        channel, forced_on_key="forced_up", forced_off_key="forced_down"
+    )
     return channel
 
 

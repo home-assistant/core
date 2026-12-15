@@ -5,6 +5,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
     DeprecatedConstantEnum,
     all_with_deprecated_constants,
     check_if_deprecated_constant,
@@ -75,20 +76,30 @@ class FanServiceArgument(StrEnum):
     PRESET_MODE = "preset_mode"
 
 
-_DEPRECATED_ATTR_DIRECTION = DeprecatedConstantEnum(
-    FanEntityStateAttribute.DIRECTION, "2028.2.0"
+_DEPRECATED_ATTR_DIRECTION = DeprecatedConstant(
+    FanEntityStateAttribute.DIRECTION,
+    "FanEntityStateAttribute.DIRECTION or FanServiceArgument.DIRECTION",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_OSCILLATING = DeprecatedConstantEnum(
-    FanEntityStateAttribute.OSCILLATING, "2028.2.0"
+_DEPRECATED_ATTR_OSCILLATING = DeprecatedConstant(
+    FanEntityStateAttribute.OSCILLATING,
+    "FanEntityStateAttribute.OSCILLATING or FanServiceArgument.OSCILLATING",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_PERCENTAGE = DeprecatedConstantEnum(
-    FanEntityStateAttribute.PERCENTAGE, "2028.2.0"
+_DEPRECATED_ATTR_PERCENTAGE = DeprecatedConstant(
+    FanEntityStateAttribute.PERCENTAGE,
+    "FanEntityStateAttribute.PERCENTAGE or FanServiceArgument.PERCENTAGE",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_PERCENTAGE_STEP = DeprecatedConstantEnum(
-    FanEntityStateAttribute.PERCENTAGE_STEP, "2028.2.0"
+_DEPRECATED_ATTR_PERCENTAGE_STEP = DeprecatedConstant(
+    FanEntityStateAttribute.PERCENTAGE_STEP,
+    "FanEntityStateAttribute.PERCENTAGE_STEP or FanServiceArgument.PERCENTAGE_STEP",
+    "2028.2.0",
 )
-_DEPRECATED_ATTR_PRESET_MODE = DeprecatedConstantEnum(
-    FanEntityStateAttribute.PRESET_MODE, "2028.2.0"
+_DEPRECATED_ATTR_PRESET_MODE = DeprecatedConstant(
+    FanServiceArgument.PRESET_MODE,
+    "FanServiceArgument.PRESET_MODE or FanEntityStateAttribute.PRESET_MODE",
+    "2028.2.0",
 )
 _DEPRECATED_ATTR_PRESET_MODES = DeprecatedConstantEnum(
     FanEntityCapabilityAttribute.PRESET_MODES, "2028.2.0"
