@@ -1945,7 +1945,7 @@ class EnergyManager:
                 err,
             )
             raise ThermalSystemError(
-                "partial_save",
+                "storage_unavailable",
                 "Thermal system storage may have changed. "
                 "Restart Home Assistant before editing Heat links.",
             ) from err
