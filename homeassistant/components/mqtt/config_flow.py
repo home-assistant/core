@@ -433,6 +433,7 @@ from .models import (
 )
 from .util import (
     async_create_certificate_temp_files,
+    async_hassio_socket_available,
     get_broker_address,
     get_file_path,
     learn_more_url,
@@ -3984,16 +3985,6 @@ def update_password_from_user_input(
     password = user_password if password_changed else entry_password
     if password is not None:
         user_input[CONF_PASSWORD] = password
-
-
-async def async_hassio_socket_available(
-    hass: HomeAssistant, discovery: Mapping[str, Any]
-) -> bool:
-    """Return if the Mosquitto app advertises a unix socket Home Assistant can reach."""
-    return bool(
-        (socket_path := discovery.get(CONF_SOCKET))
-        and await hass.async_add_executor_job(Path(socket_path).is_socket)
-    )
 
 
 def get_hassio_broker_config(

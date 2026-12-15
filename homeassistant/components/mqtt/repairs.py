@@ -1,5 +1,6 @@
 """Repairs for MQTT."""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from functools import partial
 from ssl import PROTOCOL_TLS_CLIENT, SSLContext, SSLError
@@ -17,6 +18,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNA
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.util import dt as dt_util
 
 from .addon import get_addon_manager
@@ -25,11 +27,13 @@ from .const import (
     CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT_FILE,
     CONF_CLIENT_KEY_FILE,
+    CONF_SOCKET,
     CONF_USE_UNIX_SOCKET,
+    DEFAULT_PORT,
     DOMAIN,
     ISSUE_UNIX_SOCKET_UNAVAILABLE,
 )
-from .util import load_certificate_file
+from .util import async_hassio_socket_available, load_certificate_file
 
 URL_MQTT_BROKER_CONFIGURATION = (
     "https://www.home-assistant.io/integrations/mqtt/#broker-configuration"
@@ -37,6 +41,7 @@ URL_MQTT_BROKER_CONFIGURATION = (
 
 CERTIFICATE_CHECK_INTERVAL = timedelta(days=1)
 CERTIFICATE_EXPIRY_WARNING = timedelta(days=30)
+ISSUE_UNIX_SOCKET_AVAILABLE = "unix_socket_available"
 ISSUE_CLIENT_CERTIFICATE_EXPIRED = "client_certificate_expired"
 ISSUE_CLIENT_CERTIFICATE_RENEWED = "client_certificate_renewed"
 # One issue per problem, so ignoring one problem does not hide another
@@ -169,6 +174,117 @@ class MQTTUnixSocketUnavailable(RepairsFlow):
             data_schema=probatio.Schema({}),
             description_placeholders={"broker": self.broker},
         )
+
+
+class MQTTUnixSocketAvailable(RepairsFlow):
+    """Handler to switch the MQTT connection to the unix socket of the app."""
+
+    def __init__(self, entry_id: str, broker: str) -> None:
+        """Initialize the flow."""
+        self.entry_id = entry_id
+        self.broker = broker
+
+    async def async_step_init(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Handle the first step of a fix flow."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Handle the confirm step of a fix flow."""
+        if user_input is not None:
+            try:
+                discovery = await get_addon_manager(
+                    self.hass
+                ).async_get_addon_discovery_info()
+            except AddonError:
+                return self.async_abort(reason="discovery_unavailable")
+            if discovery[CONF_HOST] != self.broker or not (
+                await async_hassio_socket_available(self.hass, discovery)
+            ):
+                return self.async_abort(reason="socket_unavailable")
+            entry = self.hass.config_entries.async_get_entry(self.entry_id)
+            if TYPE_CHECKING:
+                assert entry is not None
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data=entry.data
+                | {
+                    CONF_SOCKET: discovery[CONF_SOCKET],
+                    CONF_USE_UNIX_SOCKET: True,
+                },
+            )
+            return self.async_create_entry(data={})
+
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=probatio.Schema({}),
+            description_placeholders={"broker": self.broker},
+        )
+
+
+async def async_create_unix_socket_unavailable_issue(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> None:
+    """Create an issue to make the network connection permanent after a fallback."""
+    if not is_hassio(hass):
+        return
+    try:
+        discovery = await get_addon_manager(hass).async_get_addon_discovery_info()
+    except AddonError:
+        return
+    if (
+        discovery[CONF_HOST] == (entry.data | entry.options)[CONF_BROKER]
+        and CONF_SOCKET not in discovery
+        and discovery.get(CONF_USERNAME)
+        and discovery.get(CONF_PASSWORD)
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            ISSUE_UNIX_SOCKET_UNAVAILABLE,
+            config_entry_id=entry.entry_id,
+            is_fixable=True,
+            severity=ir.IssueSeverity.ERROR,
+            data={"entry_id": entry.entry_id, CONF_HOST: discovery[CONF_HOST]},
+            translation_key=ISSUE_UNIX_SOCKET_UNAVAILABLE,
+            translation_placeholders={"broker": discovery[CONF_HOST]},
+        )
+
+
+async def async_check_unix_socket_available(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> None:
+    """Create an issue if the Mosquitto app offers a unix socket the entry does not use."""
+    conf = entry.data | entry.options
+    discovery: Mapping[str, Any] | None = None
+    if is_hassio(hass) and CONF_BROKER in conf and not conf.get(CONF_USE_UNIX_SOCKET):
+        try:
+            discovery = await get_addon_manager(hass).async_get_addon_discovery_info()
+        except AddonError:
+            discovery = None
+    if (
+        discovery
+        and discovery[CONF_HOST] == conf[CONF_BROKER]
+        and discovery[CONF_PORT] == conf.get(CONF_PORT, DEFAULT_PORT)
+        and discovery.get(CONF_USERNAME) == conf.get(CONF_USERNAME)
+        and await async_hassio_socket_available(hass, discovery)
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            ISSUE_UNIX_SOCKET_AVAILABLE,
+            config_entry_id=entry.entry_id,
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            data={"entry_id": entry.entry_id, CONF_HOST: discovery[CONF_HOST]},
+            translation_key=ISSUE_UNIX_SOCKET_AVAILABLE,
+            translation_placeholders={"broker": discovery[CONF_HOST]},
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_UNIX_SOCKET_AVAILABLE)
 
 
 @callback
@@ -311,6 +427,10 @@ async def async_create_fix_flow(
         )
     if issue_id == ISSUE_UNIX_SOCKET_UNAVAILABLE:
         return MQTTUnixSocketUnavailable(
+            entry_id=str(data["entry_id"]), broker=str(data[CONF_HOST])
+        )
+    if issue_id == ISSUE_UNIX_SOCKET_AVAILABLE:
+        return MQTTUnixSocketAvailable(
             entry_id=str(data["entry_id"]), broker=str(data[CONF_HOST])
         )
     entry_id: str = data["entry_id"]  # type: ignore[assignment]

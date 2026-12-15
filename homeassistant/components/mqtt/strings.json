@@ -1267,6 +1267,21 @@
       },
       "title": "MQTT device \"{name}\" subentry migration to YAML"
     },
+    "unix_socket_available": {
+      "fix_flow": {
+        "abort": {
+          "discovery_unavailable": "[%key:component::mqtt::issues::unix_socket_unavailable::fix_flow::abort::discovery_unavailable%]",
+          "socket_unavailable": "The Mosquitto broker app does not offer a unix socket that Home Assistant can reach. Make sure the `unix_socket` option of the app is turned on and the app is running, then try again."
+        },
+        "step": {
+          "confirm": {
+            "description": "The Mosquitto broker app offers a unix socket, which Home Assistant can use to connect to MQTT broker {broker} without using the network. Select **Submit** to connect through the unix socket. The network settings are kept, and Home Assistant connects over the network if the unix socket is not available.",
+            "title": "[%key:component::mqtt::issues::unix_socket_available::title%]"
+          }
+        }
+      },
+      "title": "The Mosquitto broker app offers a unix socket"
+    },
     "unix_socket_unavailable": {
       "fix_flow": {
         "abort": {

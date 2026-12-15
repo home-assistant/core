@@ -22,11 +22,9 @@ from cryptography.x509 import Certificate
 import paho.mqtt.client as mqtt
 from paho.mqtt.matcher import MQTTMatcher
 
-from homeassistant.components.hassio import AddonError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_CLIENT_ID,
-    CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
     CONF_USERNAME,
@@ -48,7 +46,6 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_send,
 )
 from homeassistant.helpers.frame import ReportBehavior, report_usage
-from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.importlib import async_import_module
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
@@ -56,7 +53,6 @@ from homeassistant.setup import SetupPhases, async_pause_setup
 from homeassistant.util.collection import chunked_or_all
 from homeassistant.util.logging import catch_log_exception, log_exception
 
-from .addon import get_addon_manager
 from .async_client import AsyncMQTTClient
 from .const import (
     CONF_BIRTH_MESSAGE,
@@ -100,6 +96,7 @@ from .models import (
     PublishPayloadType,
     ReceiveMessage,
 )
+from .repairs import async_create_unix_socket_unavailable_issue
 from .util import (
     EnsureJobAfterCooldown,
     get_broker_address,
@@ -881,35 +878,7 @@ class MQTT:
             self.conf[CONF_BROKER],
         )
         self.hass.data[DATA_MQTT_SOCKET_FALLBACK] = True
-        if is_hassio(self.hass):
-            discovery: dict[str, Any] | None
-            try:
-                discovery = await get_addon_manager(
-                    self.hass
-                ).async_get_addon_discovery_info()
-            except AddonError:
-                discovery = None
-            if (
-                discovery
-                and discovery[CONF_HOST] == self.conf[CONF_BROKER]
-                and CONF_SOCKET not in discovery
-                and discovery.get(CONF_USERNAME)
-                and discovery.get(CONF_PASSWORD)
-            ):
-                ir.async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    ISSUE_UNIX_SOCKET_UNAVAILABLE,
-                    config_entry_id=self.config_entry.entry_id,
-                    is_fixable=True,
-                    severity=ir.IssueSeverity.ERROR,
-                    data={
-                        "entry_id": self.config_entry.entry_id,
-                        CONF_HOST: discovery[CONF_HOST],
-                    },
-                    translation_key=ISSUE_UNIX_SOCKET_UNAVAILABLE,
-                    translation_placeholders={"broker": discovery[CONF_HOST]},
-                )
+        await async_create_unix_socket_unavailable_issue(self.hass, self.config_entry)
         self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
     async def _async_restore_unix_socket(self) -> None:

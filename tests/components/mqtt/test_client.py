@@ -2950,9 +2950,9 @@ async def test_unix_socket_fallback_to_network(
     )
 
     with (
-        patch("homeassistant.components.mqtt.client.is_hassio", return_value=True),
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=True),
         patch(
-            "homeassistant.components.mqtt.client.get_addon_manager",
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
             return_value=addon_manager,
         ),
         patch(
@@ -3014,9 +3014,9 @@ async def test_unix_socket_restored_after_fallback(
         return_value=ADDON_DISCOVERY
     )
     with (
-        patch("homeassistant.components.mqtt.client.is_hassio", return_value=True),
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=True),
         patch(
-            "homeassistant.components.mqtt.client.get_addon_manager",
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
             return_value=addon_manager,
         ),
         patch("homeassistant.components.mqtt.client.try_connection", return_value=True),

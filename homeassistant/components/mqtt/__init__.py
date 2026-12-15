@@ -88,7 +88,10 @@ from .models import (
     ReceiveMessage,
     convert_outgoing_mqtt_payload,
 )
-from .repairs import async_setup_client_certificate_check
+from .repairs import (
+    async_check_unix_socket_available,
+    async_setup_client_certificate_check,
+)
 from .services import async_setup_services
 from .subscription import (
     EntitySubscription,
@@ -390,6 +393,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     await async_setup_client_certificate_check(
         hass, entry, conf, mqtt_data.client_certificate
+    )
+    entry.async_create_background_task(
+        hass, async_check_unix_socket_available(hass, entry), "mqtt unix socket check"
     )
 
 
