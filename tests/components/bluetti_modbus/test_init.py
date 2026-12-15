@@ -1,5 +1,6 @@
 """Tests for the BLUETTI Modbus config-entry setup."""
 
+import logging
 from unittest.mock import patch
 
 from bluetti_modbus_lib import get_device
@@ -7,7 +8,9 @@ from freezegun.api import FrozenDateTimeFactory
 from modbus_connection import (
     AcknowledgeError,
     ModbusConnectionError,
+    ModbusProtocolError,
     ModbusTimeoutError,
+    ServerDeviceFailureError,
 )
 from modbus_connection.mock import MockModbusUnit
 import pytest
@@ -24,6 +27,14 @@ from . import setup_integration
 from .conftest import HOST, SERIAL, SERIAL_ADDRESS
 
 VOLTAGE_ENTITY = "sensor.balco_260_built_in_battery_voltage"
+COORDINATOR_LOGGER = "homeassistant.components.bluetti_modbus.coordinator"
+UNREACHABLE_LOG = (
+    "Balco 260 readings is unavailable: The BLUETTI power station cannot be reached"
+)
+COMMUNICATION_ERROR_LOG = (
+    "Error fetching Balco 260 readings data: "
+    "An error occurred while communicating with the BLUETTI power station"
+)
 BMS_COUNT_ADDRESS = 51210
 
 
@@ -150,6 +161,7 @@ async def test_setup_retry_when_device_unresponsive(
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "device_unreachable"
 
 
 async def test_setup_retry_when_bms_version_unreadable(
@@ -188,15 +200,60 @@ async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
     await hass.async_block_till_done(wait_background_tasks=True)
 
 
+def _readings_logs(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
+    return [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.name == COORDINATOR_LOGGER
+        and record.levelno >= logging.INFO
+        and "readings" in record.getMessage()
+    ]
+
+
 @pytest.mark.parametrize(
-    ("request_error", "teardown_error"),
+    ("request_error", "teardown_error", "failure_log"),
     [
-        pytest.param(ModbusTimeoutError("link died"), None, id="dead_link"),
-        pytest.param(AcknowledgeError(), None, id="still_busy"),
+        pytest.param(
+            ModbusTimeoutError("link died"),
+            None,
+            (logging.INFO, UNREACHABLE_LOG),
+            id="dead_link",
+        ),
+        pytest.param(
+            ModbusConnectionError("connection lost"),
+            None,
+            (logging.INFO, UNREACHABLE_LOG),
+            id="connection_lost",
+        ),
+        pytest.param(
+            ModbusProtocolError("garbled reply"),
+            None,
+            (logging.INFO, UNREACHABLE_LOG),
+            id="garbled_reply",
+        ),
+        pytest.param(
+            TimeoutError(),
+            None,
+            (logging.INFO, UNREACHABLE_LOG),
+            id="read_budget_expired",
+        ),
         pytest.param(
             ModbusTimeoutError("link died"),
             ModbusConnectionError("teardown failed"),
+            (logging.INFO, UNREACHABLE_LOG),
             id="teardown_fails",
+        ),
+        pytest.param(
+            AcknowledgeError(),
+            None,
+            (logging.ERROR, COMMUNICATION_ERROR_LOG),
+            id="still_busy",
+        ),
+        pytest.param(
+            ServerDeviceFailureError(),
+            None,
+            (logging.ERROR, COMMUNICATION_ERROR_LOG),
+            id="device_failure",
         ),
     ],
 )
@@ -208,20 +265,24 @@ async def test_failed_refresh_goes_unavailable_then_recovers(
     mock_modbus_unit: MockModbusUnit,
     request_error: Exception,
     teardown_error: Exception | None,
+    failure_log: tuple[int, str],
 ) -> None:
-    """A device that can't be read goes unavailable, then recovers."""
+    """A device that can't be read goes unavailable, then recovers.
+
+    The failure is logged once, at info level when the device cannot be
+    reached, and the recovery once at info level.
+    """
     await setup_integration(hass, mock_config_entry)
 
     mock_modbus_unit.fail_requests(request_error)
     with patch.object(mock_modbus_unit, "disconnect", side_effect=teardown_error):
         await _tick(hass, freezer)
+        await _tick(hass, freezer)
 
     state = hass.states.get(VOLTAGE_ENTITY)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    # Reported as a failed update, not as an unexpected error with a traceback.
-    assert "An error occurred while communicating with the BLUETTI" in caplog.text
-    assert "Unexpected error" not in caplog.text
+    assert _readings_logs(caplog) == [failure_log]
 
     mock_modbus_unit.fail_requests(None)
     await _tick(hass, freezer)
@@ -229,6 +290,10 @@ async def test_failed_refresh_goes_unavailable_then_recovers(
     state = hass.states.get(VOLTAGE_ENTITY)
     assert state is not None
     assert state.state != STATE_UNAVAILABLE
+    assert _readings_logs(caplog) == [
+        failure_log,
+        (logging.INFO, "Fetching Balco 260 readings data recovered"),
+    ]
 
 
 async def test_transient_busy_response_is_retried(
@@ -294,7 +359,13 @@ async def test_identity_mismatch_goes_unavailable_until_resolved(
     state = hass.states.get(VOLTAGE_ENTITY)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert "is a different device than the one this entry" in caplog.text
+    assert _readings_logs(caplog) == [
+        (
+            logging.ERROR,
+            "Error fetching Balco 260 readings data: The device at this address "
+            "is a different device than the one this entry was set up for",
+        )
+    ]
 
     mock_modbus_unit.holding[SERIAL_ADDRESS] = int(SERIAL)
     await _tick(hass, freezer)

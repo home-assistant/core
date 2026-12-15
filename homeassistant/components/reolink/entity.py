@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from reolink_aio.api import DUAL_LENS_DUAL_MOTION_MODELS, Chime, Host
+from reolink_aio.api import Chime, Host
 
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
@@ -35,9 +35,9 @@ class ReolinkEntityDescription(EntityDescription):
 
 @dataclass(frozen=True, kw_only=True)
 class ReolinkChannelEntityDescription(ReolinkEntityDescription):
-    """A class that describes entities for a camera channel."""
+    """A class that describes entities for a camera (sub) channel."""
 
-    supported: Callable[[Host, int], bool] = lambda api, ch: True
+    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -232,14 +232,17 @@ class ReolinkChannelCoordinatorEntity(ReolinkHostCoordinatorEntity):
                 configuration_url=conf_url,
             )
 
-        if (
-            self.entity_description.lens_entity
-            and self._host.api.model in DUAL_LENS_DUAL_MOTION_MODELS
+        if self.entity_description.lens_entity and (
+            sub_channel is not None or self._host.api.is_dual_lens
         ):
-            # Dual lens cameras with separate sensors per lens
-            # use a child device per lens
+            # Cameras with sub channels and dual lens cameras with
+            # separate sensors per lens use a child device per lens
+            lens = sub_channel if sub_channel is not None else channel
+            translation_key = "lens"
+            if lens_type := self._host.api.baichuan.lens_type(channel, sub_channel):
+                translation_key = lens_type
             parent_dev_id = self._dev_id
-            self._dev_id = f"{self._host.unique_id}_lens{channel}"
+            self._dev_id = f"{parent_dev_id}_lens{lens}"
             self._attr_device_info = ChildDeviceInfo(
                 identifiers={(DOMAIN, self._dev_id)},
                 parent_device_id=dr.async_get_device_id_by_identifier(
@@ -247,8 +250,8 @@ class ReolinkChannelCoordinatorEntity(ReolinkHostCoordinatorEntity):
                     (DOMAIN, parent_dev_id),
                     config_entry_id=self.coordinator.config_entry.entry_id,
                 ),
-                translation_key="lens",
-                translation_placeholders={"lens": str(channel)},
+                translation_key=translation_key,
+                translation_placeholders={"lens": str(lens)},
             )
 
     @property
