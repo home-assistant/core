@@ -31846,7 +31846,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'low',
+    'state': 'medium',
   })
 # ---
 # name: test_sensors[mock_electrical_grid_conditions][sensor.mock_electrical_grid_conditions_local_carbon_intensity-entry]
@@ -31900,7 +31900,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '0',
+    'state': '20',
   })
 # ---
 # name: test_sensors[mock_electrical_grid_conditions][sensor.mock_electrical_grid_conditions_local_carbon_level-entry]

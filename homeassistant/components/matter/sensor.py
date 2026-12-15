@@ -1498,7 +1498,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         allow_none_value=True,
-        allow_multi=True,  # also required by the other ElectricalGridConditions* schemas
+        allow_multi=True,
         required_attributes=(
             clusters.ElectricalGridConditions.Attributes.CurrentConditions,
         ),
@@ -1514,7 +1514,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         allow_none_value=True,
-        allow_multi=True,  # also required by the other ElectricalGridConditions* schemas
+        allow_multi=True,
         required_attributes=(
             clusters.ElectricalGridConditions.Attributes.CurrentConditions,
         ),
@@ -1531,7 +1531,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         allow_none_value=True,
-        allow_multi=True,  # also required by the other ElectricalGridConditions* schemas
+        allow_multi=True,
         required_attributes=(
             clusters.ElectricalGridConditions.Attributes.CurrentConditions,
         ),
@@ -1548,6 +1548,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         allow_none_value=True,
+        allow_multi=True,
         required_attributes=(
             clusters.ElectricalGridConditions.Attributes.CurrentConditions,
         ),
