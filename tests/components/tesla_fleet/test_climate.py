@@ -436,6 +436,21 @@ async def test_asleep_since_last_poll(
     mock_wake_up.assert_called_once()
     assert mock_off.call_count == 2
 
+    # The vehicle is still marked asleep, so the next command wakes it first
+    mock_wake_up.reset_mock()
+    with patch(
+        "tesla_fleet_api.tesla.VehicleFleet.auto_conditioning_stop",
+        return_value=COMMAND_OK,
+    ) as mock_off:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.TURN_OFF,
+            {TargetKey.ENTITY_ID: [entity_id]},
+            blocking=True,
+        )
+    mock_wake_up.assert_called_once()
+    mock_off.assert_called_once()
+
 
 async def test_climate_noscope(
     hass: HomeAssistant,

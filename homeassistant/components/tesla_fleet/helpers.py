@@ -62,9 +62,14 @@ async def _send_vehicle_command(
         return await command()
     except VehicleOffline:
         # The vehicle fell asleep after the last poll
-        vehicle.coordinator.data["state"] = TeslaFleetState.ASLEEP
+        vehicle.coordinator.data["state"] = TeslaFleetState.ASLEEP.value
         await wake_up_vehicle(vehicle)
-        return await command()
+        try:
+            return await command()
+        except VehicleOffline:
+            # Still offline, so the next command wakes it first
+            vehicle.coordinator.data["state"] = TeslaFleetState.ASLEEP.value
+            raise
 
 
 async def handle_vehicle_command(
