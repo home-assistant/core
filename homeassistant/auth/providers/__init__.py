@@ -1,6 +1,7 @@
 """Auth providers for Home Assistant."""
 
 from collections.abc import Mapping
+from ipaddress import IPv4Address, IPv6Network
 import logging
 import time
 import types
@@ -212,6 +213,8 @@ class LoginFlow[_AuthProviderT: AuthProvider = AuthProvider](
     """Handler for the login flow."""
 
     _flow_result = AuthFlowResult
+    # Set by the flow manager, which limits the flows of each source.
+    login_source: IPv4Address | IPv6Network | None = None
 
     def __init__(self, auth_provider: _AuthProviderT) -> None:
         """Initialize the login flow."""

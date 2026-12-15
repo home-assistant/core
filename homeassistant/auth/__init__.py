@@ -188,7 +188,7 @@ class AuthManagerFlowManager(
         source_flows = [
             flow
             for flow in self._progress.values()
-            if _async_login_flow_source(flow.context) == source
+            if cast(LoginFlow, flow).login_source == source
         ]
         if len(source_flows) >= MAX_LOGIN_FLOWS_PER_SOURCE:
             # A source at its limit only pushes out its own oldest flow, so a
@@ -198,7 +198,10 @@ class AuthManagerFlowManager(
             # Evicting here would let a flood from many sources push out the
             # logins of everybody else.
             raise TooManyRequestsError
-        return await auth_provider.async_login_flow(context)
+        login_flow = await auth_provider.async_login_flow(context)
+        # Kept, so a new flow doesn't work out the source of every other flow.
+        login_flow.login_source = source
+        return login_flow
 
     @override
     async def async_configure(
