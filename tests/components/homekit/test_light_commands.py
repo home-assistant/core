@@ -400,3 +400,35 @@ async def test_dropping_the_queues_of_an_entry(
 
     assert (new_slot is slot) is is_kept
     await light.finish_all()
+
+
+async def test_removing_an_entry_discards_what_waits(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """A removed bridge sends nothing more when the call in flight returns."""
+    slot = async_get_light_command_slot(
+        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+    )
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=False)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10)]
+
+
+async def test_removing_an_entry_discards_what_would_be_repeated(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """A late call of a removed bridge does not bring a repeat with it."""
+    slot = async_get_light_command_slot(
+        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+    )
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    async_drop_light_commands(hass, "entry", keep_in_use=False)
+    await light.finish(1)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10), _brightness(20)]

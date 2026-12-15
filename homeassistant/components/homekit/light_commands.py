@@ -249,6 +249,12 @@ class LightCommandSlot:
         self._discard_curve = discard_curve
 
     @callback
+    def discard_unsent(self) -> None:
+        """Forget what was not sent. The call in flight is not cancelled."""
+        self._waiting = None
+        self._sent_since_abandon = None
+
+    @callback
     def submit(self, command: LightCommand) -> None:
         """Send the command now, or keep it until the call in flight is done."""
         if self._active is None:
@@ -442,4 +448,6 @@ def async_drop_light_commands(
     slots = hass.data.get(DATA_LIGHT_COMMANDS, {})
     for key, slot in list(slots.items()):
         if key[0] == entry_id and not (keep_in_use and slot.in_use):
+            # The call in flight still holds the slot and would send the rest.
+            slot.discard_unsent()
             del slots[key]
