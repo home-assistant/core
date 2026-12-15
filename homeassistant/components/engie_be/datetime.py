@@ -78,7 +78,7 @@ async def async_setup_entry(
 class EngieBeDepartureTime(
     CoordinatorEntity[EngieBeVehiclesCoordinator], DateTimeEntity
 ):
-    """Departure time of the latest Smart Charge session of a vehicle."""
+    """Smart Charge departure time of the vehicle's latest charging session."""
 
     _attr_attribution = ATTRIBUTION
     _attr_has_entity_name = True
@@ -111,12 +111,12 @@ class EngieBeDepartureTime(
     @property
     @override
     def native_value(self) -> datetime | None:
-        """Return the departure time of the latest session."""
+        """Return the departure time of the latest charging session."""
         return self.coordinator.data[self._vehicle_id].departure
 
     @override
     async def async_set_value(self, value: datetime) -> None:
-        """Set the departure time of the latest session."""
+        """Set the departure time of the latest charging session."""
         if value > dt_util.utcnow() + MAX_DEPARTURE_AHEAD:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,

@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_entities[datetime.my_car_departure_time-entry]
+# name: test_entities[datetime.my_car_smart_charge_departure_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -13,7 +13,7 @@
     'disabled_by': None,
     'domain': 'datetime',
     'entity_category': None,
-    'entity_id': 'datetime.my_car_departure_time',
+    'entity_id': 'datetime.my_car_smart_charge_departure_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -21,12 +21,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Departure time',
+    'object_id_base': 'Smart Charge departure time',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Departure time',
+    'original_name': 'Smart Charge departure time',
     'platform': 'engie_be',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -36,21 +36,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_entities[datetime.my_car_departure_time-state]
+# name: test_entities[datetime.my_car_smart_charge_departure_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My car Departure time',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'My car Smart Charge departure time',
     }),
     'context': <ANY>,
-    'entity_id': 'datetime.my_car_departure_time',
+    'entity_id': 'datetime.my_car_smart_charge_departure_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '2026-05-04T05:00:00+00:00',
   })
 # ---
-# name: test_entities[datetime.second_car_departure_time-entry]
+# name: test_entities[datetime.second_car_smart_charge_departure_time-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -64,7 +64,7 @@
     'disabled_by': None,
     'domain': 'datetime',
     'entity_category': None,
-    'entity_id': 'datetime.second_car_departure_time',
+    'entity_id': 'datetime.second_car_smart_charge_departure_time',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -72,12 +72,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Departure time',
+    'object_id_base': 'Smart Charge departure time',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Departure time',
+    'original_name': 'Smart Charge departure time',
     'platform': 'engie_be',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -87,14 +87,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_entities[datetime.second_car_departure_time-state]
+# name: test_entities[datetime.second_car_smart_charge_departure_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Second car Departure time',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Second car Smart Charge departure time',
     }),
     'context': <ANY>,
-    'entity_id': 'datetime.second_car_departure_time',
+    'entity_id': 'datetime.second_car_smart_charge_departure_time',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

@@ -578,7 +578,11 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
     async def async_set_departure_time(
         self, vehicle_id: int, departure: datetime
     ) -> None:
-        """Set the departure time of the latest session, keeping its current settings."""
+        """Set the departure time of the latest charging session.
+
+        Smart Charge always sends the departure, battery target and direct flag
+        together, so the session's current settings are read and sent along.
+        """
         with _raise_action_errors(self.hass, self.config_entry):
             settings = await self._async_fetch_charge_settings(vehicle_id)
         if (session := _active_session(settings)) is None:

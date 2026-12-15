@@ -53,7 +53,7 @@ from .conftest import (
     setup_entry,
 )
 
-ENTITY_ID = "datetime.my_car_departure_time"
+ENTITY_ID = "datetime.my_car_smart_charge_departure_time"
 VEHICLE_DEVICE_ID = f"{VEHICLE_DEVICE_PREFIX}{VEHICLE_ID}"
 NOW = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
 

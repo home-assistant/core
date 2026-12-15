@@ -71,7 +71,7 @@
     },
     "datetime": {
       "departure_time": {
-        "name": "Departure time"
+        "name": "Smart Charge departure time"
       }
     },
     "sensor": {
