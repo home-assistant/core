@@ -141,3 +141,42 @@ async def test_selective_state_update(
         mock_device, {"switch_mode2": "click"}
     )
     assert hass.states.get(entity_id).state == "2024-01-01T00:00:40.000+00:00"
+
+
+@pytest.mark.parametrize("mock_device_code", ["jtmspro_uffvic2udujqykyx"])
+@pytest.mark.freeze_time("2024-01-01")
+async def test_lock_events(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the unlock and trigger events of a jtmspro lock."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    await notification_helper.async_mock_online(mock_device)
+
+    # An unlock report raises an event with the user id
+    freezer.tick(10)
+    await notification_helper.async_send_device_update(
+        mock_device, {"unlock_fingerprint": 7}
+    )
+    state = hass.states.get("event.servico_fingerprint_unlock")
+    assert state.state == "2024-01-01T00:00:10.000+00:00"
+    assert state.attributes["event_type"] == "triggered"
+    assert state.attributes["user_id"] == 7
+
+    # A boolean reported as true raises an event
+    freezer.tick(10)
+    await notification_helper.async_send_device_update(
+        mock_device, {"open_inside": True}
+    )
+    state = hass.states.get("event.servico_opened_from_inside")
+    assert state.state == "2024-01-01T00:00:20.000+00:00"
+    assert state.attributes["event_type"] == "triggered"
+
+    # A boolean reported as false does not raise an event
+    freezer.tick(10)
+    await notification_helper.async_send_device_update(mock_device, {"hijack": False})
+    assert hass.states.get("event.servico_duress_alarm").state == STATE_UNKNOWN
