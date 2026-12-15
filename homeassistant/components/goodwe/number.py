@@ -30,6 +30,9 @@ from .coordinator import GoodweConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
+FAST_CHARGING_POWER = "fast_charging_power"
+FAST_CHARGING_SOC = "fast_charging_soc"
+
 # GoodWe documents Modbus register 45353 (BattChargeCurrMax) as an unsigned
 # 16-bit value with gain 10 and range [0, 1000], i.e. 0-100.0 A in 0.1 A steps.
 # This is the range of the register itself, not a per-model hardware limit:
@@ -121,29 +124,29 @@ NUMBERS = (
     ),
     # Target SoC of fast charging (immediate battery charge).
     GoodweNumberEntityDescription(
-        key="fast_charging_soc",
-        translation_key="fast_charging_soc",
+        key=FAST_CHARGING_SOC,
+        translation_key=FAST_CHARGING_SOC,
         entity_category=EntityCategory.CONFIG,
         native_unit_of_measurement=PERCENTAGE,
         native_step=1,
         native_min_value=0,
         native_max_value=100,
-        getter=lambda inv: inv.read_setting("fast_charging_soc"),
-        setter=lambda inv, val: inv.write_setting("fast_charging_soc", val),
-        filter=lambda inv: _has_setting(inv, "fast_charging_soc"),
+        getter=lambda inv: inv.read_setting(FAST_CHARGING_SOC),
+        setter=lambda inv, val: inv.write_setting(FAST_CHARGING_SOC, val),
+        filter=lambda inv: _has_setting(inv, FAST_CHARGING_SOC),
     ),
     # Fast charging power as % of the inverter rated power.
     GoodweNumberEntityDescription(
-        key="fast_charging_power",
-        translation_key="fast_charging_power",
+        key=FAST_CHARGING_POWER,
+        translation_key=FAST_CHARGING_POWER,
         entity_category=EntityCategory.CONFIG,
         native_unit_of_measurement=PERCENTAGE,
         native_step=1,
         native_min_value=0,
         native_max_value=100,
-        getter=lambda inv: inv.read_setting("fast_charging_power"),
-        setter=lambda inv, val: inv.write_setting("fast_charging_power", val),
-        filter=lambda inv: _has_setting(inv, "fast_charging_power"),
+        getter=lambda inv: inv.read_setting(FAST_CHARGING_POWER),
+        setter=lambda inv, val: inv.write_setting(FAST_CHARGING_POWER, val),
+        filter=lambda inv: _has_setting(inv, FAST_CHARGING_POWER),
     ),
 )
 

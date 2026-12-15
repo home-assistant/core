@@ -5,12 +5,16 @@ import logging
 from typing import Any, override
 
 from goodwe import Inverter, InverterError
-from goodwe.exceptions import RequestRejectedException
+from goodwe.exceptions import RequestFailedException, RequestRejectedException
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    PlatformNotReady,
+    ServiceValidationError,
+)
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -63,6 +67,9 @@ async def async_setup_entry(
             continue
         try:
             current_value = await inverter.read_setting(description.setting)
+        except RequestFailedException as err:
+            # The setting is advertised, so no response is a communication issue
+            raise PlatformNotReady from err
         except InverterError, ValueError:
             # Inverter model does not support this setting
             _LOGGER.debug("Could not read inverter setting %s", description.setting)
@@ -103,7 +110,12 @@ class InverterSwitchEntity(SwitchEntity):
         """Get the current value from inverter."""
         try:
             value = await self._inverter.read_setting(self.entity_description.setting)
-        except InverterError:
+        except InverterError as err:
+            _LOGGER.debug(
+                "Could not update inverter setting %s: %r",
+                self.entity_description.setting,
+                err,
+            )
             self._attr_available = False
             return
         self._attr_available = value is not None

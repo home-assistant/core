@@ -360,8 +360,11 @@ async def test_set_fast_charging_soc_rejected(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_ENTITY_ID: "number.goodwe_fast_charging_target_soc", ATTR_VALUE: 10},
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: "number.goodwe_fast_charging_target_soc",
+                NumberServiceArgument.VALUE: 10,
+            },
             blocking=True,
         )
 

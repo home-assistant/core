@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from goodwe import InverterError, SensorKind
-from goodwe.exceptions import RequestRejectedException
+from goodwe.exceptions import RequestFailedException, RequestRejectedException
 from goodwe.sensor import Integer
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -16,18 +16,16 @@ from homeassistant.components.goodwe.const import (
     DEFAULT_NAME,
     DOMAIN,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_PORT,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityCategory,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -148,11 +146,32 @@ async def test_fast_charging_read_error(
     assert hass.states.get(FAST_CHARGING_ENTITY_ID) is None
 
 
+async def test_fast_charging_setup_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_inverter: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the switch setup is retried when the inverter does not respond."""
+    settings: dict[str, Any] = {FAST_CHARGING: RequestFailedException("No response")}
+    configure_settings(mock_inverter, settings)
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(FAST_CHARGING_ENTITY_ID) is None
+
+    settings[FAST_CHARGING] = 1
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == STATE_ON
+
+
 @pytest.mark.parametrize(
     ("current_value", "service", "written_value", "expected_state"),
     [
-        (0, SERVICE_TURN_ON, 1, STATE_ON),
-        (1, SERVICE_TURN_OFF, 0, STATE_OFF),
+        (0, SwitchService.TURN_ON, 1, STATE_ON),
+        (1, SwitchService.TURN_OFF, 0, STATE_OFF),
     ],
 )
 async def test_switch_fast_charging(
@@ -171,7 +190,7 @@ async def test_switch_fast_charging(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: FAST_CHARGING_ENTITY_ID},
+        {TargetKey.ENTITY_ID: FAST_CHARGING_ENTITY_ID},
         blocking=True,
     )
 
@@ -211,8 +230,8 @@ async def test_switch_fast_charging_write_error(
     with pytest.raises(expected_error) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: FAST_CHARGING_ENTITY_ID},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: FAST_CHARGING_ENTITY_ID},
             blocking=True,
         )
 
