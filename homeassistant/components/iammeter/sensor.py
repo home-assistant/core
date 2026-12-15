@@ -27,7 +27,7 @@ from homeassistant.const import (
     UnitOfFrequency,
     UnitOfPower,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import (
@@ -121,13 +121,15 @@ async def async_setup_platform(
         raise PlatformNotReady("Unable to import IAMMETER; check the meter connection")
     ir.async_create_issue(
         hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
+        DOMAIN,
+        f"deprecated_yaml_{config[CONF_HOST]}:{config[CONF_PORT]}",
         is_fixable=False,
-        issue_domain=DOMAIN,
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_yaml",
-        translation_placeholders={"domain": DOMAIN, "integration_title": DEFAULT_NAME},
+        translation_placeholders={
+            "host": config[CONF_HOST],
+            "port": str(config[CONF_PORT]),
+        },
     )
 
 

@@ -82,5 +82,11 @@
         "name": "Voltage C"
       }
     }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "description": "The meter at host `{host}` on port `{port}` is configured in the UI. Remove only the `iammeter` sensor entry for this host and port from your YAML configuration, then restart Home Assistant. Keep entries for other meters until each has its own import notice.",
+      "title": "Remove the YAML configuration for the meter at {host} on port {port}"
+    }
   }
 }

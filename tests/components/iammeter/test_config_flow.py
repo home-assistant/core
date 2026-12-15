@@ -1,9 +1,11 @@
 """Test IamMeter setup and YAML import."""
 
-from unittest.mock import MagicMock
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
+from iammeter.client import Client
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from requests import ConnectionError as RequestsConnectionError
 
 from homeassistant.components.iammeter.const import DOMAIN
@@ -13,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from . import MOCK_DATA, MOCK_INPUT
 
@@ -91,7 +94,7 @@ async def test_yaml_import(
     assert entry.state is ConfigEntryState.LOADED
     assert entry.title == "Kitchen"
     assert entry.data == MOCK_INPUT
-    assert issue_registry.async_get_issue("homeassistant", "deprecated_yaml_iammeter")
+    assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
     assert (record := entity_registry.async_get(old.entity_id)) is not None
     assert record.config_entry_id == entry.entry_id
     assert (state := hass.states.get(old.entity_id)) is not None
@@ -100,6 +103,46 @@ async def test_yaml_import(
     await hass.async_block_till_done()
     assert (state := hass.states.get(old.entity_id)) is not None
     assert state.state == "460.0"
+
+
+async def test_partial_yaml_import(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Only suggest removing each YAML block once its meter is imported."""
+    online = {**MOCK_INPUT, "platform": DOMAIN}
+    offline = {**online, CONF_PORT: 8080}
+    available = False
+
+    def read_meter(client: Client) -> dict[str, object]:
+        if client.port == 8080 and not available:
+            raise RequestsConnectionError
+        return {**MOCK_DATA, "sn": f"meter-{client.port}"}
+
+    with patch.object(Client, "get_data", autospec=True, side_effect=read_meter):
+        assert await async_setup_component(
+            hass, "sensor", {"sensor": [online, offline]}
+        )
+        await hass.async_block_till_done()
+        (entry,) = hass.config_entries.async_entries(DOMAIN)
+        assert entry.data == MOCK_INPUT
+        assert not issue_registry.async_get_issue(
+            "homeassistant", "deprecated_yaml_iammeter"
+        )
+        issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
+        assert issue
+        assert issue.translation_placeholders == {"host": "192.0.2.1", "port": "80"}
+        assert not issue_registry.async_get_issue(
+            DOMAIN, "deprecated_yaml_192.0.2.1:8080"
+        )
+
+        available = True
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+        await hass.async_block_till_done()
+        assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+        assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
+        issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:8080")
+        assert issue
+        assert issue.translation_placeholders == {"host": "192.0.2.1", "port": "8080"}
 
 
 async def test_offline_import(
@@ -112,9 +155,7 @@ async def test_offline_import(
     )
     await hass.async_block_till_done()
     assert not hass.config_entries.async_entries(DOMAIN)
-    assert not issue_registry.async_get_issue(
-        "homeassistant", "deprecated_yaml_iammeter"
-    )
+    assert not issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
 
 
 @pytest.mark.usefixtures("mock_meter")
@@ -129,7 +170,7 @@ async def test_existing_yaml_entry(
     )
     await hass.async_block_till_done()
     assert hass.config_entries.async_entries(DOMAIN) == [existing]
-    assert issue_registry.async_get_issue("homeassistant", "deprecated_yaml_iammeter")
+    assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
 
 
 @pytest.mark.usefixtures("mock_meter")
