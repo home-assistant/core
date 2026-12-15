@@ -866,7 +866,7 @@ class _DefaultPipelineProcessor:
             tts_input_stream.put_nowait(speech)
         elif (
             response.response_type is intent.IntentResponseType.ERROR
-            and speech not in self._queued_answer_text
+            and not self._queued_answer_text.rstrip().endswith(speech.strip())
         ):
             # The response already streams, so text-to-speech would not speak
             # the error of an agent that failed midway

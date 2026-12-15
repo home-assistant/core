@@ -3019,15 +3019,31 @@ async def test_waiting_phrase_failing_to_start_leaves_run_without_phrase(
 
 
 @pytest.mark.parametrize(
-    ("chunks", "spoken"),
+    ("chunks", "speech", "spoken"),
     [
         pytest.param(
-            ["It", " is"], f"It is {WAITING_ERROR}", id="error_after_partial_answer"
+            ["It", " is"],
+            WAITING_ERROR,
+            f"It is {WAITING_ERROR}",
+            id="error_after_partial_answer",
         ),
         pytest.param(
             [f"Error: {WAITING_ERROR}"],
+            WAITING_ERROR,
             f"Error: {WAITING_ERROR}",
             id="error_streamed_by_agent",
+        ),
+        pytest.param(
+            ["It is ", "25 degrees."],
+            WAITING_ANSWER,
+            WAITING_ANSWER,
+            id="reply_streamed_with_error_type",
+        ),
+        pytest.param(
+            [f"{WAITING_ERROR} Let me ", "try again"],
+            WAITING_ERROR,
+            f"{WAITING_ERROR} Let me try again {WAITING_ERROR}",
+            id="error_text_earlier_in_answer",
         ),
     ],
 )
@@ -3038,6 +3054,7 @@ async def test_waiting_phrase_before_error_of_agent_that_streamed(
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
     chunks: list[str],
+    speech: str,
     spoken: str,
 ) -> None:
     """Test the error of a failed agent is spoken once after its streamed text."""
@@ -3045,7 +3062,7 @@ async def test_waiting_phrase_before_error_of_agent_that_streamed(
     async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
         await _async_pass_waiting_phrase_delay(hass, freezer)
         await _stream_answer(chat_log, agent_id, chunks)
-        return WAITING_ERROR
+        return speech
 
     run = await _async_run_waiting_phrase_pipeline(
         hass,
