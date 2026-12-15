@@ -495,8 +495,8 @@ async def async_cleanup_device_registry(
 ) -> None:
     """Clean up the device registry after MQTT removal.
 
-    Remove MQTT from the device registry entry if there are no remaining
-    entities, including disabled entities, triggers, tags or child devices.
+    Remove the device if it has no remaining entities, including disabled
+    entities, triggers, tags or child devices.
     Without cleanup_parent_device, the parent device of a removed child device
     is kept.
     """
