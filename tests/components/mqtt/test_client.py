@@ -43,6 +43,7 @@ from homeassistant.components.mqtt.const import (
 )
 from homeassistant.components.mqtt.models import (
     DATA_MQTT,
+    DATA_MQTT_SOCKET_FALLBACK,
     MessageCallbackType,
     ReceiveMessage,
 )
@@ -2886,102 +2887,215 @@ ADDON_DISCOVERY = {
 }
 
 
+async def _async_lose_connection(
+    hass: HomeAssistant, mqtt_client_mock: MqttMockPahoClient
+) -> None:
+    """Lose the connection and let the reconnect fail."""
+    mqtt_client_mock.reconnect.side_effect = FileNotFoundError("no socket")
+    mqtt_client_mock.disconnect()
+    mqtt_client_mock.on_disconnect(None, None, 0, MockMqttReasonCode())
+    await hass.async_block_till_done()
+    async_fire_time_changed(
+        hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
+    )
+    await hass.async_block_till_done()
+
+
 @pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
 @pytest.mark.parametrize(
-    ("discovery", "addon_error", "issue_created"),
+    ("discovery", "addon_error", "network_available", "issue_created"),
     [
-        pytest.param(ADDON_DISCOVERY, None, True, id="socket_disabled"),
+        pytest.param(ADDON_DISCOVERY, None, True, True, id="socket_disabled"),
         pytest.param(
             ADDON_DISCOVERY | {"socket": SOCKET_ENTRY_DATA[CONF_SOCKET]},
             None,
+            True,
             False,
             id="socket_still_advertised",
         ),
-        pytest.param(ADDON_DISCOVERY, AddonError, False, id="no_discovery"),
+        pytest.param(ADDON_DISCOVERY, AddonError, True, False, id="no_discovery"),
         pytest.param(
             {k: v for k, v in ADDON_DISCOVERY.items() if k != "password"},
             None,
+            True,
             False,
             id="incomplete_discovery",
         ),
         pytest.param(
-            ADDON_DISCOVERY | {"host": "other-broker"}, None, False, id="other_broker"
+            ADDON_DISCOVERY | {"host": "other-broker"},
+            None,
+            True,
+            False,
+            id="other_broker",
         ),
+        pytest.param(ADDON_DISCOVERY, None, False, False, id="network_unavailable"),
     ],
 )
-async def test_unix_socket_unavailable_issue(
+async def test_unix_socket_fallback_to_network(
     hass: HomeAssistant,
     setup_with_birth_msg_client_mock: MqttMockPahoClient,
     issue_registry: ir.IssueRegistry,
     discovery: dict[str, Any],
     addon_error: type[Exception] | None,
+    network_available: bool,
     issue_created: bool,
 ) -> None:
-    """Test an issue offers the network when the unix socket connection is lost."""
-    mqtt_client_mock = setup_with_birth_msg_client_mock
+    """Test falling back to the network when the unix socket connection is lost."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     addon_manager = MagicMock()
     addon_manager.async_get_addon_discovery_info = AsyncMock(
         return_value=discovery, side_effect=addon_error
     )
 
-    mqtt_client_mock.reconnect.side_effect = FileNotFoundError("no socket")
     with (
         patch("homeassistant.components.mqtt.client.is_hassio", return_value=True),
         patch(
             "homeassistant.components.mqtt.client.get_addon_manager",
             return_value=addon_manager,
         ),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            return_value=network_available,
+        ) as mock_try_connection,
     ):
-        mqtt_client_mock.disconnect()
-        mqtt_client_mock.on_disconnect(None, None, 0, MockMqttReasonCode())
-        await hass.async_block_till_done()
-        async_fire_time_changed(
-            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
-        )
-        await hass.async_block_till_done()
+        await _async_lose_connection(hass, setup_with_birth_msg_client_mock)
 
+    assert mock_try_connection.call_args.args[0][CONF_USE_UNIX_SOCKET] is False
+    assert hass.data.get(DATA_MQTT_SOCKET_FALLBACK, False) is network_available
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is not (
+        network_available
+    )
     issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
     assert (issue is not None) is issue_created
     assert dict(entry.data) == SOCKET_ENTRY_DATA
 
 
+@pytest.mark.parametrize(
+    "mqtt_config_entry_data",
+    [{k: v for k, v in SOCKET_ENTRY_DATA.items() if k != mqtt.CONF_BROKER}],
+)
+async def test_unix_socket_no_fallback_without_broker(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test there is no fallback for an entry that has no network settings."""
+    with patch(
+        "homeassistant.components.mqtt.client.try_connection"
+    ) as mock_try_connection:
+        await _async_lose_connection(hass, setup_with_birth_msg_client_mock)
+
+    mock_try_connection.assert_not_called()
+    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+
+
 @pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
-async def test_unix_socket_unavailable_issue_removed_on_connect(
+@pytest.mark.parametrize(
+    ("socket_exists", "socket_connectable", "restored"),
+    [
+        pytest.param(True, True, True, id="socket_restored"),
+        pytest.param(False, True, False, id="socket_missing"),
+        pytest.param(True, False, False, id="socket_not_connectable"),
+    ],
+)
+async def test_unix_socket_restored_after_fallback(
     hass: HomeAssistant,
     setup_with_birth_msg_client_mock: MqttMockPahoClient,
     issue_registry: ir.IssueRegistry,
+    socket_exists: bool,
+    socket_connectable: bool,
+    restored: bool,
 ) -> None:
-    """Test the issue is removed when the connection is restored."""
+    """Test the unix socket is used again when it becomes available."""
     mqtt_client_mock = setup_with_birth_msg_client_mock
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
     addon_manager = MagicMock()
     addon_manager.async_get_addon_discovery_info = AsyncMock(
         return_value=ADDON_DISCOVERY
     )
-
-    mqtt_client_mock.reconnect.side_effect = FileNotFoundError("no socket")
     with (
         patch("homeassistant.components.mqtt.client.is_hassio", return_value=True),
         patch(
             "homeassistant.components.mqtt.client.get_addon_manager",
             return_value=addon_manager,
         ),
+        patch("homeassistant.components.mqtt.client.try_connection", return_value=True),
     ):
-        mqtt_client_mock.disconnect()
-        mqtt_client_mock.on_disconnect(None, None, 0, MockMqttReasonCode())
-        await hass.async_block_till_done()
-        async_fire_time_changed(
-            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
-        )
-        await hass.async_block_till_done()
-    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
-    assert issue is not None
-    assert issue.is_fixable is True
-    assert issue.severity is ir.IssueSeverity.ERROR
-    assert issue.data == {"entry_id": entry.entry_id, "host": "core-mosquitto"}
+        await _async_lose_connection(hass, mqtt_client_mock)
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is False
+    assert issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
 
     mqtt_client_mock.reconnect.side_effect = None
+    with (
+        patch("pathlib.Path.is_socket", return_value=socket_exists),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            return_value=socket_connectable,
+        ),
+    ):
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS * 3)
+        )
+        await hass.async_block_till_done()
+    assert (DATA_MQTT_SOCKET_FALLBACK not in hass.data) is restored
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is restored
+
     mqtt_client_mock.on_connect(None, None, None, MockMqttReasonCode(), None)
     await hass.async_block_till_done()
-    assert issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable") is None
+    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+    assert (issue is None) is restored
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+async def test_unix_socket_fallback_cleared_on_entry_update(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test the fallback is reset when the entry is updated."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT_SOCKET_FALLBACK] = True
+
+    hass.config_entries.async_update_entry(
+        entry, data=entry.data | {CONF_USERNAME: "new-user"}
+    )
+    await hass.async_block_till_done()
+
+    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+    assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is True
+
+
+@pytest.mark.parametrize(
+    ("mqtt_config_entry_data", "issue_removed"),
+    [
+        pytest.param(SOCKET_ENTRY_DATA, True, id="connected_via_socket"),
+        pytest.param(
+            SOCKET_ENTRY_DATA | {CONF_USE_UNIX_SOCKET: False},
+            False,
+            id="connected_via_network",
+        ),
+    ],
+)
+async def test_unix_socket_unavailable_issue_removed_on_socket_connect(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    issue_registry: ir.IssueRegistry,
+    issue_removed: bool,
+) -> None:
+    """Test the issue is only removed when the socket connection is restored."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "unix_socket_unavailable",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="unix_socket_unavailable",
+        translation_placeholders={"broker": "core-mosquitto"},
+    )
+
+    setup_with_birth_msg_client_mock.on_connect(
+        None, None, None, MockMqttReasonCode(), None
+    )
+    await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+    assert (issue is None) is issue_removed

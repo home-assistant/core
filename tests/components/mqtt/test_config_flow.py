@@ -2734,6 +2734,7 @@ async def test_user_flow_connection_menu(
         CONF_SOCKET,
         CONF_USERNAME,
         CONF_PASSWORD,
+        OTHER_SETTINGS,
     }
 
 
@@ -2764,7 +2765,7 @@ async def test_broker_port_is_optional(
     ("user_input", "expected_data"),
     [
         pytest.param(
-            {CONF_SOCKET: SOCKET_USER_INPUT_PATH},
+            {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}},
             {
                 CONF_SOCKET: SOCKET_USER_INPUT_PATH,
                 CONF_PORT: 1883,
@@ -2777,6 +2778,7 @@ async def test_broker_port_is_optional(
                 CONF_SOCKET: SOCKET_USER_INPUT_PATH,
                 CONF_USERNAME: "user",
                 CONF_PASSWORD: "secret",
+                OTHER_SETTINGS: {},
             },
             {
                 CONF_SOCKET: SOCKET_USER_INPUT_PATH,
@@ -2786,6 +2788,20 @@ async def test_broker_port_is_optional(
                 CONF_PASSWORD: "secret",
             },
             id="with_credentials",
+        ),
+        pytest.param(
+            {
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                OTHER_SETTINGS: {CONF_CLIENT_ID: "my-client", mqtt.CONF_KEEPALIVE: 30},
+            },
+            {
+                CONF_SOCKET: SOCKET_USER_INPUT_PATH,
+                CONF_PORT: 1883,
+                CONF_USE_UNIX_SOCKET: True,
+                CONF_CLIENT_ID: "my-client",
+                mqtt.CONF_KEEPALIVE: 30,
+            },
+            id="with_client_id_and_keepalive",
         ),
     ],
 )
@@ -2824,7 +2840,7 @@ async def test_unix_socket_not_found(
 ) -> None:
     """Test the unix socket must exist."""
     mock_try_connection.return_value = True
-    user_input = {CONF_SOCKET: SOCKET_USER_INPUT_PATH}
+    user_input = {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}}
 
     result = await async_start_broker_flow(hass, "socket")
     assert result["type"] is FlowResultType.FORM
@@ -2861,7 +2877,7 @@ async def test_unix_socket_cannot_connect(
     result = await async_start_broker_flow(hass, "socket")
     with patch("pathlib.Path.is_socket", return_value=True):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_SOCKET: SOCKET_USER_INPUT_PATH}
+            result["flow_id"], {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}}
         )
 
     assert result["type"] is FlowResultType.FORM
@@ -2871,7 +2887,7 @@ async def test_unix_socket_cannot_connect(
     mock_try_connection.return_value = True
     with patch("pathlib.Path.is_socket", return_value=True):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_SOCKET: SOCKET_USER_INPUT_PATH}
+            result["flow_id"], {CONF_SOCKET: SOCKET_USER_INPUT_PATH, OTHER_SETTINGS: {}}
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -2922,6 +2938,7 @@ async def test_reconfigure_network_entry_to_unix_socket(
                 CONF_SOCKET: SOCKET_USER_INPUT_PATH,
                 CONF_USERNAME: "user",
                 CONF_PASSWORD: PWD_NOT_CHANGED,
+                OTHER_SETTINGS: {CONF_CLIENT_ID: "my-client", mqtt.CONF_KEEPALIVE: 30},
             },
         )
     assert result["type"] is FlowResultType.ABORT
@@ -6916,3 +6933,49 @@ async def test_subentry_configflow_section_feature(
     data_schema = result["data_schema"].schema
     assert "fan_speed_settings" in data_schema
     assert "fan_preset_mode_settings" not in data_schema
+
+
+@pytest.mark.parametrize(
+    "discovery_info",
+    [
+        [
+            Discovery(
+                addon="core_mosquitto",
+                service="mqtt",
+                uuid=uuid4(),
+                config=ADD_ON_DISCOVERY_INFO.copy(),
+            )
+        ]
+    ],
+)
+@pytest.mark.usefixtures(
+    "mqtt_client_mock", "mock_reload_after_entry_update", "supervisor", "addon_running"
+)
+async def test_step_hassio_reauth_unix_socket_entry_without_broker(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    addon_info: AsyncMock,
+) -> None:
+    """Test reauth of a manual unix socket entry without a broker host."""
+    addon_info["hostname"] = "core-mosquitto"
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_SOCKET: SOCKET_PATH,
+            CONF_PORT: 1883,
+            CONF_USERNAME: "mock-user",
+            CONF_PASSWORD: "wrong-pass",
+            CONF_USE_UNIX_SOCKET: True,
+        },
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+    config_entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+
+    [flow] = hass.config_entries.flow.async_progress()
+    assert flow["step_id"] == "reauth_confirm"
+    assert config_entry.data[CONF_PASSWORD] == "wrong-pass"

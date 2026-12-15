@@ -139,7 +139,20 @@
           "socket": "The absolute path of the unix socket of your MQTT broker, as seen from Home Assistant.",
           "username": "[%key:component::mqtt::config::step::broker::data_description::username%]"
         },
-        "description": "Connect to the MQTT broker through a unix socket, without using the network. The host, port, TLS and WebSocket settings do not apply, but are kept in case you switch back. The official Mosquitto broker app offers a unix socket once its `unix_socket` option is enabled. Its default path is `/share/core-mosquitto/mosquitto.sock`."
+        "description": "Connect to the MQTT broker through a unix socket, without using the network. The host, port, TLS and WebSocket settings do not apply, but are kept in case you switch back. The official Mosquitto broker app offers a unix socket once its `unix_socket` option is enabled. Its default path is `/share/core-mosquitto/mosquitto.sock`.",
+        "sections": {
+          "other_settings": {
+            "data": {
+              "client_id": "[%key:component::mqtt::config::step::broker::sections::other_settings::data::client_id%]",
+              "keepalive": "[%key:component::mqtt::config::step::broker::sections::other_settings::data::keepalive%]"
+            },
+            "data_description": {
+              "client_id": "[%key:component::mqtt::config::step::broker::sections::other_settings::data_description::client_id%]",
+              "keepalive": "[%key:component::mqtt::config::step::broker::sections::other_settings::data_description::keepalive%]"
+            },
+            "name": "[%key:component::mqtt::config::step::broker::sections::other_settings::name%]"
+          }
+        }
       },
       "start_addon": {
         "title": "Starting app"
@@ -1261,7 +1274,7 @@
         },
         "step": {
           "confirm": {
-            "description": "Home Assistant lost the connection to MQTT broker {broker} through the unix socket, and the Mosquitto broker app no longer offers a unix socket. Select **Submit** to connect to the broker over the network again. If the unix socket is turned on again in the app, Home Assistant reconnects through the socket and this issue is removed.",
+            "description": "Home Assistant could not connect to MQTT broker {broker} through the unix socket, because the Mosquitto broker app no longer offers a unix socket. Home Assistant is connected over the network instead. Select **Submit** to make the network connection permanent. If you turn the unix socket on again in the app, Home Assistant switches back to the socket and this issue is removed.",
             "title": "[%key:component::mqtt::issues::unix_socket_unavailable::title%]"
           }
         }

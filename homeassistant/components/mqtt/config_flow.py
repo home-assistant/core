@@ -4047,11 +4047,20 @@ CONFIG_DATAFLOW_SCHEMA = probatio.Schema(
         ),
     }
 )
+SOCKET_OTHER_SETTINGS_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(CONF_CLIENT_ID): TEXT_SELECTOR,
+        probatio.Optional(CONF_KEEPALIVE): KEEPALIVE_SELECTOR,
+    }
+)
 SOCKET_DATAFLOW_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_SOCKET): TEXT_SELECTOR,
         probatio.Optional(CONF_USERNAME): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_PASSWORD)): PASSWORD_SELECTOR,
+        probatio.Required(OTHER_SETTINGS): section(
+            SOCKET_OTHER_SETTINGS_SCHEMA, SectionConfig({"collapsed": True})
+        ),
     }
 )
 
@@ -4280,7 +4289,7 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 # This will repair the config entry,
                 # in case the official Mosquitto Broker addon was re-installed.
                 if (
-                    entry_data[CONF_BROKER] == addon_discovery_config[CONF_HOST]
+                    entry_data.get(CONF_BROKER) == addon_discovery_config[CONF_HOST]
                     and entry_data[CONF_PORT] == addon_discovery_config[CONF_PORT]
                     and entry_data.get(CONF_USERNAME)
                     == (username := addon_discovery_config.get(CONF_USERNAME))
@@ -4421,6 +4430,11 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             }
             if CONF_PASSWORD in suggested_values:
                 suggested_values[CONF_PASSWORD] = PWD_NOT_CHANGED
+            suggested_values[OTHER_SETTINGS] = {
+                key.schema: reconfigure_data[key.schema]
+                for key in SOCKET_OTHER_SETTINGS_SCHEMA.schema
+                if key in reconfigure_data
+            }
             if CONF_SOCKET in reconfigure_data:
                 suggested_values[CONF_SOCKET] = reconfigure_data[CONF_SOCKET]
             elif is_hassio(self.hass):
@@ -4441,9 +4455,20 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 **{
                     key: value
                     for key, value in (reconfigure_data or {}).items()
-                    if key not in (CONF_USERNAME, CONF_PASSWORD)
+                    if key
+                    not in (
+                        CONF_USERNAME,
+                        CONF_PASSWORD,
+                        CONF_CLIENT_ID,
+                        CONF_KEEPALIVE,
+                    )
                 },
-                **user_input,
+                **{
+                    key: value
+                    for key, value in user_input.items()
+                    if key != OTHER_SETTINGS
+                },
+                **user_input[OTHER_SETTINGS],
                 CONF_USE_UNIX_SOCKET: True,
             }
             if reconfigure_data is not None:

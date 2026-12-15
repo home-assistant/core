@@ -9,6 +9,7 @@ from functools import lru_cache, partial
 from itertools import chain, groupby
 import logging
 from operator import attrgetter
+from pathlib import Path
 import queue
 import socket
 import ssl
@@ -91,6 +92,7 @@ from .const import (
 )
 from .models import (
     DATA_MQTT,
+    DATA_MQTT_SOCKET_FALLBACK,
     LAST_PAYLOAD_JSON,
     MessageCallbackType,
     MqttData,
@@ -798,6 +800,10 @@ class MQTT:
         result: int | None = None
         self._available_future = client_available
         self._should_reconnect = True
+        if self.hass.data.get(DATA_MQTT_SOCKET_FALLBACK):
+            self.config_entry.async_create_background_task(
+                self.hass, self._async_restore_unix_socket(), "mqtt unix socket restore"
+            )
         connect_partial = partial(
             self._mqttc.connect,
             host=get_broker_address(self.conf),
@@ -852,47 +858,66 @@ class MQTT:
                     _LOGGER.debug(
                         "Error re-connecting to MQTT server due to exception: %s", err
                     )
-                    if (
-                        self.conf.get(CONF_USE_UNIX_SOCKET)
-                        and CONF_BROKER in self.conf
-                        and is_hassio(self.hass)
-                        and ir.async_get(self.hass).async_get_issue(
-                            DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE
-                        )
-                        is None
-                    ):
-                        await self._async_create_unix_socket_issue()
+                    if self.conf.get(CONF_USE_UNIX_SOCKET) and CONF_BROKER in self.conf:
+                        await self._async_fall_back_to_network()
 
             await asyncio.sleep(RECONNECT_INTERVAL_SECONDS)
 
-    async def _async_create_unix_socket_issue(self) -> None:
-        """Offer to switch to the network if the Mosquitto app disabled its socket."""
-        try:
-            discovery = await get_addon_manager(
-                self.hass
-            ).async_get_addon_discovery_info()
-        except AddonError:
+    async def _async_fall_back_to_network(self) -> None:
+        """Reload on the network if the unix socket is unavailable."""
+        network_conf = self.conf | {CONF_USE_UNIX_SOCKET: False}
+        if not await self.hass.async_add_executor_job(try_connection, network_conf):
             return
-        if (
-            discovery[CONF_HOST] == self.conf[CONF_BROKER]
-            and CONF_SOCKET not in discovery
-            and discovery.get(CONF_USERNAME)
-            and discovery.get(CONF_PASSWORD)
-        ):
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                ISSUE_UNIX_SOCKET_UNAVAILABLE,
-                config_entry_id=self.config_entry.entry_id,
-                is_fixable=True,
-                severity=ir.IssueSeverity.ERROR,
-                data={
-                    "entry_id": self.config_entry.entry_id,
-                    CONF_HOST: discovery[CONF_HOST],
-                },
-                translation_key=ISSUE_UNIX_SOCKET_UNAVAILABLE,
-                translation_placeholders={"broker": discovery[CONF_HOST]},
-            )
+        _LOGGER.warning(
+            "The MQTT unix socket is not available, falling back to the network "
+            "connection to %s",
+            self.conf[CONF_BROKER],
+        )
+        self.hass.data[DATA_MQTT_SOCKET_FALLBACK] = True
+        if is_hassio(self.hass):
+            try:
+                discovery = await get_addon_manager(
+                    self.hass
+                ).async_get_addon_discovery_info()
+            except AddonError:
+                discovery = None
+            if (
+                discovery
+                and discovery[CONF_HOST] == self.conf[CONF_BROKER]
+                and CONF_SOCKET not in discovery
+                and discovery.get(CONF_USERNAME)
+                and discovery.get(CONF_PASSWORD)
+            ):
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    ISSUE_UNIX_SOCKET_UNAVAILABLE,
+                    config_entry_id=self.config_entry.entry_id,
+                    is_fixable=True,
+                    severity=ir.IssueSeverity.ERROR,
+                    data={
+                        "entry_id": self.config_entry.entry_id,
+                        CONF_HOST: discovery[CONF_HOST],
+                    },
+                    translation_key=ISSUE_UNIX_SOCKET_UNAVAILABLE,
+                    translation_placeholders={"broker": discovery[CONF_HOST]},
+                )
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+
+    async def _async_restore_unix_socket(self) -> None:
+        """Reload on the unix socket as soon as it is usable again."""
+        socket_conf = dict(self.config_entry.data | self.config_entry.options)
+        socket_path = Path(socket_conf[CONF_SOCKET])
+        while True:
+            await asyncio.sleep(RECONNECT_INTERVAL_SECONDS)
+            if await self.hass.async_add_executor_job(
+                socket_path.is_socket
+            ) and await self.hass.async_add_executor_job(try_connection, socket_conf):
+                self.hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
+                self.hass.config_entries.async_schedule_reload(
+                    self.config_entry.entry_id
+                )
+                return
 
     async def async_disconnect(self, disconnect_paho_client: bool = False) -> None:
         """Stop the MQTT client.
@@ -1308,7 +1333,8 @@ class MQTT:
             return
 
         ir.async_delete_issue(self.hass, DOMAIN, UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID)
-        ir.async_delete_issue(self.hass, DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE)
+        if self.conf.get(CONF_USE_UNIX_SOCKET):
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE)
         self.connected = True
         async_dispatcher_send(self.hass, MQTT_CONNECTION_STATE, True)
         _LOGGER.debug(

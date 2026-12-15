@@ -56,6 +56,7 @@ from .const import (
     CONF_TLS_INSECURE,
     CONF_TOPIC,
     CONF_TRANSPORT,
+    CONF_USE_UNIX_SOCKET,
     CONF_WILL_MESSAGE,
     CONF_WS_HEADERS,
     CONF_WS_PATH,
@@ -78,6 +79,7 @@ from .explorer import websocket_explorer_details, websocket_explorer_structure
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
+    DATA_MQTT_SOCKET_FALLBACK,
     MqttCommandTemplate,
     MqttData,
     MqttValueTemplate,
@@ -230,6 +232,7 @@ async def _async_config_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -
 
     Causes for this is config entry options changing.
     """
+    hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
@@ -313,6 +316,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Set up the MQTT client."""
         # Fetch configuration
         conf = dict(entry.data | entry.options)
+        if hass.data.get(DATA_MQTT_SOCKET_FALLBACK):
+            conf[CONF_USE_UNIX_SOCKET] = False
         hass_config = await conf_util.async_hass_config_yaml(hass)
         mqtt_yaml = CONFIG_SCHEMA(hass_config).get(DOMAIN, [])
         await async_create_certificate_temp_files(hass, conf)

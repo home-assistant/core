@@ -687,3 +687,4 @@ class MqttSubentryData(TypedDict, total=False):
 
 DATA_MQTT: HassKey[MqttData] = HassKey("mqtt")
 DATA_MQTT_AVAILABLE: HassKey[asyncio.Future[bool]] = HassKey("mqtt_client_available")
+DATA_MQTT_SOCKET_FALLBACK: HassKey[bool] = HassKey("mqtt_socket_fallback")
