@@ -1,6 +1,8 @@
 """Test the Home Assistant local auth provider."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
+import threading
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -8,7 +10,12 @@ import probatio
 import pytest
 
 from homeassistant import data_entry_flow
-from homeassistant.auth import auth_manager_from_config, auth_store
+from homeassistant.auth import (
+    StaleCredentialsError,
+    auth_manager_from_config,
+    auth_store,
+)
+from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.auth.models import User
 from homeassistant.auth.providers import (
     InvalidStepUpError,
@@ -62,6 +69,72 @@ async def test_new_users_populate_values(
     user = await manager.async_get_or_create_user(credentials)
     assert user.name == "hello"
     assert user.is_active
+
+
+@pytest.mark.parametrize(
+    "remove_login",
+    [
+        pytest.param(
+            lambda hass, provider, user: hass.auth.async_remove_user(user),
+            id="user_removed",
+        ),
+        pytest.param(
+            lambda hass, provider, user: hass.auth.async_remove_credentials(
+                user.credentials[0]
+            ),
+            id="password_removed",
+        ),
+        pytest.param(
+            lambda hass, provider, user: provider.async_change_username(
+                user.credentials[0], "renamed"
+            ),
+            id="renamed",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("hass_owner_user")
+async def test_no_user_for_login_removed_while_checked(
+    hass: HomeAssistant,
+    local_auth: hass_auth.HassAuthProvider,
+    remove_login: Callable[
+        [HomeAssistant, hass_auth.HassAuthProvider, User], Awaitable[None]
+    ],
+) -> None:
+    """Test a login removed while its password is checked creates no user."""
+    await local_auth.async_add_auth("test-user", "test-pass")
+    credentials = await local_auth.async_get_or_create_credentials(
+        {"username": "test-user"}
+    )
+    user = await hass.auth.async_create_user("test-user", group_ids=[GROUP_ID_USER])
+    await hass.auth.async_link_user(user, credentials)
+    checking = threading.Event()
+    removed = threading.Event()
+    checkpw = hass_auth.bcrypt.checkpw
+
+    def checkpw_until_removed(password: bytes, hashed_password: bytes) -> bool:
+        result = checkpw(password, hashed_password)
+        checking.set()
+        removed.wait(5)
+        return result
+
+    flow = await hass.auth.login_flow.async_init((local_auth.type, local_auth.id))
+    with patch.object(hass_auth.bcrypt, "checkpw", checkpw_until_removed):
+        configure = hass.async_create_task(
+            hass.auth.login_flow.async_configure(
+                flow["flow_id"], {"username": "test-user", "password": "test-pass"}
+            )
+        )
+        await hass.async_add_executor_job(checking.wait, 5)
+        await remove_login(hass, local_auth, user)
+        removed.set()
+        result = await configure
+
+    # The login was checked before it was removed, so it gets new credentials.
+    assert result["result"].is_new
+    users = await hass.auth.async_get_users()
+    with pytest.raises(StaleCredentialsError):
+        await hass.auth.async_get_or_create_user(result["result"])
+    assert await hass.auth.async_get_users() == users
 
 
 async def test_changing_password_raises_invalid_user(data: hass_auth.Data) -> None:

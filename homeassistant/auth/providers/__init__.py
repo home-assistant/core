@@ -132,6 +132,14 @@ class AuthProvider:
         """
         raise NotImplementedError
 
+    async def async_can_create_user(self, credentials: Credentials) -> bool:
+        """Return if a user can still be created for new credentials.
+
+        Checked when the user is created, which is after the login that issued
+        the credentials was checked.
+        """
+        return True
+
     async def async_verify_step_up(
         self, user: User, data: Mapping[str, Any], context: AuthFlowContext | None
     ) -> None:

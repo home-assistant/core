@@ -374,6 +374,19 @@ class HassAuthProvider(AuthProvider):
         return UserMeta(name=credentials.data["username"], is_active=True)
 
     @override
+    async def async_can_create_user(self, credentials: Credentials) -> bool:
+        """Return if the username of the credentials still has a password."""
+        if self.data is None:
+            await self.async_initialize()
+            assert self.data is not None
+
+        username = self.data.normalize_username(credentials.data["username"])
+        return any(
+            self.data.normalize_username(user["username"]) == username
+            for user in self.data.users
+        )
+
+    @override
     async def async_will_remove_credentials(self, credentials: Credentials) -> None:
         """When credentials get removed, also remove the auth."""
         if self.data is None:

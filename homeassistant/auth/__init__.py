@@ -56,6 +56,10 @@ class DuplicateCredentialsError(Exception):
     """Raised when new credentials match credentials stored in the meantime."""
 
 
+class StaleCredentialsError(Exception):
+    """Raised when new credentials lost the login they were issued for."""
+
+
 async def auth_manager_from_config(
     hass: HomeAssistant,
     provider_configs: list[dict[str, Any]],
@@ -330,6 +334,11 @@ class AuthManager:
                 for stored in await auth_provider.async_credentials()
             ):
                 raise DuplicateCredentialsError
+
+            # The login was checked when the credentials were issued, and may have
+            # been removed or renamed since, which also unlinks its credentials.
+            if not await auth_provider.async_can_create_user(credentials):
+                raise StaleCredentialsError
 
             info = await auth_provider.async_user_meta_for_credentials(credentials)
 
