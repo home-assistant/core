@@ -23,10 +23,10 @@ from homeassistant.const import (
     CONF_SSL,
     DEVICE_DEFAULT_NAME,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -36,6 +36,7 @@ from homeassistant.util import dt as dt_util
 
 from . import EmbyConfigEntry
 from .const import DEFAULT_SSL, DOMAIN
+from .issue import async_create_deprecated_yaml_issue, async_create_import_failed_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,40 +77,9 @@ async def async_setup_platform(
         result["type"] is FlowResultType.ABORT
         and result["reason"] != "already_configured"
     ):
-        reason = result["reason"]
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            f"deprecated_yaml_import_issue_{reason}",
-            breaks_in_ha_version="2027.7.0",
-            is_fixable=False,
-            issue_domain=DOMAIN,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=f"deprecated_yaml_import_issue_{reason}",
-            translation_placeholders={"domain": DOMAIN, "integration_title": "Emby"},
-        )
-        ir.async_delete_issue(hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}")
-        return
-
-    if any(
-        issue.active
-        and issue.domain == DOMAIN
-        and issue.issue_id.startswith("deprecated_yaml_import_issue_")
-        for issue in ir.async_get(hass).issues.values()
-    ):
-        return
-
-    ir.async_create_issue(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
-        breaks_in_ha_version="2027.7.0",
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={"domain": DOMAIN, "integration_title": "Emby"},
-    )
+        async_create_import_failed_issue(hass, result["reason"])
+    else:
+        async_create_deprecated_yaml_issue(hass)
 
 
 async def async_setup_entry(
