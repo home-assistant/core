@@ -8,7 +8,7 @@
       "api_error": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "error": {
-      "out_of_be_lux": "The location is outside Belgium and Luxembourg. Pick a zone in Belgium or Luxembourg."
+      "out_of_be_lux": "The location is outside Belgium and Luxembourg. Pick a location in Belgium or Luxembourg."
     },
     "step": {
       "user": {
