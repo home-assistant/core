@@ -416,7 +416,6 @@ async def test_multi_light_write_to_unavailable_member(
         STATE_OFF,
         {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS]},
     )
-    hass.states.async_set("light.front", STATE_UNAVAILABLE)
     await hass.async_block_till_done()
     hk_driver.set_characteristics(
         {
@@ -430,6 +429,12 @@ async def test_multi_light_write_to_unavailable_member(
         },
         "mock_addr",
     )
+    # A group update syncs every lightbulb before the light service is called
+    hass.states.async_set(
+        "light.bar", STATE_OFF, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    hass.states.async_set("light.front", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
     await _wait_for_light_coalesce(hass)
     assert call_turn_on == []
     assert (front.char_on.value, front.char_brightness.value) == (0, 100)

@@ -339,13 +339,13 @@ class Lightbulb:
             self.char_hue = serv_light.configure_char(CHAR_HUE, value=0)
             self.char_saturation = serv_light.configure_char(CHAR_SATURATION, value=75)
 
-        # We leave out the name, so restoring the values never undoes a rename
-        self.controls = [
-            char
+        # Values restored after a rejected write. We leave out the name, so restoring them
+        # never undoes a rename in Apple Home
+        self.last_values: dict[Characteristic, Any] = {
+            char: char.value
             for char in serv_light.characteristics
             if char.display_name not in (CHAR_NAME, CHAR_CONFIGURED_NAME)
-        ]
-        self.last_values: dict[Characteristic, Any] = {}
+        }
         self.async_update_state(state)
         serv_light.setter_callback = self._set_chars
 
@@ -472,7 +472,7 @@ class Lightbulb:
         state = new_state.state
         attributes = new_state.attributes
         color_mode = attributes.get(LightEntityStateAttribute.COLOR_MODE)
-        self.char_on.set_value(int(state == STATE_ON))
+        self._async_sync_char(self.char_on, int(state == STATE_ON))
         color_mode_changed = self._previous_color_mode != color_mode
         self._previous_color_mode = color_mode
 
@@ -496,7 +496,7 @@ class Lightbulb:
             # order to avoid this incorrect behavior.
             if brightness == 0 and state == STATE_ON:
                 brightness = 1
-            self.char_brightness.set_value(brightness)
+            self._async_sync_char(self.char_brightness, brightness)
             if color_mode_changed:
                 self.char_brightness.notify()
 
@@ -519,8 +519,8 @@ class Lightbulb:
                 hue = None
                 saturation = None
             if isinstance(hue, (int, float)) and isinstance(saturation, (int, float)):
-                self.char_hue.set_value(round(hue, 0))
-                self.char_saturation.set_value(round(saturation, 0))
+                self._async_sync_char(self.char_hue, round(hue, 0))
+                self._async_sync_char(self.char_saturation, round(saturation, 0))
                 if color_mode_changed:
                     # If the color temp changed, be sure to force the color to update
                     self.char_hue.notify()
@@ -538,9 +538,12 @@ class Lightbulb:
             elif color_mode == ColorMode.WHITE:
                 color_temp = self.min_mireds
             if isinstance(color_temp, (int, float)):
-                self.char_color_temp.set_value(round(color_temp, 0))
+                self._async_sync_char(self.char_color_temp, round(color_temp, 0))
                 if color_mode_changed:
                     self.char_color_temp.notify()
 
-        # We save every value, since a light that is off leaves its brightness and color as is
-        self.last_values = {char: char.value for char in self.controls}
+    @callback
+    def _async_sync_char(self, char: Characteristic, value: Any) -> None:
+        """Set a value from the light state, and save it for a rejected write."""
+        char.set_value(value)
+        self.last_values[char] = char.value
