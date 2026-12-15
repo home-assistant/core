@@ -331,6 +331,43 @@ async def test_add_hashed_auth_cancelled_after_writing(
         data.validate_login("test-user", "test-pass")
 
 
+async def test_add_hashed_auth_removed_while_saving(
+    hass: HomeAssistant, data: hass_auth.Data
+) -> None:
+    """Test a failed save of a password removed meanwhile raises the save error."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    hashed_password = await provider.async_hash_password("test-pass")
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+    write = data._store._io.async_write
+
+    async def first_write_fails(mode: str, json_data: str | bytes) -> None:
+        if not writing.is_set():
+            writing.set()
+            await finish_write.wait()
+            raise OSError("Disk full")
+        await write(mode, json_data)
+
+    with patch.object(data._store._io, "async_write", first_write_fails):
+        task = hass.async_create_task(
+            provider.async_add_hashed_auth("test-user", hashed_password)
+        )
+        await writing.wait()
+        # Like removing its user while the password is saved.
+        data.async_remove_auth("test-user")
+        finish_write.set()
+
+        with pytest.raises(OSError, match="Disk full"):
+            await task
+        await hass.async_block_till_done()
+
+    with pytest.raises(hass_auth.InvalidAuth):
+        data.validate_login("test-user", "test-pass")
+
+
 async def test_add_hashed_auth_no_login_until_saved(
     hass: HomeAssistant, data: hass_auth.Data
 ) -> None:

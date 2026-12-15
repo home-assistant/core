@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any, cast, override
 
 import bcrypt
@@ -369,7 +370,9 @@ class HassAuthProvider(AuthProvider):
             await asyncio.shield(save)
         except BaseException:
             # Not kept either, so removing it again doesn't depend on saving.
-            self.data.async_remove_auth(username)
+            # Removing its user may have removed it already.
+            with suppress(InvalidUser):
+                self.data.async_remove_auth(username)
             # The write may have finished before a cancellation, so save the removal.
             self.data.async_delay_save()
             raise
