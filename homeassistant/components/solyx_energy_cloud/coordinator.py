@@ -1,8 +1,9 @@
 """Coordinator file that handles data updates for Solyx Energy device entities."""
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import override
 
@@ -15,9 +16,8 @@ from solyx_energy_api.exceptions import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -78,8 +78,6 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
             update_interval=timedelta(seconds=DATA_INTERVAL_SECONDS),
         )
         self.api_client = api_client
-        self._settle_unsub: CALLBACK_TYPE | None = None
-        config_entry.async_on_unload(self._async_cancel_settle_timer)
 
     @override
     async def _async_update_data(self) -> dict[str, SolyxEnergyData]:
@@ -149,26 +147,6 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
                 translation_domain=DOMAIN, translation_key="write_failed"
             ) from err
 
-        # Assume the data from the control is correct.
-        if (data := self.data.get(device_id)) is not None:
-            self.async_set_updated_data({**self.data, device_id: update_data_fn(data)})
-
-        # After the data has settled on the Solyx cloud platform, retrieve the
-        # actual data through the SolyxEnergyApiClient class.
-        if self._settle_unsub is not None:
-            self._settle_unsub()
-        self._settle_unsub = async_call_later(
-            self.hass, DATA_SETTLE_SECONDS, self._async_settle_refresh
-        )
-
-    async def _async_settle_refresh(self, _now: datetime) -> None:
-        """Refresh the data after a write has settled on the Solyx cloud platform."""
-        self._settle_unsub = None
+        # Wait for Solyx Energy cloud to settle the change, refresh then shows the operating mode the cloud actually reports.
+        await asyncio.sleep(DATA_SETTLE_SECONDS)
         await self.async_request_refresh()
-
-    @callback
-    def _async_cancel_settle_timer(self) -> None:
-        """Cancel a pending settle timer when the config entry is unloaded."""
-        if self._settle_unsub is not None:
-            self._settle_unsub()
-            self._settle_unsub = None
