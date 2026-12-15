@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, override
 
@@ -21,13 +21,16 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, DOMAIN, MAX_DEPARTURE_AHEAD, VEHICLE_DEVICE_PREFIX
+from .const import ATTRIBUTION, DOMAIN, VEHICLE_DEVICE_PREFIX
 from .coordinator import EngieBeVehicleData, EngieBeVehiclesCoordinator
 
 if TYPE_CHECKING:
     from . import EngieBeConfigEntry
 
 PARALLEL_UPDATES = 1
+
+# ENGIE rejects a departure time further ahead than this
+MAX_DEPARTURE_AHEAD = timedelta(days=7)
 
 
 async def async_setup_entry(
@@ -157,8 +160,6 @@ class EngieBeDepartureTime(
                 self._vehicle_id: replace(
                     vehicles[self._vehicle_id],
                     departure=updated.departure_time_override,
-                    target_battery_level=target_battery_level,
-                    direct=bool(latest.direct),
                 ),
             }
         )

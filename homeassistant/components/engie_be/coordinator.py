@@ -498,8 +498,6 @@ class EngieBeVehicleData:
 
     vehicle: ElectricVehicle
     departure: datetime | None
-    target_battery_level: int
-    direct: bool
 
 
 class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleData]]):
@@ -558,7 +556,5 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                     data[vehicle.id] = EngieBeVehicleData(
                         vehicle=vehicle,
                         departure=settings.departure_time_override,
-                        target_battery_level=settings.target_battery_level,
-                        direct=bool(settings.direct),
                     )
         return data
