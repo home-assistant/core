@@ -110,6 +110,7 @@ async def test_sensors_disabled_by_default(
         "sensor.helsinki_observed_wind_direction",
         "sensor.helsinki_observed_wind_gust_speed",
         "sensor.helsinki_observed_wind_speed",
+        "sensor.helsinki_weather_symbol",
     }
 
 
@@ -138,7 +139,7 @@ async def test_sensors_without_values(
         await init_integration(hass, mock_config_entry)
 
     states = hass.states.async_all(Platform.SENSOR)
-    assert len(states) == 29
+    assert len(states) == 30
     assert {state.state for state in states} == {STATE_UNKNOWN}
 
 

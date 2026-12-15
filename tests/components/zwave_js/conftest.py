@@ -14,6 +14,8 @@ from pytest_homeassistant.common import (
     load_json_array_fixture,
     load_json_object_fixture,
 )
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
 from zwave_js_server.event import Event
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node
@@ -1381,6 +1383,17 @@ def aeotec_zw164_siren_fixture(client, aeotec_zw164_siren_state) -> Node:
     return node
 
 
+@pytest.fixture(name="aeotec_zw164_siren_no_tone_id_endpoint_2")
+def aeotec_zw164_siren_no_tone_id_endpoint_2_fixture(
+    client: MagicMock, aeotec_zw164_siren_state: dict[str, Any]
+) -> Node:
+    """Mock an Aeotec ZW164 siren without the tone ID value on endpoint 2."""
+    node = Node(client, aeotec_zw164_siren_state)
+    del node.values[f"{node.node_id}-{CommandClass.SOUND_SWITCH}-2-{TONE_ID_PROPERTY}"]
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="lock_popp_electric_strike_lock_control")
 def lock_popp_electric_strike_lock_control_fixture(
     client, lock_popp_electric_strike_lock_control_state
@@ -1555,6 +1568,117 @@ def aeotec_smart_switch_7_fixture(
 ) -> Node:
     """Load node for Aeotec Smart Switch 7."""
     node = Node(client, aeotec_smart_switch_7_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.fixture(name="aeotec_smart_switch_7_notification_sensors")
+def aeotec_smart_switch_7_notification_sensors_fixture(
+    client: MagicMock, aeotec_smart_switch_7_state: NodeDataType
+) -> Node:
+    """Load Aeotec Smart Switch 7 node with added Notification CC values.
+
+    The added values only get a sensor: a value with one state is an enum
+    sensor, an unknown notification type and an unknown notification variable
+    without states are plain sensors and a value with only the idle state also
+    gets the idle button.
+    """
+    node_state = copy.deepcopy(aeotec_smart_switch_7_state)
+    node_state["values"].extend(
+        [
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "Mains status",
+                "propertyName": "Power Management",
+                "propertyKeyName": "Mains status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Mains status",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"2": "AC mains disconnected"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 2,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "UNKNOWN_0x99",
+                "propertyName": "UNKNOWN_0x99",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Unknown notification (0x99)",
+                    "ccSpecific": {"notificationType": 153},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 5,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "unknown",
+                "propertyName": "Power Management",
+                "propertyKeyName": "unknown",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Power Management: Unknown value",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 99,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Weather Alarm",
+                "propertyKey": "Moisture alarm status",
+                "propertyName": "Weather Alarm",
+                "propertyKeyName": "Moisture alarm status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Moisture alarm status",
+                    "ccSpecific": {"notificationType": 16},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"0": "idle"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 0,
+            },
+        ]
+    )
+    node = Node(client, node_state)
+    node.values[f"{node.node_id}-113-0-alarmType"].update({"value": 22})
+    node.values[f"{node.node_id}-113-0-alarmLevel"].update({"value": 1})
     client.driver.controller.nodes[node.node_id] = node
     return node
 

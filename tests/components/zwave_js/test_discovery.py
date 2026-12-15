@@ -338,6 +338,8 @@ async def test_zooz_zen72(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNKNOWN
+    assert state.attributes["min"] == 0
+    assert state.attributes["max"] == 255
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -360,6 +362,28 @@ async def test_zooz_zen72(
     assert args["value"] == 5
 
     client.async_send_command.reset_mock()
+
+    event = Event(
+        type="value updated",
+        data={
+            "source": "node",
+            "event": "value updated",
+            "nodeId": switch_zooz_zen72.node_id,
+            "args": {
+                "commandClassName": "Indicator",
+                "commandClass": 135,
+                "endpoint": 0,
+                "property": "value",
+                "newValue": 5,
+                "prevValue": 0,
+                "propertyName": "value",
+            },
+        },
+    )
+    switch_zooz_zen72.receive_event(event)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "5.0"
 
     entity_id = "button.z_wave_plus_700_series_dimmer_switch_identify"
     entity_entry = entity_registry.async_get(entity_id)

@@ -74,6 +74,16 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.state == "1.0"
     assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+    assert {
+        entity.entity_id: entity.name for entity in hass.states.async_all("sensor")
+    } == {
+        "sensor.google_wifi_current_version": "Google Wifi Current version",
+        "sensor.google_wifi_last_restart": "Google Wifi Last restart",
+        "sensor.google_wifi_local_ip": "Google Wifi Local IP",
+        "sensor.google_wifi_new_version": "Google Wifi New version",
+        "sensor.google_wifi_status": "Google Wifi Status",
+        "sensor.google_wifi_uptime": "Google Wifi Uptime",
+    }
 
 
 @pytest.mark.freeze_time("2026-01-02 00:00:00+00:00")
