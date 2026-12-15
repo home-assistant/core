@@ -12,12 +12,13 @@ from pytest_homeassistant.common import MockUser
 
 from homeassistant import data_entry_flow
 from homeassistant.auth import (
+    DuplicateCredentialsError,
     StaleCredentialsError,
     auth_manager_from_config,
     auth_store,
 )
 from homeassistant.auth.const import GROUP_ID_USER
-from homeassistant.auth.models import User
+from homeassistant.auth.models import Credentials, User
 from homeassistant.auth.providers import (
     InvalidStepUpError,
     auth_provider_from_config,
@@ -156,25 +157,57 @@ async def test_login_changed_while_checked(
     assert result["errors"] == {"base": "invalid_auth"}
 
 
-@pytest.mark.usefixtures("hass_owner_user")
-async def test_sign_ins_share_new_credentials(
-    hass: HomeAssistant, local_auth: hass_auth.HassAuthProvider
+async def _async_redeem_and_remove(
+    hass: HomeAssistant, credentials: Credentials, owner: MockUser
 ) -> None:
-    """Test sign ins before the first one gets a user share its new credentials."""
+    """Create a user for new credentials and remove it again."""
+    await hass.auth.async_remove_user(
+        await hass.auth.async_get_or_create_user(credentials)
+    )
+
+
+@pytest.mark.parametrize(
+    ("use_first", "error"),
+    [
+        pytest.param(
+            lambda hass, credentials, owner: hass.auth.async_get_or_create_user(
+                credentials
+            ),
+            DuplicateCredentialsError,
+            id="redeemed",
+        ),
+        pytest.param(
+            lambda hass, credentials, owner: hass.auth.async_link_user(
+                owner, credentials
+            ),
+            DuplicateCredentialsError,
+            id="linked",
+        ),
+        pytest.param(_async_redeem_and_remove, StaleCredentialsError, id="removed"),
+    ],
+)
+async def test_other_sign_in_after_first_used(
+    hass: HomeAssistant,
+    local_auth: hass_auth.HassAuthProvider,
+    hass_owner_user: MockUser,
+    use_first: Callable[[HomeAssistant, Credentials, MockUser], Awaitable[object]],
+    error: type[Exception],
+) -> None:
+    """Test a sign in gets no user once another one's new credentials were used."""
     await local_auth.async_add_auth("test-user", "test-pass")
     first = await local_auth.async_get_or_create_credentials({"username": "test-user"})
     second = await local_auth.async_get_or_create_credentials({"username": "test-user"})
-    assert first is second
+    assert second is not first
+    await use_first(hass, first, hass_owner_user)
+    other = await hass.auth.async_create_user("other", group_ids=[GROUP_ID_USER])
 
-    user = await hass.auth.async_get_or_create_user(first)
-    assert await hass.auth.async_get_or_create_user(second) is user
-
-    await hass.auth.async_remove_user(user)
-    assert not second.is_new
-    assert await hass.auth.async_get_user_by_credentials(second) is None
-    third = await local_auth.async_get_or_create_credentials({"username": "test-user"})
-    assert third.is_new
-    assert third is not first
+    users = await hass.auth.async_get_users()
+    with pytest.raises(error):
+        await hass.auth.async_get_or_create_user(second)
+    assert await hass.auth.async_get_users() == users
+    with pytest.raises(error):
+        await hass.auth.async_link_user(other, second)
+    assert other.credentials == []
 
 
 async def _async_replace_unlinked_login(

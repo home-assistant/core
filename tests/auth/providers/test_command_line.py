@@ -9,7 +9,12 @@ import uuid
 import pytest
 
 from homeassistant import data_entry_flow
-from homeassistant.auth import AuthManager, auth_store, models as auth_models
+from homeassistant.auth import (
+    AuthManager,
+    StaleCredentialsError,
+    auth_store,
+    models as auth_models,
+)
 from homeassistant.auth.providers import command_line
 from homeassistant.const import CONF_TYPE
 from homeassistant.core import HomeAssistant
@@ -125,23 +130,19 @@ async def test_good_auth_with_meta(
     assert user.local_only
 
 
-async def test_sign_ins_share_new_credentials(
+async def test_other_sign_in_after_first_removed(
     manager: AuthManager, provider: command_line.CommandLineAuthProvider
 ) -> None:
-    """Test sign ins before the first one gets a user share its new credentials."""
+    """Test a sign in gets no user once another one's user was removed."""
     first = await provider.async_get_or_create_credentials({"username": "good-user"})
     second = await provider.async_get_or_create_credentials({"username": "good-user"})
-    assert first is second
+    assert second is not first
 
-    user = await manager.async_get_or_create_user(first)
-    await manager.async_remove_user(user)
+    await manager.async_remove_user(await manager.async_get_or_create_user(first))
 
-    # The code of the second sign in now holds removed credentials.
-    assert not second.is_new
-    assert await manager.async_get_user_by_credentials(second) is None
-    third = await provider.async_get_or_create_credentials({"username": "good-user"})
-    assert third.is_new
-    assert third is not first
+    with pytest.raises(StaleCredentialsError):
+        await manager.async_get_or_create_user(second)
+    assert await manager.async_get_users() == []
 
 
 @pytest.mark.parametrize(

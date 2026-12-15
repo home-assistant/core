@@ -262,7 +262,7 @@ class HassAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self.data: Data | None = None
         self._init_lock = asyncio.Lock()
-        self._pending_credentials: WeakValueDictionary[str, Credentials] = (
+        self._issued_credentials: WeakValueDictionary[str, Credentials] = (
             WeakValueDictionary()
         )
 
@@ -336,7 +336,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         await self.hass.async_add_executor_job(self.data.add_auth, username, password)
-        self._async_drop_pending_credentials(username)
+        self._async_revoke_issued_credentials(username)
         await self.data.async_save()
 
     async def async_remove_auth(self, username: str) -> None:
@@ -346,7 +346,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.async_remove_auth(username)
-        self._async_drop_pending_credentials(username)
+        self._async_revoke_issued_credentials(username)
         await self.data.async_save()
 
     async def async_change_password(self, username: str, new_password: str) -> None:
@@ -358,7 +358,7 @@ class HassAuthProvider(AuthProvider):
         await self.hass.async_add_executor_job(
             self.data.change_password, username, new_password
         )
-        self._async_drop_pending_credentials(username)
+        self._async_revoke_issued_credentials(username)
         await self.data.async_save()
 
     async def async_change_username(
@@ -370,8 +370,8 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.change_username(credential.data["username"], new_username)
-        self._async_drop_pending_credentials(credential.data["username"])
-        self._async_drop_pending_credentials(new_username)
+        self._async_revoke_issued_credentials(credential.data["username"])
+        self._async_revoke_issued_credentials(new_username)
         self.hass.auth.async_update_user_credentials_data(
             credential, {**credential.data, "username": new_username}
         )
@@ -393,18 +393,20 @@ class HassAuthProvider(AuthProvider):
             if norm_username(credential.data["username"]) == username:
                 return credential
 
-        # Sign ins until the first one gets a user share its new credentials.
-        pending = self._pending_credentials.get(username)
-        if pending is None or not pending.is_new:
-            pending = self.async_create_credentials({"username": username})
-            self._pending_credentials[username] = pending
-        return pending
+        credentials = self.async_create_credentials({"username": username})
+        self._issued_credentials[credentials.id] = credentials
+        return credentials
 
     @callback
-    def _async_drop_pending_credentials(self, username: str) -> None:
-        """Make the new credentials of a changed login stale."""
-        if self.data is not None:
-            self._pending_credentials.pop(self.data.normalize_username(username), None)
+    def _async_revoke_issued_credentials(self, username: str) -> None:
+        """Make the new credentials issued for a changed login stale."""
+        if self.data is None:
+            return
+
+        username = self.data.normalize_username(username)
+        for credentials_id, credentials in list(self._issued_credentials.items()):
+            if self.data.normalize_username(credentials.data["username"]) == username:
+                self._issued_credentials.pop(credentials_id, None)
 
     @override
     async def async_user_meta_for_credentials(
@@ -421,11 +423,9 @@ class HassAuthProvider(AuthProvider):
         if self.data is None:
             return False
 
-        username = credentials.data["username"]
         return (
-            self.data.async_get_login(username) is not None
-            and self._pending_credentials.get(self.data.normalize_username(username))
-            is credentials
+            self.data.async_get_login(credentials.data["username"]) is not None
+            and self._issued_credentials.get(credentials.id) is credentials
         )
 
     @override
@@ -435,7 +435,7 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
-        self._async_drop_pending_credentials(credentials.data["username"])
+        self._async_revoke_issued_credentials(credentials.data["username"])
         try:
             self.data.async_remove_auth(credentials.data["username"])
             await self.data.async_save()

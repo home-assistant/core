@@ -10,6 +10,7 @@ from weakref import WeakValueDictionary
 import probatio
 
 from homeassistant.const import CONF_COMMAND
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
 from ..models import AuthFlowContext, AuthFlowResult, Credentials, UserMeta
@@ -60,7 +61,7 @@ class CommandLineAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self._user_meta: dict[str, dict[str, Any]] = {}
         self._removals: dict[str, int] = {}
-        self._pending_credentials: WeakValueDictionary[str, Credentials] = (
+        self._issued_credentials: WeakValueDictionary[str, Credentials] = (
             WeakValueDictionary()
         )
 
@@ -128,18 +129,24 @@ class CommandLineAuthProvider(AuthProvider):
             if credential.data["username"] == username:
                 return credential
 
-        # Sign ins until the first one gets a user share its new credentials.
-        pending = self._pending_credentials.get(username)
-        if pending is None or not pending.is_new:
-            pending = self.async_create_credentials({"username": username})
-            self._pending_credentials[username] = pending
-        return pending
+        credentials = self.async_create_credentials({"username": username})
+        self._issued_credentials[credentials.id] = credentials
+        return credentials
+
+    @callback
+    @override
+    def async_login_exists(self, credentials: Credentials) -> bool:
+        """Return if no credentials of the username were removed since issuing these."""
+        return self._issued_credentials.get(credentials.id) is credentials
 
     @override
     async def async_will_remove_credentials(self, credentials: Credentials) -> None:
-        """Count the removal, for logins of the username that are being checked."""
+        """Make logins of the username that are checked or issued stale."""
         username = credentials.data["username"]
         self._removals[username] = self._removals.get(username, 0) + 1
+        for credentials_id, issued in list(self._issued_credentials.items()):
+            if issued.data["username"] == username:
+                self._issued_credentials.pop(credentials_id, None)
 
     @override
     async def async_user_meta_for_credentials(
