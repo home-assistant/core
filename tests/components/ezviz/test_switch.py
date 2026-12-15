@@ -217,3 +217,28 @@ async def test_local_rtsp_requires_camera_entry(
     await _setup(hass, mock_config_entry, mock_ezviz_client, None)
 
     assert hass.states.get(ENTITY_ID) is None
+
+
+@pytest.mark.parametrize("local_ip", [None, "", "0.0.0.0"])
+async def test_local_rtsp_unknown_ip(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_ezviz_client: AsyncMock,
+    camera_entry: MockConfigEntry,
+    mock_lan_client: MagicMock,
+    local_ip: str | None,
+) -> None:
+    """Test the switch exists but is unavailable while the camera IP is unknown."""
+    camera_entry.add_to_hass(hass)
+    mock_ezviz_client.load_cameras.return_value = {
+        SERIAL: {**_mock_camera_data(), "local_ip": local_ip}
+    }
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    mock_lan_client.services_switch_state.assert_not_called()
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    mock_lan_client.services_switch_set.assert_not_called()

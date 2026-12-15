@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
+from threading import Lock
 from typing import Any, override
 
 from pyezvizapi import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
@@ -160,7 +161,6 @@ async def async_setup_entry(
             )
             for camera in coordinator.data
             if camera in camera_entries
-            and coordinator.data[camera].get("local_ip") not in (None, "", "0.0.0.0")
         ),
         update_before_add=True,
     )
@@ -244,6 +244,9 @@ class EzvizLocalRtspSwitch(EzvizBaseEntity, SwitchEntity):
         self._password = password
         self._lan_reachable = True
         self._written_at: datetime | None = None
+        # Polls and writes run in executor threads; serialize them so a poll
+        # that read the old state cannot overwrite a newer write.
+        self._lock = Lock()
 
     @property
     @override
@@ -253,14 +256,21 @@ class EzvizLocalRtspSwitch(EzvizBaseEntity, SwitchEntity):
 
     def _client(self) -> HcNetSdkPurePythonClient:
         """Return a client for the camera's local command port."""
+        host = self.data.get("local_ip")
+        if host in (None, "", "0.0.0.0"):
+            raise OSError("local IP address unknown")
         return HcNetSdkPurePythonClient(
-            HcNetSdkLanEndpoint(serial=self._serial, host=self.data["local_ip"]),
+            HcNetSdkLanEndpoint(serial=self._serial, host=host),
             self._password,
             username=self._username,
         )
 
     def update(self) -> None:
         """Read the RTSP service state from the camera."""
+        with self._lock:
+            self._update()
+
+    def _update(self) -> None:
         try:
             state = self._client().services_switch_state()
         except (OSError, PyEzvizError) as err:
@@ -281,8 +291,12 @@ class EzvizLocalRtspSwitch(EzvizBaseEntity, SwitchEntity):
 
     def _set_rtsp(self, enabled: bool) -> None:
         """Write the RTSP service state, keeping the other local services."""
-        client = self._client()
+        with self._lock:
+            self._write_rtsp(enabled)
+
+    def _write_rtsp(self, enabled: bool) -> None:
         try:
+            client = self._client()
             current = client.services_switch_state()
             result = client.services_switch_set(
                 current_payload=current.raw, rtsp=int(enabled)
