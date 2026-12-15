@@ -241,6 +241,7 @@ class Lightbulb:
         self.hass = accessory.hass
         self.entity_id = state.entity_id
         self.capabilities = light_capabilities(state)
+        self.last_state = state
         self.chars: list[str] = []
         self._event_timer: CALLBACK_TYPE | None = None
         self._pending_events: dict[str, Any] = {}
@@ -352,6 +353,11 @@ class Lightbulb:
         _LOGGER.debug("Coalesced _set_chars: %s", self._pending_events)
         char_values = self._pending_events
         self._pending_events = {}
+        state = self.hass.states.get(self.entity_id)
+        if state is not None and state.state == STATE_UNAVAILABLE:
+            # The light service skips unavailable entities, so we show the last values again
+            self.async_update_state(self.last_state)
+            return
         events = []
         service = LightService.TURN_ON
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
@@ -432,6 +438,7 @@ class Lightbulb:
     @callback
     def async_update_state(self, new_state: State) -> None:
         """Update the lightbulb after a state change of the light entity."""
+        self.last_state = new_state
         # Handle State
         state = new_state.state
         attributes = new_state.attributes

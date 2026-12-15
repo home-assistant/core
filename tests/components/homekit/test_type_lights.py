@@ -369,6 +369,46 @@ async def test_multi_light_built_while_unavailable(
             mock_reload.assert_called_once()
 
 
+async def test_multi_light_write_to_unavailable_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a write to an unavailable member shows its last values again."""
+    attrs = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS],
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+    }
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set("light.back", STATE_ON, attrs)
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    front = acc.lightbulbs["light.front"]
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    hass.states.async_set("light.front", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: front.char_brightness.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 20,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+    assert call_turn_on == []
+    assert (front.char_on.value, front.char_brightness.value) == (1, 100)
+
+
 async def test_multi_light_repeated_member(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

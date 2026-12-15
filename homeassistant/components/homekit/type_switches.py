@@ -183,6 +183,7 @@ class MultiOutlet(HomeAccessory):
         assert state
 
         self.member_chars: dict[str, Characteristic] = {}
+        self.last_member_values: dict[str, bool] = {}
         for member_id in group_member_ids(state):
             member_state = self.hass.states.get(member_id)
             serv_member = self.add_preload_service(
@@ -195,9 +196,11 @@ class MultiOutlet(HomeAccessory):
             serv_member.configure_char(CHAR_CONFIGURED_NAME, value=name)
             if service == SERV_OUTLET:
                 serv_member.configure_char(CHAR_OUTLET_IN_USE, value=True)
+            value = member_state is not None and member_state.state == STATE_ON
+            self.last_member_values[member_id] = value
             self.member_chars[member_id] = serv_member.configure_char(
                 CHAR_ON,
-                value=member_state is not None and member_state.state == STATE_ON,
+                value=value,
                 setter_callback=lambda value, member_id=member_id: self.set_state(
                     member_id, value
                 ),
@@ -206,6 +209,11 @@ class MultiOutlet(HomeAccessory):
     def set_state(self, member_id: str, value: bool) -> None:
         """Move member switch state to value if call came from HomeKit."""
         _LOGGER.debug("%s: Set %s state to %s", self.entity_id, member_id, value)
+        member_state = self.hass.states.get(member_id)
+        if member_state is not None and member_state.state == STATE_UNAVAILABLE:
+            # The switch service skips unavailable entities, so we show the last value again
+            self.member_chars[member_id].set_value(self.last_member_values[member_id])
+            return
         params: dict[str, Any] = {TargetKey.ENTITY_ID: member_id}
         service = SwitchService.TURN_ON if value else SwitchService.TURN_OFF
         self.async_call_service(SWITCH_DOMAIN, service, params)
@@ -263,6 +271,7 @@ class MultiOutlet(HomeAccessory):
     def _async_update_member(self, member_id: str, state: State | None) -> None:
         """Sync a member, keeping its last value while unavailable like a single outlet."""
         if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            self.last_member_values[member_id] = state.state == STATE_ON
             self.member_chars[member_id].set_value(state.state == STATE_ON)
 
 

@@ -247,6 +247,29 @@ async def test_multi_outlet_member_unavailable(
     assert acc.member_chars["switch.outlet_1"].value is True
 
 
+async def test_multi_outlet_write_to_unavailable_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a write to an unavailable member shows its last value again."""
+    members = ["switch.outlet_1", "switch.outlet_2"]
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set("switch.outlet_2", STATE_ON)
+    hass.states.async_set("switch.strip", STATE_ON, {ATTR_ENTITY_ID: members})
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_turn_off = async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
+
+    hass.states.async_set("switch.outlet_1", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc.member_chars["switch.outlet_1"].client_update_value(False)
+    await hass.async_block_till_done()
+    assert call_turn_off == []
+    assert acc.member_chars["switch.outlet_1"].value is True
+
+
 async def test_multi_outlet_repeated_member(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
