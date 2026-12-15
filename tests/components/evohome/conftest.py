@@ -27,7 +27,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonArrayType, JsonObjectType
 
-from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID, USERNAME
+from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID, USER_ID, USERNAME
 
 
 def user_account_config_fixture(install: str) -> JsonObjectType:
@@ -90,7 +90,10 @@ def mock_post_request(install: str) -> Callable:
             }
 
         if "session" in url:
-            return {"sessionId": f"new_{SESSION_ID}"}
+            return {
+                "sessionId": f"new_{SESSION_ID}",
+                "userInfo": {"userID": int(USER_ID), "username": USERNAME},
+            }
 
         pytest.fail(f"Unexpected request: {HTTPMethod.POST} {url}")
 
