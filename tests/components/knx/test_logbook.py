@@ -13,9 +13,8 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
 from pytest_homeassistant.typing import WebSocketGenerator
-from xknx.dpt import DPTBinary
-from xknx.telegram import Telegram, TelegramDirection
-from xknx.telegram.address import GroupAddress, IndividualAddress
+from xknx.telegram import Telegram
+from xknx.telegram.address import GroupAddress
 from xknx.telegram.apci import GroupValueResponse, GroupValueWrite
 
 from homeassistant.components.knx.const import EVENT_KNX_STATE_CHANGED, KNX_MODULE_KEY
@@ -57,16 +56,10 @@ async def test_telegram_context(
     )
     await knx.receive_response("1/1/2", False)
     events = async_capture_events(hass, EVENT_KNX_STATE_CHANGED)
-    knx.xknx.telegrams.put_nowait(
-        Telegram(
-            destination_address=GroupAddress(address),
-            source_address=IndividualAddress("1.1.23"),
-            direction=TelegramDirection.INCOMING,
-            payload=telegram_type(DPTBinary(True)),
-        )
+    receive = (
+        knx.receive_write if telegram_type is GroupValueWrite else knx.receive_response
     )
-    await knx.xknx.telegrams.join()
-    await hass.async_block_till_done()
+    await receive(address, True, source="1.1.23")
 
     state = hass.states.get(f"{platform}.test")
     assert state.state == STATE_ON
@@ -567,7 +560,6 @@ async def test_cover_late_feedback_recorded_activity(
     clock.time.return_value = 1000.0
     with (
         patch("homeassistant.components.knx.cover.time", clock),
-        patch("homeassistant.components.knx.entity.time", clock),
         patch("xknx.devices.travelcalculator.time", clock),
     ):
         start = dt_util.utcnow() - timedelta(seconds=1)

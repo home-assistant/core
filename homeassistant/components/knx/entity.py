@@ -241,20 +241,20 @@ class _KnxActorEntity(_KnxEntityBase):
 
     _device_state_initialized = False
     _service_context: Context | None = None
-    _service_context_set: float = 0
+    _service_context_until: float = 0
 
     @callback
     @override
     def async_set_context(self, context: Context) -> None:
         """Remember the context supplied by HA for a new action."""
         self._service_context = context
-        self._service_context_set = time.time()
+        self._service_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
         super().async_set_context(context)
 
     @property
     def _recent_service_context(self) -> Context | None:
         """Return the service cause without extending its window on feedback."""
-        if time.time() - self._service_context_set <= CONTEXT_RECENT_TIME_SECONDS:
+        if time.time() <= self._service_context_until:
             return self._service_context
         return None
 
@@ -274,7 +274,7 @@ class _KnxActorEntity(_KnxEntityBase):
             else:
                 # Commands from the same automation run can share a context.
                 self._service_context = context
-                self._service_context_set = time.time()
+                self._service_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
         if (
             isinstance(context, KnxTelegramContext)
             and update.from_state_address
@@ -286,12 +286,21 @@ class _KnxActorEntity(_KnxEntityBase):
     def _remember_update_context(self, context: Context) -> None:
         """Allow platforms to retain the cause for subsequent feedback."""
 
+    def _can_attribute(self, previous_state: str) -> bool:
+        """A write can be the first command. A response needs a known prior state."""
+        telegram = self._device.last_update.telegram
+        if telegram is not None and isinstance(telegram.payload, GroupValueWrite):
+            return True
+        return self._device_state_initialized and previous_state not in (
+            STATE_UNKNOWN,
+            STATE_UNAVAILABLE,
+        )
+
     @override
     def after_update_callback(self, device: XknxDevice) -> None:
         """Apply the explicit cause and record relevant actor state transitions."""
         update = device.last_update
         context = update.context if isinstance(update.context, Context) else Context()
-        state = self.state
         context = self._context_for_update(context)
         feedback_context = context
         if not self.available:
@@ -299,25 +308,19 @@ class _KnxActorEntity(_KnxEntityBase):
             context = Context()
         elif isinstance(context, KnxTelegramContext):
             old_state = self.hass.states.get(self.entity_id)
-            can_attribute = old_state is not None and (
-                (
-                    self._device_state_initialized
-                    and old_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
-                )
-                or (
-                    update.telegram is not None
-                    and isinstance(update.telegram.payload, GroupValueWrite)
-                )
-            )
-            if can_attribute and old_state is not None and state is not None:
-                if old_state.state != state:
-                    # Log the origin before the state event for live Activity.
-                    context.async_log(self.hass)
-                elif old_state.context is not context:
-                    # Another entity logging this telegram does not attribute ours.
-                    context = Context()
-            else:
+            state = self.state
+            if (
+                old_state is None
+                or state is None
+                or not self._can_attribute(old_state.state)
+            ):
                 context = feedback_context = Context()
+            elif old_state.state != state:
+                # Log the origin before the state event for live Activity.
+                context.async_log(self.hass)
+            elif old_state.context is not context:
+                # Another entity logging this telegram does not attribute ours.
+                context = Context()
         self._remember_update_context(feedback_context)
         super().async_set_context(context)
         self._device_state_initialized = self._knx_state_initialized()

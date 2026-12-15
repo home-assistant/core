@@ -163,9 +163,7 @@ class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
         self._travel_end_confirmed = False
         # Timer callbacks carry the movement cause, even after a newer tilt action.
         service_until = (
-            self._service_context_set + CONTEXT_RECENT_TIME_SECONDS
-            if context is self._service_context
-            else 0
+            self._service_context_until if context is self._service_context else 0
         )
         self._travel_context = context
         self._travel_context_until = max(
