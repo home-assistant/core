@@ -247,6 +247,30 @@ async def test_multi_outlet_member_unavailable(
     assert acc.member_chars["switch.outlet_1"].value is True
 
 
+async def test_multi_outlet_members_change_before_run(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a group whose members change before the accessory runs reloads it."""
+    hass.states.async_set(
+        "switch.strip", STATE_ON, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+
+    hass.states.async_set(
+        "switch.strip",
+        STATE_ON,
+        {ATTR_ENTITY_ID: ["switch.outlet_1", "switch.outlet_2"]},
+    )
+    await hass.async_block_till_done()
+    # The real reload stops the accessory before async_reload returns
+    with patch.object(acc, "async_reload", side_effect=acc.async_stop) as mock_reload:
+        acc.run()
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+    assert acc._subscriptions == []
+
+
 async def test_multi_outlet_unknown_group_syncs_members(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

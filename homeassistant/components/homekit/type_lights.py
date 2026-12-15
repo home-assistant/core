@@ -160,6 +160,14 @@ class MultiLight(HomeAccessory):
 
         Run inside the Home Assistant event loop.
         """
+        # The reload replaces this accessory before it returns, so we skip subscribing
+        state = self.hass.states.get(self.entity_id)
+        member_states = [
+            self.hass.states.get(member_id) for member_id in self.member_ids
+        ]
+        if self._members_changed(state) or self._lightbulbs_outdated(member_states):
+            self.async_reload()
+            return
         self._subscriptions.append(
             async_track_state_change_event(
                 self.hass,
@@ -179,14 +187,7 @@ class MultiLight(HomeAccessory):
     @override
     def async_update_state_callback(self, new_state: State | None) -> None:
         """Reload when the group members change, before unknown states are skipped."""
-        # Editing a group helper makes it unavailable, which the base reload check skips,
-        # and a group in all mode comes back unknown while a member is unavailable.
-        # Without members, it was built while unavailable or is not a group at all.
-        if (
-            new_state is not None
-            and new_state.state != STATE_UNAVAILABLE
-            and (not self.member_ids or group_member_ids(new_state) != self.member_ids)
-        ):
+        if self._members_changed(new_state):
             self.async_reload()
             return
         if new_state is not None and new_state.state == STATE_UNKNOWN:
@@ -194,6 +195,17 @@ class MultiLight(HomeAccessory):
             self.async_update_state(new_state)
             return
         super().async_update_state_callback(new_state)
+
+    def _members_changed(self, state: State | None) -> bool:
+        """Return if the group lists other members than the accessory was built with."""
+        # Editing a group helper makes it unavailable, which the base reload check skips,
+        # and a group in all mode comes back unknown while a member is unavailable.
+        # Without members, it was built while unavailable or is not a group at all.
+        return (
+            state is not None
+            and state.state != STATE_UNAVAILABLE
+            and (not self.member_ids or group_member_ids(state) != self.member_ids)
+        )
 
     @callback
     @override
@@ -207,23 +219,30 @@ class MultiLight(HomeAccessory):
     @callback
     def _async_update_members(self, member_states: list[State | None]) -> None:
         """Sync known members, or reload when a lightbulb is missing or outdated."""
-        known = [
-            state
-            for state in member_states
-            if state is not None
-            and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
-        ]
-        # We compare with the state each lightbulb was built from, because a light that
-        # was unavailable at startup gets its color modes once it comes back
-        if any(
-            (lightbulb := self.lightbulbs.get(state.entity_id)) is None
-            or lightbulb.capabilities != light_capabilities(state)
-            for state in known
-        ):
+        if self._lightbulbs_outdated(member_states):
             self.async_reload()
             return
-        for state in known:
+        for state in known_states(member_states):
             self.lightbulbs[state.entity_id].async_update_state(state)
+
+    def _lightbulbs_outdated(self, member_states: list[State | None]) -> bool:
+        """Return if a known member has no lightbulb, or one built for other color modes."""
+        # We compare with the state each lightbulb was built from, because a light that
+        # was unavailable at startup gets its color modes once it comes back
+        return any(
+            (lightbulb := self.lightbulbs.get(state.entity_id)) is None
+            or lightbulb.capabilities != light_capabilities(state)
+            for state in known_states(member_states)
+        )
+
+
+def known_states(states: list[State | None]) -> list[State]:
+    """Return the states that are neither missing, unavailable nor unknown."""
+    return [
+        state
+        for state in states
+        if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+    ]
 
 
 def light_capabilities(state: State) -> tuple[Any, ...]:

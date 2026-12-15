@@ -226,6 +226,10 @@ class MultiOutlet(HomeAccessory):
 
         Run inside the Home Assistant event loop.
         """
+        # The reload replaces this accessory before it returns, so we skip subscribing
+        if self._members_changed(self.hass.states.get(self.entity_id)):
+            self.async_reload()
+            return
         self._subscriptions.append(
             async_track_state_change_event(
                 self.hass,
@@ -245,17 +249,7 @@ class MultiOutlet(HomeAccessory):
     @override
     def async_update_state_callback(self, new_state: State | None) -> None:
         """Reload when the group members change, before unknown states are skipped."""
-        # Editing a group helper makes it unavailable, which the base reload check skips,
-        # and a group in all mode comes back unknown while a member is unavailable.
-        # Without members, it was built while unavailable or is not a group at all.
-        if (
-            new_state is not None
-            and new_state.state != STATE_UNAVAILABLE
-            and (
-                not self.member_chars
-                or group_member_ids(new_state) != list(self.member_chars)
-            )
-        ):
+        if self._members_changed(new_state):
             self.async_reload()
             return
         if new_state is not None and new_state.state == STATE_UNKNOWN:
@@ -263,6 +257,20 @@ class MultiOutlet(HomeAccessory):
             self.async_update_state(new_state)
             return
         super().async_update_state_callback(new_state)
+
+    def _members_changed(self, state: State | None) -> bool:
+        """Return if the group lists other members than the accessory was built with."""
+        # Editing a group helper makes it unavailable, which the base reload check skips,
+        # and a group in all mode comes back unknown while a member is unavailable.
+        # Without members, it was built while unavailable or is not a group at all.
+        return (
+            state is not None
+            and state.state != STATE_UNAVAILABLE
+            and (
+                not self.member_chars
+                or group_member_ids(state) != list(self.member_chars)
+            )
+        )
 
     @callback
     @override

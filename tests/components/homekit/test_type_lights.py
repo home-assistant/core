@@ -340,10 +340,12 @@ async def test_multi_light_member_changes_before_run(
         {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]},
     )
     await hass.async_block_till_done()
-    with patch.object(acc, "async_reload") as mock_reload:
+    # The real reload stops the accessory before async_reload returns
+    with patch.object(acc, "async_reload", side_effect=acc.async_stop) as mock_reload:
         acc.run()
         await hass.async_block_till_done()
     mock_reload.assert_called_once()
+    assert acc._subscriptions == []
 
 
 async def test_multi_light_unknown_group_syncs_members(
