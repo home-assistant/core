@@ -6,7 +6,8 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "discovery_complete": "Discovery completed. No resources have been added or changed.",
+      "already_discovered": "All discovered resources are already configured. No changes were made.",
+      "discovery_complete": "Discovery completed. Newly discovered resources have been added. Existing resources have not been changed.",
       "discovery_unavailable": "Discovery requires the integration to be loaded and connected to the alarm panel. Check the connection settings and try again.",
       "nothing_found": "No partitions, zones, or outputs were found. Your configuration has not been changed.",
       "scan_failed": "Could not complete the discovery scan. Your configuration has not been changed."

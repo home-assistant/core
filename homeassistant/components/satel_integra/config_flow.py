@@ -2,11 +2,18 @@
 # pylint: disable=home-assistant-config-flow-name-field  # Name field is no longer allowed in config flow schemas
 
 import asyncio
+from collections.abc import Mapping
 import logging
-from typing import Any, cast, override
+from typing import Any, MappingProxyType, cast, override
 
 import probatio
-from satel_integra import AsyncSatel, SatelOutputInfo, SatelPartitionInfo, SatelZoneInfo
+from satel_integra import (
+    AsyncSatel,
+    SatelDeviceType,
+    SatelOutputInfo,
+    SatelPartitionInfo,
+    SatelZoneInfo,
+)
 from satel_integra.exceptions import (
     SatelConnectFailedError,
     SatelConnectionInitializationError,
@@ -19,6 +26,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentry,
     ConfigSubentryData,
     ConfigSubentryFlow,
     FlowType,
@@ -125,7 +133,7 @@ SWITCHABLE_OUTPUT_SCHEMA = probatio.Schema({probatio.Required(CONF_NAME): cv.str
 
 
 def _scan_result_to_subentries(result: ScanResult) -> list[ConfigSubentryData]:
-    """Convert eligible discovery results into initial configuration."""
+    """Convert eligible discovery results into subentry configuration."""
     partitions, zones, outputs = result
     subentries: list[ConfigSubentryData] = []
     for partition in partitions:
@@ -185,6 +193,22 @@ def _scan_result_to_subentries(result: ScanResult) -> list[ConfigSubentryData]:
             )
         )
     return subentries
+
+
+def _subentry_resource_key(
+    subentry_type: str, data: Mapping[str, Any]
+) -> tuple[SatelDeviceType, int]:
+    """Identify a panel resource independently of its configured output role."""
+    device_type, number_key = {
+        SUBENTRY_TYPE_PARTITION: (SatelDeviceType.PARTITION, CONF_PARTITION_NUMBER),
+        SUBENTRY_TYPE_ZONE: (SatelDeviceType.ZONE, CONF_ZONE_NUMBER),
+        SUBENTRY_TYPE_OUTPUT: (SatelDeviceType.OUTPUT, CONF_OUTPUT_NUMBER),
+        SUBENTRY_TYPE_SWITCHABLE_OUTPUT: (
+            SatelDeviceType.OUTPUT,
+            CONF_SWITCHABLE_OUTPUT_NUMBER,
+        ),
+    }[subentry_type]
+    return device_type, data[number_key]
 
 
 async def _async_validate_zone_temperature_sensor(
@@ -414,7 +438,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_finish_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Report discovery results without changing the existing configuration."""
+        """Add missing resources after a complete discovery scan."""
         entry = self._get_reconfigure_entry()
         if (
             entry.state is not ConfigEntryState.LOADED
@@ -429,9 +453,34 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="scan_failed")
         if result is None:
             return self.async_abort(reason="scan_failed")
-        if not _scan_result_to_subentries(result):
+        subentries = _scan_result_to_subentries(result)
+        if not subentries:
             return self.async_abort(reason="nothing_found")
-        return self.async_abort(reason="discovery_complete")
+        existing_resources = {
+            _subentry_resource_key(subentry.subentry_type, subentry.data)
+            for subentry in entry.subentries.values()
+        }
+        added = False
+        for subentry in subentries:
+            resource_key = _subentry_resource_key(
+                subentry["subentry_type"], subentry["data"]
+            )
+            if resource_key in existing_resources:
+                continue
+            self.hass.config_entries.async_add_subentry(
+                entry,
+                ConfigSubentry(
+                    subentry_type=subentry["subentry_type"],
+                    unique_id=subentry["unique_id"],
+                    title=subentry["title"],
+                    data=MappingProxyType(subentry["data"]),
+                ),
+            )
+            existing_resources.add(resource_key)
+            added = True
+        return self.async_abort(
+            reason="discovery_complete" if added else "already_discovered"
+        )
 
     async def async_step_connection(
         self, user_input: dict[str, Any] | None = None
