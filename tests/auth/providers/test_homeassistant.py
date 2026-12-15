@@ -72,26 +72,6 @@ async def test_new_users_populate_values(
     assert user.is_active
 
 
-REMOVE_LOGIN = [
-    pytest.param(
-        lambda hass, provider, user: hass.auth.async_remove_user(user),
-        id="user_removed",
-    ),
-    pytest.param(
-        lambda hass, provider, user: hass.auth.async_remove_credentials(
-            user.credentials[0]
-        ),
-        id="password_removed",
-    ),
-    pytest.param(
-        lambda hass, provider, user: provider.async_change_username(
-            user.credentials[0], "renamed"
-        ),
-        id="renamed",
-    ),
-]
-
-
 async def _async_replace_login(
     hass: HomeAssistant, provider: hass_auth.HassAuthProvider, user: User
 ) -> None:
@@ -110,7 +90,22 @@ async def _async_replace_login(
 @pytest.mark.parametrize(
     "change_login",
     [
-        *REMOVE_LOGIN,
+        pytest.param(
+            lambda hass, provider, user: hass.auth.async_remove_user(user),
+            id="user_removed",
+        ),
+        pytest.param(
+            lambda hass, provider, user: hass.auth.async_remove_credentials(
+                user.credentials[0]
+            ),
+            id="password_removed",
+        ),
+        pytest.param(
+            lambda hass, provider, user: provider.async_change_username(
+                user.credentials[0], "renamed"
+            ),
+            id="renamed",
+        ),
         pytest.param(
             lambda hass, provider, user: provider.async_change_password(
                 "test-user", "other-pass"
@@ -161,29 +156,67 @@ async def test_login_changed_while_checked(
     assert result["errors"] == {"base": "invalid_auth"}
 
 
-@pytest.mark.parametrize("remove_login", REMOVE_LOGIN)
-async def test_no_user_for_login_removed_after_sign_in(
+@pytest.mark.usefixtures("hass_owner_user")
+async def test_sign_ins_share_new_credentials(
+    hass: HomeAssistant, local_auth: hass_auth.HassAuthProvider
+) -> None:
+    """Test sign ins before the first one gets a user share its new credentials."""
+    await local_auth.async_add_auth("test-user", "test-pass")
+    first = await local_auth.async_get_or_create_credentials({"username": "test-user"})
+    second = await local_auth.async_get_or_create_credentials({"username": "test-user"})
+    assert first is second
+
+    user = await hass.auth.async_get_or_create_user(first)
+    assert await hass.auth.async_get_or_create_user(second) is user
+
+    await hass.auth.async_remove_user(user)
+    assert not second.is_new
+    assert await hass.auth.async_get_user_by_credentials(second) is None
+    third = await local_auth.async_get_or_create_credentials({"username": "test-user"})
+    assert third.is_new
+    assert third is not first
+
+
+async def _async_replace_unlinked_login(
+    provider: hass_auth.HassAuthProvider,
+) -> None:
+    """Remove a login without credentials and add its username again."""
+    await provider.async_remove_auth("test-user")
+    await provider.async_add_auth("test-user", "other-pass")
+
+
+@pytest.mark.parametrize(
+    "change_login",
+    [
+        pytest.param(
+            lambda provider: provider.async_remove_auth("test-user"), id="removed"
+        ),
+        pytest.param(_async_replace_unlinked_login, id="replaced"),
+        pytest.param(
+            lambda provider: provider.async_change_password("test-user", "other-pass"),
+            id="password_changed",
+        ),
+    ],
+)
+async def test_no_user_for_login_changed_after_sign_in(
     hass: HomeAssistant,
     local_auth: hass_auth.HassAuthProvider,
     hass_owner_user: MockUser,
-    remove_login: Callable[
-        [HomeAssistant, hass_auth.HassAuthProvider, User], Awaitable[None]
-    ],
+    change_login: Callable[[hass_auth.HassAuthProvider], Awaitable[None]],
 ) -> None:
-    """Test new credentials of a login removed after its sign in get no user."""
+    """Test new credentials of a login changed after its sign in get no user."""
     await local_auth.async_add_auth("test-user", "test-pass")
-    # Each sign in before the first one got a user brings its own new credentials.
-    first = await local_auth.async_get_or_create_credentials({"username": "test-user"})
-    stale = await local_auth.async_get_or_create_credentials({"username": "test-user"})
-    user = await hass.auth.async_get_or_create_user(first)
-    await remove_login(hass, local_auth, user)
+    credentials = await local_auth.async_get_or_create_credentials(
+        {"username": "test-user"}
+    )
+    await change_login(local_auth)
 
     users = await hass.auth.async_get_users()
     with pytest.raises(StaleCredentialsError):
-        await hass.auth.async_get_or_create_user(stale)
+        await hass.auth.async_get_or_create_user(credentials)
     assert await hass.auth.async_get_users() == users
     with pytest.raises(StaleCredentialsError):
-        await hass.auth.async_link_user(hass_owner_user, stale)
+        await hass.auth.async_link_user(hass_owner_user, credentials)
     assert hass_owner_user.credentials == []
 
 

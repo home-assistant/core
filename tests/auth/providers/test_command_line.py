@@ -125,6 +125,25 @@ async def test_good_auth_with_meta(
     assert user.local_only
 
 
+async def test_sign_ins_share_new_credentials(
+    manager: AuthManager, provider: command_line.CommandLineAuthProvider
+) -> None:
+    """Test sign ins before the first one gets a user share its new credentials."""
+    first = await provider.async_get_or_create_credentials({"username": "good-user"})
+    second = await provider.async_get_or_create_credentials({"username": "good-user"})
+    assert first is second
+
+    user = await manager.async_get_or_create_user(first)
+    await manager.async_remove_user(user)
+
+    # The code of the second sign in now holds removed credentials.
+    assert not second.is_new
+    assert await manager.async_get_user_by_credentials(second) is None
+    third = await provider.async_get_or_create_credentials({"username": "good-user"})
+    assert third.is_new
+    assert third is not first
+
+
 @pytest.mark.parametrize(
     ("removed_username", "expectation"),
     [

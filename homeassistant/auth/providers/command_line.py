@@ -5,6 +5,7 @@ from collections.abc import Mapping
 import logging
 import os
 from typing import Any, override
+from weakref import WeakValueDictionary
 
 import probatio
 
@@ -59,6 +60,9 @@ class CommandLineAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self._user_meta: dict[str, dict[str, Any]] = {}
         self._removals: dict[str, int] = {}
+        self._pending_credentials: WeakValueDictionary[str, Credentials] = (
+            WeakValueDictionary()
+        )
 
     @override
     async def async_login_flow(
@@ -124,8 +128,12 @@ class CommandLineAuthProvider(AuthProvider):
             if credential.data["username"] == username:
                 return credential
 
-        # Create new credentials.
-        return self.async_create_credentials({"username": username})
+        # Sign ins until the first one gets a user share its new credentials.
+        pending = self._pending_credentials.get(username)
+        if pending is None or not pending.is_new:
+            pending = self.async_create_credentials({"username": username})
+            self._pending_credentials[username] = pending
+        return pending
 
     @override
     async def async_will_remove_credentials(self, credentials: Credentials) -> None:

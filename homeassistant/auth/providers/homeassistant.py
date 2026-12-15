@@ -4,6 +4,7 @@ import asyncio
 import base64
 from collections.abc import Mapping
 from typing import Any, cast, override
+from weakref import WeakValueDictionary
 
 import bcrypt
 import probatio
@@ -261,6 +262,9 @@ class HassAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self.data: Data | None = None
         self._init_lock = asyncio.Lock()
+        self._pending_credentials: WeakValueDictionary[str, Credentials] = (
+            WeakValueDictionary()
+        )
 
     @override
     async def async_initialize(self) -> None:
@@ -332,6 +336,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         await self.hass.async_add_executor_job(self.data.add_auth, username, password)
+        self._async_drop_pending_credentials(username)
         await self.data.async_save()
 
     async def async_remove_auth(self, username: str) -> None:
@@ -341,6 +346,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.async_remove_auth(username)
+        self._async_drop_pending_credentials(username)
         await self.data.async_save()
 
     async def async_change_password(self, username: str, new_password: str) -> None:
@@ -352,6 +358,7 @@ class HassAuthProvider(AuthProvider):
         await self.hass.async_add_executor_job(
             self.data.change_password, username, new_password
         )
+        self._async_drop_pending_credentials(username)
         await self.data.async_save()
 
     async def async_change_username(
@@ -363,6 +370,8 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.change_username(credential.data["username"], new_username)
+        self._async_drop_pending_credentials(credential.data["username"])
+        self._async_drop_pending_credentials(new_username)
         self.hass.auth.async_update_user_credentials_data(
             credential, {**credential.data, "username": new_username}
         )
@@ -384,8 +393,18 @@ class HassAuthProvider(AuthProvider):
             if norm_username(credential.data["username"]) == username:
                 return credential
 
-        # Create new credentials.
-        return self.async_create_credentials({"username": username})
+        # Sign ins until the first one gets a user share its new credentials.
+        pending = self._pending_credentials.get(username)
+        if pending is None or not pending.is_new:
+            pending = self.async_create_credentials({"username": username})
+            self._pending_credentials[username] = pending
+        return pending
+
+    @callback
+    def _async_drop_pending_credentials(self, username: str) -> None:
+        """Make the new credentials of a changed login stale."""
+        if self.data is not None:
+            self._pending_credentials.pop(self.data.normalize_username(username), None)
 
     @override
     async def async_user_meta_for_credentials(
@@ -397,12 +416,17 @@ class HassAuthProvider(AuthProvider):
     @callback
     @override
     def async_login_exists(self, credentials: Credentials) -> bool:
-        """Return if the username of the credentials still has a password."""
+        """Return if the login of the credentials is unchanged since they were issued."""
         # Credentials are only issued once the data is loaded.
         if self.data is None:
             return False
 
-        return self.data.async_get_login(credentials.data["username"]) is not None
+        username = credentials.data["username"]
+        return (
+            self.data.async_get_login(username) is not None
+            and self._pending_credentials.get(self.data.normalize_username(username))
+            is credentials
+        )
 
     @override
     async def async_will_remove_credentials(self, credentials: Credentials) -> None:
@@ -411,6 +435,7 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
+        self._async_drop_pending_credentials(credentials.data["username"])
         try:
             self.data.async_remove_auth(credentials.data["username"])
             await self.data.async_save()
