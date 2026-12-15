@@ -1,6 +1,6 @@
 """Weather entity for the zamg integration."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from itertools import pairwise
 from typing import Literal, override
@@ -18,9 +18,10 @@ from homeassistant.const import (
     UnitOfSpeed,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -74,6 +75,7 @@ class ZamgWeather(
     def __init__(self, entry: ZamgConfigEntry, name: str, station_id: str) -> None:
         """Initialise the platform with a data instance and station name."""
         self.forecast_coordinator = entry.runtime_data.forecast_coordinator
+        self._unsub_forecast_expiry: CALLBACK_TYPE | None = None
         super().__init__(
             entry.runtime_data.coordinator,
             hourly_coordinator=self.forecast_coordinator,
@@ -97,6 +99,8 @@ class ZamgWeather(
         self.unsub_forecast["hourly"] = self.forecast_coordinator.async_add_listener(
             partial(self._handle_forecast_update, "hourly")
         )
+        self._async_schedule_forecast_expiry()
+        self.async_on_remove(self._async_cancel_forecast_expiry)
 
     @callback
     @override
@@ -116,7 +120,38 @@ class ZamgWeather(
     @override
     def _handle_hourly_forecast_coordinator_update(self) -> None:
         """Update the state with the condition from the new forecast."""
+        self._async_schedule_forecast_expiry()
         self.async_write_ha_state()
+
+    @callback
+    def _async_cancel_forecast_expiry(self) -> None:
+        """Cancel the update at the end of the forecast validity."""
+        if self._unsub_forecast_expiry is not None:
+            self._unsub_forecast_expiry()
+            self._unsub_forecast_expiry = None
+
+    @callback
+    def _async_schedule_forecast_expiry(self) -> None:
+        """Schedule an update for when the forecast becomes too old.
+
+        Consecutive failed refreshes don't notify the listeners of the
+        coordinator, so nothing else updates the state and the subscribers.
+        """
+        self._async_cancel_forecast_expiry()
+        if (last_success := self.forecast_coordinator.last_update_success_time) is None:
+            return
+        self._unsub_forecast_expiry = async_track_point_in_utc_time(
+            self.hass, self._async_forecast_expired, last_success + FORECAST_VALID_TIME
+        )
+
+    @callback
+    def _async_forecast_expired(self, _now: datetime) -> None:
+        """Remove the expired forecast from the state and the subscribers."""
+        self._unsub_forecast_expiry = None
+        self.async_write_ha_state()
+        self.forecast_coordinator.config_entry.async_create_task(
+            self.hass, self.async_update_listeners(("hourly",))
+        )
 
     @property
     def _valid_forecast(self) -> NwpForecast | None:

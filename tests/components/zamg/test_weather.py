@@ -219,6 +219,51 @@ async def test_forecast_subscription(
     ]
 
 
+async def test_forecast_subscription_expires(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_access_token: str,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    mock_zamg_coordinator: MagicMock,
+    mock_nwp_client: MagicMock,
+) -> None:
+    """Test subscribers lose the forecast when it could not be fetched for too long."""
+    entity_id = await _setup(
+        hass, entity_registry, mock_config_entry, mock_zamg_coordinator
+    )
+    refresh_token = hass.auth.async_validate_access_token(hass_access_token)
+    assert refresh_token is not None
+    mock_nwp_client.get_forecast.side_effect = ZamgApiError("Got status 503")
+    for _ in range(2):
+        freezer.tick(timedelta(hours=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    # Consecutive failures don't notify, so only a timer can end the forecast.
+    client = await hass_ws_client(
+        hass, hass.auth.async_create_access_token(refresh_token)
+    )
+    await client.send_json_auto_id(
+        {
+            "type": "weather/subscribe_forecast",
+            "forecast_type": "hourly",
+            "entity_id": entity_id,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    assert len((await client.receive_json())["event"]["forecast"]) == 3
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    msg = await client.receive_json()
+    assert msg["event"]["forecast"] is None
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
 async def test_forecast_expires(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
