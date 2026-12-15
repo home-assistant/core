@@ -299,11 +299,6 @@ class NmapDeviceScanner:
                 await self._async_run_nmap_scan()
             except PortScannerError as ex:
                 _LOGGER.error("Nmap scanning failed: %s", ex)
-                if not self._stopping and not self._finished_first_scan:
-                    for mac_address in self._known_mac_addresses:
-                        self.devices.config_entry_owner.setdefault(
-                            mac_address, self._entry_id
-                        )
                 return
 
         if not self._stopping and not self._finished_first_scan:
