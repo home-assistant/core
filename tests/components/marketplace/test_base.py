@@ -32,6 +32,7 @@ from homeassistant.components.marketplace.enums import (
     RepositoryCategory,
 )
 from homeassistant.components.marketplace.exceptions import (
+    DownloadFailedError,
     ExecutionInProgressError,
     ExpectedError,
 )
@@ -853,6 +854,55 @@ async def test_download_that_fails_gives_nothing(
         assert await marketplace.async_download_file(DOWNLOAD_FILE) is None
 
     sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("response", "status", "timed_out"),
+    [
+        pytest.param(
+            mocked_response(DOWNLOAD_URL, status=HTTPStatus.NOT_FOUND),
+            HTTPStatus.NOT_FOUND,
+            False,
+            id="status",
+        ),
+        pytest.param(
+            mocked_response(DOWNLOAD_URL, status=HTTPStatus.TOO_MANY_REQUESTS),
+            HTTPStatus.TOO_MANY_REQUESTS,
+            False,
+            id="rate_limit",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(DOWNLOAD_URL), exc=TimeoutError),
+            None,
+            True,
+            id="timeout",
+        ),
+        pytest.param(
+            AiohttpClientMockResponse("get", URL(DOWNLOAD_URL), exc=ClientError),
+            None,
+            False,
+            id="exception",
+        ),
+    ],
+)
+async def test_download_that_fails_tells_why(
+    marketplace: MarketplaceManager,
+    response_mocker: MarketplaceResponses,
+    response: AiohttpClientMockResponse,
+    status: HTTPStatus | None,
+    timed_out: bool,
+) -> None:
+    """Test a download that fails can tell what went wrong."""
+    response_mocker.add(DOWNLOAD_URL, response, keep=True)
+
+    with patch(SLEEP), pytest.raises(DownloadFailedError) as exc_info:
+        await marketplace.async_download_file_or_raise(
+            DOWNLOAD_FILE, handle_rate_limit=True
+        )
+
+    assert exc_info.value.url == DOWNLOAD_URL
+    assert exc_info.value.status == status
+    assert exc_info.value.timed_out is timed_out
 
 
 async def test_register_skips_what_it_was_told_to(

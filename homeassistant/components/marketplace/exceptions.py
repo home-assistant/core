@@ -47,6 +47,22 @@ class CatalogContentUnresolvedError(MarketplaceError):
     """
 
 
+class DownloadFailedError(MarketplaceError):
+    """For a file that could not be downloaded.
+
+    The status is what the endpoint answered, None when it did not answer.
+    """
+
+    def __init__(
+        self, url: str, *, status: int | None = None, timed_out: bool = False
+    ) -> None:
+        """Initialize the exception."""
+        super().__init__(f"Could not download {url}")
+        self.url = url
+        self.status = status
+        self.timed_out = timed_out
+
+
 class ReplacesBuiltInNotConfirmedError(MarketplaceError):
     """For a first install over a built-in integration that was not confirmed."""
 
