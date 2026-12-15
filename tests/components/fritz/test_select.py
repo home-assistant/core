@@ -16,7 +16,10 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fritz.const import DOMAIN, SCAN_INTERVAL
-from homeassistant.components.fritz.profile import FritzProfileUnsupportedError
+from homeassistant.components.fritz.profile import (
+    FritzProfileBlockedError,
+    FritzProfileUnsupportedError,
+)
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectEntityCapabilityAttribute,
@@ -288,28 +291,21 @@ async def test_select_missing_profile_assignment_unknown(
 
 
 @pytest.mark.parametrize(
-    ("error", "stops_polling", "creates_issue"),
+    "error",
     [
-        pytest.param(
-            aiohttp.ClientError("Connection lost"),
-            False,
-            False,
-            id="connection_error",
-        ),
-        pytest.param(PermissionError("Auth failed"), True, True, id="permission_error"),
+        pytest.param(aiohttp.ClientError("Connection lost"), id="connection_error"),
+        pytest.param(PermissionError("2FA required"), id="write_only_2fa"),
     ],
 )
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
-async def test_select_api_error_raises_and_marks_unavailable(
+async def test_select_write_error_raises_and_keeps_reads_active(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     issue_registry: ir.IssueRegistry,
     profile_client_mock: MagicMock,
     error: Exception,
-    stops_polling: bool,
-    creates_issue: bool,
 ) -> None:
-    """Test API errors during write raise and immediately mark entity unavailable."""
+    """Test write errors raise HomeAssistantError without disabling read polling."""
     profile_client_mock.return_value.async_set_device_profile.side_effect = error
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
@@ -331,15 +327,14 @@ async def test_select_api_error_raises_and_marks_unavailable(
         )
     assert exc_info.value.translation_key == "error_set_device_profile"
 
+    # Cached state remains available and reads continue polling
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
     assert state is not None
-    assert state.state == STATE_UNAVAILABLE
-    assert entry.runtime_data.profiles == {}
-
-    issue = issue_registry.async_get_issue(
-        DOMAIN, f"profile_auth_failed_{entry.entry_id}"
+    assert state.state == "unrestricted"
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"profile_auth_failed_{entry.entry_id}")
+        is None
     )
-    assert (issue is not None) is creates_issue
 
     initial_calls = (
         profile_client_mock.return_value.async_load_device_profiles.await_count
@@ -347,25 +342,32 @@ async def test_select_api_error_raises_and_marks_unavailable(
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-
-    expected_calls = initial_calls if stops_polling else initial_calls + 1
     assert (
         profile_client_mock.return_value.async_load_device_profiles.await_count
-        == expected_calls
+        == initial_calls + 1
     )
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(aiohttp.ClientError("Connection error"), id="connection_error"),
+        pytest.param(
+            FritzProfileBlockedError(15, "https://fritz.box"), id="initial_block_time"
+        ),
+    ],
+)
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
 async def test_select_profile_fetch_failure_logs_once_and_recovers(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
     profile_client_mock: MagicMock,
+    error: Exception,
 ) -> None:
-    """Test profile fetch failure logs once, degrades gracefully, and recovers."""
-    profile_client_mock.return_value.async_load_device_profiles.side_effect = (
-        aiohttp.ClientError("Connection error")
-    )
+    """Test transient profile fetch failures log once, degrade gracefully, and recover."""
+    profile_client_mock.return_value.async_load_device_profiles.side_effect = error
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
@@ -380,26 +382,30 @@ async def test_select_profile_fetch_failure_logs_once_and_recovers(
     assert state.state == STATE_UNAVAILABLE
     assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == []
     assert (
+        issue_registry.async_get_issue(DOMAIN, f"profile_auth_failed_{entry.entry_id}")
+        is None
+    )
+    assert (
         sum(
             1
             for rec in caplog.records
-            if rec.levelname == "WARNING"
+            if rec.levelname == "ERROR"
             and "Failed to fetch access profiles" in rec.message
         )
         == 1
     )
 
-    # Second failed refresh should not emit another WARNING
+    # Second failed refresh should not emit another ERROR
     caplog.clear()
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not any(
-        rec.levelname == "WARNING" and "Failed to fetch access profiles" in rec.message
+        rec.levelname == "ERROR" and "Failed to fetch access profiles" in rec.message
         for rec in caplog.records
     )
 
-    # Recovery populates options and logs availability
+    # Recovery populates options and logs recovery
     profile_client_mock.return_value.async_load_device_profiles.side_effect = None
     profile_client_mock.return_value.async_load_device_profiles.return_value = deepcopy(
         MOCK_PROFILE_DATA
@@ -415,7 +421,7 @@ async def test_select_profile_fetch_failure_logs_once_and_recovers(
         "standard",
         "unrestricted",
     ]
-    assert "Access profiles from FRITZ!Box are available again" in caplog.text
+    assert "recovered" in caplog.text
 
 
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
@@ -477,11 +483,11 @@ async def test_select_auth_error_creates_repair_issue_and_stops_polling(
     state = hass.states.get(PRINTER_SELECT_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert "check user permissions" in caplog.text
-    assert (
-        issue_registry.async_get_issue(DOMAIN, f"profile_auth_failed_{entry.entry_id}")
-        is not None
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"profile_auth_failed_{entry.entry_id}"
     )
+    assert issue is not None
+    assert issue.severity == ir.IssueSeverity.ERROR
     assert profile_client_mock.return_value.async_load_device_profiles.await_count == 1
 
     freezer.tick(SCAN_INTERVAL)
@@ -494,6 +500,7 @@ async def test_select_auth_error_creates_repair_issue_and_stops_polling(
         issue_registry.async_get_issue(DOMAIN, f"profile_auth_failed_{entry.entry_id}")
         is None
     )
+    profile_client_mock.return_value.async_close.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
@@ -518,18 +525,20 @@ async def test_select_skips_rest_polling_when_no_select_entities_active(
     assert profile_client_mock.return_value.async_load_device_profiles.await_count == 1
 
 
+@pytest.mark.parametrize("use_ssl", [False, True])
 @pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
 async def test_select_resolves_custom_https_port_via_tr064(
     hass: HomeAssistant,
     fc_data: dict[str, dict[str, Any]],
     fc_class_mock: MagicMock,
     profile_client_mock: MagicMock,
+    use_ssl: bool,
 ) -> None:
-    """Test HTTPS web UI port is resolved via TR-064 X_AVM-DE_RemoteAccess1."""
+    """Test HTTPS web UI port is always resolved via TR-064 regardless of CONF_SSL."""
     fc_data["X_AVM-DE_RemoteAccess1"] = {"GetInfo": {"NewPort": "43118"}}
     fc_class_mock.return_value.override_services(fc_data)
 
-    entry = MockConfigEntry(domain=DOMAIN, data={**MOCK_USER_DATA, CONF_SSL: True})
+    entry = MockConfigEntry(domain=DOMAIN, data={**MOCK_USER_DATA, CONF_SSL: use_ssl})
     entry.add_to_hass(hass)
 
     with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
@@ -537,7 +546,6 @@ async def test_select_resolves_custom_https_port_via_tr064(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert profile_client_mock.call_args.kwargs["port"] == 43118
-    assert profile_client_mock.call_args.kwargs["use_tls"] is True
 
 
 @pytest.mark.usefixtures("fc_class_mock", "fs_class_mock")
@@ -599,7 +607,10 @@ async def test_select_dynamic_device_addition_and_cleanup(
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
 
-    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.SELECT]):
+    with patch(
+        "homeassistant.components.fritz.PLATFORMS",
+        [Platform.BINARY_SENSOR, Platform.SELECT],
+    ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
 

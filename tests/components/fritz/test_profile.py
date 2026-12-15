@@ -14,6 +14,7 @@ from homeassistant.components.fritz.profile import (
     DEFAULT_PROFILE_UID,
     GUEST_PROFILE_UID,
     INVALID_SID,
+    FritzProfileBlockedError,
     FritzProfileClient,
     FritzProfileUnsupportedError,
 )
@@ -38,35 +39,34 @@ def _login_xml(
     ).encode()
 
 
+def _mock_valid_login(
+    aioclient_mock: AiohttpClientMocker,
+    sid: str = VALID_SID,
+) -> None:
+    """Mock login_sid.lua returning an already-valid session ID."""
+    aioclient_mock.get(
+        "https://fritz.box/login_sid.lua?version=2",
+        content=_login_xml(sid),
+    )
+
+
 async def test_url_construction_including_ipv6(hass: HomeAssistant) -> None:
-    """Test URL construction for default, custom ports, and IPv6 literals."""
+    """Test HTTPS URL construction for default, custom ports, and IPv6 literals."""
     session = async_get_clientsession(hass, verify_ssl=False)
     assert (
-        FritzProfileClient(
-            "fritz.box", 443, "u", "p", use_tls=True, session=session
-        ).url
+        FritzProfileClient("fritz.box", 443, "u", "p", session=session).url
         == "https://fritz.box"
     )
     assert (
-        FritzProfileClient(
-            "fritz.box", 8443, "u", "p", use_tls=True, session=session
-        ).url
+        FritzProfileClient("fritz.box", 8443, "u", "p", session=session).url
         == "https://fritz.box:8443"
     )
     assert (
-        FritzProfileClient(
-            "fritz.box", 80, "u", "p", use_tls=False, session=session
-        ).url
-        == "http://fritz.box"
-    )
-    assert (
-        FritzProfileClient("fd00::1", 443, "u", "p", use_tls=True, session=session).url
+        FritzProfileClient("fd00::1", 443, "u", "p", session=session).url
         == "https://[fd00::1]"
     )
     assert (
-        FritzProfileClient(
-            "fd00::1", 43118, "u", "p", use_tls=True, session=session
-        ).url
+        FritzProfileClient("fd00::1", 43118, "u", "p", session=session).url
         == "https://[fd00::1]:43118"
     )
 
@@ -91,19 +91,16 @@ async def test_load_profiles_ordering_dedup_active_mac_and_guest(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test canonical profile order, duplicate name disambiguation, active MAC, and guest."""
+    """Test POST login, canonical profile order, dedup, guest MACs, and POST logout."""
     session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 443, "test", "secret", use_tls=True, session=session
-    )
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
 
     aioclient_mock.get(
         "https://fritz.box/login_sid.lua?version=2",
         content=_login_xml(INVALID_SID, PBKDF2_CHALLENGE),
     )
-    aioclient_mock.get(
-        f"https://fritz.box/login_sid.lua?username=test&response="
-        f"{FritzProfileClient._build_challenge_response(PBKDF2_CHALLENGE, 'secret')}",
+    aioclient_mock.post(
+        "https://fritz.box/login_sid.lua",
         content=_login_xml(VALID_SID, PBKDF2_CHALLENGE),
     )
     aioclient_mock.get(
@@ -171,7 +168,16 @@ async def test_load_profiles_ordering_dedup_active_mac_and_guest(
 
     result = await client.async_load_device_profiles()
 
-    assert client.sid == VALID_SID
+    # Credentials submitted in POST body, not in URL query string
+    login_post = aioclient_mock.mock_calls[1]
+    assert login_post[0] == "POST"
+    assert login_post[2] == {
+        "username": "test",
+        "response": FritzProfileClient._build_challenge_response(
+            PBKDF2_CHALLENGE, "secret"
+        ),
+    }
+
     # Built-ins first (1, 2, 3), filtprof4996 excluded, customs sorted & disambiguated
     assert list(result["profiles"].items()) == [
         ("filtprof1", "standard"),
@@ -194,14 +200,43 @@ async def test_load_profiles_ordering_dedup_active_mac_and_guest(
     }
     assert result["guest_macs"] == {"aa:bb:cc:33:44:55"}
 
-    # Logout on close does not close injected session
-    aioclient_mock.get(
-        f"https://fritz.box/login_sid.lua?version=2&logout=1&sid={VALID_SID}",
+    # Logout on close uses POST and does not close injected session
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        "https://fritz.box/login_sid.lua",
         content=_login_xml(INVALID_SID),
     )
     await client.async_close()
-    assert client.sid == INVALID_SID
+    assert len(aioclient_mock.mock_calls) == 1
+    assert aioclient_mock.mock_calls[0][2] == {
+        "version": "2",
+        "logout": "1",
+        "sid": VALID_SID,
+    }
     assert not session.closed
+
+
+async def test_login_post_http_error_sanitized(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test HTTP errors on login POST do not leak credentials in the exception."""
+    session = async_get_clientsession(hass, verify_ssl=False)
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
+
+    aioclient_mock.get(
+        "https://fritz.box/login_sid.lua?version=2",
+        content=_login_xml(INVALID_SID, PBKDF2_CHALLENGE),
+    )
+    aioclient_mock.post(
+        "https://fritz.box/login_sid.lua",
+        status=500,
+    )
+
+    with pytest.raises(aiohttp.ClientError, match="HTTP 500") as exc_info:
+        await client.async_load_device_profiles()
+    assert "secret" not in str(exc_info.value)
+    assert "response=" not in str(exc_info.value)
 
 
 async def test_set_device_profile_uses_cached_uid_and_handles_404_and_post(
@@ -210,20 +245,17 @@ async def test_set_device_profile_uses_cached_uid_and_handles_404_and_post(
 ) -> None:
     """Test cached user UID skips GET user, retries on 404, and POSTs new rules."""
     session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 443, "test", "secret", use_tls=True, session=session
-    )
-    client.sid = VALID_SID
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
+    _mock_valid_login(aioclient_mock)
     client._landevice_to_user_uid = {"landevice1": "user1"}
 
-    # Fast path: cached user_uid -> PUT directly without GET user
+    # Fast path: cached user_uid -> login + PUT directly without GET user
     aioclient_mock.put(
         "https://fritz.box/api/v0/generic/user/user/user1",
         json={},
     )
     await client.async_set_device_profile("landevice1", "filtprof3")
-    assert len(aioclient_mock.mock_calls) == 1
-    assert aioclient_mock.mock_calls[0][2] == {"filter_profile_UID": "filtprof3"}
+    assert aioclient_mock.mock_calls[-1][2] == {"filter_profile_UID": "filtprof3"}
 
     # 404 on stale cached user_uid -> refreshes GET user and retries PUT
     aioclient_mock.clear_requests()
@@ -277,16 +309,15 @@ async def test_set_device_profile_uses_cached_uid_and_handles_404_and_post(
     assert client._landevice_to_user_uid["landevice_new"] == "user_created"
 
 
-async def test_session_expiry_and_2fa_handling(
+async def test_session_expiry_2fa_and_persistent_403_handling(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test 403 triggers single re-auth and 2FA header raises PermissionError."""
+    """Test 403 2FA, persistent 403 after retry, and non-404 error propagation."""
     session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 443, "test", "secret", use_tls=True, session=session
-    )
-    client.sid = "expired000000000"
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
+    _mock_valid_login(aioclient_mock)
+    client._landevice_to_user_uid = {"landevice1": "user1"}
 
     # 2FA 403 raises PermissionError immediately
     aioclient_mock.put(
@@ -294,61 +325,50 @@ async def test_session_expiry_and_2fa_handling(
         status=403,
         headers={"X-AVM-2FA": "required"},
     )
-    client._landevice_to_user_uid = {"landevice1": "user1"}
     with pytest.raises(PermissionError, match="2FA"):
         await client.async_set_device_profile("landevice1", "filtprof1")
 
-    # Verify non-404 ClientResponseError propagates on PUT
+    # Persistent 403 after SID refresh retry raises PermissionError
     aioclient_mock.clear_requests()
-    aioclient_mock.get(
-        "https://fritz.box/login_sid.lua?version=2",
-        content=_login_xml(VALID_SID),
+    _mock_valid_login(aioclient_mock)
+    aioclient_mock.put(
+        "https://fritz.box/api/v0/generic/user/user/user1",
+        status=403,
     )
+    with pytest.raises(PermissionError, match="HTTP 403"):
+        await client.async_set_device_profile("landevice1", "filtprof1")
+
+    # 2FA header on the retry response also raises PermissionError
+    aioclient_mock.clear_requests()
+    _mock_valid_login(aioclient_mock)
+    put_calls = 0
+
+    async def _2fa_on_retry(
+        method: str, url: str, data: object
+    ) -> AiohttpClientMockResponse:
+        nonlocal put_calls
+        put_calls += 1
+        if put_calls == 1:
+            return AiohttpClientMockResponse(method, url, status=403)
+        return AiohttpClientMockResponse(
+            method, url, status=403, headers={"X-AVM-2FA": "required"}
+        )
+
+    aioclient_mock.put(
+        "https://fritz.box/api/v0/generic/user/user/user1",
+        side_effect=_2fa_on_retry,
+    )
+    with pytest.raises(PermissionError, match="2FA"):
+        await client.async_set_device_profile("landevice1", "filtprof1")
+
+    # Non-404 ClientResponseError propagates on PUT
+    aioclient_mock.clear_requests()
     aioclient_mock.put(
         "https://fritz.box/api/v0/generic/user/user/user1",
         status=500,
     )
     with pytest.raises(aiohttp.ClientResponseError):
         await client.async_set_device_profile("landevice1", "filtprof1")
-
-
-async def test_http_write_falls_back_to_https_and_logs_out_http_sid(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-) -> None:
-    """Test HTTP 4xx write logs out HTTP SID and retries over HTTPS."""
-    session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 80, "test", "secret", use_tls=False, session=session
-    )
-    client.sid = VALID_SID
-    client._landevice_to_user_uid = {"landevice1": "user1"}
-
-    aioclient_mock.put(
-        "http://fritz.box/api/v0/generic/user/user/user1",
-        status=400,
-    )
-    aioclient_mock.get(
-        f"http://fritz.box/login_sid.lua?version=2&logout=1&sid={VALID_SID}",
-        content=_login_xml(INVALID_SID),
-    )
-    aioclient_mock.get(
-        "https://fritz.box/login_sid.lua?version=2",
-        content=_login_xml("fedcba9876543210"),
-    )
-    aioclient_mock.put(
-        "https://fritz.box/api/v0/generic/user/user/user1",
-        json={},
-    )
-
-    await client.async_set_device_profile("landevice1", "filtprof1")
-
-    assert client.url == "https://fritz.box"
-    assert client.sid == "fedcba9876543210"
-    assert any(
-        "logout=1" in str(call[1]) and str(call[1]).startswith("http://")
-        for call in aioclient_mock.mock_calls
-    )
 
 
 @pytest.mark.parametrize(
@@ -359,6 +379,8 @@ async def test_http_write_falls_back_to_https_and_logs_out_http_sid(
         pytest.param(501, b"", "text/plain", id="http_501"),
         pytest.param(200, b"<html>Login</html>", "text/html", id="html_200"),
         pytest.param(200, b"{not json", "application/json", id="invalid_json_200"),
+        pytest.param(200, b"[]", "application/json", id="json_array_200"),
+        pytest.param(200, b"null", "application/json", id="json_null_200"),
     ],
 )
 async def test_unsupported_rest_api_detection(
@@ -368,12 +390,10 @@ async def test_unsupported_rest_api_detection(
     body: bytes,
     content_type: str,
 ) -> None:
-    """Test 404/405/501 and non-JSON 200 on filter_profile raise unsupported error."""
+    """Test unsupported statuses and non-object/non-JSON bodies on filter_profile."""
     session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 443, "test", "secret", use_tls=True, session=session
-    )
-    client.sid = VALID_SID
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
+    _mock_valid_login(aioclient_mock)
 
     aioclient_mock.get(
         "https://fritz.box/api/v0/generic/filter_profile",
@@ -390,31 +410,29 @@ async def test_block_time_and_auth_failure(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test BlockTime aborts login early and reports block duration on failure."""
+    """Test initial BlockTime raises transient error and rejected creds raise PermissionError."""
     session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 443, "test", "secret", use_tls=True, session=session
-    )
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
 
+    # Initial challenge already reports BlockTime > 0 -> transient FritzProfileBlockedError
     aioclient_mock.get(
         "https://fritz.box/login_sid.lua?version=2",
         content=_login_xml(INVALID_SID, PBKDF2_CHALLENGE, block_time="15"),
     )
-    with pytest.raises(PermissionError, match="blocked for 15s"):
+    with pytest.raises(FritzProfileBlockedError, match="blocked for 15s") as exc_info:
         await client.async_load_device_profiles()
+    assert exc_info.value.block_time == 15
     assert len(aioclient_mock.mock_calls) == 1
 
+    # Rejected credentials with block_time > 0 -> PermissionError
     aioclient_mock.clear_requests()
-    client2 = FritzProfileClient(
-        "fritz.box", 443, "test", "wrong", use_tls=True, session=session
-    )
+    client2 = FritzProfileClient("fritz.box", 443, "test", "wrong", session=session)
     aioclient_mock.get(
         "https://fritz.box/login_sid.lua?version=2",
         content=_login_xml(INVALID_SID, PBKDF2_CHALLENGE, block_time="bad"),
     )
-    aioclient_mock.get(
-        f"https://fritz.box/login_sid.lua?username=test&response="
-        f"{FritzProfileClient._build_challenge_response(PBKDF2_CHALLENGE, 'wrong')}",
+    aioclient_mock.post(
+        "https://fritz.box/login_sid.lua",
         content=_login_xml(INVALID_SID, PBKDF2_CHALLENGE, block_time="4"),
     )
     with pytest.raises(PermissionError, match="blocked for 4s"):
@@ -422,16 +440,13 @@ async def test_block_time_and_auth_failure(
 
     # Auth failure with block_time=0 raises generic PermissionError
     aioclient_mock.clear_requests()
-    client3 = FritzProfileClient(
-        "fritz.box", 443, "test", "wrong", use_tls=True, session=session
-    )
+    client3 = FritzProfileClient("fritz.box", 443, "test", "wrong", session=session)
     aioclient_mock.get(
         "https://fritz.box/login_sid.lua?version=2",
         content=_login_xml(INVALID_SID, PBKDF2_CHALLENGE, block_time="0"),
     )
-    aioclient_mock.get(
-        f"https://fritz.box/login_sid.lua?username=test&response="
-        f"{FritzProfileClient._build_challenge_response(PBKDF2_CHALLENGE, 'wrong')}",
+    aioclient_mock.post(
+        "https://fritz.box/login_sid.lua",
         content=_login_xml(INVALID_SID, PBKDF2_CHALLENGE, block_time="0"),
     )
     with pytest.raises(PermissionError, match="Authentication failed"):
@@ -444,10 +459,8 @@ async def test_403_reauth_retry_and_close_edge_cases(
 ) -> None:
     """Test 403 re-authentication retry, logout error handling, and owned session close."""
     session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 443, "test", "secret", use_tls=True, session=session
-    )
-    client.sid = "expired000000000"
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
+    _mock_valid_login(aioclient_mock, sid="expired000000000")
     client._landevice_to_user_uid = {"landevice1": "user1"}
 
     # First PUT returns 403 -> re-login -> second PUT returns 204 empty body
@@ -466,25 +479,19 @@ async def test_403_reauth_retry_and_close_edge_cases(
         "https://fritz.box/api/v0/generic/user/user/user1",
         side_effect=_put_side_effect,
     )
-    aioclient_mock.get(
-        "https://fritz.box/login_sid.lua?version=2",
-        content=_login_xml(VALID_SID),
-    )
     await client.async_set_device_profile("landevice1", "filtprof1")
-    assert client.sid == VALID_SID
     assert put_calls == 2
 
     # Best-effort logout swallows ClientError
     aioclient_mock.clear_requests()
-    aioclient_mock.get(
-        f"https://fritz.box/login_sid.lua?version=2&logout=1&sid={VALID_SID}",
+    aioclient_mock.post(
+        "https://fritz.box/login_sid.lua",
         exc=aiohttp.ClientError("unreachable"),
     )
     await client.async_close()
-    assert client.sid == INVALID_SID
 
     # Client that owns its own session closes it on async_close()
-    owned_client = FritzProfileClient("fritz.box", 443, "test", "secret", use_tls=True)
+    owned_client = FritzProfileClient("fritz.box", 443, "test", "secret")
     await owned_client.async_close()
     assert owned_client._session.closed
 
@@ -496,6 +503,8 @@ async def test_403_reauth_retry_and_close_edge_cases(
         pytest.param(
             b"{invalid", "application/json", json.JSONDecodeError, id="bad_json"
         ),
+        pytest.param(b"[]", "application/json", TypeError, id="json_array"),
+        pytest.param(b"null", "application/json", TypeError, id="json_null"),
     ],
 )
 async def test_non_filter_endpoint_invalid_body_raises(
@@ -505,12 +514,10 @@ async def test_non_filter_endpoint_invalid_body_raises(
     content_type: str,
     expected_exc: type[Exception],
 ) -> None:
-    """Test non-JSON or malformed JSON on non-filter_profile endpoints raises."""
+    """Test non-JSON, malformed JSON, or non-object JSON on other endpoints raises."""
     session = async_get_clientsession(hass, verify_ssl=False)
-    client = FritzProfileClient(
-        "fritz.box", 443, "test", "secret", use_tls=True, session=session
-    )
-    client.sid = VALID_SID
+    client = FritzProfileClient("fritz.box", 443, "test", "secret", session=session)
+    _mock_valid_login(aioclient_mock)
 
     aioclient_mock.get(
         "https://fritz.box/api/v0/generic/filter_profile",

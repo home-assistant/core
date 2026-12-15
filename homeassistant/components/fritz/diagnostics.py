@@ -47,9 +47,10 @@ async def async_get_config_entry_diagnostics(
                     "last_activity": device.last_activity,
                     "profile": (
                         avm_wrapper.profiles.get(
-                            avm_wrapper.device_profiles.get(dr.format_mac(mac), "")
+                            avm_wrapper.device_profiles[dr.format_mac(mac)]
                         )
-                        or (
+                        if dr.format_mac(mac) in avm_wrapper.device_profiles
+                        else (
                             avm_wrapper.profiles.get(
                                 GUEST_PROFILE_UID,
                                 DEFAULT_PROFILE_NAMES[GUEST_PROFILE_UID],

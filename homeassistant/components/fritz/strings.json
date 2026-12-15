@@ -252,7 +252,7 @@
   },
   "issues": {
     "profile_auth_failed": {
-      "description": "Home Assistant could not authenticate with the FRITZ!Box web interface on `{host}` to manage device access profiles. Verify that the configured FRITZ!Box user has \"FRITZ!Box Settings\" (BoxAdmin) permissions and does not require additional 2FA confirmation for profile changes, then reload the integration.",
+      "description": "Home Assistant could not authenticate with the FRITZ!Box web interface on `{host}`, so **Internet profile** entities are currently unavailable.\n\nTo resolve this:\n1. Open the FRITZ!Box web interface and verify that the configured user has **FRITZ!Box Settings** permissions.\n2. Confirm that the credentials configured in Home Assistant are valid and that profile access does not require additional 2FA confirmation.\n3. Reload the FRITZ!Box Tools integration in Home Assistant.\n\nThe entities will become available once authentication succeeds.",
       "title": "FRITZ!Box access profile authentication failed"
     }
   },

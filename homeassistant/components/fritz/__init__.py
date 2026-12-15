@@ -81,6 +81,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> Non
 
     await avm_wrapper.async_config_entry_first_refresh()
 
+    if avm_wrapper.profile_coordinator is not None:
+        await avm_wrapper.profile_coordinator.async_refresh()
+
     entry.runtime_data = avm_wrapper
 
     # Load the other platforms like switch
@@ -90,6 +93,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> None:
     """Unload FRITZ!Box Tools config entry."""
     avm_wrapper = entry.runtime_data
+
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
     fritz_data = hass.data[FRITZ_DATA_KEY]
 
@@ -102,7 +107,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: FritzConfigEntry) -> No
 
     if not bool(fritz_data.tracked):
         hass.data.pop(FRITZ_DATA_KEY)
-
-    await avm_wrapper.async_close()
-
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

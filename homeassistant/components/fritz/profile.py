@@ -6,7 +6,6 @@ import json
 import logging
 import ssl
 from typing import Any, TypedDict
-from urllib.parse import urlsplit, urlunsplit
 from xml.etree import ElementTree as ET
 
 import aiohttp
@@ -36,6 +35,17 @@ DEFAULT_PROFILE_NAMES = {
 
 class FritzProfileUnsupportedError(Exception):
     """Raised when the FRITZ!Box does not support the profile REST API."""
+
+
+class FritzProfileBlockedError(Exception):
+    """Raised when FRITZ!Box login is temporarily blocked before authentication."""
+
+    def __init__(self, block_time: int, target_url: str) -> None:
+        """Initialize blocked login error."""
+        super().__init__(
+            f"Authentication for {target_url} is temporarily blocked for {block_time}s."
+        )
+        self.block_time = block_time
 
 
 class FritzProfileData(TypedDict):
@@ -71,17 +81,15 @@ class FritzProfileClient:
         port: int,
         username: str,
         password: str,
-        use_tls: bool,
         session: aiohttp.ClientSession | None = None,
         ssl_context: ssl.SSLContext | bool = False,
     ) -> None:
-        """Initialize the FRITZ!Box REST API client."""
-        scheme = "https" if use_tls else "http"
+        """Initialize the FRITZ!Box HTTPS REST API client."""
         formatted_host = _format_host(host)
-        if (use_tls and port != 443) or (not use_tls and port != 80):
-            self.url = f"{scheme}://{formatted_host}:{port}"
+        if port != 443:
+            self.url = f"https://{formatted_host}:{port}"
         else:
-            self.url = f"{scheme}://{formatted_host}"
+            self.url = f"https://{formatted_host}"
         self.username = username
         self.password = password
         self._sid = INVALID_SID
@@ -94,18 +102,18 @@ class FritzProfileClient:
     async def async_close(self) -> None:
         """Log out active SID (best-effort) and close owned HTTP session."""
         async with self._lock:
-            await self._async_logout_sid(self.url)
+            await self._async_logout_sid()
             if self._owns_session:
                 await self._session.close()
 
-    async def _async_logout_sid(self, base_url: str) -> None:
+    async def _async_logout_sid(self) -> None:
         """Best-effort logout of the active SID on the FRITZ!Box."""
         if self._sid == INVALID_SID:
             return
         try:
-            async with self._session.get(
-                f"{base_url}/login_sid.lua",
-                params={"version": "2", "logout": "1", "sid": self._sid},
+            async with self._session.post(
+                f"{self.url}/login_sid.lua",
+                data={"version": "2", "logout": "1", "sid": self._sid},
                 ssl=self._ssl,
                 timeout=aiohttp.ClientTimeout(total=5),
             ):
@@ -114,37 +122,25 @@ class FritzProfileClient:
             _LOGGER.debug("Failed to log out FRITZ!Box REST session")
         self._sid = INVALID_SID
 
-    @property
-    def sid(self) -> str:
-        """Return current session ID."""
-        return self._sid
-
-    @sid.setter
-    def sid(self, value: str) -> None:
-        """Set current session ID."""
-        self._sid = value
-
-    def _headers(self, base_url: str | None = None) -> dict[str, str]:
+    def _headers(self) -> dict[str, str]:
         """Build HTTP headers including active AVM-SID."""
-        origin = base_url or self.url
         return {
             "AUTHORIZATION": f"AVM-SID {self._sid}",
             "Client-Name": "WebGUI",
             "Content-Type": "application/json",
             "Accept": "*/*",
-            "Origin": origin,
-            "Referer": f"{origin}/",
+            "Origin": self.url,
+            "Referer": f"{self.url}/",
         }
 
-    async def _async_ensure_login(self, base_url: str | None = None) -> None:
+    async def _async_ensure_login(self) -> None:
         """Reuse existing SID or authenticate via challenge-response if needed."""
         if self._sid != INVALID_SID:
             return
 
-        target_url = base_url or self.url
         timeout = aiohttp.ClientTimeout(total=10)
         async with self._session.get(
-            f"{target_url}/login_sid.lua",
+            f"{self.url}/login_sid.lua",
             params={"version": "2"},
             ssl=self._ssl,
             timeout=timeout,
@@ -155,49 +151,51 @@ class FritzProfileClient:
 
         if sid == INVALID_SID:
             if block_time > 0:
-                raise PermissionError(
-                    f"Authentication for {target_url} is blocked for {block_time}s."
-                )
-            response = self._build_challenge_response(challenge, self.password)
-            async with self._session.get(
-                f"{target_url}/login_sid.lua",
-                params={"username": self.username, "response": response},
+                raise FritzProfileBlockedError(block_time, self.url)
+            response = await asyncio.to_thread(
+                self._build_challenge_response, challenge, self.password
+            )
+            async with self._session.post(
+                f"{self.url}/login_sid.lua",
+                data={"username": self.username, "response": response},
                 ssl=self._ssl,
                 timeout=timeout,
             ) as login_resp:
-                login_resp.raise_for_status()
+                if login_resp.status >= 400:
+                    raise aiohttp.ClientError(
+                        f"FRITZ!Box login failed with HTTP {login_resp.status}"
+                    )
                 login_content = await login_resp.read()
             sid, _, block_time = self._parse_login_response(login_content)
 
         if sid == INVALID_SID:
             if block_time > 0:
                 raise PermissionError(
-                    f"Authentication failed for {target_url} using provided "
+                    f"Authentication failed for {self.url} using provided "
                     f"credentials (blocked for {block_time}s)."
                 )
             raise PermissionError(
-                f"Authentication failed for {target_url} using provided credentials."
+                f"Authentication failed for {self.url} using provided credentials."
             )
 
         self._sid = sid
 
     async def _async_send_with_retry(
         self,
-        base_url: str,
         method: str,
         endpoint: str,
         payload: dict[str, Any] | None = None,
     ) -> tuple[int, str, bytes, aiohttp.ClientResponse]:
-        """Execute an HTTP request and retry once with a fresh SID on 403."""
-        await self._async_ensure_login(base_url)
-        url = f"{base_url}/api/v0/generic/{endpoint}"
+        """Execute an HTTPS request and retry once with a fresh SID on 403."""
+        await self._async_ensure_login()
+        url = f"{self.url}/api/v0/generic/{endpoint}"
         timeout = aiohttp.ClientTimeout(total=30)
 
         async with self._session.request(
             method,
             url,
             json=payload,
-            headers=self._headers(base_url),
+            headers=self._headers(),
             ssl=self._ssl,
             timeout=timeout,
         ) as resp:
@@ -214,28 +212,31 @@ class FritzProfileClient:
                 )
             _LOGGER.debug("Session expired on FRITZ!Box, re-authenticating")
             self._sid = INVALID_SID
-            await self._async_ensure_login(base_url)
+            await self._async_ensure_login()
             async with self._session.request(
                 method,
                 url,
                 json=payload,
-                headers=self._headers(base_url),
+                headers=self._headers(),
                 ssl=self._ssl,
                 timeout=timeout,
             ) as resp:
                 status = resp.status
                 content_type = resp.headers.get("Content-Type", "")
                 body = await resp.read()
+                has_2fa = "x-avm-2fa" in {k.lower() for k in resp.headers}
                 last_resp = resp
 
-        return status, content_type, body, last_resp
+            if status == HTTP_FORBIDDEN:
+                if has_2fa:
+                    raise PermissionError(
+                        f"FRITZ!Box requires 2FA confirmation for {method} {endpoint}."
+                    )
+                raise PermissionError(
+                    f"FRITZ!Box denied access for {method} {endpoint} (HTTP 403)."
+                )
 
-    def _https_fallback_url(self) -> str | None:
-        """Return default-port HTTPS URL when currently using default-port HTTP."""
-        parsed = urlsplit(self.url)
-        if parsed.scheme != "http" or parsed.port is not None:
-            return None
-        return urlunsplit(("https", parsed.netloc, parsed.path, parsed.query, ""))
+        return status, content_type, body, last_resp
 
     async def _async_request_api(
         self,
@@ -243,58 +244,49 @@ class FritzProfileClient:
         endpoint: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Execute an HTTP request against the REST API with 403 session retry."""
-        async with self._lock:
-            status, content_type, body, resp = await self._async_send_with_retry(
-                self.url, method, endpoint, payload
+        """Execute an HTTPS request against the REST API with 403 session retry."""
+        status, content_type, body, resp = await self._async_send_with_retry(
+            method, endpoint, payload
+        )
+
+        if (
+            method == "GET"
+            and endpoint == "filter_profile"
+            and status in UNSUPPORTED_STATUS_CODES
+        ):
+            raise FritzProfileUnsupportedError(
+                f"FRITZ!OS REST profile API is not supported (HTTP {status})"
             )
 
-            # FRITZ!Box often requires HTTPS for write operations
-            if (
-                400 <= status < 500
-                and method in ("PUT", "POST", "DELETE")
-                and (https_url := self._https_fallback_url()) is not None
-            ):
-                _LOGGER.debug("Got %s on HTTP write, retrying with HTTPS", status)
-                await self._async_logout_sid(self.url)
-                status, content_type, body, resp = await self._async_send_with_retry(
-                    https_url, method, endpoint, payload
-                )
-                if status < 400:
-                    self.url = https_url
+        resp.raise_for_status()
 
-            if (
-                method == "GET"
-                and endpoint == "filter_profile"
-                and status in UNSUPPORTED_STATUS_CODES
-            ):
+        if not body:
+            return {}
+
+        if "json" not in content_type.lower() and not body.lstrip().startswith(
+            (b"{", b"[")
+        ):
+            if method == "GET" and endpoint == "filter_profile":
                 raise FritzProfileUnsupportedError(
-                    f"FRITZ!OS REST profile API is not supported (HTTP {status})"
+                    "FRITZ!OS REST profile API returned non-JSON response"
                 )
+            raise ValueError(f"Unexpected non-JSON response for {endpoint}")
 
-            resp.raise_for_status()
-
-            if not body:
-                return {}
-
-            if "json" not in content_type.lower() and not body.lstrip().startswith(
-                (b"{", b"[")
-            ):
-                if method == "GET" and endpoint == "filter_profile":
-                    raise FritzProfileUnsupportedError(
-                        "FRITZ!OS REST profile API returned non-JSON response"
-                    )
-                raise ValueError(f"Unexpected non-JSON response for {endpoint}")
-
-            try:
-                parsed: dict[str, Any] = json.loads(body)
-            except json.JSONDecodeError as ex:
-                if method == "GET" and endpoint == "filter_profile":
-                    raise FritzProfileUnsupportedError(
-                        "FRITZ!OS REST profile API returned invalid JSON"
-                    ) from ex
-                raise
-            return parsed
+        try:
+            parsed: Any = json.loads(body)
+        except json.JSONDecodeError as ex:
+            if method == "GET" and endpoint == "filter_profile":
+                raise FritzProfileUnsupportedError(
+                    "FRITZ!OS REST profile API returned invalid JSON"
+                ) from ex
+            raise
+        if not isinstance(parsed, dict):
+            if method == "GET" and endpoint == "filter_profile":
+                raise FritzProfileUnsupportedError(
+                    "FRITZ!OS REST profile API returned non-object JSON response"
+                )
+            raise TypeError(f"Unexpected non-object JSON response for {endpoint}")
+        return parsed
 
     def _parse_filter_profiles(self, profiles_raw: dict[str, Any]) -> dict[str, str]:
         """Parse filter profiles in canonical order (built-ins first, then sorted customs)."""
@@ -364,6 +356,11 @@ class FritzProfileClient:
 
     async def async_load_device_profiles(self) -> FritzProfileData:
         """Fetch all filter profiles, active user mappings, and network devices."""
+        async with self._lock:
+            return await self._async_load_device_profiles_locked()
+
+    async def _async_load_device_profiles_locked(self) -> FritzProfileData:
+        """Fetch profile data while holding the operation lock."""
         profiles_raw = await self._async_request_api("GET", "filter_profile")
         profiles_by_id = self._parse_filter_profiles(profiles_raw)
 
@@ -443,6 +440,13 @@ class FritzProfileClient:
 
     async def async_set_device_profile(self, device_id: str, profile_id: str) -> None:
         """Assign an access profile to a device UID (landeviceUID)."""
+        async with self._lock:
+            await self._async_set_device_profile_locked(device_id, profile_id)
+
+    async def _async_set_device_profile_locked(
+        self, device_id: str, profile_id: str
+    ) -> None:
+        """Assign an access profile while holding the operation lock."""
         _LOGGER.debug("Setting device %s to profile %s", device_id, profile_id)
 
         # FRITZ!OS rejects filtprof2 (Guest) in PUT/POST (error 13138).
