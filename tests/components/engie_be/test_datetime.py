@@ -654,6 +654,77 @@ async def test_remove_vehicle_device_while_vehicles_unknown(
     assert device_registry.async_get(device.id) is not None
 
 
+async def test_set_value_after_failed_poll_keeps_vehicles_unknown(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a successful write does not mark a coordinator healthy that failed its poll."""
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    client.async_update_latest_charging_session_charge_settings.return_value = (
+        build_charge_settings(new_departure)
+    )
+    assert await async_setup_component(hass, "config", {})
+    await setup_entry(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+    coordinator = mock_config_entry.runtime_data.vehicles
+    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+
+    write_started = asyncio.Event()
+    poll_failed = asyncio.Event()
+
+    async def _settings_holding_the_write(
+        vehicle_id: int,
+    ) -> ChargingSessionChargeSettings:
+        """Hold the write of the test vehicle until the concurrent poll has failed."""
+        if vehicle_id == VEHICLE_ID:
+            write_started.set()
+            await poll_failed.wait()
+        return build_charge_settings_for_vehicle(vehicle_id)
+
+    healthy_at_refresh: list[bool] = []
+
+    def _failing_vehicles(_account_number: str) -> ElectricVehiclesResponse:
+        """Fail the fetch and record the health reported to every later refresh."""
+        if poll_failed.is_set():
+            healthy_at_refresh.append(coordinator.last_update_success)
+        poll_failed.set()
+        raise EngieBeCommunicationError("boom")
+
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        _settings_holding_the_write
+    )
+    client.async_get_electric_vehicles.side_effect = _failing_vehicles
+
+    write_task = asyncio.create_task(_async_set_departure(hass, new_departure))
+    await write_started.wait()
+
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await poll_failed.wait()
+    await write_task
+    await hass.async_block_till_done()
+
+    assert healthy_at_refresh == [False]
+    assert coordinator.last_update_success is False
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "The vehicles of your ENGIE account could not be checked. Try again once"
+        " ENGIE Belgium is reachable"
+    )
+
+
 async def test_disabled_entity_comes_back_after_device_removal(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

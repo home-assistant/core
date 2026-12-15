@@ -593,14 +593,10 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                 direct=bool(session.direct),
             )
         if (data := self.data) is not None and vehicle_id in data:
-            self.async_set_updated_data(
-                {
-                    **data,
-                    vehicle_id: replace(
-                        data[vehicle_id], departure=updated.departure_time_override
-                    ),
-                }
+            data[vehicle_id] = replace(
+                data[vehicle_id], departure=updated.departure_time_override
             )
+            self.async_update_listeners()
         await self.async_request_refresh()
 
     async def _async_fetch_charge_settings(
