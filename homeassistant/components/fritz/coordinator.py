@@ -64,6 +64,9 @@ from .models import (
     LinkInfo,
 )
 from .profile import (
+    DEFAULT_PROFILE_NAMES,
+    DEFAULT_PROFILE_UID,
+    GUEST_PROFILE_UID,
     FritzProfileBlockedError,
     FritzProfileClient,
     FritzProfileData,
@@ -822,6 +825,19 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             else set()
         )
         return self._guest_wlan_macs | rest_guests
+
+    def get_device_profile_name(self, mac: str) -> str | None:
+        """Return the effective profile name for a device MAC."""
+        formatted_mac = dr.format_mac(mac)
+        is_guest = formatted_mac in self.guest_wlan_macs
+        profile_id = self.device_profiles.get(formatted_mac)
+        if profile_id is None or (is_guest and profile_id == DEFAULT_PROFILE_UID):
+            if is_guest and self.profiles:
+                return self.profiles.get(
+                    GUEST_PROFILE_UID, DEFAULT_PROFILE_NAMES[GUEST_PROFILE_UID]
+                )
+            return None
+        return self.profiles.get(profile_id)
 
     @property
     def profiles_supported(self) -> bool:

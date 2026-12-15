@@ -20,7 +20,7 @@ from .coordinator import (
     FritzProfileCoordinator,
 )
 from .models import FritzDevice
-from .profile import DEFAULT_PROFILE_NAMES, DEFAULT_PROFILE_UID, GUEST_PROFILE_UID
+from .profile import DEFAULT_PROFILE_UID, GUEST_PROFILE_UID
 
 PARALLEL_UPDATES = 1
 
@@ -133,13 +133,6 @@ class FritzBoxProfileSelect(CoordinatorEntity[FritzProfileCoordinator], SelectEn
         return self._formatted_mac in self._avm_wrapper.guest_wlan_macs
 
     @property
-    def _guest_profile_name(self) -> str:
-        """Return the localized guest profile name."""
-        return self.coordinator.data["profiles"].get(
-            GUEST_PROFILE_UID, DEFAULT_PROFILE_NAMES[GUEST_PROFILE_UID]
-        )
-
-    @property
     def _profiles_by_name(self) -> dict[str, str]:
         """Return profile name to UID mapping."""
         return {name: uid for uid, name in self.coordinator.data["profiles"].items()}
@@ -160,12 +153,7 @@ class FritzBoxProfileSelect(CoordinatorEntity[FritzProfileCoordinator], SelectEn
     @override
     def current_option(self) -> str | None:
         """Return the currently active profile name."""
-        profile_id = self.coordinator.data["mac_to_profile"].get(self._formatted_mac)
-        if profile_id is None or (
-            self._is_guest_wlan and profile_id == DEFAULT_PROFILE_UID
-        ):
-            return self._guest_profile_name if self._is_guest_wlan else None
-        return self.coordinator.data["profiles"].get(profile_id)
+        return self._avm_wrapper.get_device_profile_name(self._mac)
 
     @property
     @override
