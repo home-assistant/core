@@ -248,6 +248,8 @@ async def test_barrier_signaling_switch_discovery(
         pytest.param(
             "Test-Switch", "switch.this_is_a_fake_device_switch", id="writeable"
         ),
+        # The new Indicator binary sensor schema (writeable=False) runs before
+        # the switch schema and takes this value.
         pytest.param("Test-Binary Sensor", None, id="read_only"),
     ],
 )
