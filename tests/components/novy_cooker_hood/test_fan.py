@@ -9,12 +9,12 @@ from pytest_homeassistant.components.radio_frequency.common import (
 )
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ASSUMED_STATE, STATE_OFF, STATE_ON, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 
 ENTITY_ID = "fan.novy_cooker_hood"
@@ -29,7 +29,7 @@ async def test_turn_on_calibrates_to_level_1(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_ASSUMED_STATE] is True
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
 
     context = Context()
     await hass.services.async_call(
@@ -43,7 +43,7 @@ async def test_turn_on_calibrates_to_level_1(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 25
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 25
     assert len(mock_rf_entity.send_command_calls) == 5
     assert all(c.context is context for c in mock_rf_entity.send_command_calls)
 
@@ -64,7 +64,7 @@ async def test_turn_on_with_percentage_calibrates_to_level(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert len(mock_rf_entity.send_command_calls) == 6
 
 
@@ -84,7 +84,7 @@ async def test_set_percentage_zero_turns_off(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert len(mock_rf_entity.send_command_calls) == 4
 
 
@@ -104,7 +104,7 @@ async def test_turn_off_sends_four_minuses(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 0
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 0
     assert len(mock_rf_entity.send_command_calls) == 4
 
 
@@ -124,7 +124,7 @@ async def test_set_percentage_calibrates(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 75
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 75
     assert len(mock_rf_entity.send_command_calls) == 7
 
 
@@ -144,7 +144,7 @@ async def test_increase_speed_sends_single_plus(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 25
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 25
     assert len(mock_rf_entity.send_command_calls) == 1
 
 
@@ -155,7 +155,14 @@ async def test_increase_speed_clamps_at_max(
 ) -> None:
     """Pressing increase at level 4 still sends the RF press but clamps level."""
     mock_restore_cache(
-        hass, [State(ENTITY_ID, STATE_ON, attributes={ATTR_PERCENTAGE: 100})]
+        hass,
+        [
+            State(
+                ENTITY_ID,
+                STATE_ON,
+                attributes={FanEntityStateAttribute.PERCENTAGE: 100},
+            )
+        ],
     )
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -170,7 +177,7 @@ async def test_increase_speed_clamps_at_max(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PERCENTAGE] == 100
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 100
     assert len(mock_rf_entity.send_command_calls) == 1
 
 
@@ -181,7 +188,12 @@ async def test_decrease_speed_sends_single_minus(
 ) -> None:
     """decrease_speed sends one minus and drops level by one."""
     mock_restore_cache(
-        hass, [State(ENTITY_ID, STATE_ON, attributes={ATTR_PERCENTAGE: 50})]
+        hass,
+        [
+            State(
+                ENTITY_ID, STATE_ON, attributes={FanEntityStateAttribute.PERCENTAGE: 50}
+            )
+        ],
     )
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -196,7 +208,7 @@ async def test_decrease_speed_sends_single_minus(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PERCENTAGE] == 25
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 25
     assert len(mock_rf_entity.send_command_calls) == 1
 
 
@@ -215,7 +227,7 @@ async def test_increase_speed_with_step_sends_n_presses(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert len(mock_rf_entity.send_command_calls) == 2
 
 
@@ -226,7 +238,14 @@ async def test_decrease_speed_with_step_sends_n_presses(
 ) -> None:
     """decrease_speed with percentage_step sends N minus presses (no recalibration)."""
     mock_restore_cache(
-        hass, [State(ENTITY_ID, STATE_ON, attributes={ATTR_PERCENTAGE: 100})]
+        hass,
+        [
+            State(
+                ENTITY_ID,
+                STATE_ON,
+                attributes={FanEntityStateAttribute.PERCENTAGE: 100},
+            )
+        ],
     )
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -241,7 +260,7 @@ async def test_decrease_speed_with_step_sends_n_presses(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert len(mock_rf_entity.send_command_calls) == 2
 
 
@@ -296,7 +315,12 @@ async def test_restore_state(
 ) -> None:
     """The fan restores its previous percentage without sending commands."""
     mock_restore_cache(
-        hass, [State(ENTITY_ID, STATE_ON, attributes={ATTR_PERCENTAGE: 50})]
+        hass,
+        [
+            State(
+                ENTITY_ID, STATE_ON, attributes={FanEntityStateAttribute.PERCENTAGE: 50}
+            )
+        ],
     )
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -305,5 +329,5 @@ async def test_restore_state(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
     assert mock_rf_entity.send_command_calls == []

@@ -11,9 +11,10 @@ from homeassistant.components.climate import (
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -175,7 +176,7 @@ class ActronSystemClimate(ActronAirAcEntity, ActronAirClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="temperature_missing",
@@ -264,7 +265,7 @@ class ActronZoneClimate(ActronAirZoneEntity, ActronAirClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="temperature_missing",

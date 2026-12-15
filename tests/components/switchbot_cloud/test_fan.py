@@ -12,21 +12,14 @@ from switchbot_api import Device, SwitchBotAPI
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
 from homeassistant.components.switchbot_cloud.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -334,7 +327,7 @@ async def test_air_purifier_unknown_mode(
 
     state = hass.states.get("fan.air_purifier_1")
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
 
 
 @pytest.mark.parametrize(
@@ -393,7 +386,7 @@ async def test_air_purifier_controller(
         await hass.services.async_call(
             FAN_DOMAIN,
             service,
-            {**service_data, ATTR_ENTITY_ID: fan_id},
+            {**service_data, TargetKey.ENTITY_ID: fan_id},
             blocking=True,
         )
 
@@ -449,7 +442,7 @@ async def test_battery_circulator_fan_2_pro_set_percentage(
         ("direct", {}, "direct", 88),
         ("direct", {FanServiceArgument.PERCENTAGE: 12}, "direct", 12),
         ("baby", {FanServiceArgument.PERCENTAGE: 12}, "direct", 12),
-        ("direct", {ATTR_PRESET_MODE: "baby"}, "baby", None),
+        ("direct", {FanServiceArgument.PRESET_MODE: "baby"}, "baby", None),
     ],
 )
 async def test_battery_circulator_fan_2_pro_turn_on(

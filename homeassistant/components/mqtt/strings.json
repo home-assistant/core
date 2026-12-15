@@ -2,7 +2,7 @@
   "config": {
     "abort": {
       "addon_connection_failed": "Failed to connect to the {addon} app. Check the app status and try again later.",
-      "addon_info_failed": "Failed get info for the {addon} app.",
+      "addon_info_failed": "Failed to get info for the {addon} app.",
       "addon_install_failed": "Failed to install the {addon} app.",
       "addon_start_failed": "Failed to start the {addon} app.",
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
@@ -10,7 +10,7 @@
     "error": {
       "bad_birth": "Invalid birth topic",
       "bad_certificate": "The CA certificate is invalid",
-      "bad_client_cert": "Invalid client certificate, ensure a valid file is supplied",
+      "bad_client_cert": "Invalid client certificate. Ensure a valid file is supplied",
       "bad_client_cert_key": "Client certificate and private key are not a valid pair",
       "bad_discovery_prefix": "Invalid discovery prefix",
       "bad_will": "Invalid will topic",
@@ -18,9 +18,9 @@
       "ca_certificate_missing": "Upload a custom CA certificate or enter its file path, or select another broker certificate validation option",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "cannot_load_certificates": "The certificates cannot be loaded. Check that the certificate files exist and are readable, and that the private key matches the client certificate",
-      "cannot_read_certificate_file": "The custom CA certificate file cannot be read, check the file path",
-      "cannot_read_client_cert_file": "The client certificate file cannot be read, check the file path",
-      "cannot_read_client_key_file": "The private key file cannot be read, check the file path",
+      "cannot_read_certificate_file": "The custom CA certificate file cannot be read. Check the file path",
+      "cannot_read_client_cert_file": "The client certificate file cannot be read. Check the file path",
+      "cannot_read_client_key_file": "The private key file cannot be read. Check the file path",
       "client_certificate_missing": "Upload a client certificate and private key or enter their file paths, or turn off using a client certificate",
       "client_key_error": "Invalid private key file or invalid password supplied",
       "client_key_password_with_file": "A private key password can only be used with an uploaded private key file. Enter the path of an unencrypted private key file, or upload the private key file instead",
@@ -129,18 +129,18 @@
         "cover_tilt_status_template_must_be_used_with_tilt_status_topic": "The tilt value template must be used with the tilt status topic",
         "cover_value_template_must_be_used_with_state_topic": "The value template must be used with the state topic option",
         "empty_list_not_allowed": "Empty list is not allowed. Add at least one item",
-        "fan_preset_mode_reset_in_preset_modes_list": "Payload \"reset preset mode\" is not a valid as a preset mode",
+        "fan_preset_mode_reset_in_preset_modes_list": "The value of the \"reset preset mode\" payload cannot also be listed as an available preset mode",
         "fan_speed_range_max_must_be_greater_than_speed_range_min": "Speed range max must be greater than speed range min",
         "invalid_input": "Invalid value",
         "invalid_regular_expression": "Must be a valid regular expression",
         "invalid_subscribe_topic": "Invalid subscribe topic",
         "invalid_supported_color_modes": "Invalid supported color modes selection",
         "invalid_template": "Invalid template",
-        "invalid_uom": "The unit of measurement \"{unit_of_measurement}\" is not supported by the selected device class, please either remove the device class, select a device class which supports \"{unit_of_measurement}\", or pick a supported unit of measurement from the list",
-        "invalid_uom_for_state_class": "The unit of measurement \"{unit_of_measurement}\" is not supported by the selected state class, please either remove the state class, select a state class which supports \"{unit_of_measurement}\", or pick a supported unit of measurement from the list",
+        "invalid_uom": "The unit of measurement \"{unit_of_measurement}\" is not supported by the selected device class. Please either remove the device class, select a device class which supports \"{unit_of_measurement}\", or pick a supported unit of measurement from the list",
+        "invalid_uom_for_state_class": "The unit of measurement \"{unit_of_measurement}\" is not supported by the selected state class. Please either remove the state class, select a state class which supports \"{unit_of_measurement}\", or pick a supported unit of measurement from the list",
         "invalid_url": "Invalid URL",
         "last_reset_not_with_state_class_total": "The last reset value template option should be used with state class 'Total' only",
-        "max_below_min": "Max value should be greater or equal to min value",
+        "max_below_min": "Max value should be greater than or equal to min value",
         "max_below_min_humidity": "Max humidity value should be greater than min humidity value",
         "max_below_min_kelvin": "Max Kelvin value should be greater than min Kelvin value",
         "max_below_min_temperature": "Max temperature value should be greater than min temperature value",
@@ -230,7 +230,7 @@
             "platform": "Type of entity"
           },
           "data_description": {
-            "entity_picture": "An URL to a picture to be assigned.",
+            "entity_picture": "A URL to a picture to be assigned.",
             "name": "The name of the entity. Leave empty to set it to `None` to [mark it as main feature of the MQTT device]({naming_entities_url}).",
             "platform": "The type of the entity to configure."
           },
@@ -446,7 +446,7 @@
             "support_volume_set": "The siren supports setting a volume. The `volume_level` variable will become available for use in the \"Command template\" setting. [Learn more.]({url}#support_volume_set)",
             "supported_color_modes": "A list of color modes supported by the light. Possible color modes are On/Off, Brightness, Color temperature, HS, XY, RGB, RGBW, RGBWW, White. Note that if On/Off or Brightness are used, that must be the only value in the list. [Learn more.]({url}#supported_color_modes)",
             "timezone": "Set to a valid [IANA time zone identifier]({tz_abbr_url}). Do not set this option if the date/time structure is providing time zone information via the status update.",
-            "url_template": "[Template]({value_templating_url}) to extract an URL from the received URL topic payload value. [Learn more.]({url}#url_template)",
+            "url_template": "[Template]({value_templating_url}) to extract a URL from the received URL topic payload value. [Learn more.]({url}#url_template)",
             "url_topic": "The MQTT topic subscribed to receive messages containing the image URL. [Learn more.]({url}#url_topic)",
             "value_template": "Defines a [template]({value_templating_url}) to extract the {platform} entity value. [Learn more.]({url}#value_template)"
           },
@@ -1182,6 +1182,10 @@
       "description": "The client certificate that is loaded from `{client_cert_file}` to connect to MQTT broker {broker} expires on {expiry}. The installed private key file `{client_key_file}` cannot be read, or does not contain a valid unencrypted PEM encoded private key. MQTT keeps using the certificate that was loaded, but might not start correctly after a restart. Install a valid private key in `{client_key_file}`. The files are checked once a day. To check them right away after fixing them, reload the MQTT integration.",
       "title": "Invalid MQTT private key file installed"
     },
+    "deprecated_device_tracker_state_topic": {
+      "description": "The manually configured MQTT device tracker `{entity_id}` uses the deprecated option(s) {options}. Setting the location of a device tracker through a state topic is deprecated and will stop working in Home Assistant {breaks_in_ha_version}.\n\nPublish the location as coordinates or as an `in_zones` list of zone entity IDs through `json_attributes_topic` instead. Then remove {options} from the YAML configuration and [reload](/config/tools/yaml) the manually configured MQTT items or restart Home Assistant to fix this issue.",
+      "title": "MQTT device tracker uses a deprecated state topic"
+    },
     "deprecated_tilt_values": {
       "description": "The manually configured MQTT cover `{entity_id}` uses the `tilt_opened_value` or `tilt_closed_value` option. These options are deprecated and will stop working in Home Assistant {breaks_in_ha_version}.\n\nDescribe the slats with `tilt_start_angle` and `tilt_end_angle`, the angles of the slats at `tilt_min` and `tilt_max`, from -90 to 90 degrees. If the angles are not known, set `open_tilt_position` and `closed_tilt_positions` as a percentage instead. Then remove `tilt_opened_value` and `tilt_closed_value` from the YAML configuration and [reload](/config/tools/yaml) the manually configured MQTT items or restart Home Assistant to fix this issue.",
       "title": "MQTT cover uses deprecated tilt options"
@@ -1194,7 +1198,7 @@
       "fix_flow": {
         "step": {
           "confirm": {
-            "description": "Exported MQTT device \"{name}\" identified via MQTT discovery. Select **Submit** to confirm that the MQTT device is to be migrated to the main MQTT configuration, and to remove the existing MQTT device subentry. Make sure that the discovery is retained at the MQTT broker, or is resent after the subentry is removed, so that the MQTT device will be set up correctly. As an alternative you can change the device identifiers and entity unique ID-s in your MQTT discovery configuration payload, and cancel this repair if you want to keep the MQTT device subentry.",
+            "description": "Exported MQTT device \"{name}\" identified via MQTT discovery. Select **Submit** to confirm that the MQTT device is to be migrated to the main MQTT configuration, and to remove the existing MQTT device subentry. Make sure that the discovery is retained at the MQTT broker, or is resent after the subentry is removed, so that the MQTT device will be set up correctly. As an alternative you can change the device identifiers and entity unique IDs in your MQTT discovery configuration payload, and cancel this repair if you want to keep the MQTT device subentry.",
             "title": "[%key:component::mqtt::issues::subentry_migration_discovery::title%]"
           }
         }
@@ -1205,7 +1209,7 @@
       "fix_flow": {
         "step": {
           "confirm": {
-            "description": "Exported MQTT device \"{name}\" identified in YAML configuration. Select **Submit** to confirm that the MQTT device is to be migrated to main MQTT config entry, and to remove the existing MQTT device subentry. As an alternative you can change the device identifiers and entity unique ID-s in your configuration.yaml file, and cancel this repair if you want to keep the MQTT device subentry.",
+            "description": "Exported MQTT device \"{name}\" identified in YAML configuration. Select **Submit** to confirm that the MQTT device is to be migrated to the main MQTT config entry, and to remove the existing MQTT device subentry. As an alternative you can change the device identifiers and entity unique IDs in your configuration.yaml file, and cancel this repair if you want to keep the MQTT device subentry.",
             "title": "[%key:component::mqtt::issues::subentry_migration_yaml::title%]"
           }
         }

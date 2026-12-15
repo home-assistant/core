@@ -82,7 +82,7 @@ async def test_update_failed_on_vesync_error(
     await hass.async_block_till_done()
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
-    assert str(coordinator.last_exception) == "The service is unavailable: API failure"
+    assert coordinator.last_exception.translation_key == "update_failed"
 
 
 async def test_reauth_started_on_login_error(

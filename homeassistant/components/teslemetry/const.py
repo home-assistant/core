@@ -34,6 +34,8 @@ POWERWALL_KEY_FILE = "tesla_powerwall.key"
 RSA_PARENT_KEY = f"{DOMAIN}_rsa_parent"
 ISSUE_GATEWAY_NOT_FOUND = "gateway_not_found"
 ISSUE_ENERGY_SITE_NOT_PAIRED = "energy_site_not_paired"
+ISSUE_INSUFFICIENT_CREDITS = "insufficient_credits"
+CREDITS_URL = "https://teslemetry.com/console/credits"
 ISSUE_LOCAL_CONTROL_FAILED = "local_control_failed"
 ISSUE_STREAMING_ALLOWANCE = "streaming_allowance"
 STREAMING_ALLOWANCE_EXCEEDED = "streaming_allowance_exceeded"
@@ -91,3 +93,7 @@ class TeslemetryClimateSide(StrEnum):
 
     DRIVER = "driver_temp"
     PASSENGER = "passenger_temp"
+
+
+# Pre-refresh Model S and X reject the steering wheel heat commands.
+STEERING_WHEEL_HEAT_UNSUPPORTED_CAR_TYPES = ("models", "models2", "modelx")

@@ -7,9 +7,10 @@ from livisi import LivisiDevice
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, TEMPERATURE, UnitOfTemperature
+from homeassistant.const import TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -93,7 +94,7 @@ class LivisiClimate(LivisiEntity, ClimateEntity):
         success = await self.aio_livisi.async_set_state(
             self._target_temperature_capability,
             key=target_temperature_property,
-            value=kwargs.get(ATTR_TEMPERATURE),
+            value=kwargs.get(ClimateServiceArgument.TEMPERATURE),
         )
         if not success:
             self._attr_available = False

@@ -6,16 +6,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -60,8 +52,8 @@ async def test_bypass_locked_switch_state(
 @pytest.mark.parametrize(
     ("service", "on"),
     [
-        pytest.param(SERVICE_TURN_ON, True, id="turn_on"),
-        pytest.param(SERVICE_TURN_OFF, False, id="turn_off"),
+        pytest.param(SwitchService.TURN_ON, True, id="turn_on"),
+        pytest.param(SwitchService.TURN_OFF, False, id="turn_off"),
     ],
 )
 async def test_bypass_locked_switch_set(
@@ -71,7 +63,7 @@ async def test_bypass_locked_switch_set(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: BYPASS_LOCKED_ENTITY_ID},
+        {TargetKey.ENTITY_ID: BYPASS_LOCKED_ENTITY_ID},
         blocking=True,
     )
 

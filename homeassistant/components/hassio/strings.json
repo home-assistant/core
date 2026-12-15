@@ -384,48 +384,48 @@
   },
   "services": {
     "addon_restart": {
-      "description": "Restarts an add-on.",
+      "description": "Legacy version of the Restart app action.",
       "fields": {
         "addon": {
-          "description": "The add-on to restart.",
-          "name": "[%key:component::hassio::services::addon_start::fields::addon::name%]"
+          "description": "[%key:component::hassio::services::app_restart::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
         }
       },
-      "name": "Restart add-on"
+      "name": "Restart app (legacy)"
     },
     "addon_start": {
-      "description": "Starts an add-on.",
+      "description": "Legacy version of the Start app action.",
       "fields": {
         "addon": {
-          "description": "The add-on to start.",
-          "name": "Add-on"
+          "description": "[%key:component::hassio::services::app_start::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
         }
       },
-      "name": "Start add-on"
+      "name": "Start app (legacy)"
     },
     "addon_stdin": {
-      "description": "Writes data to the add-on's standard input.",
+      "description": "Legacy version of the Write data to app stdin action.",
       "fields": {
         "addon": {
-          "description": "The add-on to write to.",
-          "name": "[%key:component::hassio::services::addon_start::fields::addon::name%]"
+          "description": "[%key:component::hassio::services::app_stdin::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
         },
         "input": {
           "description": "[%key:component::hassio::services::app_stdin::fields::input::description%]",
           "name": "[%key:component::hassio::services::app_stdin::fields::input::name%]"
         }
       },
-      "name": "Write data to add-on stdin"
+      "name": "Write data to app stdin (legacy)"
     },
     "addon_stop": {
-      "description": "Stops an add-on.",
+      "description": "Legacy version of the Stop app action.",
       "fields": {
         "addon": {
-          "description": "The add-on to stop.",
-          "name": "[%key:component::hassio::services::addon_start::fields::addon::name%]"
+          "description": "[%key:component::hassio::services::app_stop::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
         }
       },
-      "name": "Stop add-on"
+      "name": "Stop app (legacy)"
     },
     "app_restart": {
       "description": "Restarts a Home Assistant app.",

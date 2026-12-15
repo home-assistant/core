@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, _Call, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pizone import Controller, ControllerCommandError, DeviceReconfigurationError, Zone
@@ -16,16 +16,12 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_MODES,
-    ATTR_PRESET_MODE,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_ECO,
     PRESET_NONE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -35,13 +31,10 @@ from homeassistant.components.izone.const import DOMAIN
 from homeassistant.components.izone.coordinator import UPDATE_INTERVAL
 from homeassistant.components.izone.services import IZoneService, IZoneServiceArgument
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     CommonServiceArgument,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -197,6 +190,123 @@ async def test_set_temperature_normalizes_fahrenheit_setpoint(
     setters[entity_id].assert_awaited_once_with(23.5)
 
 
+@pytest.mark.parametrize(
+    ("is_on", "hvac_mode", "expected_calls"),
+    [
+        pytest.param(
+            False,
+            HVACMode.HEAT,
+            [
+                call.set_on(True),
+                call.set_mode(Controller.Mode.HEAT),
+                call.set_temp_setpoint(21.0),
+            ],
+            id="turns_on",
+        ),
+        pytest.param(
+            True,
+            HVACMode.HEAT,
+            [call.set_mode(Controller.Mode.HEAT), call.set_temp_setpoint(21.0)],
+            id="already_on",
+        ),
+        pytest.param(
+            True,
+            HVACMode.OFF,
+            [call.set_on(False), call.set_temp_setpoint(21.0)],
+            id="turns_off",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_set_controller_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_controller: Mock,
+    is_on: bool,
+    hvac_mode: HVACMode,
+    expected_calls: list[_Call],
+) -> None:
+    """The controller switches mode before applying the temperature."""
+    mock_controller.is_on = is_on
+    mock_controller.control_setpoint_owner = mock_controller
+    mock_controller.control_setpoint = mock_controller.temp_setpoint
+    await setup_integration(hass, mock_config_entry)
+    mock_controller.reset_mock()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CONTROLLER_ENTITY,
+            ClimateServiceArgument.TEMPERATURE: 21,
+            ClimateServiceArgument.HVAC_MODE: hvac_mode,
+        },
+        blocking=True,
+    )
+
+    assert mock_controller.method_calls == expected_calls
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_set_zone_temperature_ignores_hvac_mode(
+    hass: HomeAssistant,
+    mock_zones: list[Mock],
+) -> None:
+    """A mode zones don't have, as in an area-wide call, still sets the setpoint."""
+    mock_zones[0].reset_mock()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: ZONE_ENTITY,
+            ClimateServiceArgument.TEMPERATURE: 21,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+
+    assert mock_zones[0].method_calls == [call.set_temp_setpoint(21.0)]
+
+
+@pytest.mark.parametrize(
+    ("temperature", "hvac_mode", "translation_key"),
+    [
+        pytest.param(21, HVACMode.AUTO, "not_valid_hvac_mode", id="mode"),
+        pytest.param(24.3, HVACMode.HEAT, "invalid_temperature_step", id="temperature"),
+    ],
+)
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_set_controller_temperature_with_hvac_mode_rejects_before_sending(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_controller: Mock,
+    temperature: float,
+    hvac_mode: HVACMode,
+    translation_key: str,
+) -> None:
+    """An invalid mode or temperature sends neither to the device."""
+    mock_controller.control_setpoint_owner = mock_controller
+    mock_controller.control_setpoint = mock_controller.temp_setpoint
+    await setup_integration(hass, mock_config_entry)
+    mock_controller.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: CONTROLLER_ENTITY,
+                ClimateServiceArgument.TEMPERATURE: temperature,
+                ClimateServiceArgument.HVAC_MODE: hvac_mode,
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_key == translation_key
+    assert mock_controller.method_calls == []
+
+
 @pytest.mark.usefixtures("init_integration")
 async def test_set_controller_hvac_and_fan(
     hass: HomeAssistant,
@@ -244,8 +354,10 @@ async def test_unknown_fan_mode_reports_unknown(
     state = hass.states.get(CONTROLLER_ENTITY)
     assert state is not None
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_FAN_MODE] == "unknown"
-    assert "unknown" not in (state.attributes.get(ATTR_FAN_MODES) or [])
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == "unknown"
+    assert "unknown" not in (
+        state.attributes.get(ClimateEntityCapabilityAttribute.FAN_MODES) or []
+    )
     assert "Unknown SysFan from iZone controller" in caplog.text
     assert "quiet" in caplog.text
     assert "attach diagnostics" in caplog.text
@@ -269,7 +381,10 @@ async def test_unknown_mode_keeps_entity_available(
     state = hass.states.get(CONTROLLER_ENTITY)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == mock_controller.temp_return
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == mock_controller.temp_return
+    )
     assert "Unknown SysMode from iZone controller" in caplog.text
     assert "turbo" in caplog.text
     assert "attach diagnostics" in caplog.text
@@ -299,19 +414,19 @@ async def test_set_zone_mode(
     [
         pytest.param(
             [create_mock_zone(index=0, name="Living Room")],
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             Zone.Mode.AUTO,
             id="turn_on_auto_zone",
         ),
         pytest.param(
             [create_mock_zone(index=0, name="Living Room", zone_type=Zone.Type.OPCL)],
-            SERVICE_TURN_ON,
+            ClimateService.TURN_ON,
             Zone.Mode.OPEN,
             id="turn_on_open_close_zone",
         ),
         pytest.param(
             [create_mock_zone(index=0, name="Living Room")],
-            SERVICE_TURN_OFF,
+            ClimateService.TURN_OFF,
             Zone.Mode.CLOSE,
             id="turn_off",
         ),
@@ -328,7 +443,7 @@ async def test_zone_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ZONE_ENTITY},
+        {TargetKey.ENTITY_ID: ZONE_ENTITY},
         blocking=True,
     )
     mock_zones[0].set_mode.assert_awaited_once_with(expected_mode)
@@ -398,8 +513,11 @@ async def test_free_air_shows_fan_only(
     state = hass.states.get(CONTROLLER_ENTITY)
     assert state is not None
     assert state.state == HVACMode.FAN_ONLY
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.OFF, HVACMode.FAN_ONLY]
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_ECO
+    assert state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.FAN_ONLY,
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_ECO
 
 
 @pytest.mark.parametrize(
@@ -428,12 +546,14 @@ async def test_auto_zone_target_temperature_follows_mode(
     assert state.state == expected_hvac_mode
     assert (
         bool(
-            state.attributes[ATTR_SUPPORTED_FEATURES]
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
             & ClimateEntityFeature.TARGET_TEMPERATURE
         )
         is has_target_temperature
     )
-    assert (ATTR_TEMPERATURE in state.attributes) is has_target_temperature
+    assert (
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE in state.attributes
+    ) is has_target_temperature
 
 
 async def test_target_temperature_when_controller_owns(
@@ -546,9 +666,9 @@ async def test_control_zone_extra_attributes(
     assert entity.attributes["control_zone_name"] == "Kitchen"
     assert entity.attributes["control_zone_setpoint"] == 22.5
     assert entity.attributes[ATTR_CONTROL_ZONE_SOURCE] == "climate.kitchen"
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] == 19.4
+    assert entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 19.4
     # TARGET_TEMPERATURE feature is off; target is only on the legacy extra.
-    assert ATTR_TEMPERATURE not in entity.attributes
+    assert ClimateEntityStateAttribute.TARGET_TEMPERATURE not in entity.attributes
 
 
 async def test_control_zone_source_controller_owner(
@@ -566,8 +686,8 @@ async def test_control_zone_source_controller_owner(
     entity = hass.states.get(CONTROLLER_ENTITY)
     assert entity is not None
     assert ATTR_CONTROL_ZONE_SOURCE not in entity.attributes
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] == 21.0
-    assert entity.attributes[ATTR_TEMPERATURE] == 24.0
+    assert entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.0
+    assert entity.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24.0
 
 
 @pytest.mark.parametrize(
@@ -597,7 +717,7 @@ async def test_control_zone_source_unmatched_owner(
     assert entity.attributes["control_zone"] == zone_ctrl
     assert entity.attributes["control_zone_name"] is None
     assert entity.attributes["control_zone_setpoint"] is None
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] == 21.0
+    assert entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 21.0
 
 
 @pytest.mark.parametrize(
@@ -670,7 +790,7 @@ async def test_control_zone_source_follows_library_zone_owner(
     entity = hass.states.get(CONTROLLER_ENTITY)
     assert entity is not None
     assert entity.attributes[ATTR_CONTROL_ZONE_SOURCE] == "climate.kitchen"
-    assert entity.attributes[ATTR_CURRENT_TEMPERATURE] == 19.4
+    assert entity.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 19.4
 
 
 async def test_const_control_zone_current_temperature_unknown(
@@ -704,7 +824,9 @@ async def test_const_control_zone_current_temperature_unknown(
     entity = hass.states.get(CONTROLLER_ENTITY)
     assert entity is not None
     assert entity.attributes[ATTR_CONTROL_ZONE_SOURCE] == "climate.bypass"
-    assert entity.attributes.get(ATTR_CURRENT_TEMPERATURE) is None
+    assert (
+        entity.attributes.get(ClimateEntityStateAttribute.CURRENT_TEMPERATURE) is None
+    )
     assert "Unexpected iZone control zone" in caplog.text
     assert "attach diagnostics" in caplog.text
     assert caplog.text.count("Unexpected iZone control zone") == 1

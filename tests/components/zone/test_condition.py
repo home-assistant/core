@@ -792,3 +792,46 @@ async def test_zone_occupancy_condition_evaluates(
     )
     test = await condition.async_from_config(hass, config)
     assert test.async_check() is expected
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "zone", "entity_id": "person.a", "zone": 5},
+            [(["zone"], "Entity IDs must be a string or a list at 'zone'")],
+            id="top_level",
+        ),
+        pytest.param(
+            {"condition": "zone", "entity_id": "bad id", "zone": 5},
+            [
+                (
+                    ["entity_id"],
+                    "Entity ID bad id is an invalid entity ID at 'entity_id'",
+                ),
+                (["zone"], "Entity IDs must be a string or a list at 'zone'"),
+            ],
+            id="top_level_multiple",
+        ),
+        pytest.param(
+            {"condition": "zone", "options": {"entity_id": "person.a", "zone": 5}},
+            [
+                (
+                    ["options", "zone"],
+                    "Entity IDs must be a string or a list at 'options.zone'",
+                )
+            ],
+            id="options",
+        ),
+    ],
+)
+async def test_legacy_condition_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await condition.async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
