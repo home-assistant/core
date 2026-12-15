@@ -5,6 +5,12 @@ import json
 import logging
 from typing import Any, override
 
+from chatgpt_plan_auth import (
+    AuthorizationRequest,
+    ChatGPTCredentials,
+    ChatGPTPlanAuthError,
+    ChatGPTPlanAuthFatalError,
+)
 import openai
 import probatio
 
@@ -16,6 +22,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryData,
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
@@ -24,6 +31,7 @@ from homeassistant.const import (
     CONF_LLM_HASS_API,
     CONF_NAME,
     CONF_PROMPT,
+    CONF_URL,
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -45,6 +53,13 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.typing import VolDictType
 
 from . import OpenAIConfigEntry
+from .chatgpt import (
+    async_authorization_request,
+    async_chatgpt_client,
+    async_chatgpt_models,
+    async_sign_in,
+    uses_chatgpt,
+)
 from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_INTERPRETER,
@@ -129,18 +144,125 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
     await client.models.list(timeout=10.0)
 
 
+def _llm_subentries(model: str | None = None) -> list[ConfigSubentryData]:
+    """Create the conversation and data task with the chosen model."""
+    defaults = {CONF_CHAT_MODEL: model} if model else {}
+    return [
+        ConfigSubentryData(
+            subentry_type="conversation",
+            data={**RECOMMENDED_CONVERSATION_OPTIONS, **defaults},
+            title=DEFAULT_CONVERSATION_NAME,
+            unique_id=None,
+        ),
+        ConfigSubentryData(
+            subentry_type="ai_task_data",
+            data={**RECOMMENDED_AI_TASK_OPTIONS, **defaults},
+            title=DEFAULT_AI_TASK_NAME,
+            unique_id=None,
+        ),
+    ]
+
+
+def _model_selector(models: list[SelectOptionDict]) -> SelectSelector:
+    """Offer only models available to this account."""
+    return SelectSelector(
+        SelectSelectorConfig(options=models, mode=SelectSelectorMode.DROPDOWN)
+    )
+
+
 class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for OpenAI Conversation."""
 
     VERSION = 2
     MINOR_VERSION = 8
 
+    _chatgpt_entry: OpenAIConfigEntry | None = None
+    _authorization: AuthorizationRequest
+    _credentials: ChatGPTCredentials
+
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step."""
-        return await self._async_step_api_key(user_input, "user")
+        return self.async_show_menu(step_id="user", menu_options=["api_key", "chatgpt"])
+
+    async def async_step_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up a separately billed API key."""
+        return await self._async_step_api_key(user_input, "api_key")
+
+    async def async_step_chatgpt(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Sign in using the callback from the device running the browser."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                credentials = await async_sign_in(
+                    self.hass, self._authorization, user_input[CONF_URL]
+                )
+            except ChatGPTPlanAuthFatalError:
+                errors["base"] = "invalid_auth"
+            except ChatGPTPlanAuthError:
+                errors["base"] = "cannot_connect"
+            else:
+                await self.async_set_unique_id(credentials.unique_id)
+                if self._chatgpt_entry is not None:
+                    self._abort_if_unique_id_mismatch()
+                    return self._update_credentials(
+                        self._chatgpt_entry, credentials.as_entry_data()
+                    )
+                self._abort_if_unique_id_configured()
+                self._credentials = credentials
+                return await self.async_step_chatgpt_model()
+
+        self._authorization = await async_authorization_request(
+            self.hass, self._chatgpt_entry
+        )
+        return self.async_show_form(
+            step_id="chatgpt",
+            data_schema=probatio.Schema(
+                {probatio.Required(probatio.Secret(CONF_URL)): str}
+            ),
+            description_placeholders={
+                "authorization_url": self._authorization.url,
+                "redirect_prefix": "http://127.0.0.1",
+            },
+            errors=errors,
+        )
+
+    async def async_step_chatgpt_model(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose an initial model from the account's catalog."""
+        if user_input is not None:
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title="ChatGPT plan",
+                data=self._credentials.as_entry_data(),
+                subentries=_llm_subentries(user_input[CONF_CHAT_MODEL]),
+            )
+
+        client, auth = async_chatgpt_client(self.hass, self._credentials)
+        try:
+            models = await async_chatgpt_models(client)
+        except openai.AuthenticationError, ChatGPTPlanAuthFatalError:
+            return self.async_abort(reason="invalid_auth")
+        except openai.OpenAIError, ChatGPTPlanAuthError:
+            return self.async_abort(reason="catalog_unavailable")
+        self._credentials = auth.credentials
+        return self.async_show_form(
+            step_id="chatgpt_model",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_CHAT_MODEL, default=models[0]["value"]
+                    ): _model_selector(models),
+                }
+            ),
+        )
 
     async def _async_step_api_key(
         self, user_input: dict[str, Any] | None, step_id: str
@@ -166,29 +288,12 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
                         if self.source == SOURCE_REAUTH
                         else self._get_reconfigure_entry()
                     )
-                    if entry.update_listeners:
-                        return self.async_update_and_abort(
-                            entry, data_updates=user_input
-                        )
-                    return self.async_update_reload_and_abort(
-                        entry, data_updates=user_input
-                    )
+                    return self._update_credentials(entry, entry.data | user_input)
                 return self.async_create_entry(
                     title="ChatGPT",
                     data=user_input,
                     subentries=[
-                        {
-                            "subentry_type": "conversation",
-                            "data": RECOMMENDED_CONVERSATION_OPTIONS,
-                            "title": DEFAULT_CONVERSATION_NAME,
-                            "unique_id": None,
-                        },
-                        {
-                            "subentry_type": "ai_task_data",
-                            "data": RECOMMENDED_AI_TASK_OPTIONS,
-                            "title": DEFAULT_AI_TASK_NAME,
-                            "unique_id": None,
-                        },
+                        *_llm_subentries(),
                         {
                             "subentry_type": "ai_task_evaluate",
                             "data": RECOMMENDED_EVALUATION_OPTIONS,
@@ -221,10 +326,21 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
             },
         )
 
+    def _update_credentials(
+        self, entry: OpenAIConfigEntry, data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Let the loaded entry handle its reload after credentials change."""
+        if entry.update_listeners:
+            return self.async_update_and_abort(entry, data=data)
+        return self.async_update_reload_and_abort(entry, data=data)
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Perform reauth upon an API authentication error."""
+        if uses_chatgpt(entry := self._get_reauth_entry()):
+            self._chatgpt_entry = entry
+            return await self.async_step_chatgpt()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -236,7 +352,10 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle reconfiguration of the API key."""
+        """Reconfigure credentials without changing the billing method."""
+        if uses_chatgpt(entry := self._get_reconfigure_entry()):
+            self._chatgpt_entry = entry
+            return await self.async_step_chatgpt()
         return await self._async_step_api_key(user_input, "reconfigure")
 
     @classmethod
@@ -246,13 +365,19 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: OpenAIConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this integration."""
-        return {
+        types: dict[str, type[ConfigSubentryFlow]] = {
             "conversation": OpenAISubentryFlowHandler,
             "ai_task_data": OpenAISubentryFlowHandler,
-            "ai_task_evaluate": OpenAISubentryEvaluationFlowHandler,
-            "stt": OpenAISubentrySTTFlowHandler,
-            "tts": OpenAISubentryTTSFlowHandler,
         }
+        if not uses_chatgpt(config_entry):
+            types.update(
+                {
+                    "ai_task_evaluate": OpenAISubentryEvaluationFlowHandler,
+                    "stt": OpenAISubentrySTTFlowHandler,
+                    "tts": OpenAISubentryTTSFlowHandler,
+                }
+            )
+        return types
 
 
 class OpenAISubentryFlowHandler(ConfigSubentryFlow):
@@ -338,6 +463,60 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 }
             )
 
+        entry = self._get_entry()
+        if uses_chatgpt(entry):
+            if user_input is None:
+                try:
+                    models = await async_chatgpt_models(entry.runtime_data)
+                except openai.AuthenticationError, ChatGPTPlanAuthFatalError:
+                    entry.async_start_reauth(self.hass)
+                    return self.async_abort(reason="invalid_auth")
+                except openai.OpenAIError, ChatGPTPlanAuthError:
+                    return self.async_abort(reason="catalog_unavailable")
+                if options.get(CONF_CHAT_MODEL) not in {m["value"] for m in models}:
+                    options[CONF_CHAT_MODEL] = models[0]["value"]
+                step_schema[probatio.Required(CONF_CHAT_MODEL)] = _model_selector(
+                    models
+                )
+        else:
+            self._add_api_settings(step_schema)
+
+        if user_input is not None:
+            if user_input.get(CONF_LLM_HASS_API) is None:
+                user_input.pop(CONF_LLM_HASS_API, None)
+
+            if user_input.get(CONF_RECOMMENDED):
+                if self._is_new:
+                    return self.async_create_entry(
+                        title=user_input.pop(CONF_NAME),
+                        data=user_input,
+                    )
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    data=user_input,
+                )
+
+            if user_input.get(CONF_CHAT_MODEL) in UNSUPPORTED_MODELS:
+                errors[CONF_CHAT_MODEL] = "model_not_supported"
+
+            options.update(user_input)
+            if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
+                options.pop(CONF_LLM_HASS_API)
+            if not errors:
+                return await self.async_step_model()
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(step_schema), options
+            ),
+            errors=errors,
+        )
+
+    def _add_api_settings(self, step_schema: VolDictType) -> None:
+        """Add the advanced settings available with API billing."""
+        options = self.options
         step_schema[
             probatio.Required(
                 CONF_RECOMMENDED, default=options.get(CONF_RECOMMENDED, False)
@@ -378,39 +557,6 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             }
         )
 
-        if user_input is not None:
-            if user_input.get(CONF_LLM_HASS_API) is None:
-                user_input.pop(CONF_LLM_HASS_API, None)
-
-            if user_input[CONF_RECOMMENDED]:
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=user_input.pop(CONF_NAME),
-                        data=user_input,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    data=user_input,
-                )
-
-            if user_input.get(CONF_CHAT_MODEL) in UNSUPPORTED_MODELS:
-                errors[CONF_CHAT_MODEL] = "model_not_supported"
-
-            options.update(user_input)
-            if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
-                options.pop(CONF_LLM_HASS_API)
-            if not errors:
-                return await self.async_step_model()
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(step_schema), options
-            ),
-            errors=errors,
-        )
-
     async def async_step_model(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -421,8 +567,11 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         step_schema: VolDictType = {}
 
         model = options[CONF_CHAT_MODEL]
+        plan = uses_chatgpt(self._get_entry())
 
-        if not model.startswith(tuple(UNSUPPORTED_CODE_INTERPRETER_MODELS)):
+        if not plan and not model.startswith(
+            tuple(UNSUPPORTED_CODE_INTERPRETER_MODELS)
+        ):
             step_schema.update(
                 {
                     probatio.Optional(
@@ -453,8 +602,10 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         if options.get(CONF_REASONING_EFFORT) not in reasoning_options:
             options.pop(CONF_REASONING_EFFORT, None)
 
-        if model.startswith(("gpt-5.6", "gpt-6")) and not model.startswith(
-            "gpt-6.3-astra"
+        if (
+            not plan
+            and model.startswith(("gpt-5.6", "gpt-6"))
+            and not model.startswith("gpt-6.3-astra")
         ):
             step_schema.update(
                 {
@@ -513,7 +664,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             options.pop(CONF_REASONING_SUMMARY)
 
         service_tiers = self._get_service_tiers(model)
-        if service_tiers != ["auto", "default"]:
+        if not plan and service_tiers != ["auto", "default"]:
             step_schema[
                 probatio.Optional(
                     CONF_SERVICE_TIER,
@@ -575,8 +726,10 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                 )
             }
 
-        if self._subentry_type == "ai_task_data" and not model.startswith(
-            tuple(UNSUPPORTED_IMAGE_MODELS)
+        if (
+            not plan
+            and self._subentry_type == "ai_task_data"
+            and not model.startswith(tuple(UNSUPPORTED_IMAGE_MODELS))
         ):
             step_schema[
                 probatio.Optional(CONF_IMAGE_MODEL, default=RECOMMENDED_IMAGE_MODEL)
@@ -690,7 +843,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         """Get approximate location data of the user."""
         location_data: dict[str, str] = {}
         zone_home = self.hass.states.get(ENTITY_ID_HOME)
-        if zone_home is not None:
+        if zone_home is not None and not uses_chatgpt(self._get_entry()):
             client = openai.AsyncOpenAI(
                 api_key=self._get_entry().data[CONF_API_KEY],
                 http_client=get_async_client(self.hass),

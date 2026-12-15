@@ -2,6 +2,11 @@
 
 from types import MappingProxyType
 
+from chatgpt_plan_auth import (
+    ChatGPTCredentials,
+    ChatGPTPlanAuthError,
+    ChatGPTPlanAuthFatalError,
+)
 import openai
 
 # The client imports its responses and audio resources lazily on first use,
@@ -21,6 +26,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType, Undefined
 
+from .chatgpt import async_chatgpt_client, async_chatgpt_models, uses_chatgpt
 from .const import (
     CONF_CHAT_MODEL,
     CONF_REASONING_SUMMARY,
@@ -53,25 +59,50 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> None:
     """Set up OpenAI Conversation from a config entry."""
-    client = openai.AsyncOpenAI(
-        api_key=entry.data[CONF_API_KEY],
-        http_client=get_async_client(hass),
-    )
+    if uses_chatgpt(entry):
+        client, auth = async_chatgpt_client(
+            hass, ChatGPTCredentials.from_entry_data(entry.data), entry
+        )
+    else:
+        auth = None
+        client = openai.AsyncOpenAI(
+            api_key=entry.data[CONF_API_KEY],
+            http_client=get_async_client(hass),
+        )
 
     # Cache current platform data which gets added to each request
     # (caching done by library)
     _ = await hass.async_add_executor_job(client.platform_headers)
 
     try:
-        await client.models.list(timeout=10.0)
-    except openai.AuthenticationError as err:
-        raise ConfigEntryAuthFailed(err) from err
-    except openai.OpenAIError as err:
-        raise ConfigEntryNotReady(err) from err
+        if uses_chatgpt(entry):
+            await async_chatgpt_models(client)
+        else:
+            await client.models.list(timeout=10.0)
+    except (openai.AuthenticationError, ChatGPTPlanAuthFatalError) as err:
+        raise ConfigEntryAuthFailed from err
+    except (openai.OpenAIError, ChatGPTPlanAuthError) as err:
+        raise ConfigEntryNotReady from err
 
     entry.runtime_data = client
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    current_data = entry.data
+
+    async def async_update_options(
+        hass: HomeAssistant, entry: OpenAIConfigEntry
+    ) -> None:
+        nonlocal current_data
+        # Ignore only a rotation from this client, never reauth or subentry edits.
+        if (
+            auth
+            and entry.data is not current_data
+            and entry.data == auth.credentials.as_entry_data()
+        ):
+            current_data = entry.data
+            return
+        await hass.config_entries.async_reload(entry.entry_id)
 
     entry.async_on_unload(entry.add_update_listener(async_update_options))
 
@@ -81,17 +112,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> N
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def async_update_options(hass: HomeAssistant, entry: OpenAIConfigEntry) -> None:
-    """Update options."""
-    await hass.config_entries.async_reload(entry.entry_id)
-
-
 async def async_migrate_integration(hass: HomeAssistant) -> None:
     """Migrate integration entry structure."""
 
     # Make sure we get enabled config entries first
     entries = sorted(
-        hass.config_entries.async_entries(DOMAIN),
+        (
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if not uses_chatgpt(entry)
+        ),
         key=lambda e: e.disabled_by is not None,
     )
     if not any(entry.version == 1 for entry in entries):

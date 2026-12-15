@@ -1,0 +1,709 @@
+"""Test ChatGPT plan authentication through Home Assistant and the OpenAI SDK."""
+
+import asyncio
+from collections.abc import Generator
+from datetime import timedelta
+import json
+from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from cryptography.hazmat.primitives.asymmetric import rsa
+from freezegun.api import FrozenDateTimeFactory
+import httpx2
+import jwt
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, start_reauth_flow
+
+from homeassistant import config_entries
+from homeassistant.components import ai_task, conversation
+from homeassistant.components.openai_conversation.const import CONF_CHAT_MODEL, DOMAIN
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlowResult
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_LLM_HASS_API, CONF_URL
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import intent, llm
+from homeassistant.util import dt as dt_util
+
+from . import create_function_tool_call_item, create_message_item
+
+from tests.components.conversation import MockChatLog, mock_chat_log  # noqa: F401
+
+CLIENT_ID = "oaiapp_test"
+MODEL = "gpt-6-luna"
+CATALOG = {
+    "models": [
+        {"slug": "hidden", "visibility": "hide"},
+        {"slug": MODEL, "visibility": "list", "display_name": "Luna"},
+        {"slug": "gpt-6.3-astra", "visibility": "list"},
+    ]
+}
+
+
+@pytest.fixture(scope="module")
+def signing_key() -> rsa.RSAPrivateKey:
+    """Provide a local issuer for signed test identity tokens."""
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def transport() -> Generator[AsyncMock]:
+    """Intercept HTTP at the transport, leaving both clients intact."""
+    with patch(
+        "httpx2.AsyncHTTPTransport.handle_async_request", new_callable=AsyncMock
+    ) as send:
+        yield send
+
+
+async def _start(hass: HomeAssistant) -> ConfigFlowResult:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "chatgpt"}
+    )
+
+
+def _params(step: ConfigFlowResult) -> dict[str, str]:
+    url = step["description_placeholders"]["authorization_url"]
+    assert url.startswith("https://auth.openai.com/api/accounts/authorize?")
+    return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+
+
+def _callback(step: ConfigFlowResult, **changes: str) -> dict[str, str]:
+    params = _params(step)
+    query = {
+        "code": "authorization-code",
+        "state": params["state"],
+        "client_id": CLIENT_ID,
+        **changes,
+    }
+    return {CONF_URL: params["redirect_uri"] + "?" + urlencode(query)}
+
+
+def _login_responses(
+    step: ConfigFlowResult, key: rsa.RSAPrivateKey, *, subject: str = "test-user"
+) -> list[httpx2.Response]:
+    token = jwt.encode(
+        {
+            "sub": subject,
+            "iss": "https://auth.openai.com",
+            "aud": CLIENT_ID,
+            "exp": dt_util.utcnow() + timedelta(hours=1),
+            "nonce": _params(step)["nonce"],
+        },
+        key,
+        algorithm="RS256",
+        headers={"kid": "signing-key"},
+    )
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    return [
+        httpx2.Response(
+            200,
+            json={
+                "id_token": token,
+                "access_token": "access-1",
+                "refresh_token": "refresh-1",
+                "expires_in": 3600,
+                "scope": "openid offline_access resource.invoke chatgpt.tokens.use.direct",
+            },
+        ),
+        httpx2.Response(200, json={"keys": [{**jwk, "kid": "signing-key"}]}),
+    ]
+
+
+@pytest.fixture
+async def plan_entry(
+    hass: HomeAssistant, signing_key: rsa.RSAPrivateKey, transport: AsyncMock
+) -> ConfigEntry:
+    """Set up a plan through the UI and the regular platform setup."""
+    step = await _start(hass)
+    transport.side_effect = [
+        *_login_responses(step, signing_key),
+        httpx2.Response(200, json=CATALOG),
+        httpx2.Response(200, json=CATALOG),
+    ]
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step)
+    )
+    assert result["step_id"] == "chatgpt_model"
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], {CONF_CHAT_MODEL: MODEL}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    entry = result["result"]
+    assert entry.state is ConfigEntryState.LOADED
+    return entry
+
+
+async def test_plan_setup(
+    hass: HomeAssistant, plan_entry: ConfigEntry, transport: AsyncMock
+) -> None:
+    """Plan entries only expose supported services and never store an API key."""
+    assert plan_entry.unique_id == f"test-user:{CLIENT_ID}"
+    assert "api_key" not in plan_entry.data
+    assert set(plan_entry.supported_subentry_types) == {"conversation", "ai_task_data"}
+    assert {
+        s.subentry_type: s.data[CONF_CHAT_MODEL] for s in plan_entry.subentries.values()
+    } == {"conversation": MODEL, "ai_task_data": MODEL}
+    state = hass.states.get("ai_task.openai_ai_task")
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+        ai_task.AITaskEntityFeature.GENERATE_DATA
+        | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
+    )
+    assert not hass.states.async_entity_ids("stt")
+    assert not hass.states.async_entity_ids("tts")
+    exchange, keys, catalog, setup = [
+        call.args[0] for call in transport.await_args_list
+    ]
+    assert str(exchange.url) == "https://auth.openai.com/api/accounts/oauth/token"
+    assert parse_qs(exchange.content.decode())["client_id"] == [CLIENT_ID]
+    assert "code_verifier" in parse_qs(exchange.content.decode())
+    assert str(keys.url) == "https://auth.openai.com/.well-known/jwks.json"
+    assert str(catalog.url) == str(setup.url) == "https://api.openai.com/v1/models"
+    assert (
+        catalog.headers["authorization"]
+        == setup.headers["authorization"]
+        == "Bearer access-1"
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"state": "wrong"}, id="state"),
+        pytest.param({"code": ""}, id="empty-code"),
+        pytest.param({"client_id": "dynamic_agent_client"}, id="unissued-client"),
+        pytest.param({"error": "access_denied"}, id="consent-denied"),
+    ],
+)
+async def test_invalid_redirect(
+    hass: HomeAssistant, transport: AsyncMock, changes: dict[str, str]
+) -> None:
+    """Do not exchange a rejected or unrelated callback."""
+    step = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step, **changes)
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert _params(result)["state"] != _params(step)["state"]
+    assert _params(result)["ext_agent_host_id"] == _params(step)["ext_agent_host_id"]
+    transport.assert_not_awaited()
+
+
+async def test_bad_signature(
+    hass: HomeAssistant, transport: AsyncMock, signing_key: rsa.RSAPrivateKey
+) -> None:
+    """Reject a token with valid claims signed by a different issuer key."""
+    step = await _start(hass)
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    transport.side_effect = [
+        _login_responses(step, other)[0],
+        _login_responses(step, signing_key)[1],
+    ]
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step)
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_plan_assist(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    mock_create_stream: AsyncMock,
+    mock_chat_log: MockChatLog,  # noqa: F811
+) -> None:
+    """Replay a namespaced tool call and its output without server-side storage."""
+    mock_chat_log.mock_tool_results({"call_1": "ok"})
+    mock_create_stream.return_value = [
+        create_function_tool_call_item(
+            id="fc_1",
+            arguments="{}",
+            call_id="call_1",
+            name="test_tool",
+            output_index=0,
+        ),
+        create_message_item(id="msg_A", text="Done", output_index=0),
+    ]
+    result = await conversation.async_converse(
+        hass,
+        "Turn on the light",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id="conversation.openai_conversation",
+    )
+    assert result.response.speech["plain"]["speech"] == "Done"
+    assert mock_create_stream.call_count == 2
+    args = mock_create_stream.call_args.kwargs
+    assert args["model"] == MODEL
+    assert not args["store"]
+    assert args["stream"]
+    assert not args.keys() & {
+        "service_tier",
+        "safety_identifier",
+        "max_output_tokens",
+        "temperature",
+        "top_p",
+        "prompt_cache_options",
+    }
+    assert args["tools"][0]["type"] == "namespace"
+    assert args["tools"][0]["tools"]
+    call = next(item for item in args["input"] if item["type"] == "function_call")
+    assert call["namespace"] == args["tools"][0]["name"]
+    assert call["call_id"] == "call_1"
+
+
+async def test_rotate(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Concurrent catalog requests share one refresh and keep entities loaded."""
+    client = plan_entry.runtime_data
+    transport.reset_mock()
+    transport.side_effect = [
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "access-2",
+                "refresh_token": "refresh-2",
+                "expires_in": 3600,
+            },
+        ),
+        httpx2.Response(200, json=CATALOG),
+        httpx2.Response(200, json=CATALOG),
+    ]
+    freezer.tick(timedelta(hours=1))
+    await asyncio.gather(
+        *(
+            hass.config_entries.subentries.async_init(
+                (plan_entry.entry_id, sub.subentry_type),
+                context={"source": config_entries.SOURCE_USER},
+            )
+            for sub in plan_entry.subentries.values()
+        )
+    )
+    await hass.async_block_till_done()
+    assert plan_entry.runtime_data is client
+    assert plan_entry.data["refresh_token"] == "refresh-2"
+    refresh, first, second = [call.args[0] for call in transport.await_args_list]
+    assert parse_qs(refresh.content.decode())["refresh_token"] == ["refresh-1"]
+    assert (
+        first.headers["authorization"]
+        == second.headers["authorization"]
+        == "Bearer access-2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        pytest.param(httpx2.Response(401), "invalid_auth", id="unauthorized"),
+        pytest.param(httpx2.Response(503), "catalog_unavailable", id="outage"),
+        pytest.param(
+            httpx2.Response(200, json={"models": []}), "catalog_unavailable", id="empty"
+        ),
+        pytest.param(
+            httpx2.Response(200, json={}), "catalog_unavailable", id="invalid"
+        ),
+        pytest.param(
+            httpx2.Response(200, text="broken"), "catalog_unavailable", id="bad-json"
+        ),
+    ],
+)
+async def test_catalog_failure(
+    hass: HomeAssistant,
+    signing_key: rsa.RSAPrivateKey,
+    transport: AsyncMock,
+    response: httpx2.Response,
+    reason: str,
+) -> None:
+    """Do not create entries using an arbitrary model or an API fallback."""
+    step = await _start(hass)
+    transport.side_effect = [*_login_responses(step, signing_key), response]
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step)
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_change_plan_model(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+) -> None:
+    """Changing a model must preserve selected Assist tools and reload subentries."""
+    sub = next(iter(plan_entry.subentries.values()))
+    transport.side_effect = [
+        httpx2.Response(200, json=CATALOG),
+        httpx2.Response(200, json=CATALOG),
+    ]
+    client = plan_entry.runtime_data
+    step = await hass.config_entries.subentries.async_init(
+        (plan_entry.entry_id, sub.subentry_type),
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "subentry_id": sub.subentry_id,
+        },
+    )
+    schema = step["data_schema"].schema
+    assert schema[CONF_CHAT_MODEL].config["options"] == [
+        {"label": "Luna", "value": MODEL},
+        {"label": "gpt-6.3-astra", "value": "gpt-6.3-astra"},
+    ]
+    assert "temperature" not in schema
+    assert "store_responses" not in schema
+    result = await hass.config_entries.subentries.async_configure(
+        step["flow_id"],
+        {CONF_CHAT_MODEL: "gpt-6.3-astra", CONF_LLM_HASS_API: [llm.LLM_API_ASSIST]},
+    )
+    assert result["step_id"] == "model"
+    assert (
+        not {"service_tier", "code_interpreter", "image_model"}
+        & result["data_schema"].schema.keys()
+    )
+    result = await hass.config_entries.subentries.async_configure(step["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert plan_entry.runtime_data is not client
+    assert sub.data[CONF_CHAT_MODEL] == "gpt-6.3-astra"
+    assert sub.data[CONF_LLM_HASS_API] == [llm.LLM_API_ASSIST]
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        pytest.param(401, "invalid_auth", id="revoked"),
+        pytest.param(503, "catalog_unavailable", id="offline"),
+    ],
+)
+async def test_model_picker_errors(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    status: int,
+    reason: str,
+) -> None:
+    """Handle catalog errors when adding another agent."""
+    transport.side_effect = [httpx2.Response(status)]
+    result = await hass.config_entries.subentries.async_init(
+        (plan_entry.entry_id, "conversation"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+    assert result["reason"] == reason
+    await hass.async_block_till_done()
+    assert bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == (
+        status == 401
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject", "reason"),
+    [
+        pytest.param("test-user", "reauth_successful", id="same-account"),
+        pytest.param("different-user", "unique_id_mismatch", id="different-account"),
+    ],
+)
+async def test_reauth(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    signing_key: rsa.RSAPrivateKey,
+    subject: str,
+    reason: str,
+) -> None:
+    """Keep an existing registration bound to its account and workspace."""
+    step = await start_reauth_flow(hass, plan_entry)
+    assert step["step_id"] == "chatgpt"
+    params = _params(step)
+    assert params["client_id"] == CLIENT_ID
+    assert "agent_name_hint" not in params
+    assert params["ext_agent_host_id"] == plan_entry.data["ext_agent_host_id"]
+    transport.side_effect = [
+        *_login_responses(step, signing_key, subject=subject),
+        httpx2.Response(200, json=CATALOG),
+    ]
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step)
+    )
+    assert result["reason"] == reason
+    await hass.async_block_till_done()
+    assert plan_entry.state is ConfigEntryState.LOADED
+    assert plan_entry.data["sub"] == "test-user"
+
+
+async def test_reconfigure_rejects_other_registration(
+    hass: HomeAssistant, transport: AsyncMock
+) -> None:
+    """A returning OAuth callback may not replace the issued client ID."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=8,
+        data={
+            "auth_method": "chatgpt",
+            "client_id": CLIENT_ID,
+            "ext_agent_host_id": "urn:uuid:test",
+        },
+    )
+    entry.add_to_hass(hass)
+    step = await entry.start_reconfigure_flow(hass)
+    transport.reset_mock()
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step, client_id="oaiapp_other")
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+    transport.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "reauth"),
+    [
+        pytest.param(400, "invalid_grant", True, id="revoked"),
+        pytest.param(503, "unavailable", False, id="transient"),
+    ],
+)
+async def test_refresh_failure(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    status: int,
+    reason: str,
+    reauth: bool,
+) -> None:
+    """Only a revoked grant should prompt for another sign-in."""
+    freezer.tick(timedelta(hours=1))
+    transport.side_effect = [httpx2.Response(status, json={"error": reason})]
+    result = await conversation.async_converse(
+        hass, "Hello", None, Context(), agent_id="conversation.openai_conversation"
+    )
+    await hass.async_block_till_done()
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    assert plan_entry.data["refresh_token"] == "refresh-1"
+    assert bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) is reauth
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "reauth"),
+    [
+        pytest.param(401, "invalid_token", True, id="revoked"),
+        pytest.param(403, "subscription_sharing_invalid_user", True, id="invalid-user"),
+        pytest.param(429, "rate_limit_exceeded", False, id="rate-limit"),
+        pytest.param(
+            403, "subscription_sharing_usage_limit_exceeded", False, id="plan-limit"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("plan_entry")
+async def test_inference_error(
+    hass: HomeAssistant, transport: AsyncMock, status: int, code: str, reauth: bool
+) -> None:
+    """Send a real SDK request and distinguish loss of access from usage limits."""
+    transport.reset_mock()
+    transport.side_effect = [
+        httpx2.Response(
+            status, json={"error": {"code": code, "message": "Unavailable"}}
+        )
+    ]
+    result = await conversation.async_converse(
+        hass, "Hello", None, Context(), agent_id="conversation.openai_conversation"
+    )
+    await hass.async_block_till_done()
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    assert bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) is reauth
+    transport.assert_awaited_once()
+    request = transport.await_args.args[0]
+    assert str(request.url) == "https://api.openai.com/v1/responses"
+    assert request.headers["authorization"] == "Bearer access-1"
+    payload = json.loads(request.content)
+    assert payload["model"] == MODEL
+    assert payload["stream"] is True
+    assert payload["store"] is False
+    assert payload["input"][0]["role"] == "developer"
+    assert "max_output_tokens" not in payload
+
+
+@pytest.mark.usefixtures("plan_entry")
+async def test_plan_data_task(
+    hass: HomeAssistant, mock_create_stream: AsyncMock
+) -> None:
+    """Generate data through the same stateless plan request as conversations."""
+    mock_create_stream.return_value = [
+        create_message_item(id="msg_data", text="OK", output_index=0)
+    ]
+    result = await ai_task.async_generate_data(
+        hass,
+        task_name="State",
+        entity_id="ai_task.openai_ai_task",
+        instructions="Report status",
+    )
+    assert result.data == "OK"
+    assert mock_create_stream.call_args.kwargs["model"] == MODEL
+    assert not mock_create_stream.call_args.kwargs["store"]
+
+
+async def test_separate_api_key(
+    hass: HomeAssistant, plan_entry: ConfigEntry, transport: AsyncMock
+) -> None:
+    """A separately billed entry can provide speech alongside a ChatGPT agent."""
+    transport.side_effect = [
+        httpx2.Response(200, json={"data": []}),
+        httpx2.Response(200, json={"data": []}),
+    ]
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    flow_id = result["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, {"next_step_id": "api_key"})
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"api_key": "api-key-test"}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].state is ConfigEntryState.LOADED
+    assert set(result["result"].supported_subentry_types) == {
+        "conversation",
+        "ai_task_data",
+        "ai_task_evaluate",
+        "stt",
+        "tts",
+    }
+    assert set(plan_entry.supported_subentry_types) == {"conversation", "ai_task_data"}
+    assert len(hass.states.async_entity_ids("stt")) == 1
+    assert len(hass.states.async_entity_ids("tts")) == 1
+    assert (
+        transport.await_args.args[0].headers["authorization"] == "Bearer api-key-test"
+    )
+
+
+async def test_duplicate_plan(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    signing_key: rsa.RSAPrivateKey,
+    transport: AsyncMock,
+) -> None:
+    """Sign-in with an existing registration must not create a duplicate."""
+    step = await _start(hass)
+    transport.side_effect = _login_responses(step, signing_key)
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step)
+    )
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [plan_entry]
+
+
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [
+        pytest.param(
+            httpx2.Response(
+                200, json={"access_token": "a", "refresh_token": "b", "scope": "openid"}
+            ),
+            "invalid_auth",
+            id="missing-plan-permission",
+        ),
+        pytest.param(
+            httpx2.Response(400, json={"error": "invalid_grant"}),
+            "invalid_auth",
+            id="invalid-code",
+        ),
+        pytest.param(httpx2.Response(503), "cannot_connect", id="unavailable"),
+        pytest.param(
+            httpx2.Response(200, json={}), "cannot_connect", id="malformed-token"
+        ),
+    ],
+)
+async def test_token_error(
+    hass: HomeAssistant, transport: AsyncMock, response: httpx2.Response, error: str
+) -> None:
+    """A failed code exchange never reaches the catalog or stores tokens."""
+    step = await _start(hass)
+    transport.side_effect = [response]
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step)
+    )
+    assert result["errors"] == {"base": error}
+    transport.assert_awaited_once()
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://[",
+        "https://example.org/auth/callback",
+        "http://localhost:1455/auth/callback",
+    ],
+)
+async def test_wrong_redirect_uri(
+    hass: HomeAssistant, transport: AsyncMock, address: str
+) -> None:
+    """Reject unexpected callback origins even when the code and state are present."""
+    step = await _start(hass)
+    callback = _callback(step)
+    callback[CONF_URL] = callback[CONF_URL].replace(
+        _params(step)["redirect_uri"], address
+    )
+    result = await hass.config_entries.flow.async_configure(step["flow_id"], callback)
+    assert result["errors"] == {"base": "invalid_auth"}
+    transport.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        pytest.param(httpx2.Response(503), id="outage"),
+        pytest.param(httpx2.Response(200, json=[]), id="bad-jwks"),
+    ],
+)
+async def test_issuer_unavailable(
+    hass: HomeAssistant,
+    signing_key: rsa.RSAPrivateKey,
+    transport: AsyncMock,
+    keys: httpx2.Response,
+) -> None:
+    """Do not trust the token if its signature cannot be checked."""
+    step = await _start(hass)
+    transport.side_effect = [_login_responses(step, signing_key)[0], keys]
+    result = await hass.config_entries.flow.async_configure(
+        step["flow_id"], _callback(step)
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    ("body", "reauth"),
+    [
+        pytest.param(
+            {"access_token": "changed", "scope": "openid", "refresh_token": "another"},
+            True,
+            id="missing-scope",
+        ),
+        pytest.param({}, False, id="incomplete"),
+    ],
+)
+async def test_invalid_refresh_response(
+    hass: HomeAssistant,
+    plan_entry: ConfigEntry,
+    transport: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    body: dict[str, str],
+    reauth: bool,
+) -> None:
+    """Do not perform inference using a token that lacks plan access."""
+    transport.reset_mock()
+    transport.side_effect = [httpx2.Response(200, json=body)]
+    freezer.tick(timedelta(hours=1))
+    result = await conversation.async_converse(
+        hass, "Hello", None, Context(), agent_id="conversation.openai_conversation"
+    )
+    await hass.async_block_till_done()
+    assert result.response.response_type is intent.IntentResponseType.ERROR
+    assert bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) is reauth
+    transport.assert_awaited_once()

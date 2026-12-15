@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from chatgpt_plan_auth import ChatGPTPlanAuthError, ChatGPTPlanAuthFatalError
 import openai
 from openai._streaming import AsyncStream
 from openai.types.responses import (
@@ -42,6 +43,10 @@ from openai.types.responses import (
     ToolParam,
     WebSearchToolParam,
 )
+from openai.types.responses.namespace_tool_param import (
+    NamespaceToolParam,
+    Tool as NamespacedTool,
+)
 from openai.types.responses.response_code_interpreter_tool_call_param import (
     Output as CodeInterpreterOutputParam,
 )
@@ -71,6 +76,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.json import json_dumps
 from homeassistant.util import slugify
 
+from .chatgpt import uses_chatgpt
 from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_INTERPRETER,
@@ -157,8 +163,25 @@ def _format_tool(
     )
 
 
+def _function_call(
+    tool_call: llm.ToolInput, namespace: str | None
+) -> ResponseFunctionToolCallParam:
+    """Replay a tool call in the same namespace as its definition."""
+    call = ResponseFunctionToolCallParam(
+        type="function_call",
+        name=tool_call.tool_name,
+        arguments=json_dumps(tool_call.tool_args),
+        call_id=tool_call.id,
+    )
+    if namespace:
+        call["namespace"] = namespace
+    return call
+
+
 def _convert_content_to_param(
     chat_content: Iterable[conversation.Content],
+    *,
+    namespace: str | None = None,
 ) -> ResponseInputParam:
     """Convert any native chat message for this agent to the native format."""
     messages: ResponseInputParam = []
@@ -239,14 +262,7 @@ def _convert_content_to_param(
                     ):
                         code_interpreter_calls[tool_call.id] = tool_call
                     else:
-                        messages.append(
-                            ResponseFunctionToolCallParam(
-                                type="function_call",
-                                name=tool_call.tool_name,
-                                arguments=json_dumps(tool_call.tool_args),
-                                call_id=tool_call.id,
-                            )
-                        )
+                        messages.append(_function_call(tool_call, namespace))
 
             if content.thinking_content:
                 reasoning_summary.append(content.thinking_content)
@@ -538,18 +554,28 @@ class OpenAIBaseLLMEntity(Entity):
         """Generate an answer for the chat log."""
         options = self.subentry.data
 
-        messages = _convert_content_to_param(chat_log.content)
+        plan = uses_chatgpt(self.entry)
+        namespace = "home_assistant" if plan else None
+        messages = _convert_content_to_param(chat_log.content, namespace=namespace)
 
         model_args = ResponseCreateParamsStreaming(
             model=options.get(CONF_CHAT_MODEL, RECOMMENDED_CHAT_MODEL),
             input=messages,
-            max_output_tokens=options.get(CONF_MAX_TOKENS, RECOMMENDED_MAX_TOKENS),
-            safety_identifier=chat_log.conversation_id,
-            prompt_cache_key=self.subentry.subentry_id,
-            service_tier=options.get(CONF_SERVICE_TIER, RECOMMENDED_SERVICE_TIER),
-            store=options.get(CONF_STORE_RESPONSES, RECOMMENDED_STORE_RESPONSES),
+            store=False,
             stream=True,
         )
+        if not plan:
+            model_args["max_output_tokens"] = options.get(
+                CONF_MAX_TOKENS, RECOMMENDED_MAX_TOKENS
+            )
+            model_args["safety_identifier"] = chat_log.conversation_id
+            model_args["prompt_cache_key"] = self.subentry.subentry_id
+            model_args["service_tier"] = options.get(
+                CONF_SERVICE_TIER, RECOMMENDED_SERVICE_TIER
+            )
+            model_args["store"] = options.get(
+                CONF_STORE_RESPONSES, RECOMMENDED_STORE_RESPONSES
+            )
 
         reasoning: Reasoning = {}
         if model_args["model"].startswith(("o", "gpt-5", "gpt-6")):
@@ -570,7 +596,7 @@ class OpenAIBaseLLMEntity(Entity):
 
             model_args["reasoning"] = reasoning
 
-        if (
+        if not plan and (
             not model_args["model"].startswith(("gpt-5", "gpt-6"))
             or reasoning.get("effort") == "none"
         ):
@@ -584,7 +610,7 @@ class OpenAIBaseLLMEntity(Entity):
                 "verbosity": options.get(CONF_VERBOSITY, RECOMMENDED_VERBOSITY)
             }
 
-        if not model_args["model"].startswith(
+        if not plan and not model_args["model"].startswith(
             tuple(UNSUPPORTED_EXTENDED_CACHE_RETENTION_MODELS)
         ):
             if model_args["model"].startswith(("gpt-5.6", "gpt-6")):
@@ -594,10 +620,22 @@ class OpenAIBaseLLMEntity(Entity):
 
         tools: list[ToolParam] = []
         if chat_log.llm_api:
-            tools = [
+            functions = [
                 _format_tool(tool, chat_log.llm_api.custom_serializer)
                 for tool in chat_log.llm_api.tools
             ]
+
+            if namespace and functions:
+                tools.append(
+                    NamespaceToolParam(
+                        type="namespace",
+                        name=namespace,
+                        description="Home Assistant tools",
+                        tools=cast(Iterable[NamespacedTool], functions),
+                    )
+                )
+            else:
+                tools.extend(functions)
 
         remove_citations = False
         if options.get(CONF_WEB_SEARCH):
@@ -713,12 +751,26 @@ class OpenAIBaseLLMEntity(Entity):
                 )
                 messages.extend(
                     _convert_content_to_param(
-                        [content async for content in content_stream]
+                        [content async for content in content_stream],
+                        namespace=namespace,
                     )
                 )
+            except ChatGPTPlanAuthFatalError as err:
+                self.entry.async_start_reauth(self.hass)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="chatgpt_sign_in"
+                ) from err
+            except ChatGPTPlanAuthError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="chatgpt_unavailable"
+                ) from err
             except openai.RateLimitError as err:
+                if plan:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN, translation_key="chatgpt_limit"
+                    ) from err
                 if (
-                    model_args["service_tier"] == "flex"
+                    model_args.get("service_tier") == "flex"
                     and "resource unavailable" in (err.message or "").lower()
                 ):
                     LOGGER.info(
@@ -728,7 +780,7 @@ class OpenAIBaseLLMEntity(Entity):
                     model_args["service_tier"] = "default"
                     continue
                 if (
-                    model_args["service_tier"] == "ultrafast"
+                    model_args.get("service_tier") == "ultrafast"
                     and err.code == "rate_limit_exceeded"
                 ):
                     LOGGER.info(
@@ -740,6 +792,19 @@ class OpenAIBaseLLMEntity(Entity):
                 LOGGER.error("Rate limited by OpenAI: %s", err)
                 raise HomeAssistantError("Rate limited or insufficient funds") from err
             except openai.OpenAIError as err:
+                if plan and isinstance(err, openai.APIError):
+                    if (
+                        isinstance(err, openai.AuthenticationError)
+                        or err.code == "subscription_sharing_invalid_user"
+                    ):
+                        self.entry.async_start_reauth(self.hass)
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN, translation_key="chatgpt_sign_in"
+                        ) from err
+                    if err.code == "subscription_sharing_usage_limit_exceeded":
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN, translation_key="chatgpt_limit"
+                        ) from err
                 if (
                     isinstance(err, openai.APIError)
                     and err.type == "insufficient_quota"
