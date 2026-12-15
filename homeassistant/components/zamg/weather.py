@@ -1,21 +1,43 @@
-"""Sensor for the zamg integration."""
+"""Weather entity for the zamg integration."""
 
-from typing import override
+from datetime import timedelta
+from functools import partial
+from itertools import pairwise
+from typing import Literal, override
 
-from homeassistant.components.weather import WeatherEntity
+from zamg import NwpForecastRecord, symbol_to_condition
+
+from homeassistant.components.weather import (
+    CoordinatorWeatherEntity,
+    Forecast,
+    WeatherEntityFeature,
+)
 from homeassistant.const import (
     UnitOfPrecipitationDepth,
     UnitOfPressure,
     UnitOfSpeed,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, CONF_STATION_ID, DOMAIN, MANUFACTURER_URL
-from .coordinator import ZamgConfigEntry, ZamgDataUpdateCoordinator
+from .const import (
+    ATTRIBUTION,
+    CONF_STATION_ID,
+    DOMAIN,
+    FORECAST_VALID_TIME,
+    MANUFACTURER_URL,
+)
+from .coordinator import (
+    ZamgConfigEntry,
+    ZamgDataUpdateCoordinator,
+    ZamgForecastUpdateCoordinator,
+)
+
+FORECAST_INTERVAL = timedelta(hours=1)
 
 
 async def async_setup_entry(
@@ -24,13 +46,22 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the ZAMG weather platform."""
-    coordinator = entry.runtime_data
-    async_add_entities(
-        [ZamgWeather(coordinator, entry.title, entry.data[CONF_STATION_ID])]
-    )
+    async_add_entities([ZamgWeather(entry, entry.title, entry.data[CONF_STATION_ID])])
 
 
-class ZamgWeather(CoordinatorEntity[ZamgDataUpdateCoordinator], WeatherEntity):
+def _pascal_to_hectopascal(value: float | None) -> float | None:
+    """Convert a pressure from Pa to hPa."""
+    return None if value is None else value / 100
+
+
+class ZamgWeather(
+    CoordinatorWeatherEntity[
+        ZamgDataUpdateCoordinator,
+        TimestampDataUpdateCoordinator[None],
+        ZamgForecastUpdateCoordinator,
+        TimestampDataUpdateCoordinator[None],
+    ]
+):
     """Representation of a weather condition."""
 
     _attr_attribution = ATTRIBUTION
@@ -38,12 +69,16 @@ class ZamgWeather(CoordinatorEntity[ZamgDataUpdateCoordinator], WeatherEntity):
     _attr_native_pressure_unit = UnitOfPressure.HPA
     _attr_native_wind_speed_unit = UnitOfSpeed.METERS_PER_SECOND
     _attr_native_precipitation_unit = UnitOfPrecipitationDepth.MILLIMETERS
+    _attr_supported_features = WeatherEntityFeature.FORECAST_HOURLY
 
-    def __init__(
-        self, coordinator: ZamgDataUpdateCoordinator, name: str, station_id: str
-    ) -> None:
+    def __init__(self, entry: ZamgConfigEntry, name: str, station_id: str) -> None:
         """Initialise the platform with a data instance and station name."""
-        super().__init__(coordinator)
+        self.forecast_coordinator = entry.runtime_data.forecast_coordinator
+        super().__init__(
+            entry.runtime_data.coordinator,
+            hourly_coordinator=self.forecast_coordinator,
+            hourly_forecast_valid=FORECAST_VALID_TIME,
+        )
         self._attr_unique_id = station_id
         self._attr_name = name
         self.station_id = f"{station_id}"
@@ -54,6 +89,60 @@ class ZamgWeather(CoordinatorEntity[ZamgDataUpdateCoordinator], WeatherEntity):
             configuration_url=MANUFACTURER_URL,
             name=name,
         )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Listen to the forecast all the time, as the condition comes from it."""
+        await super().async_added_to_hass()
+        self.unsub_forecast["hourly"] = self.forecast_coordinator.async_add_listener(
+            partial(self._handle_forecast_update, "hourly")
+        )
+
+    @callback
+    @override
+    def _async_subscription_started(
+        self, forecast_type: Literal["daily", "hourly", "twice_daily"]
+    ) -> None:
+        """Keep the permanent forecast listener, which notifies subscribers."""
+
+    @callback
+    @override
+    def _async_subscription_ended(
+        self, forecast_type: Literal["daily", "hourly", "twice_daily"]
+    ) -> None:
+        """Keep the permanent forecast listener, which notifies subscribers."""
+
+    @callback
+    @override
+    def _handle_hourly_forecast_coordinator_update(self) -> None:
+        """Update the state with the condition from the new forecast."""
+        self.async_write_ha_state()
+
+    @property
+    def _current_forecast_record(self) -> NwpForecastRecord | None:
+        """Return the forecast record for the hour in progress."""
+        if (forecast := self.forecast_coordinator.data) is None:
+            return None
+        return forecast.current_record(dt_util.utcnow())
+
+    @property
+    @override
+    def condition(self) -> str | None:
+        """Return the current condition from the forecast."""
+        if (record := self._current_forecast_record) is None:
+            return None
+        return symbol_to_condition(
+            record.symbol,
+            is_daytime=self.forecast_coordinator.data.is_daytime(record),
+        )
+
+    @property
+    @override
+    def cloud_coverage(self) -> float | None:
+        """Return the current cloud coverage from the forecast."""
+        if (record := self._current_forecast_record) is None:
+            return None
+        return record.cloud_cover
 
     @property
     @override
@@ -123,3 +212,39 @@ class ZamgWeather(CoordinatorEntity[ZamgDataUpdateCoordinator], WeatherEntity):
         except KeyError, ValueError, TypeError:
             return None
         return None
+
+    @callback
+    @override
+    def _async_forecast_hourly(self) -> list[Forecast] | None:
+        """Return the hourly forecast, starting with the hour in progress."""
+        if (forecast := self.forecast_coordinator.data) is None:
+            return None
+        now = dt_util.utcnow()
+        forecasts: list[Forecast] = []
+        # Gust and precipitation of a record cover the hour that ends at its
+        # time, so the hour that starts at a record needs the next one too.
+        for record, next_record in pairwise(forecast.records):
+            if (
+                record.valid_time + FORECAST_INTERVAL <= now
+                or next_record.valid_time != record.valid_time + FORECAST_INTERVAL
+            ):
+                continue
+            forecasts.append(
+                Forecast(
+                    datetime=record.valid_time.isoformat(),
+                    condition=symbol_to_condition(
+                        record.symbol, is_daytime=forecast.is_daytime(record)
+                    ),
+                    native_temperature=record.temperature,
+                    humidity=record.relative_humidity,
+                    native_pressure=_pascal_to_hectopascal(
+                        record.mean_sea_level_pressure
+                    ),
+                    cloud_coverage=record.cloud_cover,
+                    native_wind_speed=record.wind_speed,
+                    wind_bearing=record.wind_bearing,
+                    native_wind_gust_speed=next_record.wind_gust,
+                    native_precipitation=next_record.precipitation,
+                )
+            )
+        return forecasts
