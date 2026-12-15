@@ -406,6 +406,40 @@ async def test_change_username_not_normalized(
         data.change_username("test-user", "TEST-user ")
 
 
+async def test_change_username_not_until_saved(
+    hass: HomeAssistant, data: hass_auth.Data
+) -> None:
+    """Test a username can't be changed before its password is saved."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    hashed_password = await provider.async_hash_password("test-pass")
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+    write = data._store._io.async_write
+
+    async def slow_write(mode: str, json_data: str | bytes) -> None:
+        writing.set()
+        await finish_write.wait()
+        await write(mode, json_data)
+
+    with patch.object(data._store._io, "async_write", slow_write):
+        task = hass.async_create_task(
+            provider.async_add_hashed_auth("test-user", hashed_password)
+        )
+        await writing.wait()
+
+        with pytest.raises(hass_auth.InvalidUser):
+            data.change_username("test-user", "new-user")
+
+        finish_write.set()
+        await task
+
+    data.change_username("test-user", "new-user")
+    data.validate_login("new-user", "test-pass")
+
+
 async def _signed_in_user(
     hass: HomeAssistant, data: hass_auth.Data, password: str = "test-pass"
 ) -> tuple[hass_auth.HassAuthProvider, User]:

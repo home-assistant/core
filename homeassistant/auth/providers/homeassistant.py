@@ -236,6 +236,9 @@ class Data:
         Raises InvalidUsername if the new username is invalid.
         """
         username = self.normalize_username(username)
+        # Unknown until saved, as its removal on a failed save goes by username.
+        if username in self._unsaved:
+            raise InvalidUser(translation_key="user_not_found")
         self.validate_new_username(new_username)
 
         for user in self.users:
