@@ -507,7 +507,7 @@ async def test_remove_vehicle_device(
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a vehicle device can only be removed once ENGIE no longer lists it."""
+    """Test a vehicle device is refused while listed and removed once ENGIE unlists it."""
     client = mock_engie_client.return_value
     assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
@@ -529,8 +529,6 @@ async def test_remove_vehicle_device(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    response = await ws_client.remove_device(device.id)
-    assert response["success"]
     assert device_registry.async_get(device.id) is None
     assert hass.states.get(ENTITY_ID) is None
 
@@ -623,16 +621,14 @@ async def test_remove_vehicle_device_while_vehicles_unknown(
 
 async def test_disabled_entity_comes_back_after_device_removal(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test removing the device of a disabled entity lets a later poll add it again."""
+    """Test the auto-removal of a disabled entity lets a later poll add it again."""
     client = mock_engie_client.return_value
-    assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
     entity_registry.async_update_entity(
         ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
@@ -647,9 +643,7 @@ async def test_disabled_entity_comes_back_after_device_removal(
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
     )
-    assert device is not None
-    response = await (await hass_ws_client(hass)).remove_device(device.id)
-    assert response["success"]
+    assert device is None
     assert entity_registry.async_get(ENTITY_ID) is None
 
     client.async_get_electric_vehicles.return_value = build_vehicles()

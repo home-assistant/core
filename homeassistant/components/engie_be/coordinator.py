@@ -28,6 +28,7 @@ from aioengiebelgium import (
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import async_track_utc_time_change
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -606,7 +607,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
 
     @override
     async def _async_update_data(self) -> dict[int, EngieBeVehicleData]:
-        """Fetch the account's vehicles and the Smart Charge settings of their latest session."""
+        """Fetch the account's vehicles and remove the devices of the unlisted ones."""
         data: dict[int, EngieBeVehicleData] = {}
         with _raise_update_errors():
             for account_number in self.relations.customer_account_numbers:
@@ -641,4 +642,11 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                             else None
                         ),
                     )
+        device_registry = dr.async_get(self.hass)
+        for device_entry in dr.async_entries_for_config_entry(
+            device_registry, self.config_entry.entry_id
+        ):
+            vehicle_ids = vehicle_ids_from_identifiers(device_entry.identifiers)
+            if vehicle_ids and vehicle_ids.isdisjoint(data):
+                device_registry.async_remove_device(device_entry.id)
         return data
