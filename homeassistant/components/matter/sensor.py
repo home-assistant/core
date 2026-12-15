@@ -48,7 +48,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util, slugify
 
 from .const import (
-    CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
     CONCENTRATION_BECQUERELS_PER_CUBIC_METER,
     MATTER_2000_TO_UNIX_EPOCH_OFFSET,
 )
@@ -254,6 +253,8 @@ CONCENTRATION_LEVEL_MAP = {
     _tvoc.Enums.LevelValueEnum.kCritical: "critical",
     _tvoc.Enums.LevelValueEnum.kUnknownEnumValue: None,
 }
+
+CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR = "gCO2eq/kWh"
 
 _carbon_level = clusters.ElectricalGridConditions.Enums.ThreeLevelEnum
 CARBON_LEVEL_MAP = {
