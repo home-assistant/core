@@ -173,16 +173,7 @@ class MultiLight(HomeAccessory):
     @callback
     def _async_update_member_event(self, event: Event[EventStateChangedData]) -> None:
         """Handle state change event listener callback."""
-        new_state = event.data["new_state"]
-        if new_state is None or new_state.state == STATE_UNAVAILABLE:
-            return
-        # We compare with the state the lightbulb was built from, because a light that
-        # was unavailable at startup gets its color modes once it comes back
-        lightbulb = self.lightbulbs.get(new_state.entity_id)
-        if lightbulb is None or lightbulb.capabilities != light_capabilities(new_state):
-            self.async_reload()
-            return
-        lightbulb.async_update_state(new_state)
+        self._async_update_members([event.data["new_state"]])
 
     @callback
     @override
@@ -193,10 +184,30 @@ class MultiLight(HomeAccessory):
         if not self.member_ids or group_member_ids(new_state) != self.member_ids:
             self.async_reload()
             return
-        for member_id, lightbulb in self.lightbulbs.items():
-            member_state = self.hass.states.get(member_id)
-            if member_state is not None and member_state.state != STATE_UNAVAILABLE:
-                lightbulb.async_update_state(member_state)
+        # A member can change between building the accessory and subscribing to it
+        self._async_update_members(
+            [self.hass.states.get(member_id) for member_id in self.member_ids]
+        )
+
+    @callback
+    def _async_update_members(self, member_states: list[State | None]) -> None:
+        """Sync available members, or reload when a lightbulb is missing or outdated."""
+        available = [
+            state
+            for state in member_states
+            if state is not None and state.state != STATE_UNAVAILABLE
+        ]
+        # We compare with the state each lightbulb was built from, because a light that
+        # was unavailable at startup gets its color modes once it comes back
+        if any(
+            (lightbulb := self.lightbulbs.get(state.entity_id)) is None
+            or lightbulb.capabilities != light_capabilities(state)
+            for state in available
+        ):
+            self.async_reload()
+            return
+        for state in available:
+            self.lightbulbs[state.entity_id].async_update_state(state)
 
 
 def light_capabilities(state: State) -> tuple[Any, ...]:

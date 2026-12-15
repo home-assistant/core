@@ -321,6 +321,27 @@ async def test_multi_light_member_recovers_with_new_capabilities(
     mock_reload.assert_called_once()
 
 
+async def test_multi_light_member_changes_before_run(
+    hass: HomeAssistant, hk_driver
+) -> None:
+    """Test a member that gets its state before the accessory runs reloads it."""
+    hass.states.async_set("light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front"]})
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    assert acc.lightbulbs == {}
+
+    hass.states.async_set(
+        "light.front",
+        STATE_ON,
+        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]},
+    )
+    await hass.async_block_till_done()
+    with patch.object(acc, "async_reload") as mock_reload:
+        acc.run()
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+
+
 async def test_multi_light_built_while_unavailable(
     hass: HomeAssistant, hk_driver
 ) -> None:
