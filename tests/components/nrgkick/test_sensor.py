@@ -14,7 +14,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.nrgkick.const import DEFAULT_SCAN_INTERVAL
+from homeassistant.components.nrgkick.const import DEFAULT_SCAN_INTERVAL, DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -274,3 +274,30 @@ async def test_vehicle_connected_since_ignores_variance(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == expected_connected_since
+
+
+@pytest.mark.freeze_time("2023-10-21")
+async def test_vehicle_connected_since_is_independent_per_charger(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nrgkick_api: AsyncMock,
+) -> None:
+    """Test two vehicles connected within a minute keep their own timestamps."""
+    await setup_integration(hass, mock_config_entry, platforms=[Platform.SENSOR])
+
+    values = deepcopy(mock_nrgkick_api.get_values.return_value)
+    values["general"]["vehicle_connect_time"] = 70
+    mock_nrgkick_api.get_values.return_value = values
+
+    second_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="NRGkick Second",
+        data=mock_config_entry.data,
+        unique_id="TEST654321",
+    )
+    await setup_integration(hass, second_entry, platforms=[Platform.SENSOR])
+
+    assert (state := hass.states.get("sensor.nrgkick_test_vehicle_connected_since"))
+    assert state.state == "2023-10-20T23:58:20+00:00"
+    assert (state := hass.states.get("sensor.nrgkick_second_vehicle_connected_since"))
+    assert state.state == "2023-10-20T23:58:50+00:00"
