@@ -7,12 +7,7 @@ from modbus_connection import ModbusError, ModbusTcpParams
 import probatio
 
 from homeassistant.components.modbus import async_get_temporary_unit
-from homeassistant.config_entries import (
-    SOURCE_IGNORE,
-    ConfigEntry,
-    ConfigFlow,
-    ConfigFlowResult,
-)
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
@@ -24,6 +19,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import CONF_UNIT_ID, DEFAULT_PORT, DEFAULT_UNIT_ID, DOMAIN, MODEL, MODEL_ID
+from .coordinator import BluettiModbusConfigEntry
 from .device import restricted_device
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,7 +47,7 @@ STEP_USER = probatio.Schema(
 )
 
 
-def _reaches_device_directly(entry: ConfigEntry) -> bool:
+def _reaches_device_directly(entry: BluettiModbusConfigEntry) -> bool:
     """Return True if a discovered host can replace the entry's host."""
     # Only the host is updated, so only an entry on the default port and
     # device ID reaches the power station directly and can follow it.
