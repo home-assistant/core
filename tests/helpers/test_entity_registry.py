@@ -43,12 +43,41 @@ from homeassistant.helpers import (
     entity_registry as er,
     floor_registry as fr,
     issue_registry as ir,
+    label_registry as lr,
 )
 from homeassistant.helpers.event import async_track_entity_registry_updated_event
 from homeassistant.helpers.typing import Undefined
 from homeassistant.util.dt import utc_from_timestamp, utcnow
 
 YAML__OPEN_PATH = "homeassistant.util.yaml.loader.open"
+
+
+@pytest.fixture
+def areas_and_labels(
+    area_registry: ar.AreaRegistry, label_registry: lr.LabelRegistry
+) -> None:
+    """Create the areas and labels that the tests assign to entries."""
+    for name in (
+        "12345a",
+        "12345b",
+        "attic",
+        "bedroom",
+        "garage",
+        "garden",
+        "kitchen",
+        "mock_area_id",
+    ):
+        area_registry.async_create(name)
+    for name in (
+        "label1",
+        "label2",
+        "label3",
+        "mock_label1",
+        "mock_label2",
+        "outdoor",
+        "xmas",
+    ):
+        label_registry.async_create(name)
 
 
 @pytest.mark.parametrize(
@@ -96,6 +125,7 @@ async def test_get_all_entity_aliases(
     )
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_get_entity_aliases_next_name_part(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -263,6 +293,7 @@ def test_get_or_create_updates_data(
         original_device_class="mock-device-class",
         original_icon="initial-original_icon",
         original_name="initial-original_name",
+        original_unit_of_measurement="initial-original_unit_of_measurement",
         supported_features=5,
         translation_key="initial-translation_key",
         unit_of_measurement="initial-unit_of_measurement",
@@ -294,6 +325,7 @@ def test_get_or_create_updates_data(
         original_device_class="mock-device-class",
         original_icon="initial-original_icon",
         original_name="initial-original_name",
+        original_unit_of_measurement="initial-original_unit_of_measurement",
         suggested_object_id=None,
         supported_features=5,
         translation_key="initial-translation_key",
@@ -325,6 +357,7 @@ def test_get_or_create_updates_data(
         original_device_class="new-mock-device-class",
         original_icon="updated-original_icon",
         original_name="updated-original_name",
+        original_unit_of_measurement="updated-original_unit_of_measurement",
         suggested_object_id="suggested",
         supported_features=10,
         translation_key="updated-translation_key",
@@ -356,6 +389,7 @@ def test_get_or_create_updates_data(
         original_device_class="new-mock-device-class",
         original_icon="updated-original_icon",
         original_name="updated-original_name",
+        original_unit_of_measurement="updated-original_unit_of_measurement",
         suggested_object_id="suggested",
         supported_features=10,
         translation_key="updated-translation_key",
@@ -381,6 +415,7 @@ def test_get_or_create_updates_data(
         original_device_class=None,
         original_icon=None,
         original_name=None,
+        original_unit_of_measurement=None,
         suggested_object_id=None,
         supported_features=None,
         translation_key=None,
@@ -412,6 +447,7 @@ def test_get_or_create_updates_data(
         original_device_class=None,
         original_icon=None,
         original_name=None,
+        original_unit_of_measurement=None,
         suggested_object_id=None,
         supported_features=0,  # supported_features is stored as an int
         translation_key=None,
@@ -471,6 +507,7 @@ def test_create_triggers_save(entity_registry: er.EntityRegistry) -> None:
     assert len(mock_schedule_save.mock_calls) == 1
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_loading_saving_data(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -500,6 +537,7 @@ async def test_loading_saving_data(
         original_device_class="mock-device-class",
         original_icon="hass:original-icon",
         original_name="Original Name",
+        original_unit_of_measurement="initial-original_unit_of_measurement",
         supported_features=5,
         translation_key="initial-translation_key",
         unit_of_measurement="initial-unit_of_measurement",
@@ -507,7 +545,7 @@ async def test_loading_saving_data(
     entity_registry.async_update_entity(
         orig_entry2.entity_id,
         aliases=["initial_alias_1", "initial_alias_2"],
-        area_id="mock-area-id",
+        area_id="mock_area_id",
         device_class="user-class",
         name="User Name",
         icon="hass:user-icon",
@@ -560,7 +598,7 @@ async def test_loading_saving_data(
     assert orig_entry4.modified_at < new_entry4.modified_at
     assert attr.evolve(orig_entry4, modified_at=new_entry4.modified_at) == new_entry4
 
-    assert new_entry2.area_id == "mock-area-id"
+    assert new_entry2.area_id == "mock_area_id"
     assert new_entry2.categories == {"scope", "id"}
     assert new_entry2.capabilities == {"max": 100}
     assert new_entry2.config_entry_id == mock_config.entry_id
@@ -577,6 +615,10 @@ async def test_loading_saving_data(
     assert new_entry2.original_device_class == "mock-device-class"
     assert new_entry2.original_icon == "hass:original-icon"
     assert new_entry2.original_name == "Original Name"
+    assert (
+        new_entry2.original_unit_of_measurement
+        == "initial-original_unit_of_measurement"
+    )
     assert new_entry2.supported_features == 5
     assert new_entry2.translation_key == "initial-translation_key"
     assert new_entry2.unit_of_measurement == "initial-unit_of_measurement"
@@ -1411,6 +1453,7 @@ def test_regenerate_entity_id_overrides(
     assert entity_registry.async_get(entry.entity_id) == entry
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 def test_next_name_part(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -1807,6 +1850,7 @@ async def test_load_bad_data(
                     "original_device_class": None,
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -1842,6 +1886,7 @@ async def test_load_bad_data(
                     "original_device_class": None,
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2215,21 +2260,23 @@ async def test_deleted_entity_removing_config_subentry_id(
     assert entity_registry.deleted_entities[("light", "hue", "1234")] == deleted_entry2
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_removing_area_id(entity_registry: er.EntityRegistry) -> None:
     """Make sure we can clear area id."""
     entry = entity_registry.async_get_or_create("light", "hue", "5678")
 
     entry_w_area = entity_registry.async_update_entity(
-        entry.entity_id, area_id="12345A"
+        entry.entity_id, area_id="12345a"
     )
 
-    entity_registry.async_clear_area_id("12345A")
+    entity_registry.async_clear_area_id("12345a")
     entry_wo_area = entity_registry.async_get(entry.entity_id)
 
     assert not entry_wo_area.area_id
     assert entry_w_area != entry_wo_area
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_removing_area_id_deleted_entity(
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -2238,21 +2285,21 @@ async def test_removing_area_id_deleted_entity(
     entry2 = entity_registry.async_get_or_create("light", "hue", "1234")
 
     entry1_w_area = entity_registry.async_update_entity(
-        entry1.entity_id, area_id="12345A"
+        entry1.entity_id, area_id="12345a"
     )
     entry2_w_area = entity_registry.async_update_entity(
-        entry2.entity_id, area_id="12345B"
+        entry2.entity_id, area_id="12345b"
     )
 
     entity_registry.async_remove(entry1.entity_id)
     entity_registry.async_remove(entry2.entity_id)
 
-    entity_registry.async_clear_area_id("12345A")
+    entity_registry.async_clear_area_id("12345a")
     entry1_restored = entity_registry.async_get_or_create("light", "hue", "5678")
     entry2_restored = entity_registry.async_get_or_create("light", "hue", "1234")
 
     assert not entry1_restored.area_id
-    assert entry2_restored.area_id == "12345B"
+    assert entry2_restored.area_id == "12345b"
     assert entry1_w_area != entry1_restored
     assert entry2_w_area != entry2_restored
 
@@ -2321,6 +2368,7 @@ async def test_migration_1_1(hass: HomeAssistant, hass_storage: dict[str, Any]) 
                     "original_device_class": "best_class",
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2524,6 +2572,7 @@ async def test_migration_1_11(
                     "original_device_class": "best_class",
                     "original_icon": None,
                     "original_name": None,
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2696,6 +2745,7 @@ async def test_migration_1_18(
                     "original_device_class": "best_class",
                     "original_icon": None,
                     "original_name": "Test Entity",
+                    "original_unit_of_measurement": None,
                     "platform": "super_platform",
                     "previous_unique_id": None,
                     "suggested_object_id": None,
@@ -2902,6 +2952,7 @@ async def test_migration_1_21(
         "original_device_class": "temperature",
         "original_icon": None,
         "original_name": "Temperature",
+        "original_unit_of_measurement": None,
         "platform": "super_platform",
         "previous_unique_id": None,
         "suggested_object_id": None,
@@ -3139,6 +3190,7 @@ async def test_update_entity(
         ("disabled_by", er.RegistryEntryDisabler.USER),
         ("icon", "new icon"),
         ("name", "new name"),
+        ("original_unit_of_measurement", "new unit"),
     ):
         changes = {attr_name: new_value}
         updated_entry = entity_registry.async_update_entity(entry.entity_id, **changes)
@@ -3154,6 +3206,7 @@ async def test_update_entity(
         entry = updated_entry
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_update_entity_own_area_without_own_name(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3229,6 +3282,7 @@ async def test_update_entity_own_area_without_own_name(
     assert entry.area_id == "kitchen"
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_entity_own_area_without_own_name_issue(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3330,6 +3384,7 @@ async def test_entity_own_area_without_own_name_issue(
         pytest.param("bedroom", "kitchen", "bedroom", {}, id="other_area"),
     ],
 )
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_move_to_child_device_takes_over_own_area(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3403,6 +3458,7 @@ async def test_move_to_child_device_takes_over_own_area(
     assert (issue is not None) is (expected_entity_area_id is not None)
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_move_to_child_device_with_area_in_same_update(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3441,6 +3497,7 @@ async def test_move_to_child_device_with_area_in_same_update(
     assert events[0].data["changes"] == {"device_id": device_entry.id}
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_move_to_main_device_keeps_own_area(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3487,6 +3544,7 @@ async def test_move_to_main_device_keeps_own_area(
     assert issue_registry.async_get_issue("homeassistant", issue_id) is not None
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_entity_own_area_without_own_name_issue_on_start(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3717,6 +3775,7 @@ async def test_update_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -3761,6 +3820,7 @@ async def test_update_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -3843,6 +3903,7 @@ async def test_update_entity_disabled_by_2(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -3889,6 +3950,7 @@ async def test_update_entity_disabled_by_2(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -5081,15 +5143,194 @@ async def test_has_entity_name_false_device_name_changes(
     updated2 = entity_registry.async_get(entry2.entity_id)
     assert updated2.name == "Brightness"
     assert er.async_get_full_entity_name(hass, updated2) == "Hue Brightness"
-    assert updated2.original_name_unprefixed is None
+    assert updated2.original_name_unprefixed == "Brightness"
 
     updated3 = entity_registry.async_get(entry3.entity_id)
     assert updated3.name == "My name"
-    assert updated3.original_name_unprefixed is None
+    assert updated3.original_name_unprefixed == "Brightness"
 
     updated4 = entity_registry.async_get(entry4.entity_id)
     assert updated4.name is None
     assert updated4.original_name_unprefixed is None
+
+
+@pytest.mark.parametrize(
+    (
+        "device_name",
+        "name_by_user",
+        "entity_id_before",
+        "name_before",
+        "name_after",
+        "entity_id_after",
+    ),
+    [
+        pytest.param(
+            "Kitchen Plug",
+            "Espresso",
+            "sensor.kitchen_plug_power",
+            "Espresso Power",
+            "Espresso Frequency",
+            "sensor.espresso_frequency",
+            id="unrelated_user_name",
+        ),
+        pytest.param(
+            "Kitchen Plug",
+            "Kitchen",
+            "sensor.kitchen_plug_power",
+            "Kitchen Power",
+            "Kitchen Frequency",
+            "sensor.kitchen_frequency",
+            id="user_name_is_prefix_of_device_name",
+        ),
+        pytest.param(
+            "Kitchen Plug",
+            "Kitchen Plug Mini",
+            "sensor.kitchen_plug_power",
+            "Kitchen Plug Mini Power",
+            "Kitchen Plug Mini Frequency",
+            "sensor.kitchen_plug_mini_frequency",
+            id="device_name_is_prefix_of_user_name",
+        ),
+        pytest.param(
+            "Außenstraße 1",
+            "AUSSENSTRASSE",
+            "sensor.aussenstrasse_1_power",
+            "AUSSENSTRASSE Power",
+            "AUSSENSTRASSE Frequency",
+            "sensor.aussenstrasse_frequency",
+            id="user_name_is_casefolded_prefix_of_device_name",
+        ),
+    ],
+)
+async def test_has_entity_name_false_entity_added_after_user_renamed_device(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    device_name: str,
+    name_by_user: str,
+    entity_id_before: str,
+    name_before: str,
+    name_after: str,
+    entity_id_after: str,
+) -> None:
+    """Test a legacy entity added after a user device rename gets one device name.
+
+    The integration builds the legacy entity name from its own device name,
+    so the registry must strip that name, not only the user-set one.
+    """
+    config_entry = MockConfigEntry(domain="sensor")
+    config_entry.add_to_hass(hass)
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+        name=device_name,
+    )
+
+    entry_before = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "power",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base=f"{device_name} Power",
+        original_name=f"{device_name} Power",
+    )
+    assert entry_before.entity_id == entity_id_before
+    assert entry_before.original_name_unprefixed == "Power"
+
+    device_registry.async_update_device(device_entry.id, name_by_user=name_by_user)
+    await hass.async_block_till_done()
+
+    entry_before = entity_registry.async_get(entry_before.entity_id)
+    assert entry_before.original_name_unprefixed == "Power"
+    assert er.async_get_full_entity_name(hass, entry_before) == name_before
+
+    entry_after = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "frequency",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base=f"{device_name} Frequency",
+        original_name=f"{device_name} Frequency",
+    )
+    assert entry_after.original_name_unprefixed == "Frequency"
+    assert er.async_get_full_entity_name(hass, entry_after) == name_after
+    assert entry_after.entity_id == entity_id_after
+
+
+async def test_has_entity_name_false_device_name_not_a_word_prefix(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the shorter device name is stripped when the longer one is no word prefix.
+
+    "Kitchen Plug" is a string prefix of "Kitchen Plugs Power" but not followed by
+    a separator, so the registry must fall back to the user's name "Kitchen".
+    """
+    config_entry = MockConfigEntry(domain="sensor")
+    config_entry.add_to_hass(hass)
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+        name="Kitchen Plug",
+    )
+    device_registry.async_update_device(device_entry.id, name_by_user="Kitchen")
+
+    entry = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "power",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base="Kitchen Plugs Power",
+        original_name="Kitchen Plugs Power",
+    )
+    assert entry.original_name_unprefixed == "Plugs Power"
+    assert er.async_get_full_entity_name(hass, entry) == "Kitchen Plugs Power"
+    assert entry.entity_id == "sensor.kitchen_plugs_power"
+
+
+async def test_has_entity_name_false_load_strips_device_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test loading strips the integration's device name from a legacy name."""
+    config_entry = MockConfigEntry(domain="sensor")
+    config_entry.add_to_hass(hass)
+
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+        name="Kitchen Plug",
+    )
+    device_registry.async_update_device(device_entry.id, name_by_user="Espresso")
+
+    entry = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "frequency",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=False,
+        object_id_base="Kitchen Plug Frequency",
+        original_name="Kitchen Plug Frequency",
+    )
+
+    registry2 = er.EntityRegistry(hass)
+    await flush_store(entity_registry._store)
+    await registry2.async_load()
+
+    loaded = registry2.async_get(entry.entity_id)
+    assert loaded.original_name_unprefixed == "Frequency"
+    assert er.async_get_full_entity_name(hass, loaded) == "Espresso Frequency"
 
 
 async def test_disable_device_disables_entities(
@@ -6012,6 +6253,7 @@ async def test_migrate_entity_to_new_platform_error_handling(
         )
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_restore_entity(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -6065,6 +6307,7 @@ async def test_restore_entity(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="suggested_1",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6089,7 +6332,7 @@ async def test_restore_entity(
     entry1 = entity_registry.async_update_entity(
         entry1.entity_id,
         aliases=["alias1", "alias2"],
-        area_id="12345A",
+        area_id="12345a",
         categories={"scope1": "id", "scope2": "id"},
         device_class="device_class_user",
         disabled_by=er.RegistryEntryDisabler.USER,
@@ -6127,6 +6370,7 @@ async def test_restore_entity(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6154,7 +6398,7 @@ async def test_restore_entity(
         unique_id="1234",
         platform="hue",
         aliases=["alias1", "alias2"],
-        area_id="12345A",
+        area_id="12345a",
         categories={"scope1": "id", "scope2": "id"},
         capabilities={"key2": "value2"},
         config_entry_id=config_entry.entry_id,
@@ -6176,6 +6420,7 @@ async def test_restore_entity(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6303,6 +6548,7 @@ async def test_restore_migrated_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6336,6 +6582,7 @@ async def test_restore_migrated_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6374,6 +6621,7 @@ async def test_restore_migrated_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6428,6 +6676,7 @@ async def test_restore_migrated_entity_hidden_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6461,6 +6710,7 @@ async def test_restore_migrated_entity_hidden_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6499,6 +6749,7 @@ async def test_restore_migrated_entity_hidden_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6544,6 +6795,7 @@ async def test_restore_migrated_entity_initial_options(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6577,6 +6829,7 @@ async def test_restore_migrated_entity_initial_options(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6615,6 +6868,7 @@ async def test_restore_migrated_entity_initial_options(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6736,6 +6990,7 @@ async def test_restore_entity_disabled_by(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6769,6 +7024,7 @@ async def test_restore_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6807,6 +7063,7 @@ async def test_restore_entity_disabled_by(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6866,6 +7123,7 @@ async def test_restore_entity_disabled_by_2(
         original_device_class="device_class_1",
         original_icon="original_icon_1",
         original_name="original_name_1",
+        original_unit_of_measurement="original_unit_1",
         suggested_object_id="hue_5678",
         supported_features=1,
         translation_key="translation_key_1",
@@ -6899,6 +7157,7 @@ async def test_restore_entity_disabled_by_2(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -6937,6 +7196,7 @@ async def test_restore_entity_disabled_by_2(
         original_device_class="device_class_2",
         original_icon="original_icon_2",
         original_name="original_name_2",
+        original_unit_of_measurement="original_unit_2",
         suggested_object_id="suggested_2",
         supported_features=2,
         translation_key="translation_key_2",
@@ -7186,6 +7446,7 @@ async def test_async_migrate_entry_delete_other(
     assert not entity_registry.async_is_registered(entry2.entity_id)
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_removing_labels(entity_registry: er.EntityRegistry) -> None:
     """Make sure we can clear labels."""
     entry = entity_registry.async_get_or_create(
@@ -7213,6 +7474,7 @@ async def test_removing_labels(entity_registry: er.EntityRegistry) -> None:
     assert not entry_cleared_label2.labels
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_removing_labels_deleted_entity(
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -7256,6 +7518,7 @@ async def test_removing_labels_deleted_entity(
     assert entry2_restored.labels == {"label3"}
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_entries_for_label(entity_registry: er.EntityRegistry) -> None:
     """Test getting entity entries by label."""
     entity_registry.async_get_or_create(
@@ -7872,6 +8135,7 @@ async def test_async_entries_for_device_composite_id(
     } == {entity_1.entity_id, entity_2.entity_id}
 
 
+@pytest.mark.usefixtures("areas_and_labels")
 async def test_async_get_effective_area_id(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -8349,6 +8613,10 @@ async def test_migration_1_23(
     # Check migrated data
     await flush_store(registry._store)
     migrated_data = hass_storage[er.STORAGE_KEY]
+    migrated_entity_base = {
+        **NAME_MIGRATION_ENTITY_BASE,
+        "original_unit_of_measurement": None,
+    }
     assert migrated_data == {
         "version": er.STORAGE_VERSION_MAJOR,
         "minor_version": er.STORAGE_VERSION_MINOR,
@@ -8356,7 +8624,7 @@ async def test_migration_1_23(
         "data": {
             "entities": [
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.stripped",
                     "id": "entity_stripped",
                     "unique_id": "stripped",
@@ -8365,7 +8633,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.custom",
                     "id": "entity_custom",
                     "unique_id": "custom",
@@ -8373,7 +8641,7 @@ async def test_migration_1_23(
                     "compat_name": "Custom",
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.exposed_custom",
                     "id": "entity_exposed_custom",
                     "unique_id": "exposed_custom",
@@ -8383,7 +8651,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.exposed_user_alias",
                     "id": "entity_exposed_user_alias",
                     "unique_id": "exposed_user_alias",
@@ -8393,7 +8661,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.exposed_no_aliases",
                     "id": "entity_exposed_no_aliases",
                     "unique_id": "exposed_no_aliases",
@@ -8403,7 +8671,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.no_name",
                     "id": "entity_no_name",
                     "unique_id": "no_name",
@@ -8411,7 +8679,7 @@ async def test_migration_1_23(
                     "compat_name": None,
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.own_area",
                     "id": "entity_own_area",
                     "unique_id": "own_area",
@@ -8422,7 +8690,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.empty_name",
                     "id": "entity_empty_name",
                     "unique_id": "empty_name",
@@ -8431,7 +8699,7 @@ async def test_migration_1_23(
                     "options": {"conversation": {"should_expose": True}},
                 },
                 {
-                    **NAME_MIGRATION_ENTITY_BASE,
+                    **migrated_entity_base,
                     "entity_id": "test.no_device",
                     "id": "entity_no_device",
                     "unique_id": "no_device",
@@ -8457,6 +8725,64 @@ async def test_migration_1_23(
     registry.async_schedule_save()
     await flush_store(registry._store)
     assert hass_storage[er.STORAGE_KEY] == migrated_data
+
+
+@pytest.mark.parametrize("load_registries", [False])
+async def test_migration_1_24(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test migration from version 1.24."""
+    entity_with_unit = {
+        **NAME_MIGRATION_ENTITY_BASE,
+        "compat_name": None,
+        "device_id": None,
+        "entity_id": "test.with_unit",
+        "id": "entity_with_unit",
+        "unique_id": "with_unit",
+        "unit_of_measurement": "°C",
+    }
+    entity_without_unit = {
+        **NAME_MIGRATION_ENTITY_BASE,
+        "compat_name": None,
+        "device_id": None,
+        "entity_id": "test.without_unit",
+        "id": "entity_without_unit",
+        "unique_id": "without_unit",
+    }
+    hass_storage[er.STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 24,
+        "data": {
+            "entities": [dict(entity_with_unit), dict(entity_without_unit)],
+            "deleted_entities": [],
+            "settings": {"entity_id_parts": None},
+        },
+    }
+
+    dr.async_setup(hass)
+    await dr.async_load(hass)
+
+    await er.async_load(hass)
+    registry = er.async_get(hass)
+
+    assert registry.entities["test.with_unit"].original_unit_of_measurement == "°C"
+    assert registry.entities["test.without_unit"].original_unit_of_measurement is None
+
+    # Check migrated data
+    await flush_store(registry._store)
+    assert hass_storage[er.STORAGE_KEY] == {
+        "version": er.STORAGE_VERSION_MAJOR,
+        "minor_version": er.STORAGE_VERSION_MINOR,
+        "key": er.STORAGE_KEY,
+        "data": {
+            "entities": [
+                {**entity_with_unit, "original_unit_of_measurement": "°C"},
+                {**entity_without_unit, "original_unit_of_measurement": None},
+            ],
+            "deleted_entities": [],
+            "settings": {"entity_id_parts": None},
+        },
+    }
 
 
 @pytest.mark.parametrize("load_registries", [False])
@@ -8602,3 +8928,96 @@ async def test_compat_name_cleared_on_name_changes(
         for event in events
         if event.data["action"] == "update"
     )
+
+
+async def test_update_entity_unknown_area_or_label(
+    entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test an update with an unknown area or label raises and changes nothing."""
+    entry = entity_registry.async_get_or_create("light", "hue", "5678")
+
+    with pytest.raises(ValueError, match="Area 'unknown' not found."):
+        entity_registry.async_update_entity(entry.entity_id, area_id="unknown")
+    with pytest.raises(ValueError, match="Labels not found: missing, unknown"):
+        entity_registry.async_update_entity(
+            entry.entity_id, labels={"unknown", "missing"}
+        )
+    assert entity_registry.async_get(entry.entity_id) == entry
+
+    area = area_registry.async_create("Kitchen")
+    label = label_registry.async_create("Outdoor")
+    entry = entity_registry.async_update_entity(
+        entry.entity_id, area_id=area.id, labels={label.label_id}
+    )
+    assert entry.area_id == area.id
+    assert entry.labels == {label.label_id}
+
+
+async def test_update_entity_keeps_stale_label(
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test a stale label already on the entity does not block an update."""
+    stale = label_registry.async_create("Stale")
+    entry = entity_registry.async_get_or_create("light", "hue", "5678")
+    entity_registry.async_update_entity(entry.entity_id, labels={stale.label_id})
+    # The label registry drops the label without the usual cleanup
+    del label_registry.labels[stale.label_id]
+    label = label_registry.async_create("Outdoor")
+
+    entry = entity_registry.async_update_entity(
+        entry.entity_id, labels={stale.label_id, label.label_id}
+    )
+    assert entry.labels == {stale.label_id, label.label_id}
+
+
+async def test_move_to_child_device_unknown_own_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a move that hands an unknown area to a child device changes nothing."""
+    config_entry = MockConfigEntry(domain="light")
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    child_device = device_registry.async_get_or_create_child(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("hue", "child")},
+        parent_device_id=device_entry.id,
+    )
+    entry = entity_registry.async_get_or_create(
+        "light",
+        "hue",
+        "5678",
+        config_entry=config_entry,
+        device_id=device_entry.id,
+        has_entity_name=True,
+        original_name="Light",
+    )
+    area = area_registry.async_create("Kitchen")
+    entry = entity_registry.async_update_entity(entry.entity_id, area_id=area.id)
+    # The area registry drops the area without the usual cleanup
+    del area_registry.areas[area.id]
+    events = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
+
+    with pytest.raises(ValueError, match="Area 'kitchen' not found."):
+        entity_registry.async_get_or_create(
+            "light",
+            "hue",
+            "5678",
+            config_entry=config_entry,
+            device_id=child_device.id,
+            has_entity_name=True,
+            original_name=None,
+        )
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entry.entity_id) == entry
+    assert device_registry.async_get(child_device.id) == child_device
+    assert not events

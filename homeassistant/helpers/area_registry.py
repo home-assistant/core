@@ -38,7 +38,7 @@ EVENT_AREA_REGISTRY_UPDATED: EventType[EventAreaRegistryUpdatedData] = EventType
 )
 STORAGE_KEY = "core.area_registry"
 STORAGE_VERSION_MAJOR = 1
-STORAGE_VERSION_MINOR = 9
+STORAGE_VERSION_MINOR = 10
 
 
 class _AreaStoreData(TypedDict):
@@ -51,6 +51,7 @@ class _AreaStoreData(TypedDict):
     id: str
     labels: list[str]
     name: str
+    occupancy_entity_id: str | None
     picture: str | None
     temperature_entity_id: str | None
     created_at: str
@@ -80,6 +81,7 @@ class AreaEntry(NormalizedNameBaseRegistryEntry):
     icon: str | None
     id: str
     labels: set[str] = field(default_factory=set)
+    occupancy_entity_id: str | None
     picture: str | None
     temperature_entity_id: str | None
     _cache: dict[str, Any] = field(default_factory=dict, compare=False, init=False)
@@ -96,6 +98,7 @@ class AreaEntry(NormalizedNameBaseRegistryEntry):
                 "icon": self.icon,
                 "labels": list(self.labels),
                 "name": self.name,
+                "occupancy_entity_id": self.occupancy_entity_id,
                 "picture": self.picture,
                 "temperature_entity_id": self.temperature_entity_id,
                 "created_at": self.created_at.timestamp(),
@@ -160,6 +163,11 @@ class AreaRegistryStore(Store[AreasRegistryStoreData]):
                     old_data["areas"],
                     key=lambda area: area["name"].casefold(),
                 )
+
+            if old_minor_version < 10:
+                # Version 1.10 adds occupancy_entity_id
+                for area in old_data["areas"]:
+                    area["occupancy_entity_id"] = None
 
         if old_major_version > 1:
             raise NotImplementedError
@@ -283,6 +291,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         humidity_entity_id: str | None = None,
         icon: str | None = None,
         labels: set[str] | None = None,
+        occupancy_entity_id: str | None = None,
         picture: str | None = None,
         temperature_entity_id: str | None = None,
     ) -> AreaEntry:
@@ -296,6 +305,9 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         if humidity_entity_id is not None:
             _validate_humidity_entity(self.hass, humidity_entity_id)
 
+        if occupancy_entity_id is not None:
+            _validate_occupancy_entity(self.hass, occupancy_entity_id)
+
         if temperature_entity_id is not None:
             _validate_temperature_entity(self.hass, temperature_entity_id)
 
@@ -307,6 +319,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
             id=self._generate_id(name),
             labels=labels or set(),
             name=name,
+            occupancy_entity_id=occupancy_entity_id,
             picture=picture,
             temperature_entity_id=temperature_entity_id,
         )
@@ -351,6 +364,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         icon: str | Undefined | None = Undefined,
         labels: set[str] | Undefined = Undefined,
         name: str | Undefined = Undefined,
+        occupancy_entity_id: str | Undefined | None = Undefined,
         picture: str | Undefined | None = Undefined,
         temperature_entity_id: str | Undefined | None = Undefined,
     ) -> AreaEntry:
@@ -363,6 +377,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
             icon=icon,
             labels=labels,
             name=name,
+            occupancy_entity_id=occupancy_entity_id,
             picture=picture,
             temperature_entity_id=temperature_entity_id,
         )
@@ -388,6 +403,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         icon: str | Undefined | None = Undefined,
         labels: set[str] | Undefined = Undefined,
         name: str | Undefined = Undefined,
+        occupancy_entity_id: str | Undefined | None = Undefined,
         picture: str | Undefined | None = Undefined,
         temperature_entity_id: str | Undefined | None = Undefined,
         validate: bool = True,
@@ -403,6 +419,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
                 ("humidity_entity_id", humidity_entity_id),
                 ("icon", icon),
                 ("labels", labels),
+                ("occupancy_entity_id", occupancy_entity_id),
                 ("picture", picture),
                 ("temperature_entity_id", temperature_entity_id),
             )
@@ -415,6 +432,13 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
             and humidity_entity_id is not None
         ):
             _validate_humidity_entity(self.hass, new_values["humidity_entity_id"])
+
+        if (
+            validate
+            and "occupancy_entity_id" in new_values
+            and occupancy_entity_id is not None
+        ):
+            _validate_occupancy_entity(self.hass, new_values["occupancy_entity_id"])
 
         if (
             validate
@@ -475,6 +499,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
                     id=area["id"],
                     labels=set(area["labels"]),
                     name=area["name"],
+                    occupancy_entity_id=area["occupancy_entity_id"],
                     picture=area["picture"],
                     temperature_entity_id=area["temperature_entity_id"],
                     created_at=datetime.fromisoformat(area["created_at"]),
@@ -498,6 +523,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
                     "id": entry.id,
                     "labels": list(entry.labels),
                     "name": entry.name,
+                    "occupancy_entity_id": entry.occupancy_entity_id,
                     "picture": entry.picture,
                     "temperature_entity_id": entry.temperature_entity_id,
                     "created_at": entry.created_at.isoformat(),
@@ -571,13 +597,15 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
 
             for area in list(self.areas.values()):
                 humidity_match = area.humidity_entity_id == old_entity_id
+                occupancy_match = area.occupancy_entity_id == old_entity_id
                 temperature_match = area.temperature_entity_id == old_entity_id
-                if not humidity_match and not temperature_match:
+                if not (humidity_match or occupancy_match or temperature_match):
                     continue
                 # The renamed entity's state may not exist yet under its new id
                 self._async_update(
                     area.id,
                     humidity_entity_id=new_entity_id if humidity_match else Undefined,
+                    occupancy_entity_id=new_entity_id if occupancy_match else Undefined,
                     temperature_entity_id=(
                         new_entity_id if temperature_match else Undefined
                     ),
@@ -648,3 +676,16 @@ def _validate_humidity_entity(hass: HomeAssistant, entity_id: str) -> None:
         != SensorDeviceClass.HUMIDITY
     ):
         raise ValueError(f"Entity {entity_id} is not a humidity sensor")
+
+
+def _validate_occupancy_entity(hass: HomeAssistant, entity_id: str) -> None:
+    """Validate occupancy entity."""
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass  # noqa: PLC0415
+
+    if (state := hass.states.get(entity_id)) is None:
+        raise ValueError(f"Entity {entity_id} does not exist")
+
+    if state.domain != "binary_sensor" or state.attributes.get(
+        EntityStateAttribute.DEVICE_CLASS
+    ) not in (BinarySensorDeviceClass.MOTION, BinarySensorDeviceClass.OCCUPANCY):
+        raise ValueError(f"Entity {entity_id} is not a motion or occupancy sensor")

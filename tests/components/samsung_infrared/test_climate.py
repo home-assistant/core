@@ -17,22 +17,15 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_HIGH,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.samsung_infrared.const import DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    STATE_ON,
-    UnitOfTemperature,
-)
+from homeassistant.const import STATE_ON, TargetKey, UnitOfTemperature
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.util.unit_system import (
@@ -80,8 +73,11 @@ async def test_samsung_infrared_climate_services(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             blocking=True,
         )
         mock_send_command.assert_called_once()
@@ -94,8 +90,8 @@ async def test_samsung_infrared_climate_services(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 26},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 26},
             blocking=True,
         )
         mock_send_command.assert_called_once()
@@ -106,8 +102,8 @@ async def test_samsung_infrared_climate_services(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_FAN_MODE: FAN_HIGH},
+            ClimateService.SET_FAN_MODE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.FAN_MODE: FAN_HIGH},
             blocking=True,
         )
         mock_send_command.assert_called_once()
@@ -147,16 +143,22 @@ async def test_samsung_infrared_climate_turn_off_sends_bare_off_command(
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             blocking=True,
         )
         mock_send_command.reset_mock()
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+            },
             blocking=True,
         )
 
@@ -201,11 +203,11 @@ async def test_samsung_infrared_climate_set_temperature_with_hvac_mode(
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_HVAC_MODE: HVACMode.COOL,
-                ATTR_TEMPERATURE: 26,
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+                ClimateServiceArgument.TEMPERATURE: 26,
             },
             blocking=True,
         )
@@ -218,14 +220,14 @@ async def test_samsung_infrared_climate_set_temperature_with_hvac_mode(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == HVACMode.COOL
-        assert state.attributes[ATTR_TEMPERATURE] == 26
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 26
 
         mock_send_command.reset_mock()
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_TEMPERATURE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 22.5},
+            ClimateService.SET_TEMPERATURE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.TEMPERATURE: 22.5},
             blocking=True,
         )
 
@@ -235,7 +237,7 @@ async def test_samsung_infrared_climate_set_temperature_with_hvac_mode(
 
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.attributes[ATTR_TEMPERATURE] == 22
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
 
 
 async def test_samsung_infrared_climate_set_hvac_mode_auto_normalizes_fan_mode(
@@ -271,31 +273,37 @@ async def test_samsung_infrared_climate_set_hvac_mode_auto_normalizes_fan_mode(
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             blocking=True,
         )
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_FAN_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_FAN_MODE: FAN_HIGH},
+            ClimateService.SET_FAN_MODE,
+            {TargetKey.ENTITY_ID: entity_id, ClimateServiceArgument.FAN_MODE: FAN_HIGH},
             blocking=True,
         )
 
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+        assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_HIGH
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_HVAC_MODE: HVACMode.AUTO},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+            },
             blocking=True,
         )
 
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.attributes[ATTR_FAN_MODE] == FAN_AUTO
+        assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_AUTO
 
 
 async def test_samsung_infrared_climate_restores_state_after_restart(
@@ -321,7 +329,10 @@ async def test_samsung_infrared_climate_restores_state_after_restart(
             State(
                 "climate.samsung_ac",
                 HVACMode.HEAT,
-                {ATTR_TEMPERATURE: 27, ATTR_FAN_MODE: FAN_HIGH},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: 27,
+                    ClimateEntityStateAttribute.FAN_MODE: FAN_HIGH,
+                },
             )
         ],
     )
@@ -336,40 +347,60 @@ async def test_samsung_infrared_climate_restores_state_after_restart(
         state = hass.states.get("climate.samsung_ac")
         assert state is not None
         assert state.state == HVACMode.HEAT
-        assert state.attributes[ATTR_TEMPERATURE] == 27
-        assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 27
+        assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_HIGH
 
 
 @pytest.mark.parametrize(
     ("restored_attributes", "unit_system", "expected_temperature"),
     [
         pytest.param(
-            {ATTR_TEMPERATURE: 17, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             METRIC_SYSTEM,
             17,
             id="celsius_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 17, "temperature_unit": UnitOfTemperature.CELSIUS},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17,
+                "temperature_unit": UnitOfTemperature.CELSIUS,
+            },
             US_CUSTOMARY_SYSTEM,
             63,
             id="celsius_to_fahrenheit",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 63, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             METRIC_SYSTEM,
             17,
             id="fahrenheit_to_celsius",
         ),
         pytest.param(
-            {ATTR_TEMPERATURE: 63, "temperature_unit": UnitOfTemperature.FAHRENHEIT},
+            {
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63,
+                "temperature_unit": UnitOfTemperature.FAHRENHEIT,
+            },
             US_CUSTOMARY_SYSTEM,
             63,
             id="fahrenheit_to_fahrenheit",
         ),
-        pytest.param({ATTR_TEMPERATURE: 17}, METRIC_SYSTEM, 17, id="legacy_celsius"),
         pytest.param(
-            {ATTR_TEMPERATURE: 63}, US_CUSTOMARY_SYSTEM, 63, id="legacy_fahrenheit"
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 17},
+            METRIC_SYSTEM,
+            17,
+            id="legacy_celsius",
+        ),
+        pytest.param(
+            {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 63},
+            US_CUSTOMARY_SYSTEM,
+            63,
+            id="legacy_fahrenheit",
         ),
     ],
 )
@@ -408,12 +439,18 @@ async def test_samsung_infrared_climate_restore_temperature_unit(
 
         state = hass.states.get("climate.samsung_ac")
         assert state is not None
-        assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+        assert (
+            state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+            == expected_temperature
+        )
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: "climate.samsung_ac", ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.samsung_ac",
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             blocking=True,
         )
 
@@ -447,11 +484,11 @@ async def test_samsung_infrared_climate_restore_data_saved(
 
         await hass.services.async_call(
             "climate",
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: "climate.samsung_ac",
-                ATTR_TEMPERATURE: 25,
-                ATTR_HVAC_MODE: HVACMode.HEAT,
+                TargetKey.ENTITY_ID: "climate.samsung_ac",
+                ClimateServiceArgument.TEMPERATURE: 25,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
             },
             blocking=True,
         )
@@ -534,7 +571,7 @@ async def test_samsung_infrared_climate_turn_on_after_restart_resumes_last_mode(
         await hass.services.async_call(
             "climate",
             "turn_on",
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

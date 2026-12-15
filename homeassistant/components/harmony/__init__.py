@@ -4,14 +4,19 @@ from functools import partial
 import logging
 from pathlib import Path
 
-from homeassistant.components.remote import ATTR_ACTIVITY, ATTR_DELAY_SECS
 from homeassistant.const import CONF_HOST, CONF_NAME, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, HARMONY_OPTIONS_UPDATE, PLATFORMS
+from .const import (
+    CONF_ACTIVITY,
+    CONF_DELAY_SECS,
+    DOMAIN,
+    HARMONY_OPTIONS_UPDATE,
+    PLATFORMS,
+)
 from .data import HarmonyConfigEntry, HarmonyData
 from .services import async_setup_services
 from .util import config_file_path
@@ -89,7 +94,7 @@ def _async_import_options_from_data_if_missing(
 ) -> None:
     options = dict(entry.options)
     modified = 0
-    for importable_option in (ATTR_ACTIVITY, ATTR_DELAY_SECS):
+    for importable_option in (CONF_ACTIVITY, CONF_DELAY_SECS):
         if importable_option not in entry.options and importable_option in entry.data:
             options[importable_option] = entry.data[importable_option]
             modified = 1
@@ -106,6 +111,25 @@ async def _update_listener(hass: HomeAssistant, entry: HarmonyConfigEntry) -> No
     async_dispatcher_send(
         hass, f"{HARMONY_OPTIONS_UPDATE}-{entry.unique_id}", entry.options
     )
+
+
+def _move_legacy_config_file(hass: HomeAssistant, unique_id: str | None) -> None:
+    """Move the hub configuration file from the config root into .storage."""
+    old_file = Path(hass.config.path(f"harmony_{unique_id}.conf"))
+    if not old_file.exists():
+        return
+    new_file = Path(config_file_path(hass, unique_id))
+    new_file.parent.mkdir(parents=True, exist_ok=True)
+    old_file.replace(new_file)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: HarmonyConfigEntry) -> None:
+    """Migrate old entry."""
+    if entry.version == 1 and entry.minor_version < 2:
+        await hass.async_add_executor_job(
+            _move_legacy_config_file, hass, entry.unique_id
+        )
+        hass.config_entries.async_update_entry(entry, minor_version=2)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HarmonyConfigEntry) -> None:
