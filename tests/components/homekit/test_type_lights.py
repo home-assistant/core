@@ -346,6 +346,24 @@ async def test_multi_light_member_changes_before_run(
     mock_reload.assert_called_once()
 
 
+async def test_multi_light_unknown_group_syncs_members(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a group that is unknown when the accessory runs still syncs its members."""
+    attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set("light.bar", STATE_UNKNOWN, {ATTR_ENTITY_ID: ["light.front"]})
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+
+    hass.states.async_set("light.front", STATE_OFF, attrs)
+    await hass.async_block_till_done()
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.lightbulbs["light.front"].char_on.value == 0
+
+
 async def test_multi_light_built_while_unavailable(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:

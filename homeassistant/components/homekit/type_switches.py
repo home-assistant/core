@@ -258,6 +258,10 @@ class MultiOutlet(HomeAccessory):
         ):
             self.async_reload()
             return
+        if new_state is not None and new_state.state == STATE_UNKNOWN:
+            # The base callback skips unknown states, but members have states of their own
+            self.async_update_state(new_state)
+            return
         super().async_update_state_callback(new_state)
 
     @callback

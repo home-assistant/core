@@ -247,6 +247,25 @@ async def test_multi_outlet_member_unavailable(
     assert acc.member_chars["switch.outlet_1"].value is True
 
 
+async def test_multi_outlet_unknown_group_syncs_members(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a group that is unknown when the accessory runs still syncs its members."""
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set(
+        "switch.strip", STATE_UNKNOWN, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+
+    hass.states.async_set("switch.outlet_1", STATE_OFF)
+    await hass.async_block_till_done()
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.member_chars["switch.outlet_1"].value is False
+
+
 async def test_multi_outlet_write_to_unavailable_member(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
