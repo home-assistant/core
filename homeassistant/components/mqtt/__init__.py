@@ -480,6 +480,11 @@ async def async_remove_config_entry_device(
     return True
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear the unix socket fallback when the config entry is removed."""
+    hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload MQTT dump and publish service when the config entry is unloaded."""
     mqtt_data = hass.data[DATA_MQTT]

@@ -3062,6 +3062,19 @@ async def test_unix_socket_fallback_cleared_on_entry_update(
     assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is True
 
 
+async def test_unix_socket_fallback_cleared_on_entry_removal(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+) -> None:
+    """Test the fallback is reset when the entry is removed."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    hass.data[DATA_MQTT_SOCKET_FALLBACK] = True
+
+    await hass.config_entries.async_remove(entry.entry_id)
+
+    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+
+
 @pytest.mark.parametrize(
     ("mqtt_config_entry_data", "issue_removed"),
     [

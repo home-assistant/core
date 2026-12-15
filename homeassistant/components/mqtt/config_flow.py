@@ -425,7 +425,12 @@ from .const import (
     TRANSPORT_WEBSOCKETS,
     VALUES_ON_COMMAND_TYPE,
 )
-from .models import MqttAvailabilityData, MqttDeviceData, MqttSubentryData
+from .models import (
+    DATA_MQTT_SOCKET_FALLBACK,
+    MqttAvailabilityData,
+    MqttDeviceData,
+    MqttSubentryData,
+)
 from .util import (
     async_create_certificate_temp_files,
     get_broker_address,
@@ -4322,10 +4327,15 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                 reauth_entry.data.get(CONF_PASSWORD), substituted_used_data
             )
             new_entry_data = {**reauth_entry.data, **substituted_used_data}
+            test_data = (
+                new_entry_data | {CONF_USE_UNIX_SOCKET: False}
+                if self.hass.data.get(DATA_MQTT_SOCKET_FALLBACK)
+                else new_entry_data
+            )
             try:
                 can_connect = await self.hass.async_add_executor_job(
                     try_connection,
-                    new_entry_data,
+                    test_data,
                 )
             except OSError:
                 errors["base"] = "cannot_load_certificates"

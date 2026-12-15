@@ -90,6 +90,7 @@ from homeassistant.components.mqtt.const import (
     CONF_USE_UNIX_SOCKET,
     DOMAIN,
 )
+from homeassistant.components.mqtt.models import DATA_MQTT_SOCKET_FALLBACK
 from homeassistant.components.mqtt.util import learn_more_url
 from homeassistant.config_entries import (
     ConfigEntryState,
@@ -6980,3 +6981,50 @@ async def test_step_hassio_reauth_unix_socket_entry_without_broker(
     [flow] = hass.config_entries.flow.async_progress()
     assert flow["step_id"] == "reauth_confirm"
     assert config_entry.data[CONF_PASSWORD] == "wrong-pass"
+
+
+@pytest.mark.parametrize(
+    ("fallback_active", "probe_uses_socket"),
+    [
+        pytest.param(True, False, id="fallback_active"),
+        pytest.param(False, True, id="socket_active"),
+    ],
+)
+@pytest.mark.usefixtures("mqtt_client_mock", "mock_reload_after_entry_update")
+async def test_reauth_probe_transport_during_socket_fallback(
+    hass: HomeAssistant,
+    mock_try_connection: MagicMock,
+    fallback_active: bool,
+    probe_uses_socket: bool,
+) -> None:
+    """Test reauth validates the credentials on the active transport."""
+    mock_try_connection.return_value = True
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            mqtt.CONF_BROKER: "core-mosquitto",
+            CONF_PORT: 1883,
+            CONF_SOCKET: SOCKET_PATH,
+            CONF_USERNAME: "mock-user",
+            CONF_PASSWORD: "old-pass",
+            CONF_USE_UNIX_SOCKET: True,
+        },
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    hass.data[DATA_MQTT_SOCKET_FALLBACK] = fallback_active
+
+    result = await config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_USERNAME: "mock-user", CONF_PASSWORD: "new-pass"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    probed_config = mock_try_connection.call_args.args[0]
+    assert probed_config[CONF_USE_UNIX_SOCKET] is probe_uses_socket
+    assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
+    assert config_entry.data[CONF_PASSWORD] == "new-pass"
