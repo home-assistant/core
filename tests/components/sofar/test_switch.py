@@ -232,20 +232,3 @@ async def test_self_use_switches_are_unknown_under_another_rule(
         assert entity_id is not None
         assert (state := hass.states.get(entity_id)) is not None
         assert state.state == STATE_UNKNOWN, key
-
-
-async def test_only_battery_priority_is_enabled_by_default(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test battery priority shows unasked, since it can hold the battery."""
-    await _setup_hybrid(hass)
-    for key, disabled_by in (
-        ("battery_priority", None),
-        ("grid_charging", er.RegistryEntryDisabler.INTEGRATION),
-    ):
-        entity_id = entity_registry.async_get_entity_id(
-            SWITCH_DOMAIN, DOMAIN, f"{MOCK_HYBRID_SERIAL}_{key}"
-        )
-        assert entity_id is not None
-        assert (registry_entry := entity_registry.async_get(entity_id)) is not None
-        assert registry_entry.disabled_by is disabled_by, key

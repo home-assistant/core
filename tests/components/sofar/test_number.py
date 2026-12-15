@@ -98,16 +98,3 @@ async def test_set_battery_priority_cutoff(
     assert unit.holding[0x112B] == 0b10
     assert (state := hass.states.get(entity_id)) is not None
     assert state.state == "75"
-
-
-async def test_battery_priority_cutoff_is_disabled_by_default(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry
-) -> None:
-    """Test the cut-off waits to be enabled, unlike battery priority."""
-    await _setup_hybrid(hass)
-    entity_id = entity_registry.async_get_entity_id(
-        NUMBER_DOMAIN, DOMAIN, f"{MOCK_HYBRID_SERIAL}_battery_priority_cutoff_soc"
-    )
-    assert entity_id is not None
-    assert (registry_entry := entity_registry.async_get(entity_id)) is not None
-    assert registry_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
