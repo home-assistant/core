@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import datetime as dt
 import logging
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, Self, cast, override
 
 import probatio
 
@@ -20,9 +20,11 @@ from homeassistant.const import (
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback, split_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.automation import move_top_level_schema_fields_to_options
+from homeassistant.helpers.automation import validate_top_level_schema_fields_in_options
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_point_in_time,
     async_track_time_interval,
 )
@@ -37,7 +39,12 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from . import CalendarEntity, CalendarEvent
-from .const import DATA_COMPONENT, DOMAIN
+from .const import (
+    DATA_COMPONENT,
+    DOMAIN,
+    EVENT_LISTENER_DEBOUNCE_COOLDOWN,
+    SIGNAL_CALENDAR_EVENTS_UPDATED,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,19 +71,41 @@ _SINGLE_ENTITY_EVENT_TRIGGER_SCHEMA = probatio.Schema(
     },
 )
 
+
+def _apply_offset_type(options: dict[str, Any]) -> dict[str, Any]:
+    if options.pop(CONF_OFFSET_TYPE, None) == OFFSET_TYPE_BEFORE:
+        options[CONF_OFFSET] = -options[CONF_OFFSET]
+    return options
+
+
 _EVENT_TRIGGER_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_OPTIONS, default={}): {
-            probatio.Required(CONF_OFFSET, default=dt.timedelta(0)): cv.time_period,
-            probatio.Required(
-                CONF_OFFSET_TYPE, default=OFFSET_TYPE_BEFORE
-            ): probatio.In({OFFSET_TYPE_BEFORE, OFFSET_TYPE_AFTER}),
-        },
+        probatio.Required(CONF_OPTIONS, default={}): probatio.All(
+            {
+                probatio.Required(CONF_OFFSET, default=dt.timedelta(0)): cv.time_period,
+                # Older configs set a positive offset with an offset type,
+                # which is folded into the sign of the offset.
+                probatio.Optional(CONF_OFFSET_TYPE): probatio.In(
+                    {OFFSET_TYPE_BEFORE, OFFSET_TYPE_AFTER}
+                ),
+            },
+            _apply_offset_type,
+        ),
         probatio.Required(CONF_TARGET): cv.TARGET_FIELDS,
     }
 )
 
 # mypy: disallow-any-generics
+
+
+def _add_elapsed_time(value: dt.datetime, delta: dt.timedelta) -> dt.datetime:
+    """Add an elapsed timedelta via UTC.
+
+    Adding a timedelta directly to a ZoneInfo datetime performs wall-clock
+    arithmetic and resets fold=0 (PEP 495), which skips or repeats hours across
+    DST transitions.
+    """
+    return dt_util.as_local(dt_util.as_utc(value) + delta)
 
 
 @dataclass
@@ -87,36 +116,54 @@ class QueuedCalendarEvent:
     event: CalendarEvent
     entity_id: str
 
+    @property
+    def trigger_time_utc(self) -> dt.datetime:
+        """Return the trigger time in UTC for fold-safe timeline comparisons."""
+        return dt_util.as_utc(self.trigger_time)
+
 
 @dataclass
 class Timespan:
-    """A time range part of start/end dates, used for considering active events."""
+    """A half-open local time interval [start, end) for scanning active events.
+
+    Bounds are kept in the local timezone so calendar entity queries anchor
+    floating all-day (date) events to local midnight. Interval arithmetic and
+    comparisons convert to UTC because same-timezone ZoneInfo comparisons and
+    timedelta math ignore fold across DST transitions (PEP 495).
+    """
 
     start: dt.datetime
-    """The start datetime of the interval."""
+    """The start datetime of the interval in local time."""
 
     end: dt.datetime
-    """The end datetime (exclusive) of the interval."""
+    """The end datetime (exclusive) of the interval in local time."""
+
+    @classmethod
+    def from_duration(cls, start: dt.datetime, duration: dt.timedelta) -> Self:
+        """Create a time span of the specified elapsed duration."""
+        return cls(start, _add_elapsed_time(start, duration))
 
     def with_offset(self, offset: dt.timedelta) -> Timespan:
-        """Return a new interval shifted by the specified offset."""
-        return Timespan(self.start + offset, self.end + offset)
+        """Return a new interval shifted by the specified elapsed offset."""
+        return Timespan(
+            _add_elapsed_time(self.start, offset),
+            _add_elapsed_time(self.end, offset),
+        )
 
     def __contains__(self, trigger: dt.datetime) -> bool:
-        """Return true if the trigger time is within the time span."""
-        return self.start <= trigger < self.end
+        """Return true if the trigger instant falls within the time span."""
+        return (
+            dt_util.as_utc(self.start)
+            <= dt_util.as_utc(trigger)
+            < dt_util.as_utc(self.end)
+        )
 
     def next_upcoming(self, now: dt.datetime, interval: dt.timedelta) -> Timespan:
-        """Return a subsequent time span following the current time span.
-
-        This effectively gives us a cursor like interface for advancing through
-        time using the interval as a hint. The returned span may have a
-        different interval than the one specified. For example, time span may
-        be longer during a daylight saving time transition, or may extend due to
-        drift if the current interval is old. The returned time span is
-        adjacent and non-overlapping.
-        """
-        return Timespan(self.end, max(self.end, now) + interval)
+        """Return an adjacent, non-overlapping time span following this one."""
+        # Refresh timers drift slightly past self.end (e.g. fetch latency or
+        # event loop delay); use max() to catch up rather than falling behind.
+        next_end_utc = max(dt_util.as_utc(self.end), dt_util.as_utc(now)) + interval
+        return Timespan(self.end, dt_util.as_local(next_end_utc))
 
     @override
     def __str__(self) -> str:
@@ -146,7 +193,7 @@ def event_fetcher(hass: HomeAssistant, entity_ids: set[str]) -> EventFetcher:
     async def async_get_events(timespan: Timespan) -> list[tuple[str, CalendarEvent]]:
         """Return events active in the specified time span."""
         # Expand by one second to make the end time exclusive
-        end_time = timespan.end + dt.timedelta(seconds=1)
+        end_time = _add_elapsed_time(timespan.end, dt.timedelta(seconds=1))
 
         events: list[tuple[str, CalendarEvent]] = []
         for entity_id in entity_ids:
@@ -185,7 +232,11 @@ def queued_event_fetcher(
             trigger_time = get_trigger_time(event)
             if trigger_time not in offset_timespan:
                 continue
-            results.append(QueuedCalendarEvent(trigger_time + offset, event, entity_id))
+            results.append(
+                QueuedCalendarEvent(
+                    _add_elapsed_time(trigger_time, offset), event, entity_id
+                )
+            )
 
         _LOGGER.debug(
             "Scan events @ %s%s found %s eligible of %s active",
@@ -194,7 +245,7 @@ def queued_event_fetcher(
             len(results),
             len(active_events),
         )
-        results.sort(key=lambda x: x.trigger_time)
+        results.sort(key=lambda x: x.trigger_time_utc)
         return results
 
     return async_get_events
@@ -206,7 +257,9 @@ class CalendarEventListener:
     This listener will poll every UPDATE_INTERVAL to fetch a set of upcoming
     calendar events in the upcoming window of time, putting them into a queue.
     The queue is drained by scheduling an alarm for the next upcoming event
-    trigger time, one event at a time.
+    trigger time, one event at a time. When the calendar reports that its events
+    have changed, its events in the window are fetched again, so events that
+    moved, were removed or were added since the window was read are picked up.
     """
 
     def __init__(
@@ -214,7 +267,9 @@ class CalendarEventListener:
         hass: HomeAssistant,
         action_runner: TriggerActionRunner,
         trigger_payload: dict[str, Any],
-        fetcher: QueuedEventFetcher,
+        entity_id: str,
+        event_type: str,
+        offset: dt.timedelta,
     ) -> None:
         """Initialize CalendarEventListener."""
         self._hass = hass
@@ -222,14 +277,36 @@ class CalendarEventListener:
         self._trigger_payload = trigger_payload
         self._unsub_event: CALLBACK_TYPE | None = None
         self._unsub_refresh: CALLBACK_TYPE | None = None
-        self._fetcher = fetcher
-        now = dt_util.now()
-        self._timespan = Timespan(now, now + UPDATE_INTERVAL)
+        # Set from a report until the window is fetched again
+        self._unsub_refetch: CALLBACK_TYPE | None = None
+        self._unsub_events_updated: CALLBACK_TYPE | None = None
+        self._entity_id = entity_id
+        self._fetcher = queued_event_fetcher(
+            event_fetcher(hass, {entity_id}), event_type, offset
+        )
+        # Reading a window and fetching it again must not overlap
+        self._lock = asyncio.Lock()
+        self._detached = False
+        self._timespan = Timespan.from_duration(dt_util.now(), UPDATE_INTERVAL)
         self._events: list[QueuedCalendarEvent] = []
 
     async def async_attach(self) -> None:
         """Attach a calendar event listener."""
-        self._events.extend(await self._fetcher(self._timespan))
+        # Subscribe first so changes reported during the first read are not missed
+        self._unsub_events_updated = async_dispatcher_connect(
+            self._hass,
+            SIGNAL_CALENDAR_EVENTS_UPDATED.format(self._entity_id),
+            self._async_events_updated,
+        )
+        try:
+            async with self._lock:
+                self._events.extend(await self._fetcher(self._timespan))
+        except BaseException:
+            self.async_detach()
+            raise
+        # The listener may have been detached during the first read
+        if self._detached:
+            return
         self._unsub_refresh = async_track_time_interval(
             self._hass, self._handle_refresh, UPDATE_INTERVAL
         )
@@ -238,15 +315,22 @@ class CalendarEventListener:
     @callback
     def async_detach(self) -> None:
         """Detach the calendar event listener."""
+        self._detached = True
         self._clear_event_listener()
         if self._unsub_refresh:
             self._unsub_refresh()
         self._unsub_refresh = None
+        if self._unsub_refetch:
+            self._unsub_refetch()
+        self._unsub_refetch = None
+        if self._unsub_events_updated:
+            self._unsub_events_updated()
+        self._unsub_events_updated = None
 
     @callback
     def _listen_next_calendar_event(self) -> None:
         """Set up the calendar event listener."""
-        if not self._events:
+        if self._detached or not self._events:
             return
 
         _LOGGER.debug(
@@ -273,7 +357,8 @@ class CalendarEventListener:
 
     def _dispatch_events(self, now: dt.datetime) -> None:
         """Dispatch all events that are eligible to fire."""
-        while self._events and self._events[0].trigger_time <= now:
+        now_utc = dt_util.as_utc(now)
+        while self._events and self._events[0].trigger_time_utc <= now_utc:
             queued_event = self._events.pop(0)
             _LOGGER.debug("Dispatching event: %s", queued_event.event)
             payload = {
@@ -285,18 +370,63 @@ class CalendarEventListener:
 
     async def _handle_refresh(self, now_utc: dt.datetime) -> None:
         """Handle core config update."""
-        now = dt_util.as_local(now_utc)
-        _LOGGER.debug("Refresh events @ %s", now)
-        # Dispatch any eligible events in the boundary case where refresh
-        # fires before the calendar event.
-        self._dispatch_events(now)
-        self._clear_event_listener()
-        self._timespan = self._timespan.next_upcoming(now, UPDATE_INTERVAL)
-        try:
-            self._events.extend(await self._fetcher(self._timespan))
-        except HomeAssistantError as ex:
-            _LOGGER.error("Calendar trigger failed to fetch events: %s", ex)
-        self._listen_next_calendar_event()
+        async with self._lock:
+            # The listener may have been detached while this waited for the lock
+            if self._detached:
+                return
+            # The new window is read now, a pending refetch would read it again
+            if self._unsub_refetch:
+                self._unsub_refetch()
+                self._unsub_refetch = None
+            now = dt_util.as_local(now_utc)
+            _LOGGER.debug("Refresh events @ %s", now)
+            # Dispatch any eligible events in the boundary case where refresh
+            # fires before the calendar event.
+            self._dispatch_events(now)
+            self._clear_event_listener()
+            self._timespan = self._timespan.next_upcoming(now, UPDATE_INTERVAL)
+            try:
+                self._events.extend(await self._fetcher(self._timespan))
+            except HomeAssistantError as ex:
+                _LOGGER.error("Calendar trigger failed to fetch events: %s", ex)
+            self._listen_next_calendar_event()
+
+    @callback
+    def _async_events_updated(self) -> None:
+        """Fetch the events of the calendar again soon, after it reported changes."""
+        # Reports during the cooldown, or while a refetch waits, share one fetch
+        if self._unsub_refetch is None:
+            self._unsub_refetch = async_call_later(
+                self._hass, EVENT_LISTENER_DEBOUNCE_COOLDOWN, self._handle_refetch
+            )
+
+    async def _handle_refetch(self, _now_utc: dt.datetime) -> None:
+        """Fetch the events of the calendar in the window again."""
+        async with self._lock:
+            # A refresh read the window meanwhile, or the listener was detached
+            if self._unsub_refetch is None:
+                return
+            # A report from here on schedules another fetch
+            self._unsub_refetch = None
+            try:
+                events = await self._fetcher(self._timespan)
+            except HomeAssistantError as ex:
+                _LOGGER.debug("Calendar trigger failed to fetch events: %s", ex)
+                return
+            if self._detached:
+                return
+            now = dt_util.now()
+            # Events that are due fire before the queue is replaced
+            self._dispatch_events(now)
+            self._clear_event_listener()
+            # Every event still queued is in the window that was fetched
+            now_utc = dt_util.as_utc(now)
+            self._events = [
+                queued_event
+                for queued_event in events
+                if queued_event.trigger_time_utc > now_utc
+            ]
+            self._listen_next_calendar_event()
 
 
 class TargetCalendarEventListener(TargetEntityChangeTracker):
@@ -329,7 +459,7 @@ class TargetCalendarEventListener(TargetEntityChangeTracker):
         }
 
         self._pending_listener_task: asyncio.Task[None] | None = None
-        self._calendar_event_listener: CalendarEventListener | None = None
+        self._calendar_event_listeners: list[CalendarEventListener] = []
 
     @callback
     @override
@@ -344,19 +474,34 @@ class TargetCalendarEventListener(TargetEntityChangeTracker):
     async def _start_listening(self, tracked_entities: set[str]) -> None:
         """Start listening for calendar events."""
         _LOGGER.debug("Tracking events for calendars: %s", tracked_entities)
-        if self._calendar_event_listener:
-            self._calendar_event_listener.async_detach()
-        self._calendar_event_listener = CalendarEventListener(
-            self._hass,
-            self._run_action,
-            self._trigger_data,
-            queued_event_fetcher(
-                event_fetcher(self._hass, tracked_entities),
+        self._detach_listeners()
+        self._calendar_event_listeners = [
+            CalendarEventListener(
+                self._hass,
+                self._run_action,
+                self._trigger_data,
+                entity_id,
                 self._event_type,
                 self._offset,
-            ),
-        )
-        await self._calendar_event_listener.async_attach()
+            )
+            for entity_id in tracked_entities
+        ]
+        try:
+            await asyncio.gather(
+                *(
+                    listener.async_attach()
+                    for listener in self._calendar_event_listeners
+                )
+            )
+        except HomeAssistantError as ex:
+            _LOGGER.error("Calendar trigger failed to fetch events: %s", ex)
+
+    @callback
+    def _detach_listeners(self) -> None:
+        """Detach all calendar event listeners."""
+        for listener in self._calendar_event_listeners:
+            listener.async_detach()
+        self._calendar_event_listeners = []
 
     @override
     def _unsubscribe(self) -> None:
@@ -365,9 +510,7 @@ class TargetCalendarEventListener(TargetEntityChangeTracker):
         if self._pending_listener_task:
             self._pending_listener_task.cancel()
             self._pending_listener_task = None
-        if self._calendar_event_listener:
-            self._calendar_event_listener.async_detach()
-            self._calendar_event_listener = None
+        self._detach_listeners()
 
 
 class SingleEntityEventTrigger(Trigger):
@@ -381,10 +524,10 @@ class SingleEntityEventTrigger(Trigger):
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _SINGLE_ENTITY_EVENT_OPTIONS_SCHEMA
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     @classmethod
     @override
@@ -425,9 +568,9 @@ class SingleEntityEventTrigger(Trigger):
             self._hass,
             run_action,
             trigger_data,
-            queued_event_fetcher(
-                event_fetcher(self._hass, {entity_id}), event_type, offset
-            ),
+            entity_id,
+            event_type,
+            offset,
         )
         await listener.async_attach()
         return listener.async_detach
@@ -466,11 +609,6 @@ class EventTrigger(Trigger):
         """Attach a trigger."""
 
         offset = self._options[CONF_OFFSET]
-        offset_type = self._options[CONF_OFFSET_TYPE]
-
-        if offset_type == OFFSET_TYPE_BEFORE:
-            offset = -offset
-
         target_selection = TargetSelection(self._target)
         if not target_selection.has_any_target:
             raise HomeAssistantError(f"No target defined in {self._target}")

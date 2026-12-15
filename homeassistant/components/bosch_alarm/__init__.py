@@ -3,6 +3,8 @@
 from ssl import SSLError
 
 from bosch_alarm_mode2 import Panel
+from bosch_alarm_mode2.const import PANEL_FAMILY
+from yarl import URL
 
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_PASSWORD, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
@@ -20,6 +22,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS: list[Platform] = [
     Platform.ALARM_CONTROL_PANEL,
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
@@ -62,16 +65,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -
 
     mac = entry.data.get(CONF_MAC)
 
-    device_registry.async_get_or_create_device(
+    # B and G series panels have no web interface.
+    configuration_url = (
+        None
+        if panel.model.family in (PANEL_FAMILY.B_SERIES, PANEL_FAMILY.G_SERIES)
+        else URL.build(scheme="https", host=entry.data[CONF_HOST])
+    )
+
+    device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        device_info=dr.DeviceInfo(
-            connections={(CONNECTION_NETWORK_MAC, mac)} if mac else set(),
-            identifiers={(DOMAIN, entry.unique_id or entry.entry_id)},
-            name=f"Bosch {panel.model.name}",
-            manufacturer="Bosch Security Systems",
-            model=panel.model.name,
-            sw_version=panel.firmware_version,
-        ),
+        configuration_url=configuration_url,
+        connections={(CONNECTION_NETWORK_MAC, mac)} if mac else set(),
+        identifiers={(DOMAIN, entry.unique_id or entry.entry_id)},
+        name=f"Bosch {panel.model.name}",
+        manufacturer="Bosch Security Systems",
+        model=panel.model.name,
+        sw_version=panel.firmware_version,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

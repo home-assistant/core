@@ -4,13 +4,25 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate
 
+from aiohttp import ClientError
 from aiohttp.web_exceptions import HTTPException
 from apyhiveapi import Auth, Hive
-from apyhiveapi.helper.hive_exceptions import HiveReauthRequired
+from apyhiveapi.helper.hive_exceptions import (
+    HiveApiError,
+    HiveFailedToRefreshTokens,
+    HiveInvalidDeviceAuthentication,
+    HiveReauthRequired,
+    HiveRefreshTokenExpired,
+    NoApiToken,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers import (
     aiohttp_client,
     config_validation as cv,
@@ -49,7 +61,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> None
         raise ConfigEntryNotReady(
             f"Could not connect to the internet: {error}"
         ) from error
-    except HiveReauthRequired as err:
+    except (HiveReauthRequired, HiveInvalidDeviceAuthentication) as err:
         raise ConfigEntryAuthFailed from err
 
     hub_data = devices["parent"][0]
@@ -58,16 +70,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> None
         connections.add((dr.CONNECTION_NETWORK_MAC, mac))
 
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create_device(
+    device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        device_info=dr.DeviceInfo(
-            identifiers={(DOMAIN, hub_data["device_id"])},
-            connections=connections,
-            name=hub_data["hiveName"],
-            model=hub_data["deviceData"]["model"],
-            sw_version=hub_data["deviceData"]["version"],
-            manufacturer=hub_data["deviceData"]["manufacturer"],
-        ),
+        identifiers={(DOMAIN, hub_data["device_id"])},
+        connections=connections,
+        name=hub_data["hiveName"],
+        model=hub_data["deviceData"]["model"],
+        sw_version=hub_data["deviceData"]["version"],
+        manufacturer=hub_data["deviceData"]["manufacturer"],
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -101,7 +111,23 @@ def refresh_system[_HiveEntityT: HiveEntity, **_P](
 
     @wraps(func)
     async def wrapper(self: _HiveEntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
-        await func(self, *args, **kwargs)
+        try:
+            await func(self, *args, **kwargs)
+        except (
+            ClientError,
+            HiveApiError,
+            HiveFailedToRefreshTokens,
+            HiveInvalidDeviceAuthentication,
+            HiveReauthRequired,
+            HiveRefreshTokenExpired,
+            HTTPException,
+            NoApiToken,
+            TimeoutError,
+        ) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+            ) from err
         async_dispatcher_send(self.hass, DOMAIN)
 
     return wrapper

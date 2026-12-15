@@ -20,20 +20,9 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lock import (
-    DOMAIN as LOCK_DOMAIN,
-    SERVICE_LOCK,
-    SERVICE_OPEN,
-    SERVICE_UNLOCK,
-    LockState,
-)
+from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.webhook import async_generate_url
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -66,9 +55,9 @@ async def test_lock_service_calls(
 
     await hass.services.async_call(
         LOCK_DOMAIN,
-        SERVICE_LOCK,
+        LockService.LOCK,
         {
-            ATTR_ENTITY_ID: "lock.lock_1a2b",
+            TargetKey.ENTITY_ID: "lock.lock_1a2b",
         },
         blocking=True,
     )
@@ -81,9 +70,9 @@ async def test_lock_service_calls(
 
     await hass.services.async_call(
         LOCK_DOMAIN,
-        SERVICE_UNLOCK,
+        LockService.UNLOCK,
         {
-            ATTR_ENTITY_ID: "lock.lock_1a2b",
+            TargetKey.ENTITY_ID: "lock.lock_1a2b",
         },
         blocking=True,
     )
@@ -96,9 +85,9 @@ async def test_lock_service_calls(
 
     await hass.services.async_call(
         LOCK_DOMAIN,
-        SERVICE_OPEN,
+        LockService.OPEN,
         {
-            ATTR_ENTITY_ID: "lock.lock_1a2b",
+            TargetKey.ENTITY_ID: "lock.lock_1a2b",
         },
         blocking=True,
     )
@@ -139,14 +128,14 @@ async def test_lock_without_pullspring(
         ServiceNotSupported,
         match=(
             "Entity lock.lock_2c3d does not support action"
-            f" {LOCK_DOMAIN}.{SERVICE_OPEN}"
+            f" {LOCK_DOMAIN}.{LockService.OPEN}"
         ),
     ):
         await hass.services.async_call(
             LOCK_DOMAIN,
-            SERVICE_OPEN,
+            LockService.OPEN,
             {
-                ATTR_ENTITY_ID: "lock.lock_2c3d",
+                TargetKey.ENTITY_ID: "lock.lock_2c3d",
             },
             blocking=True,
         )
@@ -164,9 +153,9 @@ async def test_lock_errors(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             LOCK_DOMAIN,
-            SERVICE_LOCK,
+            LockService.LOCK,
             {
-                ATTR_ENTITY_ID: "lock.lock_1a2b",
+                TargetKey.ENTITY_ID: "lock.lock_1a2b",
             },
             blocking=True,
         )
@@ -176,9 +165,9 @@ async def test_lock_errors(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             LOCK_DOMAIN,
-            SERVICE_UNLOCK,
+            LockService.UNLOCK,
             {
-                ATTR_ENTITY_ID: "lock.lock_1a2b",
+                TargetKey.ENTITY_ID: "lock.lock_1a2b",
             },
             blocking=True,
         )
@@ -188,9 +177,9 @@ async def test_lock_errors(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             LOCK_DOMAIN,
-            SERVICE_OPEN,
+            LockService.OPEN,
             {
-                ATTR_ENTITY_ID: "lock.lock_1a2b",
+                TargetKey.ENTITY_ID: "lock.lock_1a2b",
             },
             blocking=True,
         )

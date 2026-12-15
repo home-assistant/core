@@ -2,7 +2,7 @@
 
 import copy
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -16,6 +16,7 @@ from zwave_js_server.const import CommandClass
 from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
+from homeassistant.components.zwave_js.const import DOMAIN
 from homeassistant.components.zwave_js.diagnostics import (
     REDACTED,
     ZwaveValueMatcher,
@@ -25,6 +26,7 @@ from homeassistant.components.zwave_js.helpers import (
     get_device_id,
     get_value_id_from_unique_id,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -149,6 +151,26 @@ async def test_device_diagnostics_error(
         await async_get_device_diagnostics(hass, integration, device)
 
 
+async def test_device_diagnostics_device_kept_after_node_replace(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test device diagnostics of a device kept after a node replace raises."""
+    # The device of the replaced node only keeps its hardware identifier.
+    kept_device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={
+            (DOMAIN, f"{get_device_id(client.driver, multisensor_6)[1]}-0:0:0")
+        },
+    )
+
+    with pytest.raises(ValueError, match="can't be found"):
+        await async_get_device_diagnostics(hass, integration, kept_device)
+
+
 async def test_empty_zwave_value_matcher() -> None:
     """Test empty ZwaveValueMatcher is invalid."""
     with pytest.raises(ValueError):
@@ -269,3 +291,34 @@ async def test_device_diagnostics_secret_value(
     diagnostics_node_state = cast(dict[str, Any], diagnostics_data["state"])
     test_value = _find_ultraviolet_val(diagnostics_node_state)
     assert test_value["value"] == REDACTED
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SENSOR]])
+async def test_device_diagnostics_includes_child_device_entities(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client,
+    climate_heatit_z_trm3,
+    integration,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test device diagnostics includes entities on endpoint child devices.
+
+    When a node has labeled, colliding endpoints, those entities live on endpoint child
+    devices. They must still appear in the node device's diagnostics dump.
+    """
+    node_device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, climate_heatit_z_trm3), integration.entry_id
+    )
+    assert node_device
+
+    diagnostics_data = await get_diagnostics_for_device(
+        hass, hass_client, integration, node_device
+    )
+
+    diagnostics_entities = cast(list[dict[str, Any]], diagnostics_data["entities"])
+    entity_ids = [e["entity_id"] for e in diagnostics_entities]
+    # The air temperature sensors living on endpoint child devices appear in the dump.
+    assert "sensor.floor_thermostat_room_sensor_air_temperature" in entity_ids
+    assert "sensor.floor_thermostat_external_sensor_air_temperature" in entity_ids
+    assert "sensor.floor_thermostat_floor_sensor_air_temperature" in entity_ids

@@ -19,7 +19,6 @@ from homeassistant.components.mqtt import (
     async_subscribe_topics,
     async_unsubscribe_topics,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceRegistry
@@ -31,11 +30,16 @@ from .const import (
     DATA_UNSUB,
     PLATFORMS,
 )
+from .coordinator import (
+    TasmotaConfigEntry,
+    TasmotaData,
+    TasmotaLatestReleaseUpdateCoordinator,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> None:
     """Set up Tasmota from a config entry."""
     hass.data[DATA_UNSUB] = []
 
@@ -63,6 +67,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     device_registry = dr.async_get(hass)
 
+    entry.runtime_data = TasmotaData(
+        coordinator=TasmotaLatestReleaseUpdateCoordinator(hass, entry),
+        mqtt_client=tasmota_mqtt,
+    )
+
     async def async_discover_device(config: TasmotaDeviceConfig, mac: str) -> None:
         """Discover and add a Tasmota device."""
         await async_setup_device(
@@ -77,7 +86,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: TasmotaConfigEntry) -> None:
     """Unload a config entry."""
 
     # cleanup platforms
@@ -102,7 +111,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def _remove_device(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     mac: str,
     tasmota_mqtt: TasmotaMQTTClient,
     device_registry: DeviceRegistry,
@@ -121,22 +130,20 @@ async def _remove_device(
 
 def _update_device(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     config: TasmotaDeviceConfig,
     device_registry: DeviceRegistry,
 ) -> None:
     """Add or update device registry."""
     _LOGGER.debug("Adding or updating tasmota device %s", config[CONF_MAC])
-    device_registry.async_get_or_create_device(
+    device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id,
-        device_info=dr.DeviceInfo(
-            configuration_url=f"http://{config[CONF_IP]}/",
-            connections={(CONNECTION_NETWORK_MAC, config[CONF_MAC])},
-            manufacturer=config[CONF_MANUFACTURER],
-            model=config[CONF_MODEL],
-            name=config[CONF_NAME],
-            sw_version=config[CONF_SW_VERSION],
-        ),
+        configuration_url=f"http://{config[CONF_IP]}/",
+        connections={(CONNECTION_NETWORK_MAC, config[CONF_MAC])},
+        manufacturer=config[CONF_MANUFACTURER],
+        model=config[CONF_MODEL],
+        name=config[CONF_NAME],
+        sw_version=config[CONF_SW_VERSION],
     )
 
 
@@ -144,7 +151,7 @@ async def async_setup_device(
     hass: HomeAssistant,
     mac: str,
     config: TasmotaDeviceConfig,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     tasmota_mqtt: TasmotaMQTTClient,
     device_registry: DeviceRegistry,
 ) -> None:
@@ -156,7 +163,9 @@ async def async_setup_device(
 
 
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.AnyDeviceEntry
+    hass: HomeAssistant,
+    config_entry: TasmotaConfigEntry,
+    device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove Tasmota config entry from a device."""
     if not isinstance(device_entry, dr.DeviceEntry):

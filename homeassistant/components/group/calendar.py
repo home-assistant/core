@@ -9,13 +9,15 @@ import probatio
 from homeassistant.components.calendar import (
     DOMAIN as CALENDAR_DOMAIN,
     PLATFORM_SCHEMA as CALENDAR_PLATFORM_SCHEMA,
+    SIGNAL_CALENDAR_EVENTS_UPDATED,
     CalendarEntity,
     CalendarEvent,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, CONF_ENTITIES, CONF_NAME, CONF_UNIQUE_ID
+from homeassistant.const import CONF_ENTITIES, CONF_NAME, CONF_UNIQUE_ID
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
@@ -25,6 +27,7 @@ from homeassistant.helpers.event import async_track_state_report_event
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
+from .const import GroupEntityStateAttribute
 from .entity import GroupEntity
 
 DEFAULT_NAME = "Calendar group"
@@ -118,9 +121,12 @@ class CalendarGroup(GroupEntity, CalendarEntity):
         """Initialize a calendar group."""
         self._entity_ids = entity_ids
         self._attr_name = name
-        self._attr_extra_state_attributes = {ATTR_ENTITY_ID: entity_ids}
+        self._attr_extra_state_attributes = {
+            GroupEntityStateAttribute.ENTITY_ID: entity_ids
+        }
         self._attr_unique_id = unique_id
         self._member_events: list[CalendarEvent] = []
+        self._passing_on_report = False
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -141,6 +147,26 @@ class CalendarGroup(GroupEntity, CalendarEntity):
                 self.hass, self._entity_ids, async_member_reported
             )
         )
+        for entity_id in set(self._entity_ids):
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass,
+                    SIGNAL_CALENDAR_EVENTS_UPDATED.format(entity_id),
+                    self._async_member_events_updated,
+                )
+            )
+
+    @callback
+    def _async_member_events_updated(self) -> None:
+        """Pass on that the events of a member have changed."""
+        # Stops a report coming back around a cycle of nested groups
+        if self._passing_on_report:
+            return
+        self._passing_on_report = True
+        try:
+            self.async_update_event_listeners()
+        finally:
+            self._passing_on_report = False
 
     @property
     @override

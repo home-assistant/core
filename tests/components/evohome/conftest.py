@@ -1,6 +1,7 @@
 """Fixtures and helpers for the evohome tests."""
 
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta, timezone
 from http import HTTPMethod
 from typing import Any
@@ -129,6 +130,20 @@ def mock_make_request(install: str) -> Callable:
     return make_request
 
 
+@contextmanager
+def mock_evohome_api(install: str) -> Iterator[None]:
+    """Mock the vendor's web API (authentication and GETs) for an installation."""
+
+    with (
+        patch(
+            "evohomeasync2.auth.CredentialsManagerBase._post_request",
+            mock_post_request(install),
+        ),
+        patch("_evohome.auth.AbstractAuth._make_request", mock_make_request(install)),
+    ):
+        yield
+
+
 @pytest.fixture
 def config() -> ConfigType:
     "Return a default/minimal configuration."
@@ -162,14 +177,8 @@ async def setup_evohome(
     dt_util.set_default_time_zone(timezone(timedelta(minutes=utc_offset)))
 
     with (
-        # patch("homeassistant.components.evohome.ec1.EvohomeClient",
-        #       return_value=None),
         patch("homeassistant.components.evohome.ec2.EvohomeClient") as mock_client,
-        patch(
-            "evohomeasync2.auth.CredentialsManagerBase._post_request",
-            mock_post_request(install),
-        ),
-        patch("_evohome.auth.AbstractAuth._make_request", mock_make_request(install)),
+        mock_evohome_api(install),
     ):
         evo: EvohomeClient | None = None
 
@@ -210,45 +219,26 @@ async def evohome(
         yield mock_client
 
 
-def _tcs_for_config(evo: EvohomeClient, config: ConfigType) -> ControlSystem:
+@pytest.fixture
+def tcs(evohome: MagicMock, config: ConfigType) -> ControlSystem:
     """Return the TCS of the configured location."""
 
+    evo: EvohomeClient = evohome.return_value
     tcs = evo.locations[config.get("location_idx", 0)].tcs
     assert tcs is not None, "Fixture has no TCS"
     return tcs
 
 
 @pytest.fixture
-def tcs(evohome: MagicMock, config: ConfigType) -> ControlSystem:
-    """Return the TCS of the configured location."""
-
-    return _tcs_for_config(evohome.return_value, config)
-
-
-@pytest.fixture
-def ctl_id(
-    evohome: MagicMock,
-    config: ConfigType,
-    entity_id: Callable[[Platform, str], str],
-) -> str:
+def ctl_id(tcs: ControlSystem, entity_id: Callable[[Platform, str], str]) -> str:
     """Return the entity_id of evohome's controller (a Climate entity)."""
-
-    evo: EvohomeClient = evohome.return_value
-    tcs = _tcs_for_config(evo, config)
 
     return entity_id(Platform.CLIMATE, tcs.id)
 
 
 @pytest.fixture
-def zone_id(
-    evohome: MagicMock,
-    config: ConfigType,
-    entity_id: Callable[[Platform, str], str],
-) -> str:
+def zone_id(tcs: ControlSystem, entity_id: Callable[[Platform, str], str]) -> str:
     """Return the entity_id of evohome's first zone (a Climate entity)."""
-
-    evo: EvohomeClient = evohome.return_value
-    tcs = _tcs_for_config(evo, config)
 
     zone: Zone = tcs.zones[0]
 
@@ -256,15 +246,10 @@ def zone_id(
 
 
 @pytest.fixture
-def dhw_id(
-    evohome: MagicMock,
-    config: ConfigType,
-    entity_id: Callable[[Platform, str], str],
-) -> str:
+def dhw_id(tcs: ControlSystem, entity_id: Callable[[Platform, str], str]) -> str:
     """Return the entity_id of Evohome's DHW controller (a WaterHeater entity)."""
 
-    evo: EvohomeClient = evohome.return_value
-    dhw: HotWater | None = _tcs_for_config(evo, config).hotwater
+    dhw: HotWater | None = tcs.hotwater
 
     assert dhw is not None, "Fixture has no DHW zone"
 

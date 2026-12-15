@@ -74,11 +74,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> None
         entry.data[CONF_REFRESH_TOKEN],
     )
 
+    @callback
+    def _async_save_refresh_token(refresh_token: str) -> None:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_REFRESH_TOKEN: refresh_token}
+        )
+
+    def _save_refresh_token(refresh_token: str) -> None:
+        hass.add_job(_async_save_refresh_token, refresh_token)
+
     def create_tado_instance() -> tuple[Tado, str]:
         """Create a Tado instance with a previously obtained refresh token."""
         tado = Tado(
             saved_refresh_token=entry.data[CONF_REFRESH_TOKEN],
             user_agent=f"{APPLICATION_NAME}/{HA_VERSION}",
+            token_update_callback=_save_refresh_token,
         )
         return tado, tado.device_activation_status()
 
@@ -104,16 +114,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> None
     for device in coordinator.data["device"].values():
         if device["deviceType"] in TADO_BRIDGE_MODELS:
             _LOGGER.debug("Pre-registering Tado bridge: %s", device["shortSerialNo"])
-            device_registry.async_get_or_create_device(
+            device_registry.async_get_or_create(
                 config_entry_id=entry.entry_id,
-                device_info=dr.DeviceInfo(
-                    identifiers={(DOMAIN, device["shortSerialNo"])},
-                    manufacturer="Tado",
-                    model=device["deviceType"],
-                    name=device["serialNo"],
-                    sw_version=device["currentFwVersion"],
-                    configuration_url=f"https://app.tado.com/en/main/settings/rooms-and-devices/device/{device['serialNo']}",
-                ),
+                identifiers={(DOMAIN, device["shortSerialNo"])},
+                manufacturer="Tado",
+                model=device["deviceType"],
+                name=device["serialNo"],
+                sw_version=device["currentFwVersion"],
+                configuration_url=f"https://app.tado.com/en/main/settings/rooms-and-devices/device/{device['serialNo']}",
             )
 
     entry.runtime_data = coordinator
