@@ -20,13 +20,17 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.datetime import ATTR_DATETIME, DOMAIN as DATETIME_DOMAIN
+from homeassistant.components.datetime import (
+    DOMAIN as DATETIME_DOMAIN,
+    DateTimeService,
+    DateTimeServiceArgument,
+)
 from homeassistant.components.engie_be.const import (
     DOMAIN,
     RELATIONS_SCAN_INTERVAL,
     VEHICLES_SCAN_INTERVAL,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -88,8 +92,11 @@ async def test_set_value(
 
     await hass.services.async_call(
         DATETIME_DOMAIN,
-        "set_value",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_DATETIME: new_departure.isoformat()},
+        DateTimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
+        },
         blocking=True,
     )
 
@@ -129,8 +136,11 @@ async def test_set_value_keeps_settings_changed_since_last_poll(
 
     await hass.services.async_call(
         DATETIME_DOMAIN,
-        "set_value",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_DATETIME: new_departure.isoformat()},
+        DateTimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
+        },
         blocking=True,
     )
 
@@ -172,8 +182,11 @@ async def test_set_value_vehicle_removed_during_write(
 
     await hass.services.async_call(
         DATETIME_DOMAIN,
-        "set_value",
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_DATETIME: new_departure.isoformat()},
+        DateTimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -209,10 +222,10 @@ async def test_set_value_without_active_session(
     with pytest.raises(HomeAssistantError, match="no active Smart Charge session"):
         await hass.services.async_call(
             DATETIME_DOMAIN,
-            "set_value",
+            DateTimeService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_DATETIME: (NOW + timedelta(days=1)).isoformat(),
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                DateTimeServiceArgument.DATETIME: (NOW + timedelta(days=1)).isoformat(),
             },
             blocking=True,
         )
@@ -232,10 +245,12 @@ async def test_set_value_too_far(
     with pytest.raises(ServiceValidationError, match="at most 7 days"):
         await hass.services.async_call(
             DATETIME_DOMAIN,
-            "set_value",
+            DateTimeService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_DATETIME: (NOW + timedelta(days=7, hours=1)).isoformat(),
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                DateTimeServiceArgument.DATETIME: (
+                    NOW + timedelta(days=7, hours=1)
+                ).isoformat(),
             },
             blocking=True,
         )
@@ -279,10 +294,10 @@ async def test_set_value_error(
     with pytest.raises(HomeAssistantError, match=message):
         await hass.services.async_call(
             DATETIME_DOMAIN,
-            "set_value",
+            DateTimeService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_DATETIME: (NOW + timedelta(days=1)).isoformat(),
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                DateTimeServiceArgument.DATETIME: (NOW + timedelta(days=1)).isoformat(),
             },
             blocking=True,
         )
