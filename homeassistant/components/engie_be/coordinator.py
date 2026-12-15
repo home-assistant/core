@@ -86,7 +86,10 @@ def _raise_update_errors() -> Iterator[None]:
 def _raise_action_errors(
     hass: HomeAssistant, config_entry: EngieBeConfigEntry
 ) -> Iterator[None]:
-    """Turn client errors of a user action into the matching Home Assistant errors."""
+    """Turn client errors of a user action into the matching Home Assistant errors.
+
+    Start reauth when the login has expired instead of waiting for the next poll.
+    """
     try:
         yield
     except EngieBeAuthenticationError as err:
