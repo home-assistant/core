@@ -14,6 +14,7 @@ from .const import (
     CHAR_COLOR_TEMPERATURE,
     CHAR_HUE,
     CHAR_SATURATION,
+    COLOR_ONLY_CHARS,
     DATA_LIGHT_COMMANDS,
 )
 
@@ -31,9 +32,6 @@ POWER_CONFIRM_TIMEOUT = 15
 
 # Twice the polling interval of lights: an early curve point relights the light.
 CURVE_HOLD_AFTER_OFF = 60
-
-# Characteristics that only describe colour, never on/off intent.
-COLOR_ONLY_CHARS = {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
 
 
 @dataclass

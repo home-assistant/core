@@ -56,6 +56,7 @@ from .const import (
     CHAR_HUE,
     CHAR_ON,
     CHAR_SATURATION,
+    COLOR_ONLY_CHARS,
     CONF_ADAPTIVE_LIGHTING,
     CONF_FLOOR_RGB_COLOR,
     CONF_MAX_COLOR_TEMP_KELVIN,
@@ -66,7 +67,7 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_LIGHTBULB,
 )
-from .light_commands import COLOR_ONLY_CHARS, LightCommand, async_get_light_command_slot
+from .light_commands import LightCommand, async_get_light_command_slot
 from .util import get_min_max
 
 if TYPE_CHECKING:

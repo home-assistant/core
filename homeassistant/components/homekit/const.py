@@ -291,6 +291,9 @@ CHAR_VOLUME_SELECTOR = "VolumeSelector"
 CHAR_VOLUME_CONTROL_TYPE = "VolumeControlType"
 
 
+# Characteristics that only describe colour, never on/off intent.
+COLOR_ONLY_CHARS = {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
+
 # #### Properties ####
 PROP_MAX_VALUE = "maxValue"
 PROP_MIN_VALUE = "minValue"
