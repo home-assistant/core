@@ -1,6 +1,6 @@
 """Test for a Home Assistant bridge that changes light features at runtime."""
 
-from homeassistant.components.light import ATTR_SUPPORTED_COLOR_MODES, ColorMode
+from homeassistant.components.light import ColorMode, LightEntityCapabilityAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -26,7 +26,9 @@ async def test_light_add_feature_at_runtime(
     assert light.unique_id == "00:00:00:00:00:00_3982136094_608"
 
     light_state = hass.states.get("light.laundry_smoke_ed78")
-    assert light_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
+    assert light_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
 
     light = entity_registry.async_get("light.laundry_smoke_ed78")
     assert light.unique_id == "00:00:00:00:00:00_3982136094_608"
@@ -38,7 +40,9 @@ async def test_light_add_feature_at_runtime(
     await device_config_changed(hass, accessories)
 
     light_state = hass.states.get("light.laundry_smoke_ed78")
-    assert light_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert light_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [
         ColorMode.COLOR_TEMP,
         ColorMode.HS,
     ]

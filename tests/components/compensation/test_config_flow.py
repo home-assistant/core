@@ -20,19 +20,18 @@ from homeassistant.components.compensation.const import (
     DOMAIN,
 )
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     CONF_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_DEVICE_CLASS,
     CONF_ENTITY_ID,
     CONF_NAME,
     CONF_UNIT_OF_MEASUREMENT,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -220,6 +219,15 @@ async def test_options_flow(
     # The reloaded sensor picks up the existing source state without a new change
     state = hass.states.get("sensor.my_compensation")
     assert state.state == "10.0"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )

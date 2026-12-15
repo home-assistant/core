@@ -1,6 +1,7 @@
 """Provide functionality to keep track of devices."""
 
 from collections.abc import Collection
+from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Any, final, override
 
@@ -31,13 +32,10 @@ from homeassistant.helpers.entity import CalculatedState, Entity, EntityDescript
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.loader import async_suggest_report_issue
+from homeassistant.util.signal_type import SignalType
 
 from .const import (
-    ATTR_HOST_NAME,
-    ATTR_IP,
-    ATTR_MAC,
     CONF_ASSOCIATED_ZONE,
-    CONNECTED_DEVICE_REGISTERED,
     DOMAIN,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
@@ -50,9 +48,23 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class ConnectedDeviceData:
+    """Data of a connected device registered by a device tracker entity."""
+
+    ip: str
+    mac: str
+    host_name: str | None
+
+
+CONNECTED_DEVICE_REGISTERED = SignalType[ConnectedDeviceData](
+    "device_tracker_connected_device_registered"
+)
+
+
 @callback
 def _async_connected_device_registered(
-    hass: HomeAssistant, mac: str, ip_address: str | None, hostname: str | None
+    hass: HomeAssistant, mac: str, ip_address: str, hostname: str | None
 ) -> None:
     """Register a newly seen connected device.
 
@@ -63,11 +75,7 @@ def _async_connected_device_registered(
     async_dispatcher_send(
         hass,
         CONNECTED_DEVICE_REGISTERED,
-        {
-            ATTR_IP: ip_address,
-            ATTR_MAC: mac,
-            ATTR_HOST_NAME: hostname,
-        },
+        ConnectedDeviceData(ip=ip_address, mac=mac, host_name=hostname),
     )
 
 

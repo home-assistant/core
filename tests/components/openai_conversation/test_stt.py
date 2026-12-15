@@ -191,9 +191,14 @@ async def test_stt_process_audio_stream_api_error(
     """Test STT processing audio stream with API errors."""
     entity = hass.data[stt.DOMAIN].get_entity("stt.openai_stt")
     mock_create_transcription.side_effect = RateLimitError(
-        response=httpx2.Response(status_code=429, request=""),
+        response=httpx2.Response(
+            429,
+            request=httpx2.Request(
+                "POST", "https://api.openai.com/v1/audio/transcriptions"
+            ),
+        ),
         body=None,
-        message=None,
+        message="Rate limit exceeded",
     )
 
     metadata = stt.SpeechMetadata(

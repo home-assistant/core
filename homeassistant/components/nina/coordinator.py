@@ -87,7 +87,10 @@ class NINADataUpdateCoordinator(
             try:
                 await self._nina.update()
             except ApiError as err:
-                raise UpdateFailed(err) from err
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="update_failed",
+                ) from err
             return self._parse_data()
 
     @staticmethod

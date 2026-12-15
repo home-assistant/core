@@ -49,7 +49,10 @@ async def test_all_entities(
         # a gateway; this lets the channel link to the main via via_device.
         Fixture({"type:fhtMain"}, "vicare/FHTMain.json", gateway_id="fht_gateway"),
         Fixture(
-            {"type:fhtChannel"}, "vicare/FHTChannel.json", gateway_id="fht_gateway"
+            {"type:fhtChannel"},
+            "vicare/FHTChannel.json",
+            gateway_id="fht_gateway",
+            device_id="zigbee-################-2",
         ),
         Fixture({"type:virtual;smartRoomControl"}, "vicare/RoomControl.json"),
     ]

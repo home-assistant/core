@@ -4,6 +4,8 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiobambulab import (
+    Extruder,
+    ExtruderPosition,
     PrinterInfo,
     PrinterModel,
     PrinterState,
@@ -68,6 +70,8 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
     client = mock_bambu_lab_client_class.return_value
     client.serial = SERIAL_NUMBER
     client.available = True
+    client.supports_camera_images = False
+    client.camera_stream_url = None
     client.info = PrinterInfo(
         serial=SERIAL_NUMBER,
         model=PrinterModel.X1C,
@@ -82,8 +86,14 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
         remaining_minutes=73,
         current_layer=96,
         total_layers=240,
-        nozzle_temperature=220,
-        nozzle_target_temperature=220,
+        extruders=(
+            Extruder(
+                position=ExtruderPosition.RIGHT,
+                temperature=220,
+                target_temperature=220,
+                active=True,
+            ),
+        ),
         bed_temperature=60,
         bed_target_temperature=60,
         chamber_temperature=38,

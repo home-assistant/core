@@ -11,11 +11,11 @@ import pytest
 
 from homeassistant.components.homekit_controller.const import KNOWN_DEVICES
 from homeassistant.components.light import (
-    ATTR_COLOR_MODE,
-    ATTR_SUPPORTED_COLOR_MODES,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -173,9 +173,11 @@ async def test_switch_read_light_state_dimmer(
     # Initial state is that the light is off
     state = await helper.poll_and_get_state()
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.BRIGHTNESS
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Simulate that someone switched on the device in the real world not via HA
     state = await helper.async_update(
@@ -187,9 +189,13 @@ async def test_switch_read_light_state_dimmer(
     )
     assert state.state == "on"
     assert state.attributes["brightness"] == 255
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.BRIGHTNESS
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Simulate that device switched off in the real world not via HA
     state = await helper.async_update(
@@ -242,12 +248,12 @@ async def test_switch_read_light_state_hs(
     # Initial state is that the light is off
     state = await helper.poll_and_get_state()
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.HS,
     ]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Simulate that someone switched on the device in the real world not via HA
     state = await helper.async_update(
@@ -262,12 +268,12 @@ async def test_switch_read_light_state_hs(
     assert state.state == "on"
     assert state.attributes["brightness"] == 255
     assert state.attributes["hs_color"] == (4, 5)
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.HS,
     ]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Simulate that device switched off in the real world not via HA
     state = await helper.async_update(
@@ -290,12 +296,12 @@ async def test_switch_read_light_state_hs(
     assert state.state == "on"
     assert state.attributes["brightness"] == 255
     assert state.attributes["hs_color"] == (6, 7)
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP,
         ColorMode.HS,
     ]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_switch_push_light_state_hs(
@@ -344,9 +350,11 @@ async def test_switch_read_light_state_color_temp(
     # Initial state is that the light is off
     state = await helper.poll_and_get_state()
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     # Simulate that someone switched on the device in the real world not via HA
     state = await helper.async_update(
@@ -360,9 +368,13 @@ async def test_switch_read_light_state_color_temp(
     assert state.state == "on"
     assert state.attributes["brightness"] == 255
     assert state.attributes["color_temp_kelvin"] == 2500
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_switch_push_light_state_color_temp(

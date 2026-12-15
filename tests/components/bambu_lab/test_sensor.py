@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-from aiobambulab import PrintState
+from aiobambulab import Extruder, ExtruderPosition, PrintState
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -49,6 +49,69 @@ async def test_no_chamber_temperature(
 
     assert hass.states.get("sensor.x1_carbon_bed_temperature") is not None
     assert hass.states.get("sensor.x1_carbon_chamber_temperature") is None
+
+
+@pytest.fixture
+def mock_two_extruders(mock_bambu_lab_client: MagicMock) -> MagicMock:
+    """Return the client of a printer with two extruders, the right one printing."""
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        extruders=(
+            Extruder(position=ExtruderPosition.RIGHT, temperature=220, active=True),
+            Extruder(position=ExtruderPosition.LEFT, temperature=38),
+        ),
+    )
+    return mock_bambu_lab_client
+
+
+@pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
+@pytest.mark.usefixtures("mock_two_extruders")
+async def test_two_extruders(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a printer with two extruders has the sensors of each nozzle."""
+    with patch("homeassistant.components.bambu_lab._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_switching_nozzle(
+    hass: HomeAssistant,
+    mock_two_extruders: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test no nozzle is active while the printer switches between them."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_two_extruders.state = replace(
+        mock_two_extruders.state,
+        extruders=tuple(
+            replace(extruder, active=False)
+            for extruder in mock_two_extruders.state.extruders
+        ),
+    )
+    push_update(mock_two_extruders)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.x1_carbon_active_nozzle").state == STATE_UNKNOWN
+
+
+async def test_no_extruders(
+    hass: HomeAssistant,
+    mock_bambu_lab_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a printer that reports no extruders has no nozzle temperature."""
+    mock_bambu_lab_client.state = replace(mock_bambu_lab_client.state, extruders=())
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.x1_carbon_bed_temperature") is not None
+    assert hass.states.get("sensor.x1_carbon_nozzle_temperature") is None
 
 
 async def test_update(

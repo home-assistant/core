@@ -12,17 +12,11 @@ from yoto_api import Chapter, Track, YotoError
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_PLAY_MEDIA,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -73,11 +67,11 @@ async def test_entity_state(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PLAY, "resume"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next_track"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous_track"),
+        (MediaPlayerService.MEDIA_PLAY, "resume"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next_track"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous_track"),
     ],
 )
 async def test_playback_commands(
@@ -93,7 +87,7 @@ async def test_playback_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -341,18 +335,22 @@ async def test_browse_media_root_lists_cards_and_groups(
     assert [c["title"] for c in children] == ["Outer Space", "Bedtime"]
     assert children[0]["media_content_id"] == "yoto://card/card-test"
     assert children[0]["can_play"] is True
+    assert children[0]["thumbnail"] == "https://example.test/cover.jpg"
     assert children[1]["media_content_id"] == "yoto://group/group-test"
+    assert children[1]["thumbnail"] == "https://example.test/group.jpg"
     assert children[1]["can_play"] is False
     assert children[1]["can_expand"] is True
 
 
-@pytest.mark.usefixtures("mock_yoto_client")
 async def test_browse_group_lists_cards(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_yoto_client: MagicMock,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
     """Browsing a group lists its member cards."""
+    mock_yoto_client.groups["group-test"].image_url = None
+    mock_yoto_client.library["card-test"].cover_image_large = None
     await setup_integration(hass, mock_config_entry)
     client = await hass_ws_client()
 
@@ -370,9 +368,11 @@ async def test_browse_group_lists_cards(
     assert response["success"]
     result = response["result"]
     assert result["children_media_class"] == "album"
+    assert result["thumbnail"] == "/api/brands/integration/yoto/logo.png"
     children = result["children"]
     assert [c["title"] for c in children] == ["Outer Space"]
     assert children[0]["media_content_id"] == "yoto://card/card-test"
+    assert children[0]["thumbnail"] == "/api/brands/integration/yoto/logo.png"
 
 
 async def test_browse_group_skips_cards_missing_from_library(
@@ -686,10 +686,10 @@ async def test_browse_media_card_detail_failure_raises(
 @pytest.mark.parametrize(
     ("client_method", "service", "service_data"),
     [
-        pytest.param("pause", SERVICE_MEDIA_PAUSE, {}, id="playback"),
+        pytest.param("pause", MediaPlayerService.MEDIA_PAUSE, {}, id="playback"),
         pytest.param(
             "play_card",
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
                 "media_content_type": "music",
                 "media_content_id": "yoto://card/card-test",
@@ -714,6 +714,6 @@ async def test_command_error_raises(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             blocking=True,
         )

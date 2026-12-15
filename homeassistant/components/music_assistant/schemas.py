@@ -189,7 +189,7 @@ def queue_item_dict_from_mass_item(
     result = {
         ATTR_QUEUE_ITEM_ID: item.queue_item_id,
         ATTR_NAME: item.name,
-        ATTR_DURATION: item.duration,
+        ATTR_DURATION: int(item.duration) if item.duration is not None else None,
         ATTR_MEDIA_ITEM: (
             media_item_dict_from_mass_item(mass, item.media_item)
             if item.media_item

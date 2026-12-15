@@ -6,6 +6,7 @@ others.
 Note that the API used by this integration's client does not support cooling.
 """
 
+from datetime import timedelta
 import logging
 from typing import Final
 
@@ -38,6 +39,8 @@ from .services import async_setup_services
 from .storage import TokenManager
 
 _LOGGER = logging.getLogger(__name__)
+
+PLATFORMS: Final = (Platform.CLIMATE, Platform.BUTTON, Platform.WATER_HEATER)
 
 CONFIG_SCHEMA: Final = probatio.Schema(
     {
@@ -76,6 +79,51 @@ async def _async_first_refresh(
     return True
 
 
+async def _async_setup_account(
+    hass: HomeAssistant, username: str, password: str
+) -> EvoAccountCoordinator | None:
+    """Return the account's coordinator, after its first refresh, or None if it failed."""
+
+    token_manager = TokenManager(
+        hass, username, password, async_get_clientsession(hass)
+    )
+    coordinator = EvoAccountCoordinator(
+        hass,
+        _LOGGER,
+        ec2.EvohomeClient(token_manager),
+        name=f"{DOMAIN}_account_coordinator",
+        update_interval=SCAN_INTERVAL_DEFAULT,  # scan_interval is only for locations
+        client_v1=ec1.EvohomeClient(token_manager),
+    )
+    if not await _async_first_refresh(coordinator):
+        return None
+    return coordinator
+
+
+async def _async_setup_locations(
+    hass: HomeAssistant,
+    account: EvoAccountCoordinator,
+    locations: list[ec2.Location],
+    update_interval: timedelta,
+) -> list[EvoLocationCoordinator] | None:
+    """Return the locations' coordinators, after their first refresh, or None if one failed."""
+
+    coordinators: list[EvoLocationCoordinator] = []
+    for location in locations:
+        coordinator = EvoLocationCoordinator(
+            hass,
+            _LOGGER,
+            account,
+            location,
+            name=f"{DOMAIN}_location_coordinator_{location.id}",
+            update_interval=update_interval,
+        )
+        if not await _async_first_refresh(coordinator):
+            return None
+        coordinators.append(coordinator)
+    return coordinators
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Evohome integration."""
 
@@ -91,21 +139,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async_setup_services(hass)
 
-    token_manager = TokenManager(
-        hass,
-        config[DOMAIN][CONF_USERNAME],
-        config[DOMAIN][CONF_PASSWORD],
-        async_get_clientsession(hass),
+    account_coord = await _async_setup_account(
+        hass, config[DOMAIN][CONF_USERNAME], config[DOMAIN][CONF_PASSWORD]
     )
-    account_coord = EvoAccountCoordinator(
-        hass,
-        _LOGGER,
-        ec2.EvohomeClient(token_manager),
-        name=f"{DOMAIN}_account_coordinator",
-        update_interval=SCAN_INTERVAL_DEFAULT,  # scan_interval is only for locations
-        client_v1=ec1.EvohomeClient(token_manager),
-    )
-    if not await _async_first_refresh(account_coord):
+    if account_coord is None:
         return False
 
     locations = account_coord.client.locations
@@ -125,20 +162,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _LOGGER.error("Config error: location %s has no TCS", location.id)
         return False
 
-    location_coord = EvoLocationCoordinator(
-        hass,
-        _LOGGER,
-        account_coord,
-        location,
-        name=f"{DOMAIN}_location_coordinator_{location.id}",
-        update_interval=config[DOMAIN][CONF_SCAN_INTERVAL],
+    location_coords = await _async_setup_locations(
+        hass, account_coord, [location], config[DOMAIN][CONF_SCAN_INTERVAL]
     )
-    if not await _async_first_refresh(location_coord):
+    if location_coords is None:
         return False
 
-    hass.data[EVOHOME_DATA] = EvoData(account=account_coord, locations=[location_coord])
+    hass.data[EVOHOME_DATA] = EvoData(account=account_coord, locations=location_coords)
 
-    for platform in (Platform.CLIMATE, Platform.BUTTON, Platform.WATER_HEATER):
+    for platform in PLATFORMS:
         hass.async_create_task(async_load_platform(hass, platform, DOMAIN, {}, config))
 
     return True

@@ -848,3 +848,90 @@ async def test_pipeline_from_audio_stream_with_cloud_auth_fail(
     assert len(events) == 4  # run start, stt start, error, run end
     assert events[2].type == assist_pipeline.PipelineEventType.ERROR
     assert events[2].data["code"] == "cloud-auth-failed"
+
+
+@pytest.mark.parametrize("requires_external_vad", [True, False])
+@pytest.mark.usefixtures("init_components")
+async def test_pipeline_from_audio_stream_vad_only_when_used(
+    hass: HomeAssistant,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    requires_external_vad: bool,
+) -> None:
+    """Test voice activity detection only runs when it ends the command."""
+
+    async def audio_data():
+        yield make_10ms_chunk(b"part1")
+        yield make_10ms_chunk(b"part2")
+
+    with (
+        patch.object(
+            mock_stt_provider_entity,
+            "async_get_audio_processing",
+            return_value=stt.SpeechAudioProcessing(
+                requires_external_vad=requires_external_vad,
+                prefers_auto_gain_enabled=False,
+                prefers_noise_reduction_enabled=False,
+            ),
+        ),
+        patch(
+            "homeassistant.components.assist_pipeline.audio_enhancer.MicroVad"
+        ) as mock_micro_vad,
+    ):
+        mock_micro_vad.return_value.Process10ms.return_value = 0.0
+        await assist_pipeline.async_pipeline_from_audio_stream(
+            hass,
+            context=Context(),
+            event_callback=lambda event: None,
+            stt_metadata=stt.SpeechMetadata(
+                language="",
+                format=stt.AudioFormats.WAV,
+                codec=stt.AudioCodecs.PCM,
+                bit_rate=stt.AudioBitRates.BITRATE_16,
+                sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                channel=stt.AudioChannels.CHANNEL_MONO,
+            ),
+            stt_stream=audio_data(),
+            audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=True),
+        )
+
+    assert len(mock_stt_provider_entity.received) == 2
+    assert mock_micro_vad.return_value.Process10ms.call_count == (
+        2 if requires_external_vad else 0
+    )
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_pipeline_from_audio_stream_stt_timeout(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a timeout in the speech-to-text provider is reported as an error."""
+
+    events: list[assist_pipeline.PipelineEvent] = []
+
+    async def audio_data():
+        yield b"audio"
+
+    with patch.object(
+        mock_stt_provider_entity,
+        "async_process_audio_stream",
+        side_effect=TimeoutError,
+    ):
+        await assist_pipeline.async_pipeline_from_audio_stream(
+            hass,
+            context=Context(),
+            event_callback=events.append,
+            stt_metadata=stt.SpeechMetadata(
+                language="",
+                format=stt.AudioFormats.WAV,
+                codec=stt.AudioCodecs.PCM,
+                bit_rate=stt.AudioBitRates.BITRATE_16,
+                sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                channel=stt.AudioChannels.CHANNEL_MONO,
+            ),
+            stt_stream=audio_data(),
+            audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
+        )
+
+    assert len(events) == 4  # run start, stt start, error, run end
+    assert events[2].type == assist_pipeline.PipelineEventType.ERROR
+    assert events[2].data["code"] == "stt-stream-failed"
