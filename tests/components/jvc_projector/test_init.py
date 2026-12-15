@@ -1,8 +1,14 @@
 """Tests for JVC Projector config entry."""
 
+import errno
 from unittest.mock import AsyncMock
 
-from jvcprojector import JvcProjectorAuthError, JvcProjectorTimeoutError
+from jvcprojector import (
+    JvcProjectorAuthError,
+    JvcProjectorError,
+    JvcProjectorTimeoutError,
+)
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
@@ -75,19 +81,29 @@ async def test_disconnect_on_hass_stop(
     assert mock_device.disconnect.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        JvcProjectorTimeoutError,
+        JvcProjectorError,
+        OSError(errno.ENETUNREACH, "Network unreachable"),
+    ],
+)
 async def test_config_entry_connect_error(
     hass: HomeAssistant,
     mock_device: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    side_effect: Exception | type[Exception],
 ) -> None:
     """Test config entry with connect error."""
-    mock_device.connect.side_effect = JvcProjectorTimeoutError
+    mock_device.connect.side_effect = side_effect
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_device.disconnect.call_count == 1
 
 
 async def test_config_entry_auth_error(
