@@ -890,7 +890,7 @@ async def test_an_adaptive_point_is_published_once_to_the_subscribers(
     color_temp_iid = acc.char_color_temp.to_HAP()[HAP_REPR_IID]
 
     with patch.object(hk_driver, "publish") as publish:
-        acc.async_set_adaptive_color_temperature(300)
+        await _write_a_curve_point(hass, acc, 300)
 
     published = [
         call.args[0]
@@ -3981,6 +3981,40 @@ async def test_the_curve_does_not_switch_on_a_member_of_an_integration_group(
     assert not call_turn_on
 
 
+async def test_the_tile_keeps_its_temperature_when_the_point_is_not_sent(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """The Home app is only shown a temperature that goes to the light."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set("light.kitchen", STATE_OFF)
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    await asyncio.sleep(0)
+    shown = acc.char_color_temp.value
+
+    await _write_a_curve_point(hass, acc)
+
+    assert acc.char_color_temp.value == shown
+
+
+async def test_the_tile_keeps_its_temperature_when_a_waiting_point_is_dropped(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """A point that waits behind a call is shown only if it is sent."""
+    acc = await _setup_light(hass, hk_driver)
+    hass.states.async_set("light.kitchen", STATE_ON)
+    _report_a_group(hass, "light.demo", STATE_ON, ["light.kitchen"])
+    await asyncio.sleep(0)
+    _, release = await _hang_every_turn_on(hass, acc)
+    shown = acc.char_color_temp.value
+    await _write_a_curve_point(hass, acc)
+
+    hass.states.async_set("light.kitchen", STATE_OFF)
+    release.set()
+    await hass.async_block_till_done()
+
+    assert acc.char_color_temp.value == shown
+
+
 async def test_the_curve_is_written_to_a_group_with_every_member_on(
     hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
@@ -3995,6 +4029,7 @@ async def test_the_curve_is_written_to_a_group_with_every_member_on(
     await _write_a_curve_point(hass, acc)
 
     assert len(call_turn_on) == 1
+    assert acc.char_color_temp.value == 400
 
 
 async def test_a_curve_point_waiting_is_dropped_when_a_member_is_switched_off(

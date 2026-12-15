@@ -418,9 +418,6 @@ class Light(HomeAccessory):
     @callback
     def async_set_adaptive_color_temperature(self, mireds: int) -> None:
         """Apply a colour temperature computed from the transition curve."""
-        # Bulbs on the RGBWW/RGB paths do not report color_temp_kelvin, so the
-        # state update would leave the advertised characteristic stale.
-        self.char_color_temp.set_value(mireds)
         self._set_chars({CHAR_COLOR_TEMPERATURE: mireds})
         self._curve_temperature_pending = True
 
@@ -632,6 +629,10 @@ class Light(HomeAccessory):
                 if self.adaptive_lighting:
                     self.adaptive_lighting.discard_applied()
                 return True
+            if command.curve:
+                # Bulbs on the RGBWW/RGB paths do not report color_temp_kelvin,
+                # so the state update would leave the characteristic stale.
+                self.char_color_temp.set_value(char_values[CHAR_COLOR_TEMPERATURE])
             params, events = self._async_light_params(char_values)
             description = ", ".join(events)
             _LOGGER.debug(
