@@ -735,6 +735,68 @@ async def test_release_url_kept_after_install(
     assert state.attributes.get("release_url") is None
 
 
+@pytest.mark.parametrize("node_fixture", ["mock_dimmable_light"])
+async def test_update_check_after_install_writes_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    check_node_update: AsyncMock,
+    matter_node: MatterNode,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the update check after an install writes the follow-up version."""
+    entity_id = "update.mock_dimmable_light_firmware"
+    await async_setup_component(hass, HA_DOMAIN, {})
+    check_node_update.return_value = TEST_SOFTWARE_VERSION
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        UPDATE_DOMAIN,
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    set_node_attribute_typed(
+        matter_node, 0, clusters.BasicInformation.Attributes.SoftwareVersion, 2
+    )
+    set_node_attribute_typed(
+        matter_node,
+        0,
+        clusters.BasicInformation.Attributes.SoftwareVersionString,
+        "v2.0",
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    # The update check after the install finds a follow-up version
+    check_node_update.return_value = MatterSoftwareVersion(
+        vid=65521,
+        pid=32768,
+        software_version=3,
+        software_version_string="v3.0",
+        firmware_information="",
+        min_applicable_software_version=2,
+        max_applicable_software_version=2,
+        release_notes_url="http://home-assistant.io/non-existing-product-v3",
+        update_source=UpdateSource.LOCAL,
+    )
+    freezer.tick(10)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_ON
+    assert state.attributes.get("latest_version") == "v3.0"
+    assert (
+        state.attributes.get("release_url")
+        == "http://home-assistant.io/non-existing-product-v3"
+    )
+
+
 async def test_release_url_restored(
     hass: HomeAssistant,
     matter_client: MagicMock,

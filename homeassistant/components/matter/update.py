@@ -331,7 +331,7 @@ class MatterUpdate(MatterEntity, UpdateEntity):
 
     async def _async_update_future(self, now: datetime | None = None) -> None:
         """Request update."""
-        await self.async_update()
+        await self.async_update_ha_state(True)
 
     @override
     async def async_will_remove_from_hass(self) -> None:
