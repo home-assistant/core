@@ -160,10 +160,3 @@
     'last_update_success': True,
   })
 # ---
-# name: test_diagnostics_entry_not_loaded
-  dict({
-    'entry_data': dict({
-      'place_code': 'vilnius',
-    }),
-  })
-# ---
