@@ -29,7 +29,7 @@ class TuyaButtonEntityDescription(TuyaEntityDescription, ButtonEntityDescription
     """Describes a Tuya button entity."""
 
 
-BUTTONS: dict[DeviceCategory, tuple[TuyaButtonEntityDescription, ...]] = {
+BUTTONS: dict[str, tuple[TuyaButtonEntityDescription, ...]] = {
     DeviceCategory.HXD: (
         TuyaButtonEntityDescription(
             key=DPCode.SWITCH_USB6,

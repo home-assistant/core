@@ -27,7 +27,7 @@ class TuyaSelectEntityDescription(TuyaEntityDescription, SelectEntityDescription
     """Describes a Tuya select entity."""
 
 
-SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
+SELECTS: dict[str, tuple[TuyaSelectEntityDescription, ...]] = {
     DeviceCategory.BH: (
         TuyaSelectEntityDescription(
             key=DPCode.TEMP_SETTING_QUICK_C,

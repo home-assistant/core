@@ -70,7 +70,7 @@ class TuyaClimateEntityDescription(TuyaEntityDescription, ClimateEntityDescripti
     switch_only_hvac_mode: HVACMode
 
 
-CLIMATE_DESCRIPTIONS: dict[DeviceCategory, TuyaClimateEntityDescription] = {
+CLIMATE_DESCRIPTIONS: dict[str, TuyaClimateEntityDescription] = {
     DeviceCategory.DBL: TuyaClimateEntityDescription(
         key="",
         switch_only_hvac_mode=HVACMode.HEAT,

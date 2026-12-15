@@ -38,7 +38,7 @@ class TuyaHumidifierEntityDescription(
     humidity: DPCode | None = None
 
 
-HUMIDIFIERS: dict[DeviceCategory, TuyaHumidifierEntityDescription] = {
+HUMIDIFIERS: dict[str, TuyaHumidifierEntityDescription] = {
     DeviceCategory.CS: TuyaHumidifierEntityDescription(
         key=DPCode.SWITCH,
         dpcode=(DPCode.SWITCH, DPCode.SWITCH_SPRAY),

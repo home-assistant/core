@@ -33,7 +33,7 @@ class TuyaCameraEntityDescription(TuyaEntityDescription, CameraEntityDescription
     """Describes a Tuya camera entity."""
 
 
-CAMERAS: dict[DeviceCategory, TuyaCameraEntityDescription] = {
+CAMERAS: dict[str, TuyaCameraEntityDescription] = {
     DeviceCategory.CDSXJ: TuyaCameraEntityDescription(key=""),
     DeviceCategory.DGHSXJ: TuyaCameraEntityDescription(key=""),
     DeviceCategory.SP: TuyaCameraEntityDescription(key=""),
