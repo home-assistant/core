@@ -13,6 +13,7 @@ SIGNAL_LIGHT_EFFECT = "led_infrared_light_effect_{}"
 class LEDIrDeviceType(StrEnum):
     """LED Infrared device types."""
 
+    GENERIC_6_KEY = "generic_6_key"
     GENERIC_10_KEY = "generic_10_key"
     GENERIC_10_KEY_B708 = "generic_10_key_b708"
     GENERIC_13_KEY = "generic_13_key"

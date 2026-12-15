@@ -35,6 +35,7 @@ def mock_toggle_gap() -> Generator[None]:
 @pytest.mark.parametrize(
     ("device_type", "device_name"),
     [
+        (LEDIrDeviceType.GENERIC_6_KEY, "6-key remote"),
         (LEDIrDeviceType.GENERIC_13_KEY, "13-key remote"),
         (LEDIrDeviceType.GENERIC_24_KEY, "24-key remote"),
         (LEDIrDeviceType.GENERIC_40_KEY, "40-key remote"),
