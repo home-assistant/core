@@ -49,6 +49,7 @@ from .conftest import (
     build_charge_settings,
     build_charge_settings_for_vehicle,
     build_vehicles,
+    build_vehicles_with_smart_charging,
     setup_entry,
 )
 
@@ -101,7 +102,7 @@ async def test_entities(
     entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
-    """Test every active vehicle gets an entity, unavailable without a session."""
+    """Test every vehicle that supports Smart Charge gets an entity, whatever its session."""
     with patch("homeassistant.components.engie_be._PLATFORMS", [Platform.DATETIME]):
         await setup_entry(hass, mock_config_entry)
 
@@ -482,27 +483,51 @@ async def test_vehicle_device_kept_on_relations_poll(
     assert hass.states.get(ENTITY_ID) is not None
 
 
-async def test_remove_device_of_vehicle_without_smart_charging(
+async def test_vehicle_without_smart_charging_gets_no_entity(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a vehicle listed without smart charging keeps its device."""
-    assert await async_setup_component(hass, "config", {})
+    """Test a vehicle without Smart Charge support gets no departure time entity."""
     await setup_entry(hass, mock_config_entry)
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, f"{VEHICLE_DEVICE_PREFIX}{VEHICLE_WITHOUT_SMART_CHARGING_ID}"),
-        mock_config_entry.entry_id,
+    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_departure_time"
+    assert entity_registry.async_get_entity_id("datetime", DOMAIN, unique_id) is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (
+                DOMAIN,
+                f"{VEHICLE_DEVICE_PREFIX}{VEHICLE_WITHOUT_SMART_CHARGING_ID}",
+            ),
+            mock_config_entry.entry_id,
+        )
+        is None
     )
-    assert device is not None
 
-    response = await (await hass_ws_client(hass)).remove_device(device.id)
 
-    assert not response["success"]
-    assert response["error"]["message"] == (
-        "This vehicle is still listed in your ENGIE account. It can be removed once"
-        " ENGIE no longer lists it"
+async def test_entity_added_when_smart_charging_supported(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a vehicle gets its entity once ENGIE reports Smart Charge support."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    unique_id = f"{VEHICLE_WITHOUT_SMART_CHARGING_ID}_departure_time"
+    assert entity_registry.async_get_entity_id("datetime", DOMAIN, unique_id) is None
+
+    client.async_get_electric_vehicles.return_value = (
+        build_vehicles_with_smart_charging(VEHICLE_WITHOUT_SMART_CHARGING_ID)
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id("datetime", DOMAIN, unique_id) is not None
     )
 
 

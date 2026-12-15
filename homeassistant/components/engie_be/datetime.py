@@ -33,17 +33,21 @@ async def async_setup_entry(
     entry: EngieBeConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up a departure time entity for each vehicle."""
+    """Set up a departure time entity for each vehicle that supports Smart Charge."""
     coordinator = entry.runtime_data.vehicles
     known_vehicles: set[int] = set()
 
     @callback
     def _async_add_vehicles() -> None:
-        """Add the entities of the vehicles that are not known yet."""
+        """Add the entities of the Smart Charge vehicles that are not known yet."""
         vehicles: dict[int, EngieBeVehicleData] | None = coordinator.data
         if vehicles is None:
             return
-        new_vehicles = set(vehicles) - known_vehicles
+        new_vehicles = {
+            vehicle_id
+            for vehicle_id, vehicle in vehicles.items()
+            if vehicle.smart_charging
+        } - known_vehicles
         if not new_vehicles:
             return
         known_vehicles.update(new_vehicles)

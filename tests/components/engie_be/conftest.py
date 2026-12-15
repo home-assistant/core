@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Generator, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -207,7 +207,7 @@ def build_contracts(*, dynamic: bool = False) -> EnergyContractsResponse:
 
 
 def build_vehicles() -> ElectricVehiclesResponse:
-    """Build one vehicle with a Smart Charge session and four without one."""
+    """Build the account's vehicles: two support Smart Charge, one of them with a session."""
     smart = VehicleCapabilities(smart_charging=True)
     return ElectricVehiclesResponse(
         items=(
@@ -250,6 +250,21 @@ def build_vehicles() -> ElectricVehiclesResponse:
                 display_name="Basic car",
                 brand_name="Nissan",
             ),
+        )
+    )
+
+
+def build_vehicles_with_smart_charging(vehicle_id: int) -> ElectricVehiclesResponse:
+    """Build the test vehicles with Smart Charge support enabled for one more vehicle."""
+    return ElectricVehiclesResponse(
+        items=tuple(
+            replace(
+                vehicle,
+                capabilities=VehicleCapabilities(smart_charging=True),
+            )
+            if vehicle.id == vehicle_id
+            else vehicle
+            for vehicle in build_vehicles().items
         )
     )
 

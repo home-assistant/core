@@ -519,6 +519,12 @@ class EngieBeVehicleData:
     has_session: bool
     departure: datetime | None
 
+    @property
+    def smart_charging(self) -> bool:
+        """Return whether the vehicle supports ENGIE Smart Charge."""
+        capabilities = self.vehicle.capabilities
+        return capabilities is not None and bool(capabilities.smart_charging)
+
 
 def vehicle_ids_from_identifiers(identifiers: Iterable[tuple[str, str]]) -> set[int]:
     """Return the ids of the vehicles that device identifiers stand for."""
