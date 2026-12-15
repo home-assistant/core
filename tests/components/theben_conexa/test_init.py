@@ -188,6 +188,62 @@ async def test_setup_entry_initializes_correctly(
     )
 
 
+async def test_unload_cancels_running_scheduled_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_conexa_smgw: SimpleNamespace,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test unloading cancels a scheduled poll that is still running."""
+    freezer.move_to(datetime(2026, 8, 6, 12, 33, 5, tzinfo=UTC))
+    mock_config_entry.add_to_hass(hass)
+    query_started = asyncio.Event()
+
+    async def get_latest_values() -> dict[str, object]:
+        query_started.set()
+        return {}
+
+    mock_conexa_smgw.client.getLatestValues.side_effect = get_latest_values
+    setup_task = hass.async_create_task(
+        hass.config_entries.async_setup(mock_config_entry.entry_id)
+    )
+    await query_started.wait()
+    # getLatestValues sleeps for 0.5 seconds, so we need to advance the freezer to allow the task to complete
+    freezer.tick(1)
+    assert await setup_task
+    await hass.async_block_till_done()
+
+    poll_started = asyncio.Event()
+    poll_cancelled = asyncio.Event()
+
+    async def hanging_get_latest_values() -> dict[str, object]:
+        poll_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            poll_cancelled.set()
+            raise
+        return {}
+
+    mock_conexa_smgw.client.getLatestValues.side_effect = hanging_get_latest_values
+    freezer.tick(timedelta(minutes=12, seconds=35))
+    async_fire_time_changed(hass)
+    await poll_started.wait()
+
+    unload_task = hass.async_create_task(
+        hass.config_entries.async_unload(mock_config_entry.entry_id)
+    )
+    poll_cancelled_task = hass.async_create_task(poll_cancelled.wait())
+    await asyncio.wait(
+        [unload_task, poll_cancelled_task], return_when=asyncio.FIRST_COMPLETED
+    )
+    assert poll_cancelled.is_set()
+
+    # The cancelled poll still sleeps for 0.5 seconds before releasing the lock
+    freezer.tick(1)
+    assert await unload_task
+
+
 async def test_setup_entry_not_ready_when_gateway_unreachable(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

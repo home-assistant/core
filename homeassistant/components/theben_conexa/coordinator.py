@@ -10,7 +10,7 @@ from theben_conexa_smgw import ConexaSMGW, ConexaSmgwErr, checkNetworkConnection
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_utc_time_change
@@ -102,10 +102,14 @@ class SmgwSensorCoordinator(DataUpdateCoordinator[dict[str, ConexaSMGW.MeterValu
             finally:
                 await async_sleep(0.5)
 
-    async def _scheduled_update(self, now: datetime) -> None:
+    @callback
+    def _scheduled_update(self, now: datetime) -> None:
         """Triggered exactly at the time pattern specified in async_init."""
         _LOGGER.debug("Starting scheduled poll at %s", now)
-        await self.async_refresh()
+        # A background task of the entry is cancelled when the entry is unloaded
+        self.config_entry.async_create_background_task(
+            self.hass, self.async_refresh(), "theben_conexa scheduled poll"
+        )
 
     @override
     async def async_shutdown(self) -> None:
