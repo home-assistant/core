@@ -27,6 +27,7 @@ from boschshcpy import (
     SHCInformation,
     SHCIntrusionSystem,
     SHCLightControl,
+    SHCLightSwitch,
     SHCLightSwitchBSM,
     SHCMicromoduleBlinds,
     SHCMicromoduleDimmer,
@@ -100,6 +101,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_HOSTNAME: "hostname",
         },
         unique_id="test-mac",
+        version=2,
     )
 
 
@@ -321,6 +323,7 @@ def shutter_control_device(
     device_model: str = "BBL",
     level: float = 1.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
 ) -> SHCShutterControl:
     """Build a minimal device double for the shutter_controls/micromodule_shutter_controls buckets."""
     device = create_autospec(SHCShutterControl, instance=True, spec_set=True)
@@ -335,6 +338,7 @@ def shutter_control_device(
     device.status = "AVAILABLE"
     device.level = level
     device.operation_state = operation_state
+    device.calibrated = calibrated
     return device
 
 
@@ -344,6 +348,7 @@ def micromodule_blinds_device(
     level: float = 1.0,
     current_angle: float = 0.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
 ) -> SHCMicromoduleBlinds:
     """Build a minimal device double for the micromodule_blinds bucket."""
     device = create_autospec(SHCMicromoduleBlinds, instance=True, spec_set=True)
@@ -359,6 +364,7 @@ def micromodule_blinds_device(
     device.level = level
     device.current_angle = current_angle
     device.operation_state = operation_state
+    device.calibrated = calibrated
     return device
 
 
@@ -739,6 +745,32 @@ def light_control_device(
     device.status = "AVAILABLE"
     device.powerconsumption = power
     device.energyconsumption = energy
+    return device
+
+
+def light_attached_device(
+    device_id: str = "hdm:ZigBee:lightcontrol1#2",
+    name: str = "Light channel",
+    serial: str = "serial-lightcontrol1",
+    child_lock: bool = False,
+) -> SHCLightSwitch:
+    """Build a minimal device double for the micromodule_light_attached bucket.
+
+    Channels of one Light Control II module share the module serial; the
+    channel number is the ``#<n>`` suffix of the device ID.
+    """
+    device = create_autospec(SHCLightSwitch, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = serial
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_LIGHT_ATTACHED"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.child_lock = child_lock
+    device.device_service_ids = {"ChildProtection"}
     return device
 
 

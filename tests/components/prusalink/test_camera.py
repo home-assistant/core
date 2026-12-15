@@ -2,11 +2,15 @@
 
 from unittest.mock import patch
 
+from pyprusalink.types import NotFound
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
+from homeassistant.components.camera import async_get_image
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 
 @pytest.fixture(autouse=True)
@@ -76,3 +80,21 @@ async def test_camera_active_job(
         resp = await client.get("/api/camera_proxy/camera.workshop_mock_title_preview")
         assert resp.status == 200
         assert await resp.read() == b"hello"
+
+
+@pytest.mark.usefixtures("mock_api", "mock_job_api_printing")
+async def test_camera_preview_not_found(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the camera has no image when the printer does not find the preview."""
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    with (
+        patch("pyprusalink.PrusaLink.get_file", side_effect=NotFound),
+        pytest.raises(HomeAssistantError, match="Unable to get image"),
+    ):
+        await async_get_image(hass, "camera.workshop_mock_title_preview")
+
+    with patch("pyprusalink.PrusaLink.get_file", return_value=b"hello"):
+        image = await async_get_image(hass, "camera.workshop_mock_title_preview")
+    assert image.content == b"hello"
