@@ -1,6 +1,12 @@
 # serializer version: 1
 # name: test_diagnostics
   dict({
+    'active_codes': dict({
+      'd_inverter_fault': list([
+      ]),
+      'd_inverter_warning': list([
+      ]),
+    }),
     'last_update_success': True,
     'raw': dict({
       'holding': dict({
