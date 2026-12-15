@@ -9,7 +9,6 @@ See https://modelcontextprotocol.io/docs/concepts/architecture#implementation-ex
 
 from collections.abc import Callable
 from dataclasses import replace
-import json
 import logging
 from typing import Any, cast
 
@@ -20,6 +19,7 @@ import probatio
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from homeassistant.helpers.json import json_dumps
 
 from .const import DOMAIN, STATELESS_LLM_API
 from .types import MCPRequestContext
@@ -239,7 +239,7 @@ async def create_server(
             content=[
                 types.TextContent(
                     type="text",
-                    text=json.dumps(tool_response.data, ensure_ascii=False),
+                    text=json_dumps(tool_response.data),
                 )
             ],
             is_error=tool_response.error,

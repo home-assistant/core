@@ -16,19 +16,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_SWING_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TARGET_TEMP_STEP,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     DOMAIN as CLIMATE_DOMAIN,
@@ -37,22 +24,15 @@ from homeassistant.components.climate import (
     PRESET_SLEEP,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.smartthings.const import DOMAIN, MAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_UNAVAILABLE,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -456,7 +436,9 @@ async def test_ac_hvac_modes_includes_auto_for_aicomfort(
 
     state = hass.states.get("climate.theater_ac_office_granit")
     assert state
-    assert HVACMode.AUTO in state.attributes[ATTR_HVAC_MODES]
+    assert (
+        HVACMode.AUTO in state.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
@@ -648,8 +630,8 @@ async def test_ac_set_temperature_and_hvac_mode_off(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (ClimateService.TURN_ON, Command.ON),
+        (ClimateService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_ac_toggle_power(
@@ -665,7 +647,7 @@ async def test_ac_toggle_power(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.theater_ac_office_granit"},
+        {TargetKey.ENTITY_ID: "climate.theater_ac_office_granit"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -787,7 +769,7 @@ async def test_ac_state_update(
             Capability.TEMPERATURE_MEASUREMENT,
             Attribute.TEMPERATURE,
             20,
-            ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             25,
             20,
         ),
@@ -795,7 +777,7 @@ async def test_ac_state_update(
             Capability.AIR_CONDITIONER_FAN_MODE,
             Attribute.FAN_MODE,
             "auto",
-            ATTR_FAN_MODE,
+            ClimateEntityStateAttribute.FAN_MODE,
             "low",
             "auto",
         ),
@@ -803,7 +785,7 @@ async def test_ac_state_update(
             Capability.AIR_CONDITIONER_FAN_MODE,
             Attribute.SUPPORTED_AC_FAN_MODES,
             ["low", "auto"],
-            ATTR_FAN_MODES,
+            ClimateEntityCapabilityAttribute.FAN_MODES,
             ["auto", "low", "medium", "high", "turbo"],
             ["low", "auto"],
         ),
@@ -811,7 +793,7 @@ async def test_ac_state_update(
             Capability.THERMOSTAT_COOLING_SETPOINT,
             Attribute.COOLING_SETPOINT,
             23,
-            ATTR_TEMPERATURE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE,
             25,
             23,
         ),
@@ -819,7 +801,7 @@ async def test_ac_state_update(
             Capability.FAN_OSCILLATION_MODE,
             Attribute.FAN_OSCILLATION_MODE,
             "horizontal",
-            ATTR_SWING_MODE,
+            ClimateEntityStateAttribute.SWING_MODE,
             SWING_OFF,
             SWING_HORIZONTAL,
         ),
@@ -827,18 +809,18 @@ async def test_ac_state_update(
             Capability.FAN_OSCILLATION_MODE,
             Attribute.FAN_OSCILLATION_MODE,
             "direct",
-            ATTR_SWING_MODE,
+            ClimateEntityStateAttribute.SWING_MODE,
             SWING_OFF,
             SWING_OFF,
         ),
     ],
     ids=[
-        ATTR_CURRENT_TEMPERATURE,
-        ATTR_FAN_MODE,
-        ATTR_FAN_MODES,
-        ATTR_TEMPERATURE,
-        ATTR_SWING_MODE,
-        f"{ATTR_SWING_MODE}_off",
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+        ClimateEntityStateAttribute.FAN_MODE,
+        ClimateEntityCapabilityAttribute.FAN_MODES,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE,
+        ClimateEntityStateAttribute.SWING_MODE,
+        f"{ClimateEntityStateAttribute.SWING_MODE}_off",
     ],
 )
 async def test_ac_state_attributes_update(
@@ -886,9 +868,9 @@ async def test_ac_setpoint_range_update(
 
     # Without a setpoint range the custom setpoint bounds are used
     state = hass.states.get("climate.theater_ac_office_granit")
-    assert state.attributes[ATTR_MIN_TEMP] == 16
-    assert state.attributes[ATTR_MAX_TEMP] == 30
-    assert ATTR_TARGET_TEMP_STEP not in state.attributes
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
+    assert ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP not in state.attributes
 
     await trigger_update(
         hass,
@@ -900,9 +882,9 @@ async def test_ac_setpoint_range_update(
     )
 
     state = hass.states.get("climate.theater_ac_office_granit")
-    assert state.attributes[ATTR_MIN_TEMP] == 16
-    assert state.attributes[ATTR_MAX_TEMP] == 30
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1
 
 
 @pytest.mark.parametrize("device_fixture", ["aux_ac"])
@@ -920,8 +902,8 @@ async def test_ac_default_temperature_range_in_device_unit(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("climate.aux_a_c_on_off")
-    assert state.attributes[ATTR_MIN_TEMP] == 45
-    assert state.attributes[ATTR_MAX_TEMP] == 95
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 45
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 95
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_01001"])
@@ -939,9 +921,9 @@ async def test_ac_setpoint_range_converted_to_device_unit(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("climate.theater_aire_dormitorio_principal")
-    assert state.attributes[ATTR_MIN_TEMP] == 61
-    assert state.attributes[ATTR_MAX_TEMP] == 86
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 1.8
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 61
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 86
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 1.8
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
@@ -954,8 +936,8 @@ async def test_ac_custom_setpoint_bounds(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("climate.clim_salon")
-    assert state.attributes[ATTR_MIN_TEMP] == 16
-    assert state.attributes[ATTR_MAX_TEMP] == 30
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 30
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
@@ -983,8 +965,12 @@ async def test_ac_custom_setpoint_bounds_unavailable(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("climate.clim_salon")
-    assert state.attributes[ATTR_MIN_TEMP] == DEFAULT_MIN_TEMP
-    assert state.attributes[ATTR_MAX_TEMP] == DEFAULT_MAX_TEMP
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == DEFAULT_MIN_TEMP
+    )
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == DEFAULT_MAX_TEMP
+    )
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_01001"])
@@ -1004,7 +990,7 @@ async def test_ac_setpoint_range_takes_precedence(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get("climate.theater_aire_dormitorio_principal")
-    assert state.attributes[ATTR_MIN_TEMP] == 16
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 16
 
 
 @pytest.mark.parametrize("device_fixture", ["virtual_thermostat"])
@@ -1067,7 +1053,10 @@ async def test_thermostat_set_hvac_mode(
     [
         (
             "auto",
-            {ATTR_TARGET_TEMP_LOW: 15, ATTR_TARGET_TEMP_HIGH: 23},
+            {
+                ClimateServiceArgument.TARGET_TEMP_LOW: 15,
+                ClimateServiceArgument.TARGET_TEMP_HIGH: 23,
+            },
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1087,7 +1076,7 @@ async def test_thermostat_set_hvac_mode(
         ),
         (
             "cool",
-            {ATTR_TEMPERATURE: 15},
+            {ClimateServiceArgument.TEMPERATURE: 15},
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1100,7 +1089,7 @@ async def test_thermostat_set_hvac_mode(
         ),
         (
             "heat",
-            {ATTR_TEMPERATURE: 23},
+            {ClimateServiceArgument.TEMPERATURE: 23},
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1113,7 +1102,10 @@ async def test_thermostat_set_hvac_mode(
         ),
         (
             "heat",
-            {ATTR_TEMPERATURE: 23, ATTR_HVAC_MODE: HVACMode.COOL},
+            {
+                ClimateServiceArgument.TEMPERATURE: 23,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             [
                 call(
                     "2894dc93-0f11-49cc-8a81-3a684cebebf6",
@@ -1170,7 +1162,7 @@ async def test_humidity(
 
     state = hass.states.get("climate.theater_virtual_thermostat")
     assert state
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 50
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 50
 
 
 @pytest.mark.parametrize("device_fixture", ["virtual_thermostat"])
@@ -1187,7 +1179,7 @@ async def test_updating_humidity(
 
     state = hass.states.get("climate.theater_virtual_thermostat")
     assert state
-    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 50
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 50
 
     await trigger_update(
         hass,
@@ -1200,7 +1192,7 @@ async def test_updating_humidity(
 
     assert (
         hass.states.get("climate.theater_virtual_thermostat").attributes[
-            ATTR_CURRENT_HUMIDITY
+            ClimateEntityStateAttribute.CURRENT_HUMIDITY
         ]
         == 40
     )
@@ -1221,7 +1213,7 @@ async def test_updating_humidity(
             Capability.TEMPERATURE_MEASUREMENT,
             Attribute.TEMPERATURE,
             20,
-            ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             4734.6,
             -6.7,
         ),
@@ -1229,7 +1221,7 @@ async def test_updating_humidity(
             Capability.THERMOSTAT_FAN_MODE,
             Attribute.THERMOSTAT_FAN_MODE,
             "auto",
-            ATTR_FAN_MODE,
+            ClimateEntityStateAttribute.FAN_MODE,
             "followschedule",
             "auto",
         ),
@@ -1237,7 +1229,7 @@ async def test_updating_humidity(
             Capability.THERMOSTAT_FAN_MODE,
             Attribute.SUPPORTED_THERMOSTAT_FAN_MODES,
             ["auto", "circulate"],
-            ATTR_FAN_MODES,
+            ClimateEntityCapabilityAttribute.FAN_MODES,
             ["on"],
             ["auto", "circulate"],
         ),
@@ -1245,7 +1237,7 @@ async def test_updating_humidity(
             Capability.THERMOSTAT_OPERATING_STATE,
             Attribute.THERMOSTAT_OPERATING_STATE,
             "fan only",
-            ATTR_HVAC_ACTION,
+            ClimateEntityStateAttribute.HVAC_ACTION,
             HVACAction.COOLING,
             HVACAction.FAN,
         ),
@@ -1253,17 +1245,17 @@ async def test_updating_humidity(
             Capability.THERMOSTAT_MODE,
             Attribute.SUPPORTED_THERMOSTAT_MODES,
             ["rush hour", "heat"],
-            ATTR_HVAC_MODES,
+            ClimateEntityCapabilityAttribute.HVAC_MODES,
             [HVACMode.AUTO],
             [HVACMode.AUTO, HVACMode.HEAT],
         ),
     ],
     ids=[
-        ATTR_CURRENT_TEMPERATURE,
-        ATTR_FAN_MODE,
-        ATTR_FAN_MODES,
-        ATTR_HVAC_ACTION,
-        ATTR_HVAC_MODES,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+        ClimateEntityStateAttribute.FAN_MODE,
+        ClimateEntityCapabilityAttribute.FAN_MODES,
+        ClimateEntityStateAttribute.HVAC_ACTION,
+        ClimateEntityCapabilityAttribute.HVAC_MODES,
     ],
 )
 async def test_thermostat_state_attributes_update(
@@ -1430,8 +1422,8 @@ async def test_heat_pump_set_temperature(
 @pytest.mark.parametrize(
     ("service", "command"),
     [
-        (SERVICE_TURN_ON, Command.ON),
-        (SERVICE_TURN_OFF, Command.OFF),
+        (ClimateService.TURN_ON, Command.ON),
+        (ClimateService.TURN_OFF, Command.OFF),
     ],
 )
 async def test_heat_pump_turn_on_off(
@@ -1447,7 +1439,7 @@ async def test_heat_pump_turn_on_off(
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "climate.warmepumpe_indoor1"},
+        {TargetKey.ENTITY_ID: "climate.warmepumpe_indoor1"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -1497,7 +1489,7 @@ async def test_heat_pump_hvac_update(
             Capability.TEMPERATURE_MEASUREMENT,
             Attribute.TEMPERATURE,
             20,
-            ATTR_CURRENT_TEMPERATURE,
+            ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
             23.1,
             20,
         ),
@@ -1505,7 +1497,7 @@ async def test_heat_pump_hvac_update(
             Capability.THERMOSTAT_COOLING_SETPOINT,
             Attribute.COOLING_SETPOINT,
             20,
-            ATTR_TEMPERATURE,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE,
             25,
             20,
         ),
@@ -1513,7 +1505,7 @@ async def test_heat_pump_hvac_update(
             Capability.CUSTOM_THERMOSTAT_SETPOINT_CONTROL,
             Attribute.MINIMUM_SETPOINT,
             6,
-            ATTR_MIN_TEMP,
+            ClimateEntityCapabilityAttribute.MIN_TEMP,
             25,
             6,
         ),
@@ -1521,16 +1513,16 @@ async def test_heat_pump_hvac_update(
             Capability.CUSTOM_THERMOSTAT_SETPOINT_CONTROL,
             Attribute.MAXIMUM_SETPOINT,
             36,
-            ATTR_MAX_TEMP,
+            ClimateEntityCapabilityAttribute.MAX_TEMP,
             65,
             36,
         ),
     ],
     ids=[
-        ATTR_CURRENT_TEMPERATURE,
-        ATTR_TEMPERATURE,
-        ATTR_MIN_TEMP,
-        ATTR_MAX_TEMP,
+        ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+        ClimateEntityStateAttribute.TARGET_TEMPERATURE,
+        ClimateEntityCapabilityAttribute.MIN_TEMP,
+        ClimateEntityCapabilityAttribute.MAX_TEMP,
     ],
 )
 async def test_heat_pump_state_attributes_update(

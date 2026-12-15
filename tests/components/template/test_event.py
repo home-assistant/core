@@ -28,13 +28,11 @@ from homeassistant.components.template.event import (
     TriggerEventEntity,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     CONF_ICON,
     CONF_NAME,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.helpers import (
@@ -456,13 +454,13 @@ async def test_event_type_invalid(
         (
             "picture",
             "{% if is_state('sensor.test_state', 'double') %}something{% endif %}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "something",
         ),
         (
             "icon",
             "{% if is_state('sensor.test_state', 'double') %}mdi:something{% endif %}",
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:something",
         ),
     ],
@@ -695,9 +693,9 @@ def _mock_stale_restore_cache(hass: HomeAssistant) -> None:
                 "event.test",
                 "2021-01-01T00:00:00+00:00",
                 {
-                    ATTR_FRIENDLY_NAME: "stale_name",
-                    ATTR_ICON: "mdi:stale",
-                    ATTR_ENTITY_PICTURE: "/local/stale.png",
+                    EntityStateAttribute.FRIENDLY_NAME: "stale_name",
+                    EntityStateAttribute.ICON: "mdi:stale",
+                    EntityStateAttribute.ENTITY_PICTURE: "/local/stale.png",
                     "attr": "stale_attr",
                 },
             ),
@@ -849,7 +847,13 @@ async def test_attributes_template(
 
 @pytest.mark.parametrize(
     "attribute",
-    list(chain(EventEntityCapabilityAttribute, EventEntityStateAttribute)),
+    [
+        attribute
+        for attribute in chain(
+            EventEntityCapabilityAttribute, EventEntityStateAttribute
+        )
+        if attribute is not EventEntityStateAttribute.PRESS_COUNT
+    ],
 )
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
@@ -876,6 +880,34 @@ async def test_attributes_template_with_blocked_attributes(
 
     error = f"Unsupported attribute(s) found for {TEST_EVENT.entity_id}: {attribute}"
     assert error in caplog.text
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_press_count(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the press count is allowed in the attributes template."""
+    await setup_entity(
+        hass,
+        TEST_EVENT,
+        style,
+        1,
+        {
+            **TEST_EVENT_CONFIG,
+            "attributes": "{{ dict(press_count=2, source='remote') }}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    assert "Unsupported attribute(s)" not in caplog.text
+    state = hass.states.get(TEST_EVENT.entity_id)
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 2
+    assert state.attributes["source"] == "remote"
 
 
 def get_deprecated_attributes_issues(

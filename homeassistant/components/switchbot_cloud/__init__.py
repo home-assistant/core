@@ -15,6 +15,7 @@ from switchbot_api import (
     SwitchBotConnectionError,
     SwitchBotDeviceOfflineError,
 )
+from switchbot_api.vacuum import ROBOT_VACUUM_K11_PRO
 
 from homeassistant.components import cloud, webhook
 from homeassistant.config_entries import ConfigEntry
@@ -178,6 +179,13 @@ async def make_device_data(
             hass, entry, api, device, coordinators_by_id
         )
         devices_data.fans.append((device, coordinator))
+
+    if isinstance(device, Remote):
+        coordinator = await coordinator_for_device(
+            hass, entry, api, device, coordinators_by_id
+        )
+        devices_data.switches.append((device, coordinator))
+
     await make_new_device_data(
         hass, entry, api, device, devices_data, coordinators_by_id
     )
@@ -482,6 +490,10 @@ def _create_handle_webhook(
             return
         coordinator = coordinators_by_id[device_mac]
         coordinator.webhook_subscription_listener(True)
-        coordinator.async_set_updated_data(data["context"])
+        context = data["context"]
+        if context["deviceType"] == ROBOT_VACUUM_K11_PRO:
+            # Keep the last battery reading when an event only reports activity.
+            context = (coordinator.data or {}) | context
+        coordinator.async_set_updated_data(context)
 
     return _internal_handle_webhook

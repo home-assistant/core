@@ -49,6 +49,7 @@ class ProxmoxNodeSensorEntityDescription(SensorEntityDescription):
     permission: ProxmoxPermission = ProxmoxPermission.SYSAUDIT
     permission_target: str = "nodes"
     requires_online_node: bool = True
+    uses_node_resources: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -185,6 +186,7 @@ NODE_SENSORS: tuple[ProxmoxNodeSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
+        uses_node_resources=True,
     ),
     ProxmoxNodeSensorEntityDescription(
         key="node_backup_duration",
@@ -200,6 +202,7 @@ NODE_SENSORS: tuple[ProxmoxNodeSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         entity_registry_enabled_default=False,
+        uses_node_resources=True,
     ),
 )
 
@@ -555,7 +558,7 @@ async def async_setup_entry(
             (node_data, vm_data)
             for node_data in status_coordinator.data.values()
             for vmid, vm_data in node_data.vms.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_vms
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
     _async_add_new_containers(
@@ -563,7 +566,7 @@ async def async_setup_entry(
             (node_data, container_data)
             for node_data in status_coordinator.data.values()
             for vmid, container_data in node_data.containers.items()
-            if (node_data.node.node, vmid) in status_coordinator.known_containers
+            if status_coordinator.guest_nodes.get(vmid) == node_data.node.node
         ]
     )
     _async_add_new_storages(
@@ -591,6 +594,11 @@ class ProxmoxNodeSensor(ProxmoxNodeEntity, SensorEntity):
     @override
     def available(self) -> bool:
         """Return if the sensor is available."""
+        if (
+            self.entity_description.uses_node_resources
+            and self.device_name in self.coordinator.failed_nodes
+        ):
+            return False
         if not self.entity_description.requires_online_node:
             return super().available
 

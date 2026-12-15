@@ -12,9 +12,8 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -261,6 +260,9 @@ async def test_button_alias_without_translation(
 
     state = hass.states.get(VELUX_WINDOW.entity_id)
     assert state
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Loft Window Ventilation position"
-    assert state.attributes[ATTR_ICON] == "mdi:star"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Loft Window Ventilation position"
+    )
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:star"
     assert "Unsupported goToAlias type ventilation (55299)" in caplog.text

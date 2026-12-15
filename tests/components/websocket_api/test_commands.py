@@ -3119,8 +3119,7 @@ async def test_test_condition_template_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -3586,8 +3585,7 @@ async def test_subscribe_condition_error(
             {
                 "code": "invalid_format",
                 "message": (
-                    "at least one of ['before', 'after'] is required"
-                    " at 'condition.options'"
+                    "at least one of ['before', 'after'] is required at 'condition'"
                 ),
             },
         ),
@@ -4090,6 +4088,49 @@ async def test_integration_setup_info(
             "conditions",
             [{"condition": "state", "entity_id": "hello.world", "state": "paulus"}],
         ),
+        (
+            "conditions",
+            [
+                {
+                    "condition": "state",
+                    "options": {"entity_id": "hello.world", "state": "paulus"},
+                },
+                {
+                    "or": [
+                        {
+                            "condition": "numeric_state",
+                            "options": {"entity_id": "hello.world", "above": 5},
+                        },
+                        {
+                            "condition": "template",
+                            "enabled": "{{ true }}",
+                            "options": {"value_template": "{{ true }}"},
+                        },
+                        {"condition": "time", "options": {"after": "10:00"}},
+                        {"condition": "trigger", "options": {"id": "hello"}},
+                    ]
+                },
+            ],
+        ),
+        (
+            "actions",
+            [
+                {
+                    "if": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                    "then": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                }
+            ],
+        ),
         ("actions", {"service": "domain_test.test_service"}),
         ("actions", [{"service": "domain_test.test_service"}]),
     ],
@@ -4143,6 +4184,10 @@ _VALID_ACTION = {"delay": 1}
         pytest.param(
             {"triggers": [{"platform": "state"}]},
             id="trigger_list_with_path",
+        ),
+        pytest.param(
+            {"triggers": [{"platform": "time_pattern", "hours": None}]},
+            id="time_pattern_wrong_value_type",
         ),
         pytest.param(
             {"triggers": {"triggers": [_VALID_TRIGGER, {"platform": "x"}]}},
@@ -4302,6 +4347,47 @@ _VALID_ACTION = {"delay": 1}
             },
             id="errors_in_two_keys",
         ),
+        pytest.param(
+            {
+                "triggers": [{"trigger": 5}, {"triggers": [{"trigger": 5}]}],
+                "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
+            },
+            id="trigger_not_string",
+        ),
+        pytest.param(
+            {
+                "conditions": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "and": [
+                            {
+                                "condition": "numeric_state",
+                                "options": {
+                                    "entity_id": "sensor.test",
+                                    "above": "invalid",
+                                },
+                            }
+                        ]
+                    },
+                    {
+                        "condition": "state",
+                        "options": {
+                            "entity_id": "7d18a157b7c00adbf2982ea7de0d0362",
+                            "state": "on",
+                        },
+                    },
+                ],
+                "actions": [
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    }
+                ],
+            },
+            id="condition_options",
+        ),
     ],
 )
 async def test_validate_config_invalid(
@@ -4316,6 +4402,87 @@ async def test_validate_config_invalid(
     assert msg["type"] == const.TYPE_RESULT
     assert msg["success"]
     assert msg["result"] == snapshot
+
+
+@pytest.mark.parametrize(
+    ("key", "base_config"),
+    [
+        pytest.param("triggers", {"platform": "device"}, id="trigger"),
+        pytest.param("conditions", {"condition": "device"}, id="condition"),
+        pytest.param("actions", {}, id="action"),
+    ],
+)
+async def test_validate_config_device_automation_non_string_entity_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    websocket_client: MockHAClientWebSocket,
+    snapshot: SnapshotAssertion,
+    key: str,
+    base_config: dict[str, Any],
+) -> None:
+    """Test a device automation with a non-string entity ID is a validation error."""
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    config = base_config | {
+        "device_id": device.id,
+        "domain": "light",
+        "entity_id": 5,
+        "type": "turn_on",
+    }
+
+    await websocket_client.send_json_auto_id({"type": "validate_config", key: [config]})
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"] == snapshot
+
+
+async def test_validate_config_validator_unexpected_error(
+    hass: HomeAssistant, websocket_client: MockHAClientWebSocket
+) -> None:
+    """Test a validator raising an unexpected exception gives a validation error."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass,
+        "test.trigger",
+        Mock(
+            spec=["async_validate_trigger_config"],
+            async_validate_trigger_config=AsyncMock(side_effect=KeyError("subtype")),
+        ),
+    )
+
+    await websocket_client.send_json_auto_id(
+        {"type": "validate_config", "triggers": [{"trigger": "test"}]}
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+    assert msg["result"] == {
+        "triggers": {
+            "valid": False,
+            "error": (
+                "Unexpected error during validation: KeyError('subtype') at '[0]'"
+            ),
+            "errors": [
+                {
+                    "message": (
+                        "Unexpected error during validation: KeyError('subtype')"
+                    ),
+                    "path": [0],
+                    "code": None,
+                    "translation_key": None,
+                    "translation_domain": None,
+                    "translation_placeholders": {},
+                }
+            ],
+        }
+    }
 
 
 async def test_message_coalescing(
