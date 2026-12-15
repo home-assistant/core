@@ -93,10 +93,12 @@
         "state_attributes": {
           "effect": {
             "state": {
+              "amber": "mdi:palette",
               "aqua": "mdi:palette",
               "auto": "mdi:auto-mode",
               "blue": "mdi:palette",
               "candle": "mdi:candle",
+              "cold_white": "mdi:palette",
               "cyan": "mdi:palette",
               "dark_cyan": "mdi:palette",
               "deep_blue": "mdi:palette",
@@ -117,6 +119,7 @@
               "jump7": "mdi:dots-circle",
               "lavender_blush": "mdi:palette",
               "light": "mdi:lightbulb-on",
+              "light_blue": "mdi:palette",
               "light_cyan": "mdi:palette",
               "light_green": "mdi:palette",
               "light_yellow": "mdi:palette",

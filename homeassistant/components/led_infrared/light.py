@@ -9,20 +9,12 @@ from homeassistant.components.light import (
     LightEntityFeature,
     LightServiceArgument,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import (
-    async_dispatcher_connect,
-    async_dispatcher_send,
-)
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    CONF_DEVICE_TYPE,
-    CONF_INFRARED_ENTITY_ID,
-    SIGNAL_LIGHT_EFFECT,
-    LEDIrDeviceType,
-)
+from . import LEDIrConfigEntry
+from .const import CONF_DEVICE_TYPE, CONF_INFRARED_ENTITY_ID, LEDIrDeviceType
 from .entity import LEDIrBaseEntity
 
 PARALLEL_UPDATES = 1
@@ -68,6 +60,12 @@ SUPPORTED_EFFECTS = {
     # Strobe and fade are left out: while they run, the light hardly reacts to
     # keys, so it is almost impossible to get it back.
     LEDIrDeviceType.GENERIC_21_KEY_2: ["flash", "smooth"],
+}
+
+# Effects of a remote that are left out of the effect list. When the remote
+# selects one of them, the light no longer runs the tracked effect.
+UNSUPPORTED_EFFECTS = {
+    LEDIrDeviceType.GENERIC_21_KEY_2: ("strobe", "fade"),
 }
 
 
@@ -168,7 +166,7 @@ SUPPORTED_COLORS = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: LEDIrConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up platform from config entry."""
@@ -194,7 +192,7 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
 
     def __init__(
         self,
-        entry: ConfigEntry,
+        entry: LEDIrConfigEntry,
         device_type: LEDIrDeviceType,
         infrared_entity_id: str,
     ) -> None:
@@ -205,6 +203,8 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
         self._attr_effect_list = SUPPORTED_EFFECTS.get(
             device_type, []
         ) + SUPPORTED_COLORS.get(device_type, [])
+        self._unsupported_effects = UNSUPPORTED_EFFECTS.get(device_type, ())
+        self._runtime_data = entry.runtime_data
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -215,15 +215,16 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
         if effect and effect in self._attr_effect_list:
             await self._send_command(self._codes[effect.upper()].to_command())
             self._attr_effect = effect
+            self._runtime_data.effect = effect
 
-        self._async_write_state()
+        self.async_write_ha_state()
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         await self._send_command(self._codes["OFF"].to_command())
         self._attr_is_on = False
-        self._async_write_state()
+        self.async_write_ha_state()
 
     @callback
     def _async_handle_event(self, event_type: str) -> None:
@@ -234,18 +235,14 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
         elif event_type in self._attr_effect_list:
             self._attr_is_on = True
             self._attr_effect = event_type
+            self._runtime_data.effect = event_type
+        elif event_type in self._unsupported_effects:
+            # Not offered as an effect, but the buttons need to know it runs.
+            self._attr_is_on = True
+            self._attr_effect = None
+            self._runtime_data.effect = event_type
 
-        self._async_write_state()
-
-    @callback
-    def _async_write_state(self) -> None:
-        """Write the state and tell the buttons which effect runs."""
         self.async_write_ha_state()
-        async_dispatcher_send(
-            self.hass,
-            SIGNAL_LIGHT_EFFECT.format(self._entry.entry_id),
-            self._attr_effect if self._attr_is_on else None,
-        )
 
     @override
     async def async_added_to_hass(self) -> None:

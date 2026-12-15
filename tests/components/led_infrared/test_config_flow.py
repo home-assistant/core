@@ -425,23 +425,59 @@ async def test_form_10_key_test_device_send_failed(hass: HomeAssistant) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("device_type", "variant", "device_name"),
+    [
+        (
+            LEDIrDeviceType.GENERIC_10_KEY,
+            LEDIrDeviceType.GENERIC_10_KEY,
+            "10-key remote",
+        ),
+        (
+            LEDIrDeviceType.GENERIC_10_KEY,
+            LEDIrDeviceType.GENERIC_10_KEY_B708,
+            "10-key remote",
+        ),
+        (
+            LEDIrDeviceType.GENERIC_21_KEY,
+            LEDIrDeviceType.GENERIC_21_KEY,
+            "21-key remote",
+        ),
+        (
+            LEDIrDeviceType.GENERIC_21_KEY,
+            LEDIrDeviceType.GENERIC_21_KEY_2,
+            "21-key remote",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_infrared_receiver_entity", "mock_setup_entry")
-async def test_form_10_key_receiver_only(hass: HomeAssistant) -> None:
-    """Test the 10-key remote flow skips the test without an emitter."""
+async def test_form_receiver_only_select_variant(
+    hass: HomeAssistant,
+    device_type: LEDIrDeviceType,
+    variant: LEDIrDeviceType,
+    device_name: str,
+) -> None:
+    """Test without an emitter the user selects the code set instead of testing."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
-            CONF_DEVICE_TYPE: LEDIrDeviceType.GENERIC_10_KEY,
+            CONF_DEVICE_TYPE: device_type,
             CONF_INFRARED_RECEIVER_ENTITY_ID: RECEIVER_ENTITY_ID,
         },
     )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "select_variant"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_DEVICE_TYPE: variant}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "LED light with 10-key remote via Test IR receiver"
+    assert result["title"] == f"LED light with {device_name} via Test IR receiver"
     assert result["data"] == {
-        CONF_DEVICE_TYPE: LEDIrDeviceType.GENERIC_10_KEY,
+        CONF_DEVICE_TYPE: variant,
         CONF_INFRARED_RECEIVER_ENTITY_ID: RECEIVER_ENTITY_ID,
     }
 

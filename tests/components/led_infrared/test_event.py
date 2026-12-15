@@ -261,13 +261,13 @@ _RECEIVED_COMMANDS: dict[
     LEDIrDeviceType.GENERIC_21_KEY_2: [
         (Generic21KeyCode2.BRIGHTNESS_UP, STATE_UNKNOWN, None),
         (Generic21KeyCode2.BRIGHTNESS_DOWN, STATE_UNKNOWN, None),
-        # These effects are not offered, so they do not change the light's effect.
-        (Generic21KeyCode2.STROBE, STATE_UNKNOWN, None),
-        (Generic21KeyCode2.FADE, STATE_UNKNOWN, None),
         (Generic21KeyCode2.ON, "on", None),
         (Generic21KeyCode2.OFF, "off", None),
         (Generic21KeyCode2.FLASH, "on", "flash"),
+        # These effects are not offered, so they clear the light's effect.
+        (Generic21KeyCode2.STROBE, "on", None),
         (Generic21KeyCode2.SMOOTH, "on", "smooth"),
+        (Generic21KeyCode2.FADE, "on", None),
         (Generic21KeyCode2.RED, "on", "red"),
         (Generic21KeyCode2.GREEN, "on", "green"),
         (Generic21KeyCode2.BLUE, "on", "blue"),

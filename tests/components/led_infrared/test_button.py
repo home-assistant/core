@@ -15,11 +15,18 @@ from infrared_protocols.codes.generic.led import (
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.components.common import (
+    assert_availability_follows_source_entity,
+)
 from pytest_homeassistant.components.infrared import EMITTER_ENTITY_ID
-from pytest_homeassistant.components.infrared.common import MockInfraredEmitterEntity
+from pytest_homeassistant.components.infrared.common import (
+    MockInfraredEmitterEntity,
+    MockInfraredReceiverEntity,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.components.led_infrared.const import (
     CONF_DEVICE_TYPE,
     CONF_INFRARED_ENTITY_ID,
@@ -32,8 +39,9 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import LIGHT_ENTITY_ID
@@ -133,6 +141,11 @@ _BUTTON_PRESSES: dict[LEDIrDeviceType, list[tuple[str, list[BaseGenericLEDCode]]
         ("speed_down", [Generic21KeyCode.SPEED_DOWN]),
         ("speed_up", [Generic21KeyCode.SPEED_UP]),
     ],
+    # The light's effect is unknown at startup, so the speed buttons work.
+    LEDIrDeviceType.GENERIC_21_KEY_2: [
+        ("speed_down", [Generic21KeyCode2.BRIGHTNESS_DOWN]),
+        ("speed_up", [Generic21KeyCode2.BRIGHTNESS_UP]),
+    ],
 }
 
 
@@ -178,26 +191,17 @@ async def test_button_press(
         assert mock_infrared_emitter_entity.send_command_calls == expected_codes
 
 
-@pytest.mark.parametrize(
-    "config_entry", [LEDIrDeviceType.GENERIC_21_KEY_2], indirect=True
-)
-@pytest.mark.usefixtures("infrared_codes")
-async def test_speed_buttons_follow_light_effect(
+async def _setup_speed_buttons(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
     entity_registry: er.EntityRegistry,
-) -> None:
-    """Test the speed buttons are only available during flash and smooth."""
+    platforms: list[Platform],
+) -> tuple[str, str]:
+    """Set up the given platforms and return the speed up and down buttons."""
     config_entry.add_to_hass(hass)
-    with patch(
-        "homeassistant.components.led_infrared.PLATFORMS",
-        [Platform.BUTTON, Platform.LIGHT],
-    ):
+    with patch("homeassistant.components.led_infrared.PLATFORMS", platforms):
         await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
-
-    assert config_entry.state is ConfigEntryState.LOADED
 
     speed_up = entity_registry.async_get_entity_id(
         BUTTON_DOMAIN, DOMAIN, f"{config_entry.entry_id}_speed_up"
@@ -207,53 +211,155 @@ async def test_speed_buttons_follow_light_effect(
     )
     assert speed_up is not None
     assert speed_down is not None
+    return speed_up, speed_down
 
-    async def light_action(service: str, data: dict[str, str]) -> None:
-        await hass.services.async_call(
-            LIGHT_DOMAIN,
-            service,
-            {TargetKey.ENTITY_ID: LIGHT_ENTITY_ID, **data},
-            blocking=True,
-        )
 
-    def assert_available(available: bool) -> None:
-        for entity_id in (speed_up, speed_down):
-            state = hass.states.get(entity_id)
-            assert state is not None
-            assert (state.state != STATE_UNAVAILABLE) is available
+async def _press(hass: HomeAssistant, entity_id: str) -> None:
+    """Press a button."""
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
 
-    # The light's effect is unknown at startup
-    assert_available(False)
 
-    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "red"})
-    assert_available(False)
+async def _set_effect(hass: HomeAssistant, effect: str) -> None:
+    """Select an effect or color on the light."""
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: LIGHT_ENTITY_ID, LightServiceArgument.EFFECT: effect},
+        blocking=True,
+    )
 
-    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "flash"})
-    assert_available(True)
-    assert hass.states.get(speed_up).state == STATE_UNKNOWN
 
-    for entity_id, expected_code in (
-        (speed_up, Generic21KeyCode2.BRIGHTNESS_UP),
-        (speed_down, Generic21KeyCode2.BRIGHTNESS_DOWN),
-    ):
+@pytest.mark.parametrize(
+    "config_entry", [LEDIrDeviceType.GENERIC_21_KEY_2], indirect=True
+)
+@pytest.mark.usefixtures("infrared_codes")
+async def test_speed_buttons_require_flash_or_smooth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the speed buttons are refused while the light runs another effect."""
+    speed_up, speed_down = await _setup_speed_buttons(
+        hass, config_entry, entity_registry, [Platform.BUTTON, Platform.LIGHT]
+    )
+
+    # The light's effect is unknown at startup, so the buttons send their code.
+    await _press(hass, speed_up)
+    assert mock_infrared_emitter_entity.send_command_calls == [
+        Generic21KeyCode2.BRIGHTNESS_UP
+    ]
+
+    await _set_effect(hass, "red")
+    mock_infrared_emitter_entity.send_command_calls.clear()
+    for entity_id in (speed_up, speed_down):
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await _press(hass, entity_id)
+        assert exc_info.value.translation_key == "effect_not_running"
+    assert mock_infrared_emitter_entity.send_command_calls == []
+
+    for effect in ("flash", "smooth"):
+        await _set_effect(hass, effect)
         mock_infrared_emitter_entity.send_command_calls.clear()
-        await hass.services.async_call(
-            BUTTON_DOMAIN,
-            ButtonService.PRESS,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
+        await _press(hass, speed_up)
+        await _press(hass, speed_down)
+        assert mock_infrared_emitter_entity.send_command_calls == [
+            Generic21KeyCode2.BRIGHTNESS_UP,
+            Generic21KeyCode2.BRIGHTNESS_DOWN,
+        ]
+
+
+async def _receive_effect(
+    hass: HomeAssistant,
+    receiver: MockInfraredReceiverEntity,
+    code: Generic21KeyCode2,
+) -> None:
+    """Feed a key of the remote into the receiver."""
+    receiver._handle_received_signal(
+        InfraredReceivedSignal(timings=code.to_command().get_raw_timings())
+    )
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("code", [Generic21KeyCode2.FLASH, Generic21KeyCode2.SMOOTH])
+@pytest.mark.parametrize(
+    "config_entry", [LEDIrDeviceType.GENERIC_21_KEY_2], indirect=True
+)
+async def test_speed_buttons_work_after_received_effect(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    entity_registry: er.EntityRegistry,
+    code: Generic21KeyCode2,
+) -> None:
+    """Test flash or smooth selected with the remote lets the buttons work."""
+    speed_up, _ = await _setup_speed_buttons(
+        hass,
+        config_entry,
+        entity_registry,
+        [Platform.BUTTON, Platform.EVENT, Platform.LIGHT],
+    )
+
+    await _receive_effect(hass, mock_infrared_receiver_entity, code)
+    await _press(hass, speed_up)
+
+    assert len(mock_infrared_emitter_entity.send_command_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "code",
+    [Generic21KeyCode2.STROBE, Generic21KeyCode2.FADE, Generic21KeyCode2.RED],
+)
+@pytest.mark.parametrize(
+    "config_entry", [LEDIrDeviceType.GENERIC_21_KEY_2], indirect=True
+)
+async def test_speed_buttons_refused_after_received_effect(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    entity_registry: er.EntityRegistry,
+    code: Generic21KeyCode2,
+) -> None:
+    """Test another effect or color selected with the remote refuses the buttons.
+
+    Strobe and fade are not offered as effects, but still refuse the buttons.
+    """
+    speed_up, _ = await _setup_speed_buttons(
+        hass,
+        config_entry,
+        entity_registry,
+        [Platform.BUTTON, Platform.EVENT, Platform.LIGHT],
+    )
+
+    await _receive_effect(hass, mock_infrared_receiver_entity, code)
+    with pytest.raises(ServiceValidationError):
+        await _press(hass, speed_up)
+
+    assert mock_infrared_emitter_entity.send_command_calls == []
+
+
+@pytest.mark.parametrize(
+    "config_entry", [LEDIrDeviceType.GENERIC_21_KEY_2], indirect=True
+)
+@pytest.mark.usefixtures("mock_infrared_emitter_entity")
+async def test_speed_buttons_follow_emitter_availability(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the speed buttons are available whenever the emitter is."""
+    speed_buttons = await _setup_speed_buttons(
+        hass, config_entry, entity_registry, [Platform.BUTTON]
+    )
+
+    for entity_id in speed_buttons:
+        await assert_availability_follows_source_entity(
+            hass, entity_id, [EMITTER_ENTITY_ID]
         )
-        assert mock_infrared_emitter_entity.send_command_calls == [expected_code]
-
-    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "smooth"})
-    assert_available(True)
-
-    await light_action(LightService.TURN_OFF, {})
-    assert_available(False)
-
-    # Turning on resumes the last effect
-    await light_action(LightService.TURN_ON, {})
-    assert_available(True)
-
-    await light_action(LightService.TURN_ON, {LightServiceArgument.EFFECT: "pink"})
-    assert_available(False)

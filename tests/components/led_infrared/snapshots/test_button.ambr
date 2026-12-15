@@ -1096,7 +1096,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unavailable',
+    'state': 'unknown',
   })
 # ---
 # name: test_setup[generic_21_key_2][button.led_infrared_via_test_ir_emitter_speed_up-entry]
@@ -1146,7 +1146,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unavailable',
+    'state': 'unknown',
   })
 # ---
 # name: test_setup[generic_24_key][button.led_infrared_via_test_ir_emitter_brightness_down-entry]

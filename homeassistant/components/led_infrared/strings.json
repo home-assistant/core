@@ -19,6 +19,16 @@
         },
         "title": "Reconfigure LED Infrared device"
       },
+      "select_variant": {
+        "data": {
+          "device_type": "Remote"
+        },
+        "data_description": {
+          "device_type": "The remote that came with your light. If the event entity does not show the keys you press, or shows the wrong keys, add the light again with the other remote."
+        },
+        "description": "Remotes that look the same can send different codes. Without an infrared emitter, Home Assistant can't test which codes your light uses, so select the remote that matches yours.",
+        "title": "Select your remote"
+      },
       "test_device": {
         "description": "Home Assistant sent the on and off commands using code set {variant} of {variant_count}. Did the light turn on and then off again? If it only turned on or only turned off, this is not the right code set.",
         "menu_options": {
@@ -234,12 +244,12 @@
         "state_attributes": {
           "effect": {
             "state": {
-              "amber": "Amber",
+              "amber": "Color: Amber",
               "aqua": "Color: Aqua",
               "auto": "[%key:common::state::auto%]",
               "blue": "Color: Blue",
               "candle": "Candle",
-              "cold_white": "Cold white",
+              "cold_white": "Color: Cold white",
               "cyan": "Color: Cyan",
               "dark_cyan": "Color: Dark cyan",
               "deep_blue": "Color: Deep Blue",
@@ -260,7 +270,7 @@
               "jump7": "Jump 7",
               "lavender_blush": "Color: Lavender Blush",
               "light": "Steady light",
-              "light_blue": "Light blue",
+              "light_blue": "Color: Light blue",
               "light_cyan": "Color: Light Cyan",
               "light_green": "Color: Light green",
               "light_yellow": "Color: Light yellow",
@@ -295,6 +305,11 @@
       }
     }
   },
+  "exceptions": {
+    "effect_not_running": {
+      "message": "This button only works while the light runs one of these effects: {effects}."
+    }
+  },
   "selector": {
     "device_type": {
       "options": {
@@ -304,6 +319,14 @@
         "generic_24_key": "24-key remote control",
         "generic_40_key": "40-key remote control",
         "generic_44_key": "44-key remote control"
+      }
+    },
+    "device_variant": {
+      "options": {
+        "generic_10_key": "10-key remote control, code set 1",
+        "generic_10_key_b708": "10-key remote control, code set 2",
+        "generic_21_key": "21-key remote control with Auto, S+, and M+ keys",
+        "generic_21_key_2": "21-key remote control with Flash, Strobe, Fade, and Smooth keys"
       }
     }
   }

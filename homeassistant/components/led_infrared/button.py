@@ -4,17 +4,12 @@ from typing import override
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.components.infrared import InfraredEmitterConsumerEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    CONF_DEVICE_TYPE,
-    CONF_INFRARED_ENTITY_ID,
-    SIGNAL_LIGHT_EFFECT,
-    LEDIrDeviceType,
-)
+from . import LEDIrConfigEntry
+from .const import CONF_DEVICE_TYPE, CONF_INFRARED_ENTITY_ID, DOMAIN, LEDIrDeviceType
 from .entity import LEDIrBaseEntity
 
 PARALLEL_UPDATES = 1
@@ -78,9 +73,9 @@ BUTTON_CODES = {
     },
 }
 
-# Buttons that are only available while the light runs one of these effects.
-# Outside these effects the brightness keys of the 21-key variant dim the light,
-# after which it hardly reacts to keys.
+# Buttons that only work while the light runs one of these effects. Outside
+# these effects the brightness keys of the 21-key variant dim the light, after
+# which it hardly reacts to keys.
 BUTTON_EFFECTS = {
     LEDIrDeviceType.GENERIC_21_KEY_2: ("flash", "smooth"),
 }
@@ -88,7 +83,7 @@ BUTTON_EFFECTS = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: LEDIrConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up platform from config entry."""
@@ -108,11 +103,9 @@ async def async_setup_entry(
 class LEDIrButtonEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, ButtonEntity):
     """Represents a LED Infrared button entity."""
 
-    _effect_running = False
-
     def __init__(
         self,
-        entry: ConfigEntry,
+        entry: LEDIrConfigEntry,
         device_type: LEDIrDeviceType,
         infrared_entity_id: str,
         key: str,
@@ -123,37 +116,24 @@ class LEDIrButtonEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, ButtonEn
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._code = BUTTON_CODES.get(device_type, {}).get(key, key.upper())
         self._effects = BUTTON_EFFECTS.get(device_type, ())
+        self._runtime_data = entry.runtime_data
         self._attr_translation_key = key
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Return if the button is available."""
-        if not self._effects:
-            return super().available
-        # Not super().available: that is not updated while this returns False
-        return self._effect_running and all(self._infrared_availability.values())
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Follow the effect of the light when needed."""
-        await super().async_added_to_hass()
-        if self._effects:
-            self.async_on_remove(
-                async_dispatcher_connect(
-                    self.hass,
-                    SIGNAL_LIGHT_EFFECT.format(self._entry.entry_id),
-                    self._async_light_effect_changed,
-                )
-            )
-
-    @callback
-    def _async_light_effect_changed(self, effect: str | None) -> None:
-        """Update availability when the effect of the light changes."""
-        self._effect_running = effect in self._effects
-        self.async_write_ha_state()
 
     @override
     async def async_press(self) -> None:
-        """Press the button."""
+        """Press the button.
+
+        Refused when the light is known to run another effect, but sent while the
+        effect is unknown, like after a restart.
+        """
+        if (
+            self._effects
+            and (effect := self._runtime_data.effect) is not None
+            and effect not in self._effects
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="effect_not_running",
+                translation_placeholders={"effects": ", ".join(self._effects)},
+            )
         await self._send_command(self._codes[self._code].to_command())
