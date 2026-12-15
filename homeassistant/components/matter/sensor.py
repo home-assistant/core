@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, cast, override
 
 from chip.clusters import Objects as clusters
 from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
@@ -17,9 +17,11 @@ from matter_server.common.custom_clusters import (
 
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS,
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorExtraStoredData,
     SensorStateClass,
 )
 from homeassistant.const import (
@@ -535,6 +537,120 @@ class MatterSensor(MatterEntity, SensorEntity):
         elif value_convert := self.entity_description.device_to_ha:
             value = value_convert(value)
         self._attr_native_value = value
+
+
+class PeriodStart(NamedTuple):
+    """Start of a measurement period: UTC timestamp and/or system time."""
+
+    timestamp: int | None
+    systime: int | None
+
+
+@dataclass
+class MatterPeriodicEnergyExtraStoredData(SensorExtraStoredData):
+    """Extra stored data of a periodic energy sensor."""
+
+    period_start: PeriodStart | None
+    last_reset: datetime | None
+
+    @override
+    def as_dict(self) -> dict[str, Any]:
+        """Return a dict representation of the stored data."""
+        return {
+            **super().as_dict(),
+            "period_start": list(self.period_start) if self.period_start else None,
+            "last_reset": self.last_reset.isoformat() if self.last_reset else None,
+        }
+
+    @classmethod
+    @override
+    def from_dict(cls, restored: dict[str, Any]) -> Self | None:
+        """Initialize the stored data from a dict."""
+        if (extra := SensorExtraStoredData.from_dict(restored)) is None:
+            return None
+        start = restored.get("period_start")
+        last_reset = restored.get("last_reset")
+        return cls(
+            extra.native_value,
+            extra.native_unit_of_measurement,
+            PeriodStart(*start)
+            if isinstance(start, list) and len(start) == 2
+            else None,
+            dt_util.parse_datetime(last_reset) if isinstance(last_reset, str) else None,
+        )
+
+
+class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
+    """Representation of a Matter periodic energy sensor.
+
+    Each period starts a new cycle, with last_reset at the start of the period.
+    """
+
+    _period_start: PeriodStart | None = None
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        value = self.get_matter_attribute_value(self._entity_info.primary_attribute)
+        if value in (None, NullValue) or (
+            value.startTimestamp is None and value.startSystime is None
+        ):
+            self._attr_native_value = None
+            return
+        period_start = PeriodStart(value.startTimestamp, value.startSystime)
+        if period_start != self._period_start:
+            self._period_start = period_start
+            self._attr_last_reset = _period_start_utc(value)
+        self._attr_native_value = value.energy
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore the counted period, so a restart does not count it again."""
+        await super().async_added_to_hass()
+        if (
+            (restored := await self.async_get_last_extra_data()) is None
+            or (
+                data := MatterPeriodicEnergyExtraStoredData.from_dict(
+                    restored.as_dict()
+                )
+            )
+            is None
+            or data.period_start is None
+            or data.last_reset is None
+        ):
+            return
+        self._period_start = data.period_start
+        self._attr_last_reset = data.last_reset
+        self._attr_native_value = data.native_value
+        self._update_from_device()
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> MatterPeriodicEnergyExtraStoredData:
+        """Return the counted period for restoration."""
+        return MatterPeriodicEnergyExtraStoredData(
+            self.native_value,
+            self.native_unit_of_measurement,
+            self._period_start,
+            self._attr_last_reset,
+        )
+
+
+def _period_start_utc(
+    value: clusters.ElectricalEnergyMeasurement.Structs.EnergyMeasurementStruct,
+) -> datetime:
+    """Return the start of a period in UTC.
+
+    Without a StartTimestamp, it is the end (EndTimestamp, else now) minus the
+    length of the period in system time.
+    """
+    if (start := matter_epoch_seconds_to_utc(value.startTimestamp)) is not None:
+        return start
+    end = matter_epoch_seconds_to_utc(value.endTimestamp) or dt_util.utcnow()
+    if value.startSystime is not None and value.endSystime is not None:
+        end -= timedelta(milliseconds=value.endSystime - value.startSystime)
+    return end
 
 
 class MatterCommodityPriceSensor(MatterSensor):
@@ -1552,6 +1668,49 @@ DISCOVERY_SCHEMAS = [
         allow_multi=True,
         required_attributes=(
             clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalEnergyMeasurementPeriodicEnergyImported",
+            translation_key="energy_periodic",
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.MILLIWATT_HOUR,
+            suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            suggested_display_precision=3,
+            state_class=SensorStateClass.TOTAL,
+        ),
+        entity_class=MatterPeriodicEnergySensor,
+        allow_none_value=True,
+        required_attributes=(
+            clusters.ElectricalEnergyMeasurement.Attributes.PeriodicEnergyImported,
+        ),
+        # for devices that report periodic energy only (CUME and PERE are O.b+)
+        absent_attributes=(
+            clusters.ElectricalEnergyMeasurement.Attributes.CumulativeEnergyImported,
+            clusters.ElectricalEnergyMeasurement.Attributes.CumulativeEnergyExported,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalEnergyMeasurementPeriodicEnergyExported",
+            translation_key="energy_periodic_exported",
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.MILLIWATT_HOUR,
+            suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            suggested_display_precision=3,
+            state_class=SensorStateClass.TOTAL,
+        ),
+        entity_class=MatterPeriodicEnergySensor,
+        allow_none_value=True,
+        required_attributes=(
+            clusters.ElectricalEnergyMeasurement.Attributes.PeriodicEnergyExported,
+        ),
+        absent_attributes=(
+            clusters.ElectricalEnergyMeasurement.Attributes.CumulativeEnergyImported,
+            clusters.ElectricalEnergyMeasurement.Attributes.CumulativeEnergyExported,
         ),
     ),
     MatterDiscoverySchema(
