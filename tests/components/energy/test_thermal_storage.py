@@ -490,6 +490,84 @@ async def test_save_prefs_disk_write_failure(
             await hass.async_stop(force=True)
 
 
+@pytest.mark.parametrize(
+    "failure", ["native_write", "rollback", "after_native_replace"]
+)
+async def test_failed_first_preferences_save_preserves_heat_links(
+    tmp_path: Path, failure: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep the old links recoverable if the native file cannot be created."""
+    await _save_heat_preferences(tmp_path, {OUTPUT})
+    directory = tmp_path / ".storage"
+    native = directory / data.STORAGE_KEY
+    native.unlink()
+    thermal = directory / data.THERMAL_STORAGE_KEY
+    original = json.loads(thermal.read_bytes())
+    original["data"][OUTPUT]["heating"] = VALID_HEATING
+    thermal.write_text(json.dumps(original), encoding="utf-8")
+    original_bytes = thermal.read_bytes()
+    sources = [{"type": "heat", "stat_energy_from": OUTPUT}]
+    native_landed = failure == "after_native_replace"
+
+    def write(path: str, *args: Any, **kwargs: Any) -> None:
+        if path == str(native):
+            if native_landed:
+                write_utf8_file_atomic(path, *args, **kwargs)
+            raise WriteError("Native storage write failed")
+        write_utf8_file_atomic(path, *args, **kwargs)
+
+    replace = os.replace
+
+    def restore(source: str, destination: str) -> None:
+        if failure == "rollback" and str(source).startswith(f"{thermal}.preserved."):
+            raise OSError("Restore failed")
+        replace(source, destination)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        energy_ws.async_setup(hass)
+        client = _EnergyClient(hass)
+        try:
+            assert (await client.command("get_thermal_systems"))["result"] == {}
+            with (
+                patch(
+                    "homeassistant.helpers.storage.write_utf8_file_atomic", new=write
+                ),
+                patch("homeassistant.components.energy.data.os.replace", new=restore),
+            ):
+                failed = await client.command("save_prefs", energy_sources=sources)
+            assert failed["error"] == {
+                "code": "home_assistant_error",
+                "message": "Native storage write failed",
+            }
+            assert native.exists() is native_landed
+            assert (await client.command("get_thermal_systems"))["result"] == {}
+            if failure == "native_write":
+                assert thermal.read_bytes() == original_bytes
+            else:
+                (backup,) = directory.glob(f"{thermal.name}.preserved.*")
+                assert backup.read_bytes() == original_bytes
+                assert (str(backup) in caplog.text) is (failure == "rollback")
+        finally:
+            client.connection.async_handle_close()
+            await hass.async_stop(force=True)
+
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        energy_ws.async_setup(hass)
+        client = _EnergyClient(hass)
+        try:
+            if not native_landed:
+                assert (await client.command("get_thermal_systems"))["result"] == {}
+                assert (await client.command("save_prefs", energy_sources=sources))[
+                    "success"
+                ]
+            systems = (await client.command("get_thermal_systems"))["result"]
+            assert "heating" not in systems[OUTPUT]
+            assert systems[OUTPUT]["revision"] != original["data"][OUTPUT]["revision"]
+        finally:
+            client.connection.async_handle_close()
+            await hass.async_stop(force=True)
+
+
 async def test_failed_heat_addition_keeps_accepted_preferences(tmp_path: Path) -> None:
     """A failed thermal write must not discard an earlier accepted edit."""
     await _save_heat_preferences(tmp_path, {OUTPUT})

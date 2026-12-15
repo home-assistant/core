@@ -953,21 +953,24 @@ async def test_registry_rename_during_prune(
 @pytest.mark.parametrize(
     "heat_first", [False, True], ids=["device-first", "heat-first"]
 )
-@pytest.mark.usefixtures("linked_manager")
 async def test_startup_without_native_preferences(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
     heat_first: bool,
 ) -> None:
     """Keep the original bytes until setup and revoke old links in either order."""
-    systems = hass_storage[data.THERMAL_STORAGE_KEY]["data"]
-    del hass_storage[data.STORAGE_KEY]
+    hass, _ = disk_linked_manager
+    native = tmp_path / ".storage" / data.STORAGE_KEY
+    thermal = tmp_path / ".storage" / data.THERMAL_STORAGE_KEY
+    original = thermal.read_bytes()
+    systems = load_json(str(thermal))["data"]
+    native.unlink()
     reloaded = data.EnergyManager(hass)
     await reloaded.async_initialize()
 
     assert reloaded.data is None
     assert await reloaded.async_get_thermal_systems() == {}
-    assert hass_storage[data.THERMAL_STORAGE_KEY]["data"] == systems
+    assert thermal.read_bytes() == original
 
     heat: data.EnergyPreferencesUpdate = {
         "energy_sources": data.ENERGY_SOURCE_SCHEMA([HEAT_SOURCE])
@@ -977,8 +980,10 @@ async def test_startup_without_native_preferences(
     }
     first, second = (heat, device) if heat_first else (device, heat)
     await reloaded.async_update(first)
-    assert hass_storage[data.STORAGE_KEY]["data"] == reloaded.data
-    persisted = hass_storage[data.THERMAL_STORAGE_KEY]["data"][OUTPUT]
+    assert load_json(str(native))["data"] == reloaded.data
+    (preserved,) = thermal.parent.glob(f"{thermal.name}.preserved.*")
+    assert preserved.read_bytes() == original
+    persisted = load_json(str(thermal))["data"][OUTPUT]
     assert "heating" not in persisted
     await reloaded.async_update(second)
     await flush_store(reloaded._store)

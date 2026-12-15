@@ -1319,6 +1319,19 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
                 )
             )
 
+    def preserve_before_setup(self) -> str:
+        """Keep the old snapshot before the atomic thermal write replaces it."""
+        preserved = f"{self.path}.preserved.{uuid4().hex}"
+        os.link(self.path, preserved, follow_symlinks=False)
+        return preserved
+
+    def restore_after_setup_failure(self, preserved: str, native_path: str) -> None:
+        """Restore the old snapshot only if native preferences did not land."""
+        try:
+            os.lstat(native_path)
+        except FileNotFoundError:
+            os.replace(preserved, self.path)
+
     def _is_recoverable(self, path: str, *, decode_error_only: bool = False) -> bool:
         """Treat bytes that cannot be read as possibly recoverable."""
         try:
@@ -1813,6 +1826,29 @@ class EnergyManager:
             reset_orphans=reset_orphans,
         )
 
+    async def _async_save_initial_preferences(
+        self, preferences: EnergyPreferences, preserved: str | None
+    ) -> None:
+        """Restore the previous thermal snapshot if initial setup cannot save."""
+        try:
+            await self._store.async_save_immediately(preferences)
+        except OSError, WriteError, SerializationError, RuntimeError:
+            if preserved is not None:
+                try:
+                    await self._hass.async_add_executor_job(
+                        self._thermal_store.restore_after_setup_failure,
+                        preserved,
+                        self._store.path,
+                    )
+                except OSError:
+                    _LOGGER.warning(
+                        "Unable to restore the previous thermal snapshot; "
+                        "it remains available at %s",
+                        preserved,
+                        exc_info=True,
+                    )
+            raise
+
     async def _async_commit_thermal_systems(
         self,
         systems: dict[str, ThermalSystem],
@@ -1868,6 +1904,15 @@ class EnergyManager:
                         self._store.async_save_immediately(preferences)
                     )
 
+                preserved = None
+                if reset_orphans and any(
+                    "heating" in system for system in self._thermal_systems.values()
+                ):
+                    # Writing native first could revive an old link after restart.
+                    # Keep the original file recoverable before retiring its links.
+                    preserved = await self._hass.async_add_executor_job(
+                        self._thermal_store.preserve_before_setup
+                    )
                 if recovering:
                     await write_with_retry(
                         self._thermal_store.async_save_recovery(systems)
@@ -1900,6 +1945,9 @@ class EnergyManager:
                             "the save.",
                         ) from err
 
+                if preferences is not None and reset_orphans:
+                    await self._async_save_initial_preferences(preferences, preserved)
+
                 self._thermal_systems = systems
                 self._thermal_prune_pending = False
                 if recovering:
@@ -1908,10 +1956,6 @@ class EnergyManager:
                     ir.async_delete_issue(self._hass, DOMAIN, THERMAL_STORAGE_CORRUPT)
                     self._async_clear_core_thermal_corruption_issues()
                 if preferences is not None:
-                    if reset_orphans:
-                        await write_with_retry(
-                            self._store.async_save_immediately(preferences)
-                        )
                     if native_first or reset_orphans:
                         self.data = preferences
                     else:
