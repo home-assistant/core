@@ -637,6 +637,10 @@ async def test_led_pwm_turn_on_when_off_preserves_stored_color(
     entity = VelbusLedPwmLight(mock_led_pwm_rgbw)
     await entity.async_turn_on()
     mock_led_pwm_rgbw._module.apply_manager_command_effect.assert_awaited_once()
+    payload = _last_pwm_manager_payload(mock_led_pwm_rgbw)
+    assert _payload_rgb(payload) == (10, 20, 30)
+    assert int(payload["White"]) == 40
+    assert _payload_brightness(payload) == 40
 
 
 async def test_led_pwm_turn_on_when_on_preserves_color(
