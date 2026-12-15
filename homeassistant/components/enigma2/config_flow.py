@@ -11,7 +11,7 @@ from yarl import URL
 
 from homeassistant.config_entries import (
     SOURCE_USER,
-    ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
 )
@@ -41,6 +41,7 @@ from .const import (
     DEFAULT_VERIFY_SSL,
     DOMAIN,
 )
+from .coordinator import Enigma2ConfigEntry
 
 CONFIG_SCHEMA = probatio.Schema(
     {
@@ -67,25 +68,43 @@ CONFIG_SCHEMA = probatio.Schema(
 _LOGGER = logging.getLogger(__name__)
 
 
+async def _async_get_bouquets(entry: Enigma2ConfigEntry) -> list[str] | None:
+    """Return the bouquet names, or None if the device can't be reached."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return None
+    try:
+        bouquets = await entry.runtime_data.device.get_all_bouquets()
+    except ClientError:
+        _LOGGER.debug("Could not fetch the bouquets from %s", entry.title)
+        return None
+    return [b[1] for b in bouquets["bouquets"]]
+
+
 async def get_options_schema(handler: SchemaCommonFlowHandler) -> probatio.Schema:
     """Get the options schema."""
     entry = cast(SchemaOptionsFlowHandler, handler.parent_handler).config_entry
-    bouquets = [
-        b[1] for b in (await entry.runtime_data.device.get_all_bouquets())["bouquets"]
-    ]
+    # Fetch the bouquets once per flow, so the schema used to validate the
+    # submitted form is the same as the one that was shown
+    if "bouquets" not in handler.flow_state:
+        handler.flow_state["bouquets"] = await _async_get_bouquets(entry)
+    bouquets: list[str] | None = handler.flow_state["bouquets"]
 
-    return probatio.Schema(
-        {
-            probatio.Optional(CONF_DEEP_STANDBY): selector.BooleanSelector(),
-            probatio.Optional(CONF_SOURCE_BOUQUET): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=bouquets,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            probatio.Optional(CONF_USE_CHANNEL_ICON): selector.BooleanSelector(),
-        }
-    )
+    schema: dict[probatio.Marker, Any] = {
+        probatio.Optional(CONF_DEEP_STANDBY): selector.BooleanSelector()
+    }
+    # Without a connection to the device (for example when it is in deep
+    # standby) the bouquet can't be selected, but the other options can
+    # still be changed and the configured bouquet is kept
+    if bouquets is not None:
+        schema[probatio.Optional(CONF_SOURCE_BOUQUET)] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=bouquets,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+    schema[probatio.Optional(CONF_USE_CHANNEL_ICON)] = selector.BooleanSelector()
+
+    return probatio.Schema(schema)
 
 
 OPTIONS_FLOW = {
@@ -160,6 +179,8 @@ class Enigma2ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     @override
-    def async_get_options_flow(config_entry: ConfigEntry) -> SchemaOptionsFlowHandler:
+    def async_get_options_flow(
+        config_entry: Enigma2ConfigEntry,
+    ) -> SchemaOptionsFlowHandler:
         """Get the options flow for this handler."""
         return SchemaOptionsFlowHandler(config_entry, OPTIONS_FLOW)

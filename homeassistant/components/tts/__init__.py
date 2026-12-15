@@ -2,8 +2,10 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, MutableMapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 import hashlib
 from http import HTTPStatus
 import io
@@ -13,8 +15,7 @@ import os
 from pathlib import Path
 import re
 import secrets
-import struct
-from time import monotonic
+from time import monotonic, time, time_ns
 from typing import Any, Final, Protocol
 
 from aiohttp import web
@@ -24,6 +25,7 @@ import probatio
 from propcache.api import cached_property
 
 from homeassistant.components import ffmpeg, websocket_api
+from homeassistant.components.ffmpeg import PcmFormat
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.media_source import (
     generate_media_source_id as ms_generate_media_source_id,
@@ -32,25 +34,36 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, PLATFORM_FORMAT
 from homeassistant.core import (
     CALLBACK_TYPE,
+    DOMAIN as HOMEASSISTANT_DOMAIN,
     Event,
     HassJob,
     HassJobType,
     HomeAssistant,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    HomeAssistantError,
+    ServiceValidationError,
+)
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import get_url
-from homeassistant.helpers.typing import UNDEFINED, ConfigType
+from homeassistant.helpers.os_error import os_read_error, os_write_error
+from homeassistant.helpers.typing import ConfigType, Undefined
 from homeassistant.util import language as language_util, ulid as ulid_util
 
 from .const import (
-    ATTR_CACHE,
-    ATTR_LANGUAGE,
-    ATTR_MEDIA_PLAYER_ENTITY_ID,
-    ATTR_MESSAGE,
-    ATTR_OPTIONS,
+    _DEPRECATED_ATTR_CACHE as _DEPRECATED_ATTR_CACHE,
+    _DEPRECATED_ATTR_LANGUAGE as _DEPRECATED_ATTR_LANGUAGE,
+    _DEPRECATED_ATTR_MEDIA_PLAYER_ENTITY_ID as _DEPRECATED_ATTR_MEDIA_PLAYER_ENTITY_ID,
+    _DEPRECATED_ATTR_MESSAGE as _DEPRECATED_ATTR_MESSAGE,
+    _DEPRECATED_ATTR_OPTIONS as _DEPRECATED_ATTR_OPTIONS,
+    _DEPRECATED_SERVICE_CLEAR_CACHE as _DEPRECATED_SERVICE_CLEAR_CACHE,
     CONF_CACHE,
     CONF_CACHE_DIR,
     CONF_TIME_MEMORY,
@@ -61,7 +74,9 @@ from .const import (
     DEFAULT_TIME_MEMORY,
     DOMAIN,
     MEDIA_SOURCE_STREAM_PATH,
-    SERVICE_CLEAR_CACHE,
+    TextToSpeechCommonOption,
+    TextToSpeechService,
+    TextToSpeechServiceArgument,
     TtsAudioType,
 )
 from .entity import TextToSpeechEntity, TTSAudioRequest, TTSAudioResponse
@@ -73,7 +88,11 @@ from .services import async_setup_services
 
 __all__ = [
     "ATTR_AUDIO_OUTPUT",
+    "ATTR_CACHE",
+    "ATTR_LANGUAGE",
     "ATTR_MEDIA_PLAYER_ENTITY_ID",
+    "ATTR_MESSAGE",
+    "ATTR_OPTIONS",
     "ATTR_PREFERRED_BITRATE",
     "ATTR_PREFERRED_FORMAT",
     "ATTR_PREFERRED_SAMPLE_BYTES",
@@ -85,12 +104,16 @@ __all__ = [
     "PLATFORM_SCHEMA",
     "PLATFORM_SCHEMA_BASE",
     "SERVICE_CLEAR_CACHE",
+    "PcmFormat",
     "Provider",
     "ResultStream",
     "SampleFormat",
     "TTSAudioRequest",
     "TTSAudioResponse",
+    "TextToSpeechCommonOption",
     "TextToSpeechEntity",
+    "TextToSpeechService",
+    "TextToSpeechServiceArgument",
     "TtsAudioType",
     "Voice",
     "async_default_engine",
@@ -102,33 +125,23 @@ __all__ = [
 _LOGGER = logging.getLogger(__name__)
 
 ATTR_PLATFORM = "platform"
-ATTR_AUDIO_OUTPUT = "audio_output"
-ATTR_PREFERRED_FORMAT = "preferred_format"
-ATTR_PREFERRED_SAMPLE_RATE = "preferred_sample_rate"
-ATTR_PREFERRED_SAMPLE_CHANNELS = "preferred_sample_channels"
-ATTR_PREFERRED_SAMPLE_BYTES = "preferred_sample_bytes"
-ATTR_PREFERRED_BITRATE = "preferred_bitrate"
-ATTR_VOICE = "voice"
+
+# Former names of the common options, kept for the integrations still using them
+ATTR_AUDIO_OUTPUT = TextToSpeechCommonOption.AUDIO_OUTPUT
+ATTR_PREFERRED_BITRATE = TextToSpeechCommonOption.PREFERRED_BITRATE
+ATTR_PREFERRED_FORMAT = TextToSpeechCommonOption.PREFERRED_FORMAT
+ATTR_PREFERRED_SAMPLE_BYTES = TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES
+ATTR_PREFERRED_SAMPLE_CHANNELS = TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
+ATTR_PREFERRED_SAMPLE_RATE = TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE
+ATTR_VOICE = TextToSpeechCommonOption.VOICE
 
 _DEFAULT_FORMAT = "mp3"
 _PREFFERED_FORMAT_OPTIONS: Final[set[str]] = {
-    ATTR_PREFERRED_FORMAT,
-    ATTR_PREFERRED_SAMPLE_RATE,
-    ATTR_PREFERRED_SAMPLE_CHANNELS,
-    ATTR_PREFERRED_SAMPLE_BYTES,
-    ATTR_PREFERRED_BITRATE,
-}
-
-# Streaming WAV sources write a header before the sample rate and length of the
-# audio are known, so the data chunk size is left as a placeholder.
-_WAV_STREAMING_DATA_SIZES: Final[set[int]] = {0, 0xFFFFFFFF}
-_WAV_FORMAT_PCM: Final = 1
-_WAV_HEADER_MAX_BYTES: Final = 4096
-_WAV_PCM_FFMPEG_FORMATS: Final[dict[int, str]] = {
-    8: "u8",  # 8-bit WAV samples are unsigned
-    16: "s16le",
-    24: "s24le",
-    32: "s32le",
+    TextToSpeechCommonOption.PREFERRED_FORMAT,
+    TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE,
+    TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS,
+    TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES,
+    TextToSpeechCommonOption.PREFERRED_BITRATE,
 }
 
 CONF_LANG = "language"
@@ -140,8 +153,6 @@ _RE_VOICE_FILE = re.compile(
     r"([a-f0-9]{40})_([^_]+)_([^_]+)_(tts\.[a-z0-9_]+)\.[a-z0-9]{3,4}"
 )
 KEY_PATTERN = "{0}_{1}_{2}_{3}"
-
-FFMPEG_CHUNK_SIZE: Final[int] = 4096
 
 
 class TTSCache:
@@ -243,7 +254,7 @@ def async_default_engine(hass: HomeAssistant) -> str | None:
     default_entity_id: str | None = None
 
     for entity in hass.data[DATA_COMPONENT].entities:
-        if entity.platform and entity.platform.platform_name == "cloud":
+        if entity.platform.platform_name == "cloud":
             return entity.entity_id
 
         if default_entity_id is None:
@@ -282,6 +293,19 @@ def async_create_stream(
         language=language,
         options=options,
     )
+
+
+@callback
+def async_create_audio_stream(
+    hass: HomeAssistant,
+    options: dict | None = None,
+) -> ResultStream:
+    """Create a streaming URL for audio that is not generated by a TTS engine.
+
+    Only the preferred format options are supported. The audio is provided with
+    ResultStream.async_set_audio_stream.
+    """
+    return hass.data[DATA_TTS_MANAGER].async_create_audio_result_stream(options)
 
 
 @callback
@@ -324,273 +348,6 @@ def async_get_text_to_speech_languages(hass: HomeAssistant) -> set[str]:
             languages.add(language_tag)
 
     return languages
-
-
-class _IncompleteWavHeader(Exception):
-    """Error to indicate more data is needed to parse a WAV header."""
-
-
-@dataclass(frozen=True)
-class _StreamingPcmInfo:
-    """Sample format of a streaming WAV source."""
-
-    ffmpeg_format: str
-    sample_rate: int
-    sample_channels: int
-
-    # Audio that was read past the end of the WAV header.
-    leftover: bytes
-
-
-def _parse_streaming_wav_header(header: bytes) -> _StreamingPcmInfo | None:
-    """Parse the header of a streaming WAV source.
-
-    Returns None if the audio cannot be fed to ffmpeg as raw samples, and raises
-    _IncompleteWavHeader if more data is needed to decide.
-    """
-    if len(header) < 12:
-        raise _IncompleteWavHeader
-    if header[0:4] != b"RIFF" or header[8:12] != b"WAVE":
-        return None
-
-    bits_per_sample: int | None = None
-    sample_rate = 0
-    sample_channels = 0
-    pos = 12
-
-    while True:
-        if len(header) < pos + 8:
-            raise _IncompleteWavHeader
-
-        chunk_id = header[pos : pos + 4]
-        (chunk_size,) = struct.unpack_from("<I", header, pos + 4)
-        chunk_start = pos + 8
-
-        if chunk_id == b"data":
-            # A known size means chunks may follow the audio, which would be fed
-            # to ffmpeg as if they were samples.
-            if bits_per_sample is None or chunk_size not in _WAV_STREAMING_DATA_SIZES:
-                return None
-            if (
-                ffmpeg_format := _WAV_PCM_FFMPEG_FORMATS.get(bits_per_sample)
-            ) is None or not (sample_rate and sample_channels):
-                return None
-            return _StreamingPcmInfo(
-                ffmpeg_format=ffmpeg_format,
-                sample_rate=sample_rate,
-                sample_channels=sample_channels,
-                leftover=header[chunk_start:],
-            )
-
-        if len(header) < chunk_start + chunk_size:
-            raise _IncompleteWavHeader
-
-        if chunk_id == b"fmt ":
-            if chunk_size < 16:
-                return None
-            format_tag, sample_channels, sample_rate, _byte_rate, _align, bits = (
-                struct.unpack_from("<HHIIHH", header, chunk_start)
-            )
-            if format_tag != _WAV_FORMAT_PCM:
-                return None
-            bits_per_sample = bits
-
-        # Chunks are word aligned.
-        pos = chunk_start + chunk_size + (chunk_size % 2)
-
-
-async def _async_read_streaming_wav_header(
-    audio_input: AsyncGenerator[bytes],
-) -> tuple[_StreamingPcmInfo | None, bytes]:
-    """Read a streaming WAV header from a generator.
-
-    Returns the sample format, if usable, and everything read from the generator.
-    """
-    buffer = b""
-    async for chunk in audio_input:
-        buffer += chunk
-        try:
-            if (pcm_info := _parse_streaming_wav_header(buffer)) is not None:
-                return pcm_info, buffer
-        except _IncompleteWavHeader:
-            if len(buffer) <= _WAV_HEADER_MAX_BYTES:
-                continue
-        return None, buffer
-
-    return None, buffer
-
-
-async def _async_prepend_audio(
-    prefix: bytes, audio_input: AsyncGenerator[bytes]
-) -> AsyncGenerator[bytes]:
-    """Yield already read audio before the rest of a generator."""
-    if prefix:
-        yield prefix
-    async for chunk in audio_input:
-        yield chunk
-
-
-async def _async_convert_audio(
-    hass: HomeAssistant,
-    from_extension: str | None,
-    audio_input: AsyncGenerator[bytes] | str | Path,
-    to_extension: str | None,
-    to_sample_rate: int | None = None,
-    to_sample_channels: int | None = None,
-    to_sample_bytes: int | None = None,
-    to_bitrate: int | None = None,
-) -> AsyncGenerator[bytes]:
-    """Convert audio to a preferred format, using ffmpeg when needed."""
-    ffmpeg_manager = ffmpeg.get_ffmpeg_manager(hass)
-    is_input_gen = not isinstance(audio_input, (str, Path))
-
-    is_streaming_wav = is_input_gen and from_extension == "wav"
-
-    pcm_info: _StreamingPcmInfo | None = None
-    if is_streaming_wav:
-        # Unwrapping the container lets ffmpeg start streaming immediately
-        # instead of buffering ahead to inspect the WAV file.
-        assert isinstance(audio_input, AsyncGenerator)
-        pcm_info, consumed = await _async_read_streaming_wav_header(audio_input)
-        audio_input = _async_prepend_audio(
-            pcm_info.leftover if pcm_info else consumed, audio_input
-        )
-
-    if (
-        pcm_info is not None
-        and to_extension == "wav"
-        and pcm_info.ffmpeg_format == "s16le"
-        and pcm_info.sample_channels <= 2
-        and to_sample_rate in (None, pcm_info.sample_rate)
-        and to_sample_channels in (None, pcm_info.sample_channels)
-        and to_sample_bytes in (None, 2)
-    ):
-        # ffmpeg would only copy the samples. Write the header ffmpeg writes to
-        # a pipe, since readers like the wave module take a data size of 0
-        # literally.
-        assert isinstance(audio_input, AsyncGenerator)
-        block_align = pcm_info.sample_channels * 2
-        yield struct.pack(
-            "<4sI4s4sIHHIIHH4sI",
-            b"RIFF",
-            0xFFFFFFFF,
-            b"WAVE",
-            b"fmt ",
-            16,
-            _WAV_FORMAT_PCM,
-            pcm_info.sample_channels,
-            pcm_info.sample_rate,
-            pcm_info.sample_rate * block_align,
-            block_align,
-            16,
-            b"data",
-            0xFFFFFFFF,
-        )
-        async for chunk in audio_input:
-            yield chunk
-        return
-
-    command = [ffmpeg_manager.binary, "-hide_banner", "-loglevel", "error"]
-    if pcm_info is not None:
-        command.extend(
-            [
-                "-f",
-                pcm_info.ffmpeg_format,
-                "-ar",
-                str(pcm_info.sample_rate),
-                "-ac",
-                str(pcm_info.sample_channels),
-            ]
-        )
-    elif from_extension:
-        command.extend(["-f", from_extension])
-
-    if is_streaming_wav:
-        # The stream parameters are known, so minimize probing latency for live
-        # TTS audio.
-        command.extend(["-probesize", "32"])
-
-    if is_input_gen:
-        # Async generator
-        command.extend(["-i", "pipe:0"])
-    else:
-        # URL or path
-        command.extend(["-i", str(audio_input)])
-
-    if to_extension:
-        command.extend(["-f", to_extension])
-
-    if to_sample_rate is not None:
-        command.extend(["-ar", str(to_sample_rate)])
-    if to_sample_channels is not None:
-        command.extend(["-ac", str(to_sample_channels)])
-    if to_extension == "mp3":
-        if to_bitrate is not None:
-            # Constant bitrate. Some hardware decoders cannot handle the
-            # variable bitrate that -q:a produces.
-            command.extend(["-b:a", f"{to_bitrate}k"])
-        else:
-            # Max quality for MP3.
-            command.extend(["-q:a", "0"])
-    if to_sample_bytes == 2:
-        # 16-bit samples.
-        command.extend(["-sample_fmt", "s16"])
-    # Do not write the muxer's own encoder metadata; metadata from the input
-    # is still copied.
-    command.extend(["-fflags", "+bitexact"])
-    command.append("pipe:1")  # Send output to stdout.
-
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        stdin=asyncio.subprocess.PIPE if is_input_gen else None,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-
-    writer_task: asyncio.Task | None = None
-
-    if is_input_gen:
-        # Input is a generator, so we must manually feed in chunks
-        assert isinstance(audio_input, AsyncGenerator)
-        assert process.stdin
-
-        async def write_input() -> None:
-            assert process.stdin
-            try:
-                async for chunk in audio_input:
-                    process.stdin.write(chunk)
-                    await process.stdin.drain()
-            finally:
-                if process.stdin:
-                    process.stdin.close()
-
-        writer_task = hass.async_create_background_task(
-            write_input(), "tts_ffmpeg_conversion"
-        )
-
-    assert process.stdout
-    try:
-        while True:
-            chunk = await process.stdout.read(FFMPEG_CHUNK_SIZE)
-            if not chunk:
-                break
-            yield chunk
-    finally:
-        if writer_task is not None:
-            # Ensure we wait for the input writer to complete.
-            await writer_task
-
-        # Wait for process termination and check for errors.
-        retcode = await process.wait()
-        if retcode != 0:
-            assert process.stderr
-            stderr_data = await process.stderr.read()
-            # pylint: disable-next=home-assistant-log-and-raise
-            _LOGGER.error(stderr_data.decode())
-            raise HomeAssistantError(
-                f"Unexpected error while running ffmpeg with arguments: {command}. "
-                "See log for details."
-            )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -639,14 +396,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    return await hass.data[DATA_COMPONENT].async_setup_entry(entry)
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
+        )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)
 
 
 @dataclass
@@ -661,10 +423,10 @@ class ResultStream:
     extension: str
     content_type: str
 
-    # TTS properties
-    engine: str
+    # TTS properties, without an engine and language for audio streams
+    engine: str | None
     use_file_cache: bool
-    language: str
+    language: str | None
     options: dict
     supports_streaming_input: bool
 
@@ -709,15 +471,16 @@ class ResultStream:
 
         This method will leverage a disk cache to speed up generation.
         """
+        engine, language = self._async_get_engine_language()
         if self._result_cache.done():
             return
         self._async_mark_used()
         self._result_cache.set_result(
             self._manager.async_cache_message_in_memory(
-                engine=self.engine,
+                engine=engine,
                 message=message,
                 use_file_cache=self.use_file_cache,
-                language=self.language,
+                language=language,
                 options=self.options,
             )
         )
@@ -728,17 +491,48 @@ class ResultStream:
 
         This method can result in faster first byte when generating long responses.
         """
+        engine, language = self._async_get_engine_language()
         if self._result_cache.done():
             return
         self._async_mark_used()
         self._result_cache.set_result(
             self._manager.async_cache_message_stream_in_memory(
-                engine=self.engine,
+                engine=engine,
                 message_stream=message_stream,
-                language=self.language,
+                language=language,
                 options=self.options,
             )
         )
+
+    @callback
+    def async_set_audio_stream(
+        self, pcm_format: PcmFormat, audio_stream: AsyncGenerator[bytes]
+    ) -> None:
+        """Set a stream of raw PCM audio to use instead of generated speech.
+
+        The audio is converted to the preferred format, if needed, and is not
+        stored in the file cache.
+        """
+        if self._result_cache.done():
+            return
+        self._async_mark_used()
+        self._result_cache.set_result(
+            self._manager.async_cache_audio_stream_in_memory(
+                pcm_format=pcm_format,
+                audio_stream=audio_stream,
+                options=self.options,
+            )
+        )
+
+    @callback
+    def _async_get_engine_language(self) -> tuple[str, str]:
+        """Return the engine and language used to generate speech."""
+        if self.engine is None or self.language is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="no_engine",
+            )
+        return self.engine, self.language
 
     async def async_stream_result(self) -> AsyncGenerator[bytes]:
         """Get the stream of this result."""
@@ -767,11 +561,11 @@ class ResultStream:
         return any(
             self.options.get(option) is not None
             for option in (
-                ATTR_PREFERRED_FORMAT,
-                ATTR_PREFERRED_SAMPLE_RATE,
-                ATTR_PREFERRED_SAMPLE_CHANNELS,
-                ATTR_PREFERRED_SAMPLE_BYTES,
-                ATTR_PREFERRED_BITRATE,
+                TextToSpeechCommonOption.PREFERRED_FORMAT,
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE,
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS,
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES,
+                TextToSpeechCommonOption.PREFERRED_BITRATE,
             )
         )
 
@@ -796,7 +590,7 @@ class ResultStream:
         """Get the stream of the overridden result."""
         assert self._override_media_path is not None
 
-        preferred_format = self.options.get(ATTR_PREFERRED_FORMAT)
+        preferred_format = self.options.get(TextToSpeechCommonOption.PREFERRED_FORMAT)
 
         if not self._needs_conversion:
             # Read file directly (no conversion)
@@ -825,15 +619,21 @@ class ResultStream:
         if not preferred_format:
             preferred_format = self._override_media_path.suffix[1:]  # strip .
 
-        converted_audio = _async_convert_audio(
+        converted_audio = ffmpeg.async_convert_audio(
             self.hass,
             from_extension=None,
             audio_input=self._override_media_path,
             to_extension=preferred_format,
-            to_sample_rate=self.options.get(ATTR_PREFERRED_SAMPLE_RATE),
-            to_sample_channels=self.options.get(ATTR_PREFERRED_SAMPLE_CHANNELS),
-            to_sample_bytes=self.options.get(ATTR_PREFERRED_SAMPLE_BYTES),
-            to_bitrate=self.options.get(ATTR_PREFERRED_BITRATE),
+            to_sample_rate=self.options.get(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE
+            ),
+            to_sample_channels=self.options.get(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
+            ),
+            to_sample_bytes=self.options.get(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES
+            ),
+            to_bitrate=self.options.get(TextToSpeechCommonOption.PREFERRED_BITRATE),
         )
         chunks: list[bytes] = []
         async for chunk in converted_audio:
@@ -937,6 +737,7 @@ class SpeechManager:
         self.cache_dir = cache_dir
         self.memory_cache_maxage = memory_cache_maxage
         self.file_cache: dict[str, str] = {}
+        self._files_pending_removal: set[str] = set()
         self.mem_cache: dict[str, TTSCache] = {}
         self.token_to_stream: dict[str, ResultStream] = {}
         self.converted_override_cache: dict[
@@ -952,19 +753,23 @@ class SpeechManager:
         try:
             self.cache_dir = _init_tts_cache_dir(self.hass, self.cache_dir)
         except OSError as err:
-            raise HomeAssistantError(f"Can't init cache dir {err}") from err
+            raise os_write_error(err, self.hass.config.path(self.cache_dir)) from err
 
         try:
             return _get_cache_files(self.cache_dir)
         except OSError as err:
-            raise HomeAssistantError(f"Can't read cache dir {err}") from err
+            raise os_read_error(err, self.cache_dir) from err
 
     async def async_init_cache(self) -> None:
         """Init config folder and load file cache."""
         self.file_cache.update(await self.hass.async_add_executor_job(self._init_cache))
 
-    async def async_clear_cache(self) -> None:
-        """Read file cache and delete files."""
+    async def async_clear_cache(self, days: int | None = None) -> None:
+        """Delete cached files, or only those not used for the given days."""
+        if days is not None:
+            await self._async_clear_unused_cache(days)
+            return
+
         self.mem_cache.clear()
 
         def remove_files(files: list[str]) -> None:
@@ -980,6 +785,66 @@ class SpeechManager:
         )
         self.file_cache.clear()
         await task
+
+    async def _async_clear_unused_cache(self, days: int) -> None:
+        """Delete cached files that were not used for the given days."""
+        cutoff = time() - days * 86400
+
+        def find_unused_files(files: dict[str, str]) -> list[str]:
+            """Return the keys of files that were not used since the cutoff."""
+            unused = []
+            for cache_key, filename in files.items():
+                try:
+                    if (
+                        os.stat(os.path.join(self.cache_dir, filename)).st_atime
+                        >= cutoff
+                    ):
+                        continue
+                except FileNotFoundError:
+                    pass
+                except OSError as err:
+                    _LOGGER.warning("Can't check cache file '%s': %s", filename, err)
+                    continue
+                unused.append(cache_key)
+            return unused
+
+        def remove_files(files: dict[str, str]) -> dict[str, str]:
+            """Remove files from filesystem and return the ones that failed."""
+            failed = {}
+            for cache_key, filename in files.items():
+                try:
+                    os.remove(os.path.join(self.cache_dir, filename))
+                except FileNotFoundError:
+                    pass
+                except OSError as err:
+                    _LOGGER.warning("Can't remove cache file '%s': %s", filename, err)
+                    failed[cache_key] = filename
+            return failed
+
+        # Messages in the memory cache are in use
+        unused = await self.hass.async_add_executor_job(
+            find_unused_files,
+            {
+                cache_key: filename
+                for cache_key, filename in self.file_cache.items()
+                if cache_key not in self.mem_cache
+            },
+        )
+        # Unindex before removing, so a request started meanwhile regenerates
+        # the audio instead of reading a removed file
+        files = {
+            cache_key: filename
+            for cache_key in unused
+            if cache_key not in self.mem_cache
+            and (filename := self.file_cache.pop(cache_key, None))
+        }
+        self._files_pending_removal.update(files.values())
+        try:
+            failed = await self.hass.async_add_executor_job(remove_files, files)
+        finally:
+            self._files_pending_removal.difference_update(files.values())
+        for cache_key, filename in failed.items():
+            self.file_cache.setdefault(cache_key, filename)
 
     @callback
     def async_get_cache_file_path(self, cache_key: str) -> Path | None:
@@ -1089,7 +954,52 @@ class SpeechManager:
         if use_file_cache is None:
             use_file_cache = self.use_file_cache
 
-        extension = options.get(ATTR_PREFERRED_FORMAT, _DEFAULT_FORMAT)
+        return self._async_add_result_stream(
+            engine=engine,
+            use_file_cache=use_file_cache,
+            language=language,
+            options=options,
+            supports_streaming_input=supports_streaming_input,
+        )
+
+    @callback
+    def async_create_audio_result_stream(
+        self, options: dict | None = None
+    ) -> ResultStream:
+        """Create a streaming URL for audio that is not generated by a TTS engine."""
+        options = dict(options or {})
+        if invalid_opts := [
+            option_name
+            for option_name in options
+            if option_name not in _PREFFERED_FORMAT_OPTIONS
+        ]:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_options",
+                translation_placeholders={"options": ", ".join(invalid_opts)},
+            )
+
+        return self._async_add_result_stream(
+            engine=None,
+            use_file_cache=False,
+            language=None,
+            options=options,
+            supports_streaming_input=False,
+        )
+
+    @callback
+    def _async_add_result_stream(
+        self,
+        engine: str | None,
+        use_file_cache: bool,
+        language: str | None,
+        options: dict,
+        supports_streaming_input: bool,
+    ) -> ResultStream:
+        """Create a result stream and register its token."""
+        extension = options.get(
+            TextToSpeechCommonOption.PREFERRED_FORMAT, _DEFAULT_FORMAT
+        )
         token = f"{secrets.token_urlsafe(16)}.{extension}"
         content, _ = mimetypes.guess_type(token)
         result_stream = ResultStream(
@@ -1128,7 +1038,9 @@ class SpeechManager:
             )
 
         cache_key = ulid_util.ulid_now()
-        extension = options.get(ATTR_PREFERRED_FORMAT, _DEFAULT_FORMAT)
+        extension = options.get(
+            TextToSpeechCommonOption.PREFERRED_FORMAT, _DEFAULT_FORMAT
+        )
         data_gen = self._async_generate_tts_audio(
             engine_instance, message_stream, language, options
         )
@@ -1177,6 +1089,10 @@ class SpeechManager:
         # Is speech already in memory
         if cache := self.mem_cache.get(cache_key):
             _LOGGER.debug("Found audio in cache for %s", message[0:32])
+            if filename := self.file_cache.get(cache_key):
+                self.hass.async_add_executor_job(
+                    _mark_file_used, os.path.join(self.cache_dir, filename)
+                )
             return cache
 
         store_to_disk = use_file_cache
@@ -1189,7 +1105,9 @@ class SpeechManager:
         else:
             _LOGGER.debug("Generating audio for %s", message[0:32])
 
-            extension = options.get(ATTR_PREFERRED_FORMAT, _DEFAULT_FORMAT)
+            extension = options.get(
+                TextToSpeechCommonOption.PREFERRED_FORMAT, _DEFAULT_FORMAT
+            )
             data_gen = self._async_generate_tts_audio(
                 engine_instance, message, language, options
             )
@@ -1208,6 +1126,58 @@ class SpeechManager:
         )
         self.memcache_cleanup.schedule()
         return cache
+
+    @callback
+    def async_cache_audio_stream_in_memory(
+        self,
+        pcm_format: PcmFormat,
+        audio_stream: AsyncGenerator[bytes],
+        options: dict,
+    ) -> TTSCache:
+        """Make sure a raw PCM audio stream will be cached in memory.
+
+        The audio is converted to the preferred format in options. Returns the
+        cache object.
+        """
+        final_extension = options.get(
+            TextToSpeechCommonOption.PREFERRED_FORMAT, _DEFAULT_FORMAT
+        )
+        data_gen = ffmpeg.async_convert_audio(
+            self.hass,
+            None,
+            audio_stream,
+            to_extension=final_extension,
+            to_sample_rate=options.get(TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE),
+            to_sample_channels=options.get(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
+            ),
+            to_sample_bytes=options.get(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES
+            ),
+            to_bitrate=options.get(TextToSpeechCommonOption.PREFERRED_BITRATE),
+            from_pcm_format=pcm_format,
+        )
+
+        cache = TTSCache(
+            cache_key=ulid_util.ulid_now(),
+            extension=final_extension,
+            data_gen=data_gen,
+        )
+        self.mem_cache[cache.cache_key] = cache
+        self.hass.async_create_background_task(
+            self._load_audio_stream_into_cache(cache),
+            "tts_load_audio_stream_into_cache",
+        )
+        self.memcache_cleanup.schedule()
+        return cache
+
+    async def _load_audio_stream_into_cache(self, cache: TTSCache) -> None:
+        """Load an audio stream into the cache."""
+        try:
+            await cache.async_load_data()
+        except Exception as err:  # pylint: disable=broad-except  # noqa: BLE001
+            _LOGGER.error("Error getting audio from stream: %s", err)
+            self.mem_cache.pop(cache.cache_key, None)
 
     async def _load_data_into_cache(
         self,
@@ -1241,6 +1211,10 @@ class SpeechManager:
             raise HomeAssistantError(
                 f"TTS filename '{filename}' from {engine_instance.name} is invalid!"
             )
+
+        # Writing now could race the removal of the old file with this name
+        if filename in self._files_pending_removal:
+            return
 
         if cache.extension == "mp3":
             name = (
@@ -1278,10 +1252,10 @@ class SpeechManager:
         convert_options = {
             option
             for option in (
-                ATTR_PREFERRED_SAMPLE_RATE,
-                ATTR_PREFERRED_SAMPLE_CHANNELS,
-                ATTR_PREFERRED_SAMPLE_BYTES,
-                ATTR_PREFERRED_BITRATE,
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE,
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS,
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES,
+                TextToSpeechCommonOption.PREFERRED_BITRATE,
             )
             if options.get(option) is not None and option not in supported_options
         }
@@ -1294,44 +1268,56 @@ class SpeechManager:
         # The TTS system ideally supports options directly so we won't have
         # to convert with ffmpeg later. If not, we pop the options here and
         # perform the conversation after receiving the audio.
-        if ATTR_PREFERRED_FORMAT in supported_options:
-            final_extension = options.get(ATTR_PREFERRED_FORMAT, _DEFAULT_FORMAT)
+        if TextToSpeechCommonOption.PREFERRED_FORMAT in supported_options:
+            final_extension = options.get(
+                TextToSpeechCommonOption.PREFERRED_FORMAT, _DEFAULT_FORMAT
+            )
         else:
-            final_extension = options.pop(ATTR_PREFERRED_FORMAT, _DEFAULT_FORMAT)
+            final_extension = options.pop(
+                TextToSpeechCommonOption.PREFERRED_FORMAT, _DEFAULT_FORMAT
+            )
 
-        if ATTR_PREFERRED_SAMPLE_RATE in supported_options:
-            sample_rate = options.get(ATTR_PREFERRED_SAMPLE_RATE)
+        if TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE in supported_options:
+            sample_rate = options.get(TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE)
         else:
-            sample_rate = options.pop(ATTR_PREFERRED_SAMPLE_RATE, None)
+            sample_rate = options.pop(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE, None
+            )
 
         if sample_rate is not None:
             sample_rate = int(sample_rate)
 
-        if ATTR_PREFERRED_SAMPLE_CHANNELS in supported_options:
-            sample_channels = options.get(ATTR_PREFERRED_SAMPLE_CHANNELS)
+        if TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS in supported_options:
+            sample_channels = options.get(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS
+            )
         else:
-            sample_channels = options.pop(ATTR_PREFERRED_SAMPLE_CHANNELS, None)
+            sample_channels = options.pop(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS, None
+            )
 
         if sample_channels is not None:
             sample_channels = int(sample_channels)
 
-        if ATTR_PREFERRED_SAMPLE_BYTES in supported_options:
-            sample_bytes = options.get(ATTR_PREFERRED_SAMPLE_BYTES)
+        if TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES in supported_options:
+            sample_bytes = options.get(TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES)
         else:
-            sample_bytes = options.pop(ATTR_PREFERRED_SAMPLE_BYTES, None)
+            sample_bytes = options.pop(
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES, None
+            )
 
         if sample_bytes is not None:
             sample_bytes = int(sample_bytes)
 
-        if ATTR_PREFERRED_BITRATE in supported_options:
-            bitrate = options.get(ATTR_PREFERRED_BITRATE)
+        if TextToSpeechCommonOption.PREFERRED_BITRATE in supported_options:
+            bitrate = options.get(TextToSpeechCommonOption.PREFERRED_BITRATE)
         else:
-            bitrate = options.pop(ATTR_PREFERRED_BITRATE, None)
+            bitrate = options.pop(TextToSpeechCommonOption.PREFERRED_BITRATE, None)
 
         if bitrate is not None:
             bitrate = int(bitrate)
 
-        if engine_instance.name is None or engine_instance.name is UNDEFINED:
+        if engine_instance.name is None or engine_instance.name is Undefined:
             raise HomeAssistantError("TTS engine name is not set.")
 
         if isinstance(engine_instance, Provider) or (
@@ -1386,7 +1372,7 @@ class SpeechManager:
         needs_conversion = (final_extension != extension) or bool(convert_options)
 
         if needs_conversion:
-            data_gen = _async_convert_audio(
+            data_gen = ffmpeg.async_convert_audio(
                 self.hass,
                 extension,
                 data_gen,
@@ -1410,13 +1396,15 @@ class SpeechManager:
         def load_speech() -> bytes:
             """Load a speech from filesystem."""
             with open(voice_file, "rb") as speech:
-                return speech.read()
+                data = speech.read()
+                _mark_file_used(speech.fileno())
+                return data
 
         try:
             data = await self.hass.async_add_executor_job(load_speech)
         except OSError as err:
-            del self.file_cache[cache_key]
-            raise HomeAssistantError(f"Can't read {voice_file}") from err
+            self.file_cache.pop(cache_key, None)
+            raise os_read_error(err, voice_file) from err
 
         yield data
 
@@ -1460,6 +1448,12 @@ class SpeechManager:
             _LOGGER.error("ID3 tag error: %s", err)
 
         return data_bytes.getvalue()
+
+
+def _mark_file_used(file: int | str) -> None:
+    """Set the access time of a cache file, independent of the mount's atime setting."""
+    with suppress(OSError):
+        os.utime(file, ns=(time_ns(), os.stat(file).st_mtime_ns))
 
 
 def _init_tts_cache_dir(hass: HomeAssistant, cache_dir: str) -> str:
@@ -1506,17 +1500,17 @@ class TextToSpeechUrlView(HomeAssistantView):
         except ValueError:
             return self.json_message("Invalid JSON specified", HTTPStatus.BAD_REQUEST)
         if (not data.get("engine_id") and not data.get(ATTR_PLATFORM)) or not data.get(
-            ATTR_MESSAGE
+            "message"
         ):
             return self.json_message(
                 "Must specify platform and message", HTTPStatus.BAD_REQUEST
             )
 
         engine = data.get("engine_id") or data[ATTR_PLATFORM]
-        message = data[ATTR_MESSAGE]
-        use_file_cache = data.get(ATTR_CACHE)
-        language = data.get(ATTR_LANGUAGE)
-        options = data.get(ATTR_OPTIONS)
+        message = data["message"]
+        use_file_cache = data.get("cache")
+        language = data.get("language")
+        options = data.get("options")
 
         try:
             stream = self.manager.async_create_result_stream(
@@ -1618,8 +1612,7 @@ def websocket_list_engines(
                 language, entity.supported_languages, country
             )
         providers.append(provider_info)
-        if entity.platform:
-            entity_domains.add(entity.platform.platform_name)
+        entity_domains.add(entity.platform.platform_name)
     for engine_id, provider in hass.data[DATA_TTS_MANAGER].providers.items():
         if provider.has_entity:
             continue
@@ -1715,3 +1708,9 @@ def websocket_list_engine_voices(
     voices = {"voices": engine_instance.async_get_supported_voices(language)}
 
     connection.send_message(websocket_api.result_message(msg["id"], voices))
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

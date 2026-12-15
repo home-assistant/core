@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.easyenergy.async_setup_entry", return_value=True
+        "homeassistant.components.easyenergy.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 
@@ -26,6 +26,7 @@ def mock_config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         title="energy",
         domain=DOMAIN,
+        entry_id="01J0EASYENERGYENTRYID00000",
         data={},
         unique_id="unique_thingy",
     )

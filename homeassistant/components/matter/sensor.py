@@ -47,7 +47,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util, slugify
 
-from .const import CONCENTRATION_BECQUERELS_PER_CUBIC_METER
+from .const import (
+    CONCENTRATION_BECQUERELS_PER_CUBIC_METER,
+    MATTER_2000_TO_UNIX_EPOCH_OFFSET,
+)
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -61,6 +64,176 @@ AIR_QUALITY_MAP = {
     clusters.AirQuality.Enums.AirQualityEnum.kModerate: "moderate",
     clusters.AirQuality.Enums.AirQualityEnum.kUnknown: None,
     clusters.AirQuality.Enums.AirQualityEnum.kUnknownEnumValue: None,
+}
+
+# Currency codes (ISO 4217 numeric -> alphabetic), covering all active currencies.
+# See https://en.wikipedia.org/wiki/ISO_4217#Active_codes for the full list.
+COMMODITY_PRICE_CURRENCY_MAP = {
+    8: "ALL",
+    12: "DZD",
+    32: "ARS",
+    36: "AUD",
+    44: "BSD",
+    48: "BHD",
+    50: "BDT",
+    51: "AMD",
+    52: "BBD",
+    60: "BMD",
+    64: "BTN",
+    68: "BOB",
+    72: "BWP",
+    84: "BZD",
+    90: "SBD",
+    96: "BND",
+    104: "MMK",
+    108: "BIF",
+    116: "KHR",
+    124: "CAD",
+    132: "CVE",
+    136: "KYD",
+    144: "LKR",
+    152: "CLP",
+    156: "CNY",
+    170: "COP",
+    174: "KMF",
+    188: "CRC",
+    191: "HRK",
+    192: "CUP",
+    203: "CZK",
+    208: "DKK",
+    214: "DOP",
+    222: "SVC",
+    230: "ETB",
+    232: "ERN",
+    238: "FKP",
+    242: "FJD",
+    262: "DJF",
+    270: "GMD",
+    292: "GIP",
+    320: "GTQ",
+    324: "GNF",
+    328: "GYD",
+    332: "HTG",
+    340: "HNL",
+    344: "HKD",
+    348: "HUF",
+    352: "ISK",
+    356: "INR",
+    360: "IDR",
+    364: "IRR",
+    368: "IQD",
+    376: "ILS",
+    388: "JMD",
+    392: "JPY",
+    398: "KZT",
+    400: "JOD",
+    404: "KES",
+    408: "KPW",
+    410: "KRW",
+    414: "KWD",
+    417: "KGS",
+    418: "LAK",
+    422: "LBP",
+    426: "LSL",
+    430: "LRD",
+    434: "LYD",
+    446: "MOP",
+    454: "MWK",
+    458: "MYR",
+    462: "MVR",
+    480: "MUR",
+    484: "MXN",
+    496: "MNT",
+    498: "MDL",
+    504: "MAD",
+    512: "OMR",
+    516: "NAD",
+    524: "NPR",
+    532: "ANG",
+    533: "AWG",
+    548: "VUV",
+    554: "NZD",
+    558: "NIO",
+    566: "NGN",
+    578: "NOK",
+    586: "PKR",
+    590: "PAB",
+    598: "PGK",
+    600: "PYG",
+    604: "PEN",
+    608: "PHP",
+    634: "QAR",
+    643: "RUB",
+    646: "RWF",
+    654: "SHP",
+    682: "SAR",
+    690: "SCR",
+    694: "SLL",
+    702: "SGD",
+    704: "VND",
+    706: "SOS",
+    710: "ZAR",  # codespell:ignore zar
+    728: "SSP",
+    748: "SZL",
+    752: "SEK",
+    756: "CHF",
+    760: "SYP",
+    764: "THB",
+    776: "TOP",
+    780: "TTD",
+    784: "AED",
+    788: "TND",
+    800: "UGX",
+    807: "MKD",
+    818: "EGP",
+    826: "GBP",
+    834: "TZS",
+    840: "USD",
+    858: "UYU",
+    860: "UZS",
+    882: "WST",
+    886: "YER",
+    901: "TWD",
+    925: "SLE",
+    926: "VED",
+    928: "VES",
+    929: "MRU",
+    930: "STN",
+    931: "CUC",
+    932: "ZWL",
+    933: "BYN",
+    934: "TMT",
+    936: "GHS",
+    938: "SDG",
+    941: "RSD",
+    943: "MZN",
+    944: "AZN",
+    946: "RON",
+    949: "TRY",
+    950: "XAF",
+    951: "XCD",
+    952: "XOF",
+    953: "XPF",
+    967: "ZMW",
+    968: "SRD",
+    969: "MGA",
+    971: "AFN",
+    972: "TJS",
+    973: "AOA",
+    975: "BGN",
+    976: "CDF",
+    977: "BAM",
+    978: "EUR",
+    980: "UAH",
+    981: "GEL",
+    985: "PLN",
+    986: "BRL",
+}
+
+COMMODITY_PRICE_TARIFF_UNIT_MAP = {
+    clusters.Globals.Enums.TariffUnitEnum.kKVAh: "kVAh",
+    clusters.Globals.Enums.TariffUnitEnum.kKWh: "kWh",
+    clusters.Globals.Enums.TariffUnitEnum.kUnknownEnumValue: None,
 }
 
 CONTAMINATION_STATE_MAP = {
@@ -81,12 +254,29 @@ CONCENTRATION_LEVEL_MAP = {
     _tvoc.Enums.LevelValueEnum.kUnknownEnumValue: None,
 }
 
+CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR = "gCO2eq/kWh"
+
+_carbon_level = clusters.ElectricalGridConditions.Enums.ThreeLevelEnum
+CARBON_LEVEL_MAP = {
+    # enum with known Carbon Level values which we can translate
+    _carbon_level.kLow: "low",
+    _carbon_level.kMedium: "medium",
+    _carbon_level.kHigh: "high",
+    _carbon_level.kUnknownEnumValue: None,
+}
+
 EVE_CLUSTER_WEATHER_MAP = {
     # enum with known Weather state values which we can translate
     1: "sunny",
     3: "cloudy",
     6: "rainy",
     14: "stormy",
+}
+
+METER_TYPE_MAP = {
+    0: "utility",
+    1: "private",
+    2: "generic",
 }
 
 OPERATIONAL_STATE_MAP = {
@@ -137,6 +327,13 @@ RVC_OPERATIONAL_STATE_ERROR_MAP = {
     _rvc_err.kWheelsJammed: "wheels_jammed",
     _rvc_err.kBrushJammed: "brush_jammed",
     _rvc_err.kNavigationSensorObscured: ("navigation_sensor_obscured"),
+}
+
+SETPOINT_CHANGE_SOURCE_MAP = {
+    clusters.Thermostat.Enums.SetpointChangeSourceEnum.kManual: "manual",
+    clusters.Thermostat.Enums.SetpointChangeSourceEnum.kSchedule: "schedule",
+    clusters.Thermostat.Enums.SetpointChangeSourceEnum.kExternal: "external",
+    clusters.Thermostat.Enums.SetpointChangeSourceEnum.kUnknownEnumValue: None,
 }
 
 THREAD_ROUTING_ROLE_MAP = {
@@ -254,9 +451,6 @@ TVOC_DEVICE_CLASS_MAP: dict[int, SensorDeviceClass] = {
     _mu.kUgm3: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
 }
 
-MATTER_2000_TO_UNIX_EPOCH_OFFSET = (
-    946684800  # Seconds from Matter 2000 epoch to Unix epoch
-)
 HUMIDITY_SCALING_FACTOR = 100
 TEMPERATURE_SCALING_FACTOR = 100
 
@@ -341,6 +535,49 @@ class MatterSensor(MatterEntity, SensorEntity):
         elif value_convert := self.entity_description.device_to_ha:
             value = value_convert(value)
         self._attr_native_value = value
+
+
+class MatterCommodityPriceSensor(MatterSensor):
+    """Representation of a Matter Commodity Price sensor."""
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update commodity price from device."""
+        current_price = self.get_matter_attribute_value(
+            clusters.CommodityPrice.Attributes.CurrentPrice
+        )
+        currency = self.get_matter_attribute_value(
+            clusters.CommodityPrice.Attributes.Currency
+        )
+        tariff_unit = self.get_matter_attribute_value(
+            clusters.CommodityPrice.Attributes.TariffUnit
+        )
+
+        # Currency contains the decimal scaling information.
+        # Without it, the price cannot be converted reliably.
+        if currency in (None, NullValue):
+            self._attr_native_value = None
+            self._attr_native_unit_of_measurement = None
+            return
+
+        currency_name = COMMODITY_PRICE_CURRENCY_MAP.get(currency.currency)
+        tariff_name = COMMODITY_PRICE_TARIFF_UNIT_MAP.get(tariff_unit)
+
+        # Only expose a unit when both mappings are known.
+        self._attr_native_unit_of_measurement = (
+            f"{currency_name}/{tariff_name}"
+            if currency_name is not None and tariff_name is not None
+            else None
+        )
+
+        # A null CurrentPrice, or one without Price, means the current price
+        # is unknown or cannot be determined (Matter spec §9.9.6.3).
+        if current_price in (None, NullValue) or current_price.price is None:
+            self._attr_native_value = None
+            return
+
+        self._attr_native_value = current_price.price / (10**currency.decimalPoints)
 
 
 class MatterConcentrationSensor(MatterSensor):
@@ -469,13 +706,19 @@ class MatterListSensor(MatterSensor):
     @override
     def _update_from_device(self) -> None:
         """Update from device."""
-        self._attr_options = list_values = cast(
-            list[str],
-            self.get_matter_attribute_value(self.entity_description.list_attribute),
+        self._attr_options = list_values = (
+            cast(
+                list[str] | None,
+                self.get_matter_attribute_value(self.entity_description.list_attribute),
+            )
+            or []
         )
-        current_value: int = self.get_matter_attribute_value(
+        current_value: int | None = self.get_matter_attribute_value(
             self._entity_info.primary_attribute
         )
+        if current_value is None:
+            self._attr_native_value = None
+            return
         try:
             self._attr_native_value = list_values[current_value]
         except IndexError:
@@ -605,6 +848,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         required_attributes=(clusters.PowerSource.Attributes.BatTimeRemaining,),
+        allow_none_value=True,
     ),
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
@@ -632,6 +876,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         required_attributes=(clusters.PowerSource.Attributes.BatTimeToFullCharge,),
+        allow_none_value=True,
     ),
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
@@ -646,6 +891,18 @@ DISCOVERY_SCHEMAS = [
         ),
         # Some manufacturers returns an empty string
         value_is_not="",
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="PowerSourceBatQuantity",
+            translation_key="battery_quantity",
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.PowerSource.Attributes.BatQuantity,),
+        # Some devices report 0 when the value is not filled in
+        value_is_not=0,
     ),
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
@@ -1234,6 +1491,72 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
         entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonIntensity",
+            translation_key="grid_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            device_to_ha=lambda x: x.gridCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonLevel",
+            translation_key="grid_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.gridCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonIntensity",
+            translation_key="local_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: x.localCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonLevel",
+            translation_key="local_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.localCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
             key="ElectricalMeasurementActivePower",
             device_class=SensorDeviceClass.POWER,
             native_unit_of_measurement=UnitOfPower.WATT,
@@ -1437,6 +1760,68 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterSensor,
         required_attributes=(clusters.Thermostat.Attributes.OutdoorTemperature,),
         device_type=(device_types.Thermostat, device_types.RoomAirConditioner),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ThermostatSetpointChangeSource",
+            translation_key="setpoint_change_source",
+            device_class=SensorDeviceClass.ENUM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            options=[x for x in SETPOINT_CHANGE_SOURCE_MAP.values() if x is not None],
+            device_to_ha=SETPOINT_CHANGE_SOURCE_MAP.get,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            clusters.Thermostat.Attributes.SetpointChangeSource,
+            clusters.Thermostat.Attributes.SetpointChangeSourceTimestamp,
+        ),
+        device_type=(device_types.Thermostat, device_types.RoomAirConditioner),
+        allow_multi=True,  # also required by the other SetpointChange* schemas
+        # skip until a setpoint change has actually been recorded (0 = never)
+        secondary_value_is_not=0,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ThermostatSetpointChangeSourceTimestamp",
+            translation_key="setpoint_change_timestamp",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            device_to_ha=matter_epoch_seconds_to_utc,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            clusters.Thermostat.Attributes.SetpointChangeSourceTimestamp,
+        ),
+        device_type=(device_types.Thermostat, device_types.RoomAirConditioner),
+        allow_multi=True,  # also required by the other SetpointChange* schemas
+        # skip until a setpoint change has actually been recorded (0 = never)
+        value_is_not=0,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ThermostatSetpointChangeAmount",
+            translation_key="setpoint_change_amount",
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            suggested_display_precision=1,
+            device_class=SensorDeviceClass.TEMPERATURE_DELTA,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            device_to_ha=lambda x: x / TEMPERATURE_SCALING_FACTOR,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            clusters.Thermostat.Attributes.SetpointChangeAmount,
+            clusters.Thermostat.Attributes.SetpointChangeSourceTimestamp,
+        ),
+        device_type=(device_types.Thermostat, device_types.RoomAirConditioner),
+        allow_multi=True,  # also required by the other SetpointChange* schemas
+        # the attribute's spec fallback value is null (previous setpoint unknown)
+        allow_none_value=True,
+        # skip until a setpoint change has actually been recorded (0 = never)
+        secondary_value_is_not=0,
     ),
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
@@ -1824,5 +2209,70 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         required_attributes=(clusters.GeneralDiagnostics.Attributes.BootReason,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationMeterSerialNumber",
+            translation_key="meter_serial_number",
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            clusters.MeterIdentification.Attributes.MeterSerialNumber,
+        ),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationMeterType",
+            translation_key="meter_type",
+            device_class=SensorDeviceClass.ENUM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            options=list(METER_TYPE_MAP.values()),
+            device_to_ha=lambda value: METER_TYPE_MAP.get(int(value)),
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.MeterIdentification.Attributes.MeterType,),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationPointOfDelivery",
+            translation_key="point_of_delivery",
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.MeterIdentification.Attributes.PointOfDelivery,),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationProtocolVersion",
+            translation_key="meter_protocol_version",
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.MeterIdentification.Attributes.ProtocolVersion,),
+        allow_none_value=True,
+    ),
+    # CommodityPrice cluster sensors
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="CommodityPriceCurrentPrice",
+            translation_key="commodity_price",
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MatterCommodityPriceSensor,
+        required_attributes=(
+            clusters.CommodityPrice.Attributes.CurrentPrice,
+            clusters.CommodityPrice.Attributes.Currency,
+            clusters.CommodityPrice.Attributes.TariffUnit,
+        ),
+        allow_none_value=True,
     ),
 ]

@@ -6,11 +6,9 @@ from pycync import CyncLight
 from pycync.devices.capabilities import CyncCapability
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant
@@ -145,22 +143,26 @@ class CyncLightEntity(CyncBaseEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Process an action on the light."""
+        if not kwargs:
+            await self._device.turn_on()
+            return
+
         converted_brightness: int | None = None
         converted_color_temp: int | None = None
         rgb: tuple[int, int, int] | None = None
 
-        if kwargs.get(ATTR_COLOR_TEMP_KELVIN) is not None:
-            color_temp = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+        if kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN) is not None:
+            color_temp = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
             converted_color_temp = self._normalize_color_temp(color_temp)
-        elif kwargs.get(ATTR_RGB_COLOR) is not None:
-            rgb = kwargs.get(ATTR_RGB_COLOR)
+        elif kwargs.get(LightServiceArgument.RGB_COLOR) is not None:
+            rgb = kwargs.get(LightServiceArgument.RGB_COLOR)
         elif self.color_mode == ColorMode.RGB:
             rgb = self._device.rgb
         elif self.color_mode == ColorMode.COLOR_TEMP:
             converted_color_temp = self._device.color_temp
 
-        if kwargs.get(ATTR_BRIGHTNESS) is not None:
-            brightness = kwargs.get(ATTR_BRIGHTNESS)
+        if kwargs.get(LightServiceArgument.BRIGHTNESS) is not None:
+            brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
             converted_brightness = self._normalize_brightness(brightness)
         elif self.color_mode != ColorMode.ONOFF:
             converted_brightness = self._device.brightness

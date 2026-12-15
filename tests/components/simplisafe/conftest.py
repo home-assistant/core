@@ -9,7 +9,6 @@ from simplipy.system.v3 import SystemV3
 from homeassistant.components.simplisafe.const import DOMAIN
 from homeassistant.const import CONF_CODE, CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 from homeassistant.util.json import JsonObjectType
 
 from .common import REFRESH_TOKEN, USER_ID, USERNAME
@@ -99,6 +98,10 @@ def reauth_config_fixture() -> dict[str, str]:
 @pytest.fixture(name="patch_simplisafe_api")
 def patch_simplisafe_api_fixture(api: Mock, websocket: Mock):
     """Patch the SimpliSafe API creation methods."""
+    websocket_start_patch = patch(
+        "homeassistant.components.simplisafe.SimpliSafe._async_start_websocket_if_needed"
+    )
+    websocket_start_patch.start()
     with (
         patch(
             "homeassistant.components.simplisafe.config_flow.API.async_from_auth",
@@ -112,20 +115,20 @@ def patch_simplisafe_api_fixture(api: Mock, websocket: Mock):
             "homeassistant.components.simplisafe.API.async_from_refresh_token",
             return_value=api,
         ),
-        patch(
-            "homeassistant.components.simplisafe.SimpliSafe._async_start_websocket_if_needed",
-        ),
     ):
         api.websocket = websocket
-        yield
+        try:
+            yield websocket_start_patch
+        finally:
+            websocket_start_patch.stop()
 
 
 @pytest.fixture(name="setup_simplisafe")
 async def setup_simplisafe_fixture(
-    hass: HomeAssistant, api: Mock, config: dict[str, str], patch_simplisafe_api
+    hass: HomeAssistant, config_entry: MockConfigEntry, patch_simplisafe_api: None
 ) -> None:
-    """Define a fixture to set up SimpliSafe for config flow tests."""
-    assert await async_setup_component(hass, DOMAIN, config)
+    """Define a fixture to set up SimpliSafe."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
 

@@ -40,8 +40,10 @@ from homeassistant.helpers.service_info.ssdp import (
 )
 
 from .const import (
+    CONF_ALLOW_MESH_INFO_NON_ADMIN,
     CONF_FEATURE_DEVICE_TRACKING,
     CONF_OLD_DISCOVERY,
+    DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
     DEFAULT_CONF_FEATURE_DEVICE_TRACKING,
     DEFAULT_CONF_OLD_DISCOVERY,
     DEFAULT_HOST,
@@ -57,6 +59,8 @@ from .const import (
     LOGGER,
 )
 from .coordinator import FritzConfigEntry
+
+CREDENTIAL_DOCS_URL = "https://www.home-assistant.io/integrations/fritz#credentials"
 
 
 class FritzBoxToolsFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -103,6 +107,14 @@ class FritzBoxToolsFlowHandler(ConfigFlow, domain=DOMAIN):
                 pool_maxsize=30,
                 redact_debug_log=True,
             )
+            # Credentials are only checked by the first TR-064 call
+            self._model = connection.call_action("DeviceInfo:1", "GetInfo")[
+                "NewModelName"
+            ]
+            upnp_disabled = (
+                "X_AVM-DE_UPnP1" in connection.services
+                and not connection.call_action("X_AVM-DE_UPnP1", "GetInfo")["NewEnable"]
+            )
         except FRITZ_AUTH_EXCEPTIONS:
             return ERROR_AUTH_INVALID
         except FritzConnectionException:
@@ -111,12 +123,7 @@ class FritzBoxToolsFlowHandler(ConfigFlow, domain=DOMAIN):
             LOGGER.exception("Unexpected exception")
             return ERROR_UNKNOWN
 
-        self._model = connection.call_action("DeviceInfo:1", "GetInfo")["NewModelName"]
-
-        if (
-            "X_AVM-DE_UPnP1" in connection.services
-            and not connection.call_action("X_AVM-DE_UPnP1", "GetInfo")["NewEnable"]
-        ):
+        if upnp_disabled:
             return ERROR_UPNP_NOT_CONFIGURED
 
         return None
@@ -166,6 +173,7 @@ class FritzBoxToolsFlowHandler(ConfigFlow, domain=DOMAIN):
                 CONF_CONSIDER_HOME: DEFAULT_CONSIDER_HOME.total_seconds(),
                 CONF_OLD_DISCOVERY: DEFAULT_CONF_OLD_DISCOVERY,
                 CONF_FEATURE_DEVICE_TRACKING: self._feature_device_discovery,
+                CONF_ALLOW_MESH_INFO_NON_ADMIN: DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
             },
         )
 
@@ -314,7 +322,6 @@ class FritzBoxToolsFlowHandler(ConfigFlow, domain=DOMAIN):
         self._password = user_input[CONF_PASSWORD]
         self._use_tls = user_input[CONF_SSL]
         self._feature_device_discovery = user_input[CONF_FEATURE_DEVICE_TRACKING]
-
         self._port = self._determine_port(user_input)
 
         if not (error := await self.async_fritz_tools_init()):
@@ -360,7 +367,10 @@ class FritzBoxToolsFlowHandler(ConfigFlow, domain=DOMAIN):
                     ),
                 }
             ),
-            description_placeholders={"host": self._host},
+            description_placeholders={
+                "host": self._host,
+                "credential_docs_url": CREDENTIAL_DOCS_URL,
+            },
             errors=errors or {},
         )
 
@@ -490,6 +500,13 @@ class FritzBoxToolsOptionsFlowHandler(OptionsFlowWithReload):
                     default=options.get(
                         CONF_FEATURE_DEVICE_TRACKING,
                         DEFAULT_CONF_FEATURE_DEVICE_TRACKING,
+                    ),
+                ): bool,
+                probatio.Optional(
+                    CONF_ALLOW_MESH_INFO_NON_ADMIN,
+                    default=options.get(
+                        CONF_ALLOW_MESH_INFO_NON_ADMIN,
+                        DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN,
                     ),
                 ): bool,
             }

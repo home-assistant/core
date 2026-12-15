@@ -8,7 +8,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from volvocarsapi.api import VolvoCarsApi
-from volvocarsapi.auth import TOKEN_URL
+from volvocarsapi.auth import get_volvoid_server
 from volvocarsapi.models import (
     VolvoCarsAvailableCommand,
     VolvoCarsCommandResult,
@@ -23,7 +23,7 @@ from homeassistant.components.application_credentials import (
     ClientCredential,
     async_import_client_credential,
 )
-from homeassistant.components.volvo.api import VolvoAuth
+from homeassistant.components.volvo.api import VolvoAuth, VolvoOAuth2RefreshWrapper
 from homeassistant.components.volvo.const import CONF_VIN, DOMAIN
 from homeassistant.const import CONF_API_KEY, CONF_TOKEN
 from homeassistant.core import HomeAssistant
@@ -114,7 +114,11 @@ async def mock_api(
     implementation = await async_get_config_entry_implementation(
         hass, mock_config_entry
     )
-    oauth_session = OAuth2Session(hass, mock_config_entry, implementation)
+    oauth_session = OAuth2Session(
+        hass,
+        mock_config_entry,
+        VolvoOAuth2RefreshWrapper(hass, mock_config_entry.entry_id, implementation),
+    )
     auth = VolvoAuth(aioclient_mock, oauth_session)
     api = VolvoCarsApi(
         aioclient_mock,
@@ -160,14 +164,20 @@ async def mock_api(
         yield api
 
 
+@pytest.fixture
+def client_id() -> str:
+    """Return the client ID of the application credentials."""
+    return CLIENT_ID
+
+
 @pytest.fixture(autouse=True)
-async def setup_credentials(hass: HomeAssistant) -> None:
+async def setup_credentials(hass: HomeAssistant, client_id: str) -> None:
     """Fixture to setup credentials."""
     assert await async_setup_component(hass, APPLICATION_CREDENTIALS_DOMAIN, {})
     await async_import_client_credential(
         hass,
         DOMAIN,
-        ClientCredential(CLIENT_ID, CLIENT_SECRET),
+        ClientCredential(client_id, CLIENT_SECRET),
     )
 
 
@@ -176,12 +186,13 @@ async def setup_integration(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
+    client_id: str,
 ) -> Callable[[], Awaitable[bool]]:
     """Fixture to set up the integration."""
 
     async def run() -> bool:
         aioclient_mock.post(
-            TOKEN_URL,
+            get_volvoid_server(client_id).token_url,
             json=SERVER_TOKEN_RESPONSE,
         )
 
@@ -196,7 +207,7 @@ async def setup_integration(
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.volvo.async_setup_entry", return_value=True
+        "homeassistant.components.volvo.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 

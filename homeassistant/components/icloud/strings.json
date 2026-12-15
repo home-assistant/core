@@ -7,10 +7,14 @@
     },
     "error": {
       "accept_terms_failed": "Failed to accept the updated terms of service",
+      "account_locked": "Apple reported this Apple Account as locked. Unlock it at account.apple.com before trying again.",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "send_verification_code": "Failed to send verification code",
-      "validate_verification_code": "Failed to verify your verification code, try again"
+      "sms_code_not_requested": "Request a new verification code before submitting an SMS code. If no SMS arrives, use a code shown on an Apple device instead.",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "validate_verification_code": "Failed to verify your verification code, try again",
+      "verification_code_expired": "That verification code is no longer valid; a new one has been requested"
     },
     "initiate_flow": {
       "user": "[%key:common::config_flow::initiate_flow::account%]"
@@ -25,8 +29,8 @@
           "password": "[%key:component::icloud::config::step::user::data::password%]",
           "username": "[%key:common::config_flow::data::email%]"
         },
-        "description": "Your previously entered password for {username} is no longer working. Update your password to keep using this integration.",
-        "title": "[%key:common::config_flow::title::reauth%]"
+        "description": "Your previously entered password for {username} is no longer working. Update your password to keep using the iCloud integration.",
+        "title": "iCloud authentication expired for {name}"
       },
       "trusted_device": {
         "data": {
@@ -47,11 +51,133 @@
       },
       "verification_code": {
         "data": {
+          "code_from_apple_device": "Code was shown on an Apple device",
           "request_new_code": "Request a new verification code",
           "verification_code": "Verification code"
         },
-        "description": "Please enter the verification code you just received from Apple",
+        "description": "Enter your verification code. Keep \"Code was shown on an Apple device\" enabled for a code displayed on an iPhone, iPad, or Mac after selecting Allow. Turn it off for a code received by SMS. Leave \"Request a new verification code\" off when submitting a code.",
         "title": "Apple Account code"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "activation_lock": {
+        "name": "Activation lock"
+      },
+      "locating": {
+        "name": "Locating"
+      },
+      "location_accurate": {
+        "name": "Location accurate"
+      },
+      "location_current": {
+        "name": "Location current"
+      },
+      "location_services": {
+        "name": "Location services"
+      },
+      "lost_mode": {
+        "name": "Lost mode"
+      },
+      "low_power_mode": {
+        "name": "Low power mode"
+      },
+      "online": {
+        "name": "Online"
+      },
+      "remote_lock": {
+        "name": "Remote lock"
+      },
+      "wipe_in_progress": {
+        "name": "Wipe in progress"
+      }
+    },
+    "button": {
+      "play_sound": {
+        "name": "Play sound"
+      }
+    },
+    "sensor": {
+      "altitude": {
+        "name": "Altitude"
+      },
+      "battery_status": {
+        "name": "Battery status",
+        "state": {
+          "charging": "Charging",
+          "full": "Full",
+          "not_charging": "Not charging"
+        }
+      },
+      "device_status": {
+        "name": "Status",
+        "state": {
+          "error": "Error",
+          "offline": "Offline",
+          "online": "Online",
+          "pending": "Pending",
+          "unregistered": "Unregistered"
+        }
+      },
+      "floor_level": {
+        "name": "Floor"
+      },
+      "last_location": {
+        "name": "Last located"
+      },
+      "last_locked": {
+        "name": "Last locked"
+      },
+      "last_lost": {
+        "name": "Last lost"
+      },
+      "last_wiped": {
+        "name": "Last wiped"
+      },
+      "location_accuracy": {
+        "name": "Location accuracy"
+      },
+      "location_type": {
+        "name": "Location type",
+        "state": {
+          "cellular": "Cellular",
+          "gps": "GPS",
+          "wifi": "Wi-Fi"
+        }
+      },
+      "owner": {
+        "name": "Owner"
+      },
+      "storage_backup": {
+        "name": "Backup storage"
+      },
+      "storage_docs": {
+        "name": "Documents storage"
+      },
+      "storage_free": {
+        "name": "Available storage"
+      },
+      "storage_mail": {
+        "name": "Mail storage"
+      },
+      "storage_media": {
+        "name": "{name} storage"
+      },
+      "storage_messages": {
+        "name": "Messages storage"
+      },
+      "storage_percentage": {
+        "name": "Storage usage"
+      },
+      "storage_photos": {
+        "name": "Photos storage"
+      },
+      "storage_total": {
+        "name": "Total storage"
+      },
+      "storage_used": {
+        "name": "Used storage"
       }
     }
   },

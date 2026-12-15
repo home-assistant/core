@@ -1,5 +1,6 @@
 """Component to count within automations."""
 
+from functools import partial
 import logging
 from typing import Any, override
 
@@ -14,32 +15,33 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import collection, config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType, VolDictType
 
-from .const import (  # noqa: F401
+from .const import (
+    _DEPRECATED_SERVICE_DECREMENT as _DEPRECATED_SERVICE_DECREMENT,
+    _DEPRECATED_SERVICE_INCREMENT as _DEPRECATED_SERVICE_INCREMENT,
+    _DEPRECATED_SERVICE_RESET as _DEPRECATED_SERVICE_RESET,
+    _DEPRECATED_SERVICE_SET_VALUE as _DEPRECATED_SERVICE_SET_VALUE,
     CONF_INITIAL,
     CONF_RESTORE,
     CONF_STEP,
     DATA_COMPONENT,
     DOMAIN,
-    SERVICE_DECREMENT,
-    SERVICE_INCREMENT,
-    SERVICE_RESET,
-    SERVICE_SET_VALUE,
-    VALUE,
     CounterEntityStateAttribute,
+    CounterService,
+    CounterServiceArgument,
 )
 from .entity import Counter
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
-ATTR_INITIAL = "initial"
-ATTR_STEP = "step"
-ATTR_MINIMUM = "minimum"
-ATTR_MAXIMUM = "maximum"
 
 DEFAULT_INITIAL = 0
 DEFAULT_STEP = 1
@@ -61,6 +63,18 @@ STORAGE_FIELDS: VolDictType = {
     probatio.Optional(CONF_RESTORE, default=True): cv.boolean,
     probatio.Optional(CONF_STEP, default=DEFAULT_STEP): cv.positive_int,
 }
+
+__all__ = [
+    "DOMAIN",
+    "SERVICE_DECREMENT",
+    "SERVICE_INCREMENT",
+    "SERVICE_RESET",
+    "SERVICE_SET_VALUE",
+    "STORAGE_FIELDS",
+    "CounterEntityStateAttribute",
+    "CounterService",
+    "CounterServiceArgument",
+]
 
 
 def _none_to_empty_dict[_T](value: _T | None) -> _T | dict[str, Any]:
@@ -152,3 +166,9 @@ class CounterStorageCollection(collection.DictStorageCollection):
         """Return a new updated data object."""
         update_data = self.CREATE_UPDATE_SCHEMA(update_data)
         return {CONF_ID: item[CONF_ID]} | update_data
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

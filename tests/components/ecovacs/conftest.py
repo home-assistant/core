@@ -37,7 +37,7 @@ def mock_device_id() -> Generator[None]:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.ecovacs.async_setup_entry", return_value=True
+        "homeassistant.components.ecovacs.async_setup_entry", return_value=None
     ) as async_setup_entry:
         yield async_setup_entry
 
@@ -139,8 +139,8 @@ def mock_mqtt_client(mock_authenticator: Mock) -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_vacbot(device_fixture: str) -> Generator[Mock]:
-    """Mock the legacy VacBot."""
+def mock_vacbot_class(device_fixture: str) -> Generator[Mock]:
+    """Mock the legacy VacBot class."""
     with patch(
         "homeassistant.components.ecovacs.controller.VacBot",
         autospec=True,
@@ -157,7 +157,13 @@ def mock_vacbot(device_fixture: str) -> Generator[Mock]:
         vacbot.charge_status = None
         vacbot.fan_speed = None
         vacbot.components = {}
-        yield vacbot
+        yield mock
+
+
+@pytest.fixture
+def mock_vacbot(mock_vacbot_class: Mock) -> Mock:
+    """Mock the legacy VacBot."""
+    return mock_vacbot_class.return_value
 
 
 @pytest.fixture

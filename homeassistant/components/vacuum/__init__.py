@@ -1,39 +1,47 @@
 """Support for vacuum cleaner robots (botvacs)."""
 
 from datetime import timedelta
+from functools import partial
 import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_COMMAND,
     SERVICE_TOGGLE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_ON,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_FAN_SPEED,
-    ATTR_PARAMS,
+    _DEPRECATED_ATTR_FAN_SPEED as _DEPRECATED_ATTR_FAN_SPEED,
+    _DEPRECATED_ATTR_PARAMS as _DEPRECATED_ATTR_PARAMS,
+    _DEPRECATED_SERVICE_CLEAN_AREA as _DEPRECATED_SERVICE_CLEAN_AREA,
+    _DEPRECATED_SERVICE_CLEAN_SPOT as _DEPRECATED_SERVICE_CLEAN_SPOT,
+    _DEPRECATED_SERVICE_LOCATE as _DEPRECATED_SERVICE_LOCATE,
+    _DEPRECATED_SERVICE_PAUSE as _DEPRECATED_SERVICE_PAUSE,
+    _DEPRECATED_SERVICE_RETURN_TO_BASE as _DEPRECATED_SERVICE_RETURN_TO_BASE,
+    _DEPRECATED_SERVICE_SEND_COMMAND as _DEPRECATED_SERVICE_SEND_COMMAND,
+    _DEPRECATED_SERVICE_SET_FAN_SPEED as _DEPRECATED_SERVICE_SET_FAN_SPEED,
+    _DEPRECATED_SERVICE_START as _DEPRECATED_SERVICE_START,
+    _DEPRECATED_SERVICE_STOP as _DEPRECATED_SERVICE_STOP,
     DATA_COMPONENT,
     DOMAIN,
-    SERVICE_CLEAN_AREA,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SEND_COMMAND,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
     VacuumActivity,
     VacuumEntityCapabilityAttribute,
     VacuumEntityFeature,
     VacuumEntityStateAttribute,
+    VacuumService,
+    VacuumServiceArgument,
 )
 from .entity import Segment, StateVacuumEntity, StateVacuumEntityDescription
 from .services import async_setup_services
@@ -47,10 +55,14 @@ PLATFORM_SCHEMA_BASE = cv.PLATFORM_SCHEMA_BASE
 SCAN_INTERVAL = timedelta(seconds=20)
 
 ATTR_CLEANED_AREA = "cleaned_area"
-ATTR_FAN_SPEED_LIST = "fan_speed_list"
 ATTR_STATUS = "status"
 
-SERVICE_START_PAUSE = "start_pause"
+_DEPRECATED_ATTR_COMMAND = DeprecatedConstantEnum(
+    VacuumServiceArgument.COMMAND, "2028.2.0"
+)
+_DEPRECATED_ATTR_FAN_SPEED_LIST = DeprecatedConstantEnum(
+    VacuumEntityCapabilityAttribute.FAN_SPEED_LIST, "2028.2.0"
+)
 
 DEFAULT_NAME = "Vacuum cleaner robot"
 
@@ -74,7 +86,6 @@ __all__ = [
     "SERVICE_SEND_COMMAND",
     "SERVICE_SET_FAN_SPEED",
     "SERVICE_START",
-    "SERVICE_START_PAUSE",
     "SERVICE_STOP",
     "SERVICE_TOGGLE",
     "SERVICE_TURN_OFF",
@@ -86,6 +97,8 @@ __all__ = [
     "VacuumEntityCapabilityAttribute",
     "VacuumEntityFeature",
     "VacuumEntityStateAttribute",
+    "VacuumService",
+    "VacuumServiceArgument",
 ]
 
 # mypy: disallow-any-generics
@@ -111,11 +124,22 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
-    return await hass.data[DATA_COMPONENT].async_setup_entry(entry)
+    if not await hass.data[DATA_COMPONENT].async_setup_entry(entry):
+        raise ConfigEntryError(
+            translation_domain=HOMEASSISTANT_DOMAIN,
+            translation_key="platform_setup_failed",
+            translation_placeholders={"platform": entry.domain, "domain": DOMAIN},
+        )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+    await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

@@ -133,6 +133,9 @@
       "ab_alarm_sound": {
         "name": "Abnormal sound alarm"
       },
+      "alarm_pir": {
+        "name": "PIR detection"
+      },
       "audio_encode_control": {
         "name": "Audio recording"
       },
@@ -195,6 +198,9 @@
     },
     "press_button_failed": {
       "message": "Imou rejected the button press"
+    },
+    "quota_exceeded": {
+      "message": "The Imou monthly API quota is used up"
     },
     "select_option_failed": {
       "message": "Imou rejected the new option"

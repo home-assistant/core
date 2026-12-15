@@ -1,29 +1,35 @@
 """The tests for the calendar component."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import timedelta
 from http import HTTPStatus
 import re
+from types import ModuleType
 from typing import Any
 
 from freezegun import freeze_time
 import probatio
 import pytest
-from pytest_homeassistant.common import MockUser, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    import_and_test_deprecated_constant,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import calendar
 from homeassistant.components.calendar import (
-    CREATE_EVENT_SERVICE,
     DOMAIN,
-    SERVICE_GET_EVENTS,
     CalendarEntity,
     CalendarEntityDescription,
+    CalendarService,
+    CalendarServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 from homeassistant.util import dt as dt_util
 
 from .conftest import MockCalendarEntity, MockConfigEntry
@@ -232,7 +238,7 @@ async def test_unsupported_create_event_service(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             DOMAIN,
-            CREATE_EVENT_SERVICE,
+            CalendarService.CREATE_EVENT,
             {
                 "start_date_time": "1997-07-14T17:00:00+00:00",
                 "end_date_time": "1997-07-15T04:00:00+00:00",
@@ -408,7 +414,7 @@ async def test_create_event_service_invalid_params(
     with pytest.raises(expected_error, match=re.escape(error_match)):
         await hass.services.async_call(
             DOMAIN,
-            CREATE_EVENT_SERVICE,
+            CalendarService.CREATE_EVENT,
             {
                 "summary": "Bastille Day Party",
                 **date_fields,
@@ -425,7 +431,7 @@ async def test_create_event_service_invalid_params(
     ("service", "expected"),
     [
         (
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "calendar.calendar_1": {
                     "events": [
@@ -481,7 +487,7 @@ async def test_list_events_service(
 @pytest.mark.parametrize(
     ("service"),
     [
-        SERVICE_GET_EVENTS,
+        CalendarService.GET_EVENTS,
     ],
 )
 @pytest.mark.parametrize(
@@ -522,7 +528,7 @@ async def test_list_events_positive_duration(hass: HomeAssistant) -> None:
     with pytest.raises(probatio.Invalid, match="should be positive"):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "entity_id": "calendar.calendar_1",
                 "duration": "-01:00:00",
@@ -539,7 +545,7 @@ async def test_list_events_exclusive_fields(hass: HomeAssistant) -> None:
     with pytest.raises(probatio.Invalid, match="at most one of"):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "entity_id": "calendar.calendar_1",
                 "end_date_time": end,
@@ -555,7 +561,7 @@ async def test_list_events_missing_fields(hass: HomeAssistant) -> None:
     with pytest.raises(probatio.Invalid, match="at least one of"):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             {
                 "entity_id": "calendar.calendar_1",
             },
@@ -610,7 +616,7 @@ async def test_list_events_service_same_dates(
     with pytest.raises(probatio.error.MultipleInvalid, match=re.escape(error_msg)):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_GET_EVENTS,
+            CalendarService.GET_EVENTS,
             service_data={
                 "entity_id": "calendar.calendar_1",
                 **service_data,
@@ -675,13 +681,13 @@ async def test_calendar_initial_color_none(
     ("description_color", "attr_color", "expected_color"),
     [
         # no description and no attr_initial_color
-        (UNDEFINED, UNDEFINED, None),
+        (Undefined, Undefined, None),
         # no description and attr_initial_color "A"
-        (UNDEFINED, "#AAAAAA", "#AAAAAA"),
+        (Undefined, "#AAAAAA", "#AAAAAA"),
         # no description and attr_initial_color None
-        (UNDEFINED, None, None),
+        (Undefined, None, None),
         # description setting the color "B", and no attr_initial_color
-        ("#BBBBBB", UNDEFINED, "#BBBBBB"),
+        ("#BBBBBB", Undefined, "#BBBBBB"),
         # description setting the color "B", but overridden by attr_initial_color "A"
         ("#BBBBBB", "#AAAAAA", "#AAAAAA"),
         # description setting the color "B", but overridden by attr_initial_color None
@@ -709,15 +715,15 @@ async def test_calendar_initial_color_precedence(
             self._attr_name = "Test"
             self._attr_unique_id = "test_precedence"
 
-            # Only set entity_description if description_color is not UNDEFINED
-            if description_color is not UNDEFINED:
+            # Only set entity_description if description_color is not Undefined
+            if description_color is not Undefined:
                 self.entity_description = CalendarEntityDescription(
                     key="test",
                     initial_color=description_color,
                 )
 
-            # Only set _attr_initial_color if attr_color is not UNDEFINED
-            if attr_color is not UNDEFINED:
+            # Only set _attr_initial_color if attr_color is not Undefined
+            if attr_color is not Undefined:
                 self._attr_initial_color = attr_color
 
     entity = TestCalendarEntity(description_color, attr_color)
@@ -844,6 +850,43 @@ async def test_websocket_subscribe_updates_on_state_change(
     assert "New Event" in summaries
 
 
+async def test_websocket_subscribe_updates_on_reported_change(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    test_entities: list[MockCalendarEntity],
+) -> None:
+    """Test that subscribers receive updates when a calendar reports a change."""
+    client = await hass_ws_client(hass)
+    start = dt_util.now()
+
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/subscribe",
+            "entity_id": "calendar.calendar_1",
+            "start": start.isoformat(),
+            "end": (start + timedelta(days=1)).isoformat(),
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    await client.receive_json()
+
+    entity = test_entities[0]
+    entity.create_event(
+        start=start + timedelta(hours=2),
+        end=start + timedelta(hours=3),
+        summary="New Event",
+    )
+    entity.async_update_event_listeners()
+    await hass.async_block_till_done()
+
+    msg = await client.receive_json()
+    assert {event["summary"] for event in msg["event"]["events"]} == {
+        "Future Event",
+        "New Event",
+    }
+
+
 async def test_websocket_subscribe_entity_not_found(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -927,12 +970,20 @@ async def test_websocket_subscribe_invalid_timespan(
     assert "Start must be before end" in msg["error"]["message"]
 
 
+@pytest.mark.parametrize(
+    "notify",
+    [
+        pytest.param(MockCalendarEntity.async_write_ha_state, id="state_write"),
+        pytest.param(MockCalendarEntity.async_update_event_listeners, id="report"),
+    ],
+)
 async def test_websocket_subscribe_debounces_rapid_updates(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     test_entities: list[MockCalendarEntity],
+    notify: Callable[[MockCalendarEntity], None],
 ) -> None:
-    """Test that rapid state writes are debounced for event listeners."""
+    """Test that rapid state writes and reports are debounced for event listeners."""
     client = await hass_ws_client(hass)
 
     start = dt_util.now()
@@ -964,7 +1015,7 @@ async def test_websocket_subscribe_debounces_rapid_updates(
             end=start + timedelta(hours=i + 3),
             summary=f"Rapid Event {i}",
         )
-        entity.async_write_ha_state()
+        notify(entity)
 
     await hass.async_block_till_done()
 
@@ -1104,3 +1155,78 @@ async def test_websocket_subscribe_unauthorized(
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "CREATE_EVENT_SERVICE",
+            "CalendarService.CREATE_EVENT",
+            CalendarService.CREATE_EVENT,
+            id="CREATE_EVENT_SERVICE",
+        ),
+        pytest.param(
+            "EVENT_DURATION",
+            "CalendarServiceArgument.DURATION",
+            CalendarServiceArgument.DURATION,
+            id="EVENT_DURATION",
+        ),
+        pytest.param(
+            "EVENT_END_DATE",
+            "CalendarServiceArgument.END_DATE",
+            CalendarServiceArgument.END_DATE,
+            id="EVENT_END_DATE",
+        ),
+        pytest.param(
+            "EVENT_END_DATETIME",
+            "CalendarServiceArgument.END_DATE_TIME",
+            CalendarServiceArgument.END_DATE_TIME,
+            id="EVENT_END_DATETIME",
+        ),
+        pytest.param(
+            "EVENT_IN",
+            "CalendarServiceArgument.IN",
+            CalendarServiceArgument.IN,
+            id="EVENT_IN",
+        ),
+        pytest.param(
+            "EVENT_START_DATE",
+            "CalendarServiceArgument.START_DATE",
+            CalendarServiceArgument.START_DATE,
+            id="EVENT_START_DATE",
+        ),
+        pytest.param(
+            "EVENT_START_DATETIME",
+            "CalendarServiceArgument.START_DATE_TIME",
+            CalendarServiceArgument.START_DATE_TIME,
+            id="EVENT_START_DATETIME",
+        ),
+        pytest.param(
+            "SERVICE_GET_EVENTS",
+            "CalendarService.GET_EVENTS",
+            CalendarService.GET_EVENTS,
+            id="SERVICE_GET_EVENTS",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "module",
+    [pytest.param(calendar, id="root"), pytest.param(calendar.const, id="const")],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CalendarService | CalendarServiceArgument,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        module,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
+    )

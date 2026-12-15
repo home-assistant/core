@@ -46,7 +46,7 @@ async def test_form(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ) as mock_setup_entry,
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -111,7 +111,7 @@ async def test_form_multiple_stations(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -173,7 +173,7 @@ async def test_form_entry_already_exist(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -247,7 +247,7 @@ async def test_flow_fails(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -314,7 +314,7 @@ async def test_flow_fails_departures(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -356,12 +356,12 @@ async def test_reauth_flow(
 
     with (
         patch(
-            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_search_train_stations",
-            side_effect=get_train_stations,
-        ),
+            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_get_train_station_from_signature",
+            return_value=get_train_stations[0],
+        ) as mock_get_station,
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -370,6 +370,7 @@ async def test_reauth_flow(
         )
         await hass.async_block_till_done()
 
+    mock_get_station.assert_called_once_with("Cst")
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data == {
@@ -391,7 +392,7 @@ async def test_reauth_flow(
         ),
         (
             NoTrainStationFound,
-            {"from": "invalid_station"},
+            {"base": "station_not_found"},
         ),
         (
             UnknownError,
@@ -399,7 +400,7 @@ async def test_reauth_flow(
         ),
         (
             Exception,
-            {"base": "cannot_connect"},
+            {"base": "unknown"},
         ),
     ],
 )
@@ -429,7 +430,7 @@ async def test_reauth_flow_error(
 
     with (
         patch(
-            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_search_train_stations",
+            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_get_train_station_from_signature",
             side_effect=side_effect(),
         ),
     ):
@@ -445,12 +446,12 @@ async def test_reauth_flow_error(
 
     with (
         patch(
-            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_search_train_stations",
-            side_effect=get_train_stations,
+            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_get_train_station_from_signature",
+            return_value=get_train_stations[0],
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -476,7 +477,7 @@ async def test_reauth_flow_error(
     [
         (
             NoTrainStationFound,
-            {"from": "invalid_station"},
+            {"base": "station_not_found"},
         ),
         (
             UnknownError,
@@ -510,7 +511,7 @@ async def test_reauth_flow_error_departures(
 
     with (
         patch(
-            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_search_train_stations",
+            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_get_train_station_from_signature",
             side_effect=side_effect(),
         ),
     ):
@@ -526,15 +527,15 @@ async def test_reauth_flow_error_departures(
 
     with (
         patch(
-            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_search_train_stations",
-            side_effect=get_train_stations,
+            "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_get_train_station_from_signature",
+            return_value=get_train_stations[0],
         ),
         patch(
             "homeassistant.components.trafikverket_train.config_flow.TrafikverketTrain.async_get_train_stop",
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -653,7 +654,7 @@ async def test_reconfigure_flow(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -717,7 +718,7 @@ async def test_reconfigure_multiple_stations(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -778,7 +779,7 @@ async def test_reconfigure_entry_already_exist(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -859,7 +860,7 @@ async def test_reconfigure_flow_fails(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -934,7 +935,7 @@ async def test_reconfigure_flow_fails_departures(
         ),
         patch(
             "homeassistant.components.trafikverket_train.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(

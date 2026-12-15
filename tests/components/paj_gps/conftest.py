@@ -1,7 +1,5 @@
 """Common fixtures for PAJ GPS integration tests."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
@@ -21,7 +19,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Prevent the PAJ GPS integration from setting up during config flow tests."""
     with patch(
         "homeassistant.components.paj_gps.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock:
         yield mock
 

@@ -1,6 +1,6 @@
 """Test the Picnic config flow."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -13,10 +13,13 @@ from python_picnic_api2.session import (
 import requests
 
 from homeassistant import config_entries
-from homeassistant.components.picnic.const import DOMAIN
+from homeassistant.components.picnic.const import CONF_PICNIC_DEVICE_ID, DOMAIN
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_COUNTRY_CODE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+
+GENERATED_DEVICE_ID = "0123456789ABCDEF"
+STORED_DEVICE_ID = "FEDCBA9876543210"
 
 
 @pytest.fixture
@@ -41,6 +44,12 @@ def picnic_api():
         instance.generate_2fa_code.return_value = None
         instance.verify_2fa_code.return_value = None
 
+        def create_client(*, device_id: str | None = None, **kwargs: str) -> MagicMock:
+            instance.device_id = device_id or GENERATED_DEVICE_ID
+            return instance
+
+        picnic_mock.side_effect = create_client
+
         yield picnic_mock
 
 
@@ -56,7 +65,7 @@ async def test_form(hass: HomeAssistant, picnic_api) -> None:
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -73,6 +82,7 @@ async def test_form(hass: HomeAssistant, picnic_api) -> None:
     assert result2["data"] == {
         CONF_ACCESS_TOKEN: picnic_api().session.auth_token,
         CONF_COUNTRY_CODE: "NL",
+        CONF_PICNIC_DEVICE_ID: GENERATED_DEVICE_ID,
     }
     assert result2["result"].unique_id == "f29-2a6-o32n"
     assert len(mock_setup_entry.mock_calls) == 1
@@ -88,7 +98,7 @@ async def test_form_2fa_required(hass: HomeAssistant, picnic_api) -> None:
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_step_user = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -119,6 +129,7 @@ async def test_form_2fa_required(hass: HomeAssistant, picnic_api) -> None:
     assert result_step_2fa_verify["data"] == {
         CONF_ACCESS_TOKEN: picnic_api().session.auth_token,
         CONF_COUNTRY_CODE: "NL",
+        CONF_PICNIC_DEVICE_ID: GENERATED_DEVICE_ID,
     }
     assert picnic_api.return_value.generate_2fa_code.call_count == 1
     assert picnic_api.return_value.generate_2fa_code.call_args[0] == ("SMS",)
@@ -141,7 +152,7 @@ async def test_form_2fa_channel_cannot_connect(
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_step_user = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -190,7 +201,7 @@ async def test_form_2fa_channel_exception(
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_step_user = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -237,7 +248,7 @@ async def test_form_2fa_wrong_code(hass: HomeAssistant, picnic_api: MagicMock) -
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_step_user = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -289,7 +300,7 @@ async def test_form_2fa_cannot_connect(
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_step_user = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -337,7 +348,7 @@ async def test_form_2fa_exception(hass: HomeAssistant, picnic_api: MagicMock) ->
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_step_user = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -395,7 +406,7 @@ async def test_form_invalid_auth(hass: HomeAssistant, picnic_api: MagicMock) -> 
     assert result2["errors"] == {"base": "invalid_auth"}
 
     picnic_api.return_value.login.side_effect = None
-    with patch("homeassistant.components.picnic.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.picnic.async_setup_entry", return_value=None):
         result3 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
@@ -428,7 +439,7 @@ async def test_form_cannot_connect(hass: HomeAssistant, picnic_api: MagicMock) -
     assert result2["errors"] == {"base": "cannot_connect"}
 
     picnic_api.return_value.login.side_effect = None
-    with patch("homeassistant.components.picnic.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.picnic.async_setup_entry", return_value=None):
         result3 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
@@ -461,7 +472,7 @@ async def test_form_exception(hass: HomeAssistant, picnic_api: MagicMock) -> Non
     assert result2["errors"] == {"base": "unknown"}
 
     picnic_api.return_value.login.side_effect = None
-    with patch("homeassistant.components.picnic.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.picnic.async_setup_entry", return_value=None):
         result3 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
@@ -471,6 +482,12 @@ async def test_form_exception(hass: HomeAssistant, picnic_api: MagicMock) -> Non
             },
         )
         assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+    # The retry reuses the device ID generated for the first attempt
+    assert picnic_api.call_args_list == [
+        call(country_code="NL", device_id=None),
+        call(country_code="NL", device_id=GENERATED_DEVICE_ID),
+    ]
 
 
 async def test_form_already_configured(hass: HomeAssistant, picnic_api) -> None:
@@ -504,12 +521,17 @@ async def test_form_already_configured(hass: HomeAssistant, picnic_api) -> None:
 async def test_step_reauth(hass: HomeAssistant, picnic_api) -> None:
     """Test the re-auth flow."""
     # Create a mocked config entry
-    conf = {CONF_ACCESS_TOKEN: "a3p98fsen.a39p3fap", CONF_COUNTRY_CODE: "NL"}
+    conf = {
+        CONF_ACCESS_TOKEN: "a3p98fsen.a39p3fap",
+        CONF_COUNTRY_CODE: "NL",
+        CONF_PICNIC_DEVICE_ID: STORED_DEVICE_ID,
+    }
 
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=picnic_api().get_user().user_id,
         data=conf,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -520,7 +542,7 @@ async def test_step_reauth(hass: HomeAssistant, picnic_api) -> None:
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_configure = await hass.config_entries.flow.async_configure(
             result_init["flow_id"],
@@ -538,6 +560,9 @@ async def test_step_reauth(hass: HomeAssistant, picnic_api) -> None:
     assert result_configure["reason"] == "reauth_successful"
 
     assert len(hass.config_entries.async_entries()) == 1
+    # The re-login reuses the entry's device ID instead of generating a new one
+    picnic_api.assert_called_with(country_code="NL", device_id=STORED_DEVICE_ID)
+    assert entry.data[CONF_PICNIC_DEVICE_ID] == STORED_DEVICE_ID
 
 
 async def test_step_reauth_failed(hass: HomeAssistant, picnic_api: MagicMock) -> None:
@@ -546,12 +571,17 @@ async def test_step_reauth_failed(hass: HomeAssistant, picnic_api: MagicMock) ->
 
     # Create a mocked config entry
     user_id = "f29-2a6-o32n"
-    conf = {CONF_ACCESS_TOKEN: "a3p98fsen.a39p3fap", CONF_COUNTRY_CODE: "NL"}
+    conf = {
+        CONF_ACCESS_TOKEN: "a3p98fsen.a39p3fap",
+        CONF_COUNTRY_CODE: "NL",
+        CONF_PICNIC_DEVICE_ID: STORED_DEVICE_ID,
+    }
 
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=user_id,
         data=conf,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -577,7 +607,7 @@ async def test_step_reauth_failed(hass: HomeAssistant, picnic_api: MagicMock) ->
     assert len(hass.config_entries.async_entries()) == 1
 
     picnic_api.return_value.login.side_effect = None
-    with patch("homeassistant.components.picnic.async_setup_entry", return_value=True):
+    with patch("homeassistant.components.picnic.async_setup_entry", return_value=None):
         result_configure = await hass.config_entries.flow.async_configure(
             result_init["flow_id"],
             {
@@ -598,12 +628,17 @@ async def test_step_reauth_different_account(
     """Test the re-auth flow when authentication is done with a different account."""
     # Create a mocked config entry, unique_id should be different
     # that the user id in the api response
-    conf = {CONF_ACCESS_TOKEN: "a3p98fsen.a39p3fap", CONF_COUNTRY_CODE: "NL"}
+    conf = {
+        CONF_ACCESS_TOKEN: "a3p98fsen.a39p3fap",
+        CONF_COUNTRY_CODE: "NL",
+        CONF_PICNIC_DEVICE_ID: STORED_DEVICE_ID,
+    }
 
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="3fpawh-ues-af3ho",
         data=conf,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -614,7 +649,7 @@ async def test_step_reauth_different_account(
 
     with patch(
         "homeassistant.components.picnic.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result_configure = await hass.config_entries.flow.async_configure(
             result_init["flow_id"],

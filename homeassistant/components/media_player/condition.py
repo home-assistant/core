@@ -18,12 +18,9 @@ from homeassistant.helpers.condition import (
     make_entity_state_condition,
 )
 
-from .const import (
-    ATTR_INPUT_SOURCE,
-    DOMAIN,
-    MediaPlayerEntityStateAttribute,
-    MediaPlayerState,
-)
+from .const import DOMAIN, MediaPlayerEntityStateAttribute, MediaPlayerState
+
+CONF_SOURCE = "source"
 
 VOLUME_DOMAIN_SPECS: dict[str, DomainSpec] = {
     DOMAIN: DomainSpec(value_source=MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL),
@@ -118,7 +115,7 @@ class MediaPlayerIsVolumeCondition(EntityNumericalConditionBase):
 IS_CURRENT_SOURCE_CONDITION_SCHEMA = ENTITY_STATE_CONDITION_SCHEMA_ANY_ALL.extend(
     {
         probatio.Required(CONF_OPTIONS): {
-            probatio.Required(ATTR_INPUT_SOURCE): probatio.All(
+            probatio.Required(CONF_SOURCE): probatio.All(
                 probatio.EnsureList(), probatio.NonEmpty(), [str]
             ),
         },
@@ -129,7 +126,9 @@ IS_CURRENT_SOURCE_CONDITION_SCHEMA = ENTITY_STATE_CONDITION_SCHEMA_ANY_ALL.exten
 class MediaPlayerIsCurrentSourceCondition(EntityStateConditionBase):
     """Condition for the media player's selected source."""
 
-    _domain_specs = {DOMAIN: DomainSpec(value_source=ATTR_INPUT_SOURCE)}
+    _domain_specs = {
+        DOMAIN: DomainSpec(value_source=MediaPlayerEntityStateAttribute.INPUT_SOURCE)
+    }
     _schema = IS_CURRENT_SOURCE_CONDITION_SCHEMA
 
     def __init__(self, hass: HomeAssistant, config: ConditionConfig) -> None:
@@ -137,14 +136,15 @@ class MediaPlayerIsCurrentSourceCondition(EntityStateConditionBase):
         super().__init__(hass, config)
         if TYPE_CHECKING:
             assert config.options is not None
-        self._states = set(config.options[ATTR_INPUT_SOURCE])
+        self._states = set(config.options[CONF_SOURCE])
 
     @override
     def _should_include(self, state: State) -> bool:
         """Skip media players that do not expose a source attribute."""
         return (
             super()._should_include(state)
-            and state.attributes.get(ATTR_INPUT_SOURCE) is not None
+            and state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE)
+            is not None
         )
 
 

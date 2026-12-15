@@ -18,14 +18,13 @@ import logging
 import pizone
 
 from homeassistant import config_entries
-from homeassistant.const import CONF_EXCLUDE, CONF_HOST, EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, async_noop, callback
 from homeassistant.helpers import aiohttp_client, discovery_flow
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DATA_CONFIG, DISCOVERY_IDLE_SECONDS, DISCOVERY_SCAN_INTERVAL, DOMAIN
+from .const import DISCOVERY_IDLE_SECONDS, DISCOVERY_SCAN_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,21 +59,11 @@ class DiscoveryServiceState:
 DATA_DISCOVERY_SERVICE: HassKey[DiscoveryServiceState] = HassKey("izone_discovery")
 
 
-def yaml_excluded_uids(hass: HomeAssistant) -> set[str]:
-    """Return controller UIDs listed in deprecated YAML ``exclude``."""
-    conf: ConfigType | None = hass.data.get(DATA_CONFIG)
-    if not conf:
-        return set()
-    return set(conf.get(CONF_EXCLUDE, ()))
-
-
 @callback
 def async_note_integration_discovery(
     hass: HomeAssistant, endpoint: pizone.ControllerEndpoint
 ) -> None:
     """Start a config flow when discovery reports an unclaimed endpoint."""
-    if endpoint.uid in yaml_excluded_uids(hass):
-        return
     discovery_flow.async_create_flow(
         hass,
         DOMAIN,
@@ -207,17 +196,17 @@ async def async_discover_all_endpoints(
     return {endpoint.uid: endpoint for endpoint in await service.discover_all()}
 
 
-async def async_scan(hass: HomeAssistant) -> None:
-    """Broadcast IASD so ASPort replies fill the Discovered shelf.
+async def async_search(hass: HomeAssistant) -> None:
+    """Search the LAN, offering verified controllers and logging the rest.
 
-    Does not wait for replies or run ``discover_all``'s post-wait probe fan-out.
-    Callers that need replies to land should sleep after this (e.g. config flow).
+    Returns once every reply has been checked.
 
     Raises:
         OSError: Discovery UDP socket could not be bound.
     """
     service = await async_ensure_discovery(hass)
-    await service.scan()
+    for unverified in (await service.discover_all()).unverified:
+        _LOGGER.warning("Search found a controller that can't be added: %s", unverified)
 
 
 async def async_discover_endpoint(
@@ -236,7 +225,7 @@ async def async_discover_endpoint(
 
 async def async_discover_by_host(
     hass: HomeAssistant, host: str
-) -> pizone.ControllerEndpoint | None:
+) -> pizone.ControllerEndpoint:
     """HTTP-probe a controller at *host* for config-flow validation.
 
     Starts shared discovery if needed.
@@ -244,7 +233,7 @@ async def async_discover_by_host(
     Raises:
         OSError: Discovery UDP socket could not be bound.
         UnpairedBridgeError: Probed UID is the unpaired placeholder.
-        ControllerAlreadyClaimedError: Host or UID is already claimed on the service.
+        EndpointVerifyError: No address answers as an iZone controller.
     """
     service = await async_ensure_discovery(hass)
     return await service.discover_by_host(host)

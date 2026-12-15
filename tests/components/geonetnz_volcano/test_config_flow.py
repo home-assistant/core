@@ -1,12 +1,14 @@
 """Define tests for the GeoNet NZ Volcano config flow."""
 
-from datetime import timedelta
 from unittest.mock import patch
 
-from homeassistant.components.geonetnz_volcano import DOMAIN
+from pytest_homeassistant.common import get_schema_suggested_value
+
+from homeassistant.components.geonetnz_volcano import DEFAULT_RADIUS, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.const import (
     CONF_LATITUDE,
+    CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_RADIUS,
     CONF_SCAN_INTERVAL,
@@ -18,9 +20,6 @@ from homeassistant.data_entry_flow import FlowResultType
 
 async def test_duplicate_error(hass: HomeAssistant, config_entry) -> None:
     """Test that errors are shown when duplicates are added."""
-    hass.config.latitude = -41.2
-    hass.config.longitude = 174.7
-
     config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
@@ -30,10 +29,18 @@ async def test_duplicate_error(hass: HomeAssistant, config_entry) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.FORM
-    # pylint: disable-next=home-assistant-tests-config-flow-error-recovery
-    assert result["errors"] == {"base": "already_configured"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_LOCATION: {
+                CONF_LATITUDE: -41.2,
+                CONF_LONGITUDE: 174.7,
+                CONF_RADIUS: 25000,
+            }
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 async def test_show_form(hass: HomeAssistant) -> None:
@@ -49,17 +56,19 @@ async def test_show_form(hass: HomeAssistant) -> None:
 async def test_step_import(hass: HomeAssistant) -> None:
     """Test that the import step works."""
     conf = {
-        CONF_LATITUDE: -41.2,
-        CONF_LONGITUDE: 174.7,
-        CONF_RADIUS: 25,
+        CONF_LOCATION: {
+            CONF_LATITUDE: -41.2,
+            CONF_LONGITUDE: 174.7,
+            CONF_RADIUS: 25000,
+        },
         CONF_UNIT_SYSTEM: "metric",
-        CONF_SCAN_INTERVAL: timedelta(minutes=4),
+        CONF_SCAN_INTERVAL: 240,
     }
 
     with (
         patch(
             "homeassistant.components.geonetnz_volcano.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
         patch(
             "homeassistant.components.geonetnz_volcano.async_setup", return_value=True
@@ -70,10 +79,13 @@ async def test_step_import(hass: HomeAssistant) -> None:
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "-41.2, 174.7"
+    assert result["result"].unique_id == "-41.2, 174.7"
     assert result["data"] == {
-        CONF_LATITUDE: -41.2,
-        CONF_LONGITUDE: 174.7,
-        CONF_RADIUS: 25,
+        CONF_LOCATION: {
+            CONF_LATITUDE: -41.2,
+            CONF_LONGITUDE: 174.7,
+            CONF_RADIUS: 25000,
+        },
         CONF_UNIT_SYSTEM: "metric",
         CONF_SCAN_INTERVAL: 240.0,
     }
@@ -81,14 +93,19 @@ async def test_step_import(hass: HomeAssistant) -> None:
 
 async def test_step_user(hass: HomeAssistant) -> None:
     """Test that the user step works."""
-    hass.config.latitude = -41.2
-    hass.config.longitude = 174.7
-    conf = {CONF_RADIUS: 25}
+
+    conf = {
+        CONF_LOCATION: {
+            CONF_LATITUDE: -41.2,
+            CONF_LONGITUDE: 174.7,
+            CONF_RADIUS: 25000,
+        },
+    }
 
     with (
         patch(
             "homeassistant.components.geonetnz_volcano.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
         patch(
             "homeassistant.components.geonetnz_volcano.async_setup", return_value=True
@@ -98,13 +115,24 @@ async def test_step_user(hass: HomeAssistant) -> None:
             DOMAIN, context={"source": SOURCE_USER}
         )
         assert result["type"] is FlowResultType.FORM
+        assert get_schema_suggested_value(
+            result["data_schema"].schema,
+            CONF_LOCATION,
+        ) == {
+            CONF_LATITUDE: hass.config.latitude,
+            CONF_LONGITUDE: hass.config.longitude,
+            CONF_RADIUS: DEFAULT_RADIUS,
+        }
+
         result = await hass.config_entries.flow.async_configure(result["flow_id"], conf)
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert result["title"] == "-41.2, 174.7"
+        assert result["result"].unique_id == "-41.2, 174.7"
         assert result["data"] == {
-            CONF_LATITUDE: -41.2,
-            CONF_LONGITUDE: 174.7,
-            CONF_RADIUS: 25,
+            CONF_LOCATION: {
+                CONF_LATITUDE: -41.2,
+                CONF_LONGITUDE: 174.7,
+                CONF_RADIUS: 25000,
+            },
             CONF_UNIT_SYSTEM: "metric",
-            CONF_SCAN_INTERVAL: 300.0,
         }

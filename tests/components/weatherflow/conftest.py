@@ -17,7 +17,7 @@ from homeassistant.components.weatherflow.const import DOMAIN
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.weatherflow.async_setup_entry", return_value=True
+        "homeassistant.components.weatherflow.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 
@@ -34,16 +34,6 @@ def mock_udp_endpoint() -> Generator[LocalEndpoint]:
     endpoint = LocalEndpoint()
     with patch("pyweatherflowudp.client.open_local_endpoint", return_value=endpoint):
         yield endpoint
-
-
-@pytest.fixture
-def mock_has_devices() -> Generator[AsyncMock]:
-    """Return a mock has_devices function."""
-    with patch(
-        "homeassistant.components.weatherflow.config_flow.WeatherFlowListener.on",
-        return_value=True,
-    ) as mock_has_devices:
-        yield mock_has_devices
 
 
 @pytest.fixture

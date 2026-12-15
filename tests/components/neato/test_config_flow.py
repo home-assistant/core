@@ -34,7 +34,7 @@ async def test_full_flow(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Check full flow."""
-    assert await setup.async_setup_component(hass, "neato", {})
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await async_import_client_credential(
         hass, DOMAIN, ClientCredential(CLIENT_ID, CLIENT_SECRET)
     )
@@ -74,7 +74,7 @@ async def test_full_flow(
     )
 
     with patch(
-        "homeassistant.components.neato.async_setup_entry", return_value=True
+        "homeassistant.components.neato.async_setup_entry", return_value=None
     ) as mock_setup:
         await hass.config_entries.flow.async_configure(result["flow_id"])
 
@@ -105,7 +105,7 @@ async def test_reauth(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test initialization of the reauth flow."""
-    assert await setup.async_setup_component(hass, "neato", {})
+    assert await setup.async_setup_component(hass, "application_credentials", {})
     await async_import_client_credential(
         hass, DOMAIN, ClientCredential(CLIENT_ID, CLIENT_SECRET)
     )
@@ -149,7 +149,7 @@ async def test_reauth(
 
     # Update entry
     with patch(
-        "homeassistant.components.neato.async_setup_entry", return_value=True
+        "homeassistant.components.neato.async_setup_entry", return_value=None
     ) as mock_setup:
         result3 = await hass.config_entries.flow.async_configure(result2["flow_id"])
         await hass.async_block_till_done()

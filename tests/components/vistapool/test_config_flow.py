@@ -4,8 +4,6 @@ These tests run in the Home Assistant Core test environment.
 Run with: pytest tests/components/vistapool/test_config_flow.py
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -34,7 +32,7 @@ _DHCP_INFO = DhcpServiceInfo(
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Prevent actual setup during config flow tests."""
     with patch(
-        "homeassistant.components.vistapool.async_setup_entry", return_value=True
+        "homeassistant.components.vistapool.async_setup_entry", return_value=None
     ) as mock:
         yield mock
 

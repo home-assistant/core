@@ -2,6 +2,7 @@
 
 import array
 import asyncio
+from collections.abc import Callable
 from datetime import datetime, timedelta
 import functools
 import gc
@@ -11,8 +12,9 @@ import pickle
 import re
 import threading
 import time
+import traceback
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun import freeze_time
 import probatio
@@ -21,8 +23,8 @@ from pytest_homeassistant.common import async_capture_events, async_mock_service
 from pytest_unordered import unordered
 
 from homeassistant import core as ha
+from homeassistant.auth import models
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     EVENT_CALL_SERVICE,
     EVENT_CORE_CONFIG_UPDATE,
     EVENT_HOMEASSISTANT_CLOSE,
@@ -36,6 +38,7 @@ from homeassistant.const import (
     EVENT_STATE_REPORTED,
     MATCH_ALL,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import (
     CoreState,
@@ -1602,7 +1605,9 @@ def test_state_name_if_no_friendly_name_attr() -> None:
 def test_state_name_if_friendly_name_attr() -> None:
     """Test if there is a friendly name."""
     name = "Some Unique Name"
-    state = ha.State("domain.hello_world", "world", {ATTR_FRIENDLY_NAME: name})
+    state = ha.State(
+        "domain.hello_world", "world", {EntityStateAttribute.FRIENDLY_NAME: name}
+    )
     assert state.name == name
 
 
@@ -1976,6 +1981,140 @@ async def test_serviceregistry_service_that_not_exists(hass: HomeAssistant) -> N
     assert str(exc.value) == "Action test_do_not.exist not found"
 
 
+async def test_serviceregistry_call_from_thread_translated_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test a translated error raised to a thread calling a service has its message."""
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_do_not", "exist", {}, blocking=True)
+        except ServiceNotFound as err:
+            return str(err)
+        return "no error"
+
+    assert (
+        await hass.async_add_executor_job(call_service)
+        == "Action test_do_not.exist not found"
+    )
+
+
+async def test_serviceregistry_call_from_thread_translated_error_chain(
+    hass: HomeAssistant,
+) -> None:
+    """Test a thread calling a service can format a chain of translated errors."""
+
+    async def raise_chained_translated_errors(call: ServiceCall) -> None:
+        cause = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_error",
+            translation_placeholders={"path": "/config/error"},
+        ) from cause
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_chained_translated_errors
+    )
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_domain", "test_service", {}, blocking=True)
+        except HomeAssistantError as err:
+            return "".join(traceback.format_exception(err))
+        return "no error"
+
+    formatted = await hass.async_add_executor_job(call_service)
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: no space left on the device"
+        in formatted
+    )
+    assert "HomeAssistantError: Cannot write /config/error" in formatted
+    assert "str() failed" not in formatted
+
+
+async def test_serviceregistry_call_from_thread_translated_error_group(
+    hass: HomeAssistant,
+) -> None:
+    """Test a thread calling a service can format a group of translated errors."""
+
+    async def raise_translated_error_group(call: ServiceCall) -> None:
+        member = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_error",
+            translation_placeholders={"path": "/config/member"},
+        )
+        member.__cause__ = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise ExceptionGroup("Writes failed", [member])
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_translated_error_group
+    )
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_domain", "test_service", {}, blocking=True)
+        except ExceptionGroup as err:
+            return "".join(traceback.format_exception(err))
+        return "no error"
+
+    formatted = await hass.async_add_executor_job(call_service)
+    assert "ExceptionGroup: Writes failed" in formatted
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: "
+        "no space left on the device" in formatted
+    )
+    assert "HomeAssistantError: Cannot write /config/member" in formatted
+    assert "str() failed" not in formatted
+
+
+async def test_serviceregistry_call_from_thread_error_failing_to_render(
+    hass: HomeAssistant,
+) -> None:
+    """Test an error whose message fails to render reaches the calling thread."""
+
+    class UnrenderableError(HomeAssistantError):
+        """An error whose message fails to render."""
+
+        def __str__(self) -> str:
+            raise ValueError("Cannot render")
+
+    async def raise_unrenderable_error(call: ServiceCall) -> None:
+        err = UnrenderableError()
+        err.__cause__ = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise ExceptionGroup("Writes failed", [err, UnrenderableError()])
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_unrenderable_error
+    )
+
+    def call_service() -> str:
+        try:
+            hass.services.call("test_domain", "test_service", {}, blocking=True)
+        except ExceptionGroup as err:
+            return "".join(traceback.format_exception(err))
+        return "no error"
+
+    formatted = await hass.async_add_executor_job(call_service)
+    assert "ExceptionGroup: Writes failed" in formatted
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: "
+        "no space left on the device" in formatted
+    )
+    assert formatted.count("UnrenderableError: <exception str() failed>") == 2
+
+
 async def test_serviceregistry_async_service_raise_exception(
     hass: HomeAssistant,
 ) -> None:
@@ -2013,6 +2152,37 @@ async def test_serviceregistry_callback_service_raise_exception(
     # Non-blocking service call never throw exception
     await hass.services.async_call("test_domain", "REGISTER_CALLS", blocking=False)
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "expected"),
+    [
+        pytest.param(
+            "test_domain", "test_service", SupportsResponse.ONLY, id="registered"
+        ),
+        pytest.param(
+            "TEST_DOMAIN", "TEST_SERVICE", SupportsResponse.ONLY, id="mixed_case"
+        ),
+        pytest.param(
+            "test_domain", "other_service", SupportsResponse.NONE, id="missing_service"
+        ),
+        pytest.param(
+            "other_domain", "test_service", SupportsResponse.NONE, id="missing_domain"
+        ),
+    ],
+)
+async def test_serviceregistry_supports_response(
+    hass: HomeAssistant, domain: str, service: str, expected: SupportsResponse
+) -> None:
+    """Test the response support of registered and missing services."""
+    hass.services.async_register(
+        "test_domain",
+        "test_service",
+        AsyncMock(return_value={}),
+        supports_response=SupportsResponse.ONLY,
+    )
+
+    assert hass.services.supports_response(domain, service) is expected
 
 
 @pytest.mark.parametrize(
@@ -2425,7 +2595,6 @@ async def test_log_blocking_events(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Ensure we log which task is blocking startup when debug logging is on."""
-    caplog.set_level(logging.DEBUG)
 
     async def _wait_a_bit_1():
         await asyncio.sleep(0.1)
@@ -2448,7 +2617,6 @@ async def test_chained_logging_hits_log_timeout(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Ensure we log which task is blocking startup on chain."""
-    caplog.set_level(logging.DEBUG)
 
     created = 0
 
@@ -2477,7 +2645,6 @@ async def test_chained_logging_misses_log_timeout(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Ensure we do not log blocking task if no timeout hit."""
-    caplog.set_level(logging.DEBUG)
 
     created = 0
 
@@ -2950,9 +3117,8 @@ async def test_state_firing_event_matches_context_id_ulid_time(
     event = events[0]
     assert len(event.context.id) == 26
     # ULIDs store time to 3 decimal places compared to python timestamps
-    assert _ulid_timestamp(event.context.id) == int(
-        events[0].time_fired.timestamp() * 1000
-    )
+    # time_fired rounds to microseconds, which can round up to the next millisecond
+    assert _ulid_timestamp(event.context.id) == int(event.time_fired_timestamp * 1000)
 
 
 async def test_event_context(hass: HomeAssistant) -> None:
@@ -3633,6 +3799,101 @@ async def test_thread_safety_message(hass: HomeAssistant) -> None:
         await hass.async_add_executor_job(hass.verify_event_loop_thread, "test")
 
 
+@ha.verify_event_loop_thread("test.function")
+def _decorated_function(hass: HomeAssistant, value: int, *, extra: int) -> int:
+    """Return the sum of the arguments."""
+    return value + extra
+
+
+class _DecoratedMethodOwner:
+    """Hold a reference to hass and a decorated method."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Initialize."""
+        self.hass = hass
+
+    @ha.verify_event_loop_thread("test.method")
+    def decorated(self, value: int, *, extra: int) -> int:
+        """Return the sum of the arguments."""
+        return value + extra
+
+
+class _DecoratedMethodPrivateOwner:
+    """Hold a private reference to hass and a decorated method."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Initialize."""
+        self._hass = hass
+
+    @ha.verify_event_loop_thread("test.private_method")
+    def decorated(self, value: int, *, extra: int) -> int:
+        """Return the sum of the arguments."""
+        return value + extra
+
+
+@pytest.mark.parametrize(
+    ("get_target", "what"),
+    [
+        pytest.param(
+            lambda hass: functools.partial(_decorated_function, hass),
+            "test.function",
+            id="hass_argument",
+        ),
+        pytest.param(
+            lambda hass: functools.partial(_decorated_function, hass=hass),
+            "test.function",
+            id="hass_keyword_argument",
+        ),
+        pytest.param(
+            lambda hass: _DecoratedMethodOwner(hass).decorated,
+            "test.method",
+            id="hass_attribute",
+        ),
+        pytest.param(
+            lambda hass: _DecoratedMethodPrivateOwner(hass).decorated,
+            "test.private_method",
+            id="private_hass_attribute",
+        ),
+    ],
+)
+async def test_verify_event_loop_thread_decorator(
+    hass: HomeAssistant,
+    get_target: Callable[[HomeAssistant], Callable[..., int]],
+    what: str,
+) -> None:
+    """Test the verify_event_loop_thread decorator."""
+    target = get_target(hass)
+    assert target(value=1, extra=2) == 3
+
+    with pytest.raises(
+        RuntimeError,
+        match=re.escape(f"Detected code that calls {what} from a thread other than"),
+    ):
+        await hass.async_add_executor_job(functools.partial(target, value=1, extra=2))
+
+
+async def test_verify_event_loop_thread_decorator_patched_class(
+    hass: HomeAssistant,
+) -> None:
+    """Test the decorator resolves hass while the HomeAssistant class is patched."""
+
+    @ha.verify_event_loop_thread("test.patched")
+    def decorated(hass: HomeAssistant) -> bool:
+        return True
+
+    # Resolution happens on the first call, which must not use the patched name.
+    with patch("homeassistant.core.HomeAssistant", MagicMock()):
+        assert decorated(hass) is True
+
+    with pytest.raises(
+        RuntimeError,
+        match=re.escape(
+            "Detected code that calls test.patched from a thread other than"
+        ),
+    ):
+        await hass.async_add_executor_job(decorated, hass)
+
+
 async def test_async_set_updates_last_reported(hass: HomeAssistant) -> None:
     """Test async_set method updates last_reported AND last_reported_timestamp."""
     hass.states.async_set("light.bowl", "on", {})
@@ -3646,3 +3907,36 @@ async def test_async_set_updates_last_reported(hass: HomeAssistant) -> None:
         assert state.last_reported_timestamp != last_reported_timestamp
         last_reported = state.last_reported
         last_reported_timestamp = state.last_reported_timestamp
+
+
+async def test_eventbus_job_error_does_not_log_auth_secrets(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    linked_auth_models: tuple[models.User, models.RefreshToken, models.Credentials],
+) -> None:
+    """Test that event job errors do not disclose authentication secrets."""
+    user, _, _ = linked_auth_models
+
+    @ha.callback
+    def failing_callback(_user: models.User, _event: ha.Event) -> None:
+        """Simulate a callback failure."""
+        raise RuntimeError("Synthetic event callback failure")
+
+    unsubscribe = hass.bus.async_listen(
+        "test_auth_logging",
+        functools.partial(failing_callback, user),
+    )
+
+    try:
+        with caplog.at_level(logging.ERROR, logger="homeassistant.core"):
+            hass.bus.async_fire("test_auth_logging")
+            await hass.async_block_till_done()
+    finally:
+        unsubscribe()
+
+    assert "Error running job" in caplog.text
+    assert "Synthetic event callback failure" in caplog.text
+
+    assert "synthetic-refresh-token" not in caplog.text
+    assert "synthetic-jwt-key" not in caplog.text
+    assert "synthetic-credential-secret" not in caplog.text

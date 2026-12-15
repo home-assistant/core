@@ -6,8 +6,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import CoolmasterDataUpdateCoordinator
 from .const import DOMAIN
+from .coordinator import CoolmasterDataUpdateCoordinator
 
 
 class CoolmasterEntity(CoordinatorEntity[CoolmasterDataUpdateCoordinator]):
@@ -30,6 +30,7 @@ class CoolmasterEntity(CoordinatorEntity[CoolmasterDataUpdateCoordinator]):
             manufacturer="CoolAutomation",
             model="CoolMasterNet",
             name=unit_id,
+            serial_number=unit_id,
             sw_version=coordinator.info["version"],
         )
         if hasattr(self, "entity_description"):

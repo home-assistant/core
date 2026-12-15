@@ -276,7 +276,9 @@ def _build_media_item(
         domain=DOMAIN,
         identifier=identifier.as_string(),
         media_class=MediaClass.IMAGE if not is_video else MediaClass.VIDEO,
-        media_content_type=MediaType.IMAGE if not is_video else MediaType.VIDEO,
+        # Media pickers filter on MIME types, such as image/*.
+        media_content_type=media_item.mime_type
+        or (MediaType.IMAGE if not is_video else MediaType.VIDEO),
         title=media_item.filename,
         can_play=is_video,
         can_expand=False,

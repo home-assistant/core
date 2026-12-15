@@ -11,16 +11,11 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_DOMAIN,
+    AlarmControlPanelService,
     AlarmControlPanelState,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_ALARM_ARM_AWAY,
-    SERVICE_ALARM_ARM_HOME,
-    SERVICE_ALARM_DISARM,
-    Platform,
-)
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -63,6 +58,32 @@ def alarm_panel_home_without_disarm_devices() -> list[ImouHaDevice]:
     return [device]
 
 
+def device_without_alarm_panel() -> list[ImouHaDevice]:
+    """Return a device that has no arming panel."""
+    return [create_online_device("d1", "Gateway", button_keys=())]
+
+
+def alarm_panel_supported_not_a_list_devices() -> list[ImouHaDevice]:
+    """Return a device whose supported modes are not a list."""
+    device = create_online_device("d1", "Gateway", button_keys=())
+    device.alarm_control_panel = {**ALARM_PANEL, PARAM_SUPPORTED: "home"}
+    return [device]
+
+
+def alarm_panel_non_string_state_devices() -> list[ImouHaDevice]:
+    """Return a device whose current mode is not text."""
+    device = create_online_device("d1", "Gateway", button_keys=())
+    device.alarm_control_panel = {**ALARM_PANEL, PARAM_STATE: None}
+    return [device]
+
+
+def alarm_panel_unknown_mode_devices() -> list[ImouHaDevice]:
+    """Return a device reporting a mode the panel does not map."""
+    device = create_online_device("d1", "Gateway", button_keys=())
+    device.alarm_control_panel = {**ALARM_PANEL, PARAM_STATE: "night"}
+    return [device]
+
+
 @pytest.mark.parametrize("platforms", [[Platform.ALARM_CONTROL_PANEL]], indirect=True)
 @pytest.mark.parametrize("imou_mock_devices", [alarm_mock_devices], indirect=True)
 @pytest.mark.usefixtures("init_integration")
@@ -88,8 +109,8 @@ async def test_arm_home_via_service(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_HOME,
-        {ATTR_ENTITY_ID: entity_id},
+        AlarmControlPanelService.ARM_HOME,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -109,8 +130,8 @@ async def test_arm_away_via_service(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_AWAY,
-        {ATTR_ENTITY_ID: entity_id},
+        AlarmControlPanelService.ARM_AWAY,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -130,8 +151,8 @@ async def test_disarm_via_service(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_DISARM,
-        {ATTR_ENTITY_ID: entity_id},
+        AlarmControlPanelService.DISARM,
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -153,8 +174,8 @@ async def test_arm_home_propagates_api_error(
     with pytest.raises(HomeAssistantError, match="Imou rejected the arming change"):
         await hass.services.async_call(
             ALARM_DOMAIN,
-            SERVICE_ALARM_ARM_HOME,
-            {ATTR_ENTITY_ID: entity_id},
+            AlarmControlPanelService.ARM_HOME,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -178,8 +199,8 @@ async def test_arm_home_invalid_auth_starts_reauth(
     ):
         await hass.services.async_call(
             ALARM_DOMAIN,
-            SERVICE_ALARM_ARM_HOME,
-            {ATTR_ENTITY_ID: entity_id},
+            AlarmControlPanelService.ARM_HOME,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -206,6 +227,8 @@ async def test_alarm_state_from_device(
         alarm_panel_without_modes_devices,
         alarm_panel_disarm_only_devices,
         alarm_panel_home_without_disarm_devices,
+        device_without_alarm_panel,
+        alarm_panel_supported_not_a_list_devices,
     ],
     indirect=True,
 )
@@ -213,3 +236,16 @@ async def test_alarm_state_from_device(
 async def test_skips_incomplete_alarm_panel(hass: HomeAssistant) -> None:
     """Devices without disarm and an arm mode do not get an arming entity."""
     assert not hass.states.async_all(ALARM_DOMAIN)
+
+
+@pytest.mark.parametrize("platforms", [[Platform.ALARM_CONTROL_PANEL]], indirect=True)
+@pytest.mark.parametrize(
+    "imou_mock_devices",
+    [alarm_panel_non_string_state_devices, alarm_panel_unknown_mode_devices],
+    indirect=True,
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_unreadable_alarm_mode_is_unknown(hass: HomeAssistant) -> None:
+    """A missing or unmapped mode does not invent an arming state."""
+    entity_id = hass.states.async_all(ALARM_DOMAIN)[0].entity_id
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN

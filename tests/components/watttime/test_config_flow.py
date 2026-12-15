@@ -32,7 +32,7 @@ from homeassistant.data_entry_flow import FlowResultType
     ("exc", "error"),
     [(InvalidCredentialsError, "invalid_auth"), (Exception, "unknown")],
 )
-@pytest.mark.usefixtures("setup_watttime")
+@pytest.mark.usefixtures("patch_watttime")
 async def test_auth_errors(
     hass: HomeAssistant,
     config_auth: dict[str, Any],
@@ -86,7 +86,7 @@ async def test_auth_errors(
         ),
     ],
 )
-@pytest.mark.usefixtures("setup_watttime")
+@pytest.mark.usefixtures("patch_watttime")
 async def test_coordinate_errors(
     hass: HomeAssistant,
     config_auth: dict[str, Any],
@@ -167,7 +167,7 @@ async def test_duplicate_error(
 async def test_options_flow(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
     """Test config flow options."""
     with patch(
-        "homeassistant.components.watttime.async_setup_entry", return_value=True
+        "homeassistant.components.watttime.async_setup_entry", return_value=None
     ):
         await hass.config_entries.async_setup(config_entry.entry_id)
         result = await hass.config_entries.options.async_init(config_entry.entry_id)
@@ -181,7 +181,7 @@ async def test_options_flow(hass: HomeAssistant, config_entry: MockConfigEntry) 
         assert config_entry.options == {CONF_SHOW_ON_MAP: False}
 
 
-@pytest.mark.usefixtures("setup_watttime")
+@pytest.mark.usefixtures("patch_watttime")
 async def test_show_form_coordinates(
     hass: HomeAssistant,
     config_auth: dict[str, Any],
@@ -231,7 +231,7 @@ async def test_step_reauth(hass: HomeAssistant, config_entry: MockConfigEntry) -
     result = await config_entry.start_reauth_flow(hass)
     with patch(
         "homeassistant.components.watttime.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -243,7 +243,7 @@ async def test_step_reauth(hass: HomeAssistant, config_entry: MockConfigEntry) -
     assert len(hass.config_entries.async_entries()) == 1
 
 
-@pytest.mark.usefixtures("setup_watttime")
+@pytest.mark.usefixtures("patch_watttime")
 async def test_step_user_coordinates(
     hass: HomeAssistant,
     config_auth: dict[str, Any],
@@ -291,7 +291,7 @@ async def test_step_user_coordinates(
 @pytest.mark.parametrize(
     "config_location_type", [{CONF_LOCATION_TYPE: LOCATION_TYPE_HOME}]
 )
-@pytest.mark.usefixtures("setup_watttime")
+@pytest.mark.usefixtures("patch_watttime")
 async def test_step_user_home(
     hass: HomeAssistant,
     config_auth: dict[str, Any],

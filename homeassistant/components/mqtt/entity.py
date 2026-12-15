@@ -1,8 +1,10 @@
 """MQTT (entity) component mixins and helpers."""
 
 from abc import ABC, abstractmethod
+import asyncio
 from collections.abc import Callable, Coroutine
 from functools import partial
+import hashlib
 import logging
 from typing import TYPE_CHECKING, Any, Protocol, cast, final, override
 
@@ -25,6 +27,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HassJobType, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import (
+    ChildDeviceInfo,
     DeviceEntry,
     DeviceInfo,
     EventDeviceRegistryUpdatedData,
@@ -46,10 +49,9 @@ from homeassistant.helpers.group import IntegrationSpecificGroup
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.service_info.mqtt import ReceivePayloadType
 from homeassistant.helpers.typing import (
-    UNDEFINED,
     ConfigType,
     DiscoveryInfoType,
-    UndefinedType,
+    Undefined,
     VolSchemaType,
 )
 from homeassistant.util.json import json_loads
@@ -67,6 +69,7 @@ from .const import (
     CONF_AVAILABILITY_MODE,
     CONF_AVAILABILITY_TEMPLATE,
     CONF_AVAILABILITY_TOPIC,
+    CONF_CHILD_DEVICE,
     CONF_CONFIGURATION_URL,
     CONF_CONNECTIONS,
     CONF_DEFAULT_ENTITY_ID,
@@ -93,6 +96,7 @@ from .const import (
     CONF_VIA_DEVICE,
     CONF_VISIBLE_BY_DEFAULT,
     DOMAIN,
+    INVALID_PLATFORM_CONFIG_ISSUE_PREFIX,
     MQTT_CONNECTION_STATE,
 )
 from .debug_info import log_message
@@ -109,6 +113,7 @@ from .discovery import (
 from .models import (
     DATA_MQTT,
     DiscoveredDisabledEntity,
+    KeptDevices,
     MessageCallbackType,
     MqttSubentryData,
     MqttValueTemplate,
@@ -116,6 +121,7 @@ from .models import (
     PublishPayloadType,
     ReceiveMessage,
 )
+from .schemas import validate_child_device_has_unique_id
 from .subscription import (
     EntitySubscription,
     async_prepare_subscribe_topics,
@@ -124,6 +130,7 @@ from .subscription import (
 )
 from .util import (
     async_cleanup_device_registry,
+    async_cleanup_removed_component_device,
     learn_more_url,
     mqtt_config_entry_enabled,
 )
@@ -168,6 +175,11 @@ def async_handle_schema_error(
     )
 
 
+def _log_device_info_error(err: dr.DeviceInfoError) -> None:
+    """Log a device that could not be registered."""
+    _LOGGER.warning("Unable to register MQTT device: %s", err)
+
+
 def _handle_discovery_failure(
     hass: HomeAssistant,
     discovery_payload: MQTTDiscoveryPayload,
@@ -176,6 +188,52 @@ def _handle_discovery_failure(
     discovery_hash = discovery_payload.discovery_data[ATTR_DISCOVERY_HASH]
     clear_discovery_hash(hass, discovery_hash)
     async_dispatcher_send(hass, MQTT_DISCOVERY_DONE.format(*discovery_hash), None)
+
+
+@callback
+def _async_is_unique_id_of_other_disabled_entity(
+    hass: HomeAssistant,
+    domain: str,
+    config: DiscoveryInfoType,
+    discovery_payload: MQTTDiscoveryPayload,
+) -> bool:
+    """Return True if a disabled entity discovered on another topic has the unique ID.
+
+    A disabled entity is not loaded, so the entity platform does not detect its
+    unique ID is used again, and the discoveries would take over the entity
+    registry entry from each other.
+    """
+    if (unique_id := config.get(CONF_UNIQUE_ID)) is None:
+        return False
+    registry_key = (domain, DOMAIN, unique_id)
+    discovered_and_disabled = hass.data[DATA_MQTT].discovery_discovered_and_disabled
+    discovery_data = discovery_payload.discovery_data
+    if (
+        other_discovery_hash := discovered_and_disabled.get_discovery_hash(registry_key)
+    ) is None or other_discovery_hash == discovery_data[ATTR_DISCOVERY_HASH]:
+        return False
+    entity_registry = er.async_get(hass)
+    if (
+        entity_id := entity_registry.async_get_entity_id(*registry_key)
+    ) is None or not entity_registry.entities[entity_id].disabled:
+        return False
+    other_discovery_data = discovered_and_disabled[other_discovery_hash].discovery_data
+    _LOGGER.error(
+        "Ignoring discovered %s on topic %s%s, unique ID '%s' is already used by "
+        "disabled entity %s which was discovered on topic %s%s; to resolve the "
+        "duplicate unique ID, publish an empty retained payload to at least one "
+        "of these discovery topics",
+        domain,
+        discovery_data[ATTR_DISCOVERY_TOPIC],
+        get_origin_log_string(discovery_payload, include_url=False),
+        unique_id,
+        entity_id,
+        other_discovery_data[ATTR_DISCOVERY_TOPIC],
+        get_origin_log_string(
+            other_discovery_data[ATTR_DISCOVERY_PAYLOAD], include_url=False
+        ),
+    )
+    return True
 
 
 def _verify_mqtt_config_entry_enabled_for_discovery(
@@ -227,6 +285,9 @@ def async_setup_non_entity_entry_helper(
         except probatio.Invalid as err:
             _handle_discovery_failure(hass, discovery_payload)
             async_handle_schema_error(discovery_payload, err)
+        except dr.DeviceInfoError as err:
+            _handle_discovery_failure(hass, discovery_payload)
+            _log_device_info_error(err)
         except Exception:
             _handle_discovery_failure(hass, discovery_payload)
             raise
@@ -254,6 +315,14 @@ def async_setup_entity_entry_helper(  # noqa: C901
     """Set up entity creation dynamically through MQTT discovery."""
     mqtt_data = hass.data[DATA_MQTT]
     platform = async_get_current_platform()
+    # The child device check needs the whole config, a validator wrapped around
+    # MQTT_ENTITY_COMMON_SCHEMA is not kept by the platform schemas that extend it
+    discovery_schema = probatio.All(
+        discovery_schema, validate_child_device_has_unique_id
+    )
+    platform_schema_modern = probatio.All(
+        platform_schema_modern, validate_child_device_has_unique_id
+    )
 
     async def _async_add_discovered_entity(
         entity: MqttEntity, discovery_data: DiscoveryInfoType
@@ -306,6 +375,8 @@ def async_setup_entity_entry_helper(  # noqa: C901
                 hass,
                 DOMAIN,
                 subentry_id,
+                config_entry_id=entry.entry_id,
+                config_subentry_id=subentry_id,
                 issue_domain=DOMAIN,
                 is_fixable=True,
                 severity=IssueSeverity.WARNING,
@@ -346,10 +417,15 @@ def async_setup_entity_entry_helper(  # noqa: C901
                     "MQTT discovery skipped, as device exists in subentry, "
                     "and repair flow must be completed first"
                 )
+            elif _async_is_unique_id_of_other_disabled_entity(
+                hass, domain, config, discovery_payload
+            ):
+                _handle_discovery_failure(hass, discovery_payload)
             else:
                 entity = entity_class(
                     hass, config, entry, discovery_payload.discovery_data
                 )
+                entity.async_register_device_on_add()
                 entry.async_create_task(
                     hass,
                     _async_add_discovered_entity(
@@ -445,17 +521,24 @@ def async_setup_entity_entry_helper(  # noqa: C901
                 ):
                     continue
 
-                entities.append(entity_class(hass, config, entry, None))
+                entity = entity_class(hass, config, entry, None)
+                entity.async_register_device_on_add()
+                entities.append(entity)
             except probatio.Invalid as exc:
                 error = str(exc)
                 config_file = getattr(yaml_config, "__config_file__", "?")
                 line = getattr(yaml_config, "__line__", "?")
-                issue_id = hex(hash(frozenset(yaml_config)))
                 yaml_config_str = yaml_dump(yaml_config)
+                # A stable id lets a reload keep a still invalid item's issue
+                digest = hashlib.sha256(
+                    f"{domain}\n{yaml_config_str}".encode()
+                ).hexdigest()[:16]
+                issue_id = f"{INVALID_PLATFORM_CONFIG_ISSUE_PREFIX}{digest}"
                 async_create_issue(
                     hass,
                     DOMAIN,
                     issue_id,
+                    config_entry_id=entry.entry_id,
                     issue_domain=domain,
                     is_fixable=False,
                     severity=IssueSeverity.ERROR,
@@ -550,6 +633,7 @@ class MqttAttributesMixin(Entity):
                         self._attributes_message_received,
                         {
                             "_attr_extra_state_attributes",
+                            "_attr_in_zones",
                             "_attr_location_accuracy",
                             "_attr_latitude",
                             "_attr_location_name",
@@ -788,18 +872,29 @@ async def async_remove_entity_discovery_payload(
     entity_id: str,
     discovery_data: DiscoveryInfoType,
     registry_entry: er.RegistryEntry | None,
+    main_device_id: str | None,
 ) -> None:
     """Clear the retained discovery payload of an entity removed from the registry.
 
     A device discovery topic is only cleared when the device is removed as well,
-    as clearing it removes all components of the device.
+    as clearing it removes all components of the device, including the components
+    of its child devices. Removing a child device keeps the topic, and removes the
+    parent device when it has no components left, like a device that has no
+    entities left. The device of the payload is the device the entity was last
+    registered with, the main device, which is the parent of a child device.
     """
     discovery_payload: MQTTDiscoveryPayload = discovery_data[ATTR_DISCOVERY_PAYLOAD]
+    if discovery_payload.device_discovery:
+        # Removing a parent device first removes its child devices and their
+        # entities, which starts this check while the parent device still exists.
+        # Yield, so the removal of the parent device is done before it is checked.
+        await asyncio.sleep(0)
     if (
         discovery_payload.device_discovery
         and registry_entry is not None
-        and registry_entry.device_id is not None
-        and dr.async_get(hass).async_get(registry_entry.device_id) is not None
+        and registry_entry.config_entry_id is not None
+        and main_device_id is not None
+        and dr.async_get(hass).async_get(main_device_id) is not None
     ):
         application: str = discovery_payload[CONF_ORIGIN][CONF_NAME]
         _LOGGER.warning(
@@ -812,26 +907,62 @@ async def async_remove_entity_discovery_payload(
             discovery_data[ATTR_DISCOVERY_TOPIC],
             application,
         )
+        # Entities removed together, like those of a removed child device, all check
+        # the parent device above before any of them cleans up devices below.
+        # Removing the parent device earlier would let the others clear the topic.
+        await asyncio.sleep(0)
         # Remove the device if no components are left, as an empty device
         # discovery payload can no longer clean it up
         await async_cleanup_device_registry(
             hass, registry_entry.device_id, registry_entry.config_entry_id
         )
+        await async_cleanup_device_registry(
+            hass, main_device_id, registry_entry.config_entry_id
+        )
         return
     await async_remove_discovery_payload(hass, discovery_data)
+    if (
+        registry_entry is not None
+        and main_device_id is not None
+        and main_device_id != registry_entry.device_id
+    ):
+        # The removed child device can no longer clean up its parent device
+        await async_cleanup_device_registry(
+            hass, main_device_id, registry_entry.config_entry_id
+        )
 
 
 async def async_clear_discovery_topic_if_entity_removed(
     hass: HomeAssistant,
     discovery_data: DiscoveryInfoType,
     registry_entry: er.RegistryEntry,
+    main_device_id: str | None,
     event: Event[er.EventEntityRegistryUpdatedData],
 ) -> None:
     """Clear the discovery topic if the entity is removed."""
     if event.data["action"] == "remove":
+        mqtt_data = hass.data[DATA_MQTT]
+        # Another entity can take over the entity ID of the removed entity
+        if (
+            remove_registry_hook := mqtt_data.discovery_registry_hooks.pop(
+                discovery_data[ATTR_DISCOVERY_HASH], None
+            )
+        ) is not None:
+            remove_registry_hook()
+        disabled_entities = mqtt_data.discovery_discovered_and_disabled
+        if (
+            discovery_hash := disabled_entities.get_discovery_hash(
+                (registry_entry.domain, DOMAIN, registry_entry.unique_id)
+            )
+        ) is not None:
+            del disabled_entities[discovery_hash]
         # publish empty payload to config topic to avoid re-adding
         await async_remove_entity_discovery_payload(
-            hass, event.data["entity_id"], discovery_data, registry_entry
+            hass,
+            event.data["entity_id"],
+            discovery_data,
+            registry_entry,
+            main_device_id,
         )
 
 
@@ -1001,6 +1132,15 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
             )
             try:
                 await self.async_update(discovery_payload)
+            except probatio.Invalid as err:
+                # Keep the current payload, so the update is validated again
+                # when it is received again
+                async_handle_schema_error(discovery_payload, err)
+                return
+            except dr.DeviceInfoError as err:
+                # Cancel the update, the current config remains active
+                _log_device_info_error(err)
+                return
             finally:
                 send_discovery_done(self.hass, self._discovery_data)
             self._discovery_data[ATTR_DISCOVERY_PAYLOAD] = discovery_payload
@@ -1009,7 +1149,7 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
             stop_discovery_updates(
                 self.hass, self._discovery_data, self._remove_discovery_updated
             )
-            await self._async_tear_down()
+            await self._async_tear_down(discovery_payload.kept_devices)
             send_discovery_done(self.hass, self._discovery_data)
             _LOGGER.debug(
                 "%s %s has been removed",
@@ -1043,7 +1183,7 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
         await self._async_tear_down()
         await async_remove_discovery_payload(self.hass, self._discovery_data)
 
-    async def _async_tear_down(self) -> None:
+    async def _async_tear_down(self, kept_devices: KeptDevices | None = None) -> None:
         """Handle the cleanup of the discovery service."""
         # Cleanup platform resources
         await self.async_tear_down()
@@ -1051,8 +1191,8 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
         if not self._skip_device_removal:
             # Prevent a second cleanup round after the device is removed
             self._skip_device_removal = True
-            await async_cleanup_device_registry(
-                self.hass, self._device_id, self._config_entry_id
+            await async_cleanup_removed_component_device(
+                self.hass, self._device_id, self._config_entry_id, kept_devices
             )
 
     @abstractmethod
@@ -1066,6 +1206,9 @@ class MqttDiscoveryDeviceUpdateMixin(ABC):
 
 class MqttDiscoveryUpdateMixin(Entity):
     """Mixin used to handle updated discovery message for entity based platforms."""
+
+    # The registered device or parent device, set by MqttEntityDeviceInfo
+    _main_device_id: str | None = None
 
     def __init__(
         self,
@@ -1093,9 +1236,10 @@ class MqttDiscoveryUpdateMixin(Entity):
     async def async_prepare_to_add_to_hass(self) -> None:
         """Register discovery cleanup that must also run if the add is aborted."""
         self._added_to_hass = False
-        await super().async_prepare_to_add_to_hass()
+        # Before the device registration below, which aborts the add when it fails
         if self._discovery_data is not None:
             self.async_on_remove(self._async_teardown_discovery_on_remove)
+        await super().async_prepare_to_add_to_hass()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -1109,7 +1253,7 @@ class MqttDiscoveryUpdateMixin(Entity):
             self.hass, self._discovery_data, self.entity_id
         )
         # Set in case the entity has been removed and is re-added
-        set_discovery_hash(self.hass, discovery_hash)
+        set_discovery_hash(self.hass, self._discovery_data)
         # The entity is loaded, so it is no longer tracked as disabled
         self.hass.data[DATA_MQTT].discovery_discovered_and_disabled.pop(
             discovery_hash, None
@@ -1121,7 +1265,7 @@ class MqttDiscoveryUpdateMixin(Entity):
         )
 
     async def _async_remove_state_and_registry_entry(
-        self: MqttDiscoveryUpdateMixin,
+        self: MqttDiscoveryUpdateMixin, kept_devices: KeptDevices | None
     ) -> None:
         """Remove entity's state and entity registry entry.
 
@@ -1132,8 +1276,11 @@ class MqttDiscoveryUpdateMixin(Entity):
         entity_registry = er.async_get(self.hass)
         if entity_entry := entity_registry.async_get(self.entity_id):
             entity_registry.async_remove(self.entity_id)
-            await async_cleanup_device_registry(
-                self.hass, entity_entry.device_id, entity_entry.config_entry_id
+            await async_cleanup_removed_component_device(
+                self.hass,
+                entity_entry.device_id,
+                entity_entry.config_entry_id,
+                kept_devices,
             )
         else:
             await self.async_remove(force_remove=True)
@@ -1150,14 +1297,16 @@ class MqttDiscoveryUpdateMixin(Entity):
         finally:
             send_discovery_done(self.hass, discovery_data)
 
-    async def _async_process_discovery_update_and_remove(self) -> None:
+    async def _async_process_discovery_update_and_remove(
+        self, payload: MQTTDiscoveryPayload
+    ) -> None:
         """Process discovery update and remove entity."""
         if TYPE_CHECKING:
             assert self._discovery_data
         self._cleanup_discovery_on_remove()
         if self._migrate_discovery is None:
             # Unload and cleanup registry
-            await self._async_remove_state_and_registry_entry()
+            await self._async_remove_state_and_registry_entry(payload.kept_devices)
         else:
             # Only unload the entity
             await self.async_remove(force_remove=True)
@@ -1264,7 +1413,6 @@ class MqttDiscoveryUpdateMixin(Entity):
             send_discovery_done(self.hass, self._discovery_data)
             return
 
-        debug_info.update_entity_discovery_data(self.hass, payload, self.entity_id)
         if not payload:
             # Empty payload: Remove component
             if self._migrate_discovery is None:
@@ -1272,7 +1420,7 @@ class MqttDiscoveryUpdateMixin(Entity):
             else:
                 _LOGGER.info("Unloading component: %s", self.entity_id)
             self.hass.async_create_task(
-                self._async_process_discovery_update_and_remove()
+                self._async_process_discovery_update_and_remove(payload)
             )
         elif self._discovery_update:
             if old_payload != payload:
@@ -1303,6 +1451,7 @@ class MqttDiscoveryUpdateMixin(Entity):
                 self.entity_id,
                 self._discovery_data,
                 self.registry_entry,
+                self._main_device_id,
             )
 
     @callback
@@ -1343,6 +1492,7 @@ class MqttDiscoveryUpdateMixin(Entity):
                         self.hass,
                         self._discovery_data,
                         self.registry_entry,
+                        self._main_device_id,
                     ),
                 )
             )
@@ -1441,10 +1591,13 @@ def ensure_via_device_exists(
         "Device Registry, creating new entry",
         identifier,
     )
-    device_registry.async_get_or_create_device(
-        config_entry_id=config_entry.entry_id,
-        device_info=dr.DeviceInfo(identifiers={identifier}),
-    )
+    try:
+        device_registry.async_get_or_create(
+            config_entry_id=config_entry.entry_id,
+            identifiers={identifier},
+        )
+    except dr.DeviceInfoError as err:
+        _log_device_info_error(err)
 
 
 @callback
@@ -1452,59 +1605,230 @@ def _resolve_via_device_id(
     hass: HomeAssistant,
     specifications: dict[str, Any] | None,
     config_entry: ConfigEntry,
+    device_info: DeviceInfo,
 ) -> str | None:
     """Resolve the referenced via device to its device registry id.
 
-    Best-effort read-only lookup: returns None when no via device is referenced
-    or the referenced device is not (yet) registered. It never raises, so a
-    missing parent cannot abort entity setup given MQTT's non-deterministic
-    discovery order.
+    Best-effort read-only lookup: returns None when no via device is referenced,
+    the referenced device is not (yet) registered or it is the device itself. It
+    never raises, so a missing parent cannot abort entity setup given MQTT's
+    non-deterministic discovery order.
     """
     if (identifier := _via_device_identifier(specifications)) is None:
         return None
-    via_device = dr.async_get(hass).async_get_device_by_identifier(
+    if TYPE_CHECKING:
+        assert specifications is not None
+    device_registry = dr.async_get(hass)
+    via_device = device_registry.async_get_device_by_identifier(
         identifier, config_entry.entry_id
     )
-    return via_device.id if via_device else None
+    if via_device is None:
+        return None
+    # The via device can resolve to the device itself, through an identifier the
+    # device registry retained from an earlier registration or through a matching
+    # connection. A device can not be its own via device, so the reference is ignored.
+    identifiers = device_info.identifiers
+    connections = device_info.connections
+    if any(
+        device.id == via_device.id
+        for device in device_registry.async_get_devices(
+            identifiers=None if identifiers is Undefined else identifiers,
+            connections=None if connections is Undefined else connections,
+            config_entry_id=config_entry.entry_id,
+        )
+    ):
+        _LOGGER.warning(
+            "The device with identifiers %s and connections %s has via_device '%s' "
+            "that references the device itself, the via_device is ignored. A device "
+            "can not be its own via device, update the device configuration to remove "
+            "or correct via_device",
+            specifications[CONF_IDENTIFIERS],
+            specifications[CONF_CONNECTIONS],
+            identifier[1],
+        )
+        return None
+    return via_device.id
 
 
 class MqttEntityDeviceInfo(Entity):
     """Mixin used for mqtt platforms that support the device registry."""
 
-    def __init__(
-        self, specifications: dict[str, Any] | None, config_entry: ConfigEntry
-    ) -> None:
+    _parent_device_id: str | None = None
+    _registered_device_id: str | None = None
+    # Kept after a failed registration, as the entity stays linked to its device
+    _main_device_id: str | None = None
+    # The device of the registry entry before the entity is added, set by MqttEntity
+    _previous_device_id: str | None = None
+    _register_device_on_add = False
+
+    def __init__(self, config: ConfigType, config_entry: ConfigEntry) -> None:
         """Initialize the device mixin."""
-        self._device_specifications = specifications
+        self._device_specifications = self._device_specifications_from_config(config)
         self._config_entry = config_entry
 
-    def device_info_discovery_update(self, config: DiscoveryInfoType) -> None:
-        """Handle updated discovery message."""
-        self._device_specifications = config.get(CONF_DEVICE)
+    @callback
+    def async_register_device_on_add(self) -> None:
+        """Register the device when the entity is added.
+
+        Used for discovered and YAML entities, which can have a child device. The
+        entity platform registers the device of a subentry entity, with its
+        subentry ID.
+        """
+        self._register_device_on_add = True
+
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Register the device, right before the entity platform links it.
+
+        The YAML entities are added one by one. When a rejected entity, like one
+        with a duplicate unique ID, cleans up its devices, a device shared with a
+        later entity must not have been registered for that later entity yet.
+        """
+        await super().async_prepare_to_add_to_hass()
+        if self._register_device_on_add:
+            self.async_register_device(self._device_specifications)
+
+    def _device_specifications_from_config(
+        self, config: ConfigType
+    ) -> dict[str, Any] | None:
+        """Return the device specifications, a device requires a unique ID."""
+        return config.get(CONF_DEVICE) if self.unique_id is not None else None
+
+    @callback
+    def async_register_device(
+        self, device_specifications: dict[str, Any] | None
+    ) -> dr.AnyDeviceEntry | None:
+        """Register the device, a parent device is registered before its child device.
+
+        The device specifications are only used for the entity when the device is
+        registered. Raises DeviceInfoError when it can not be registered.
+        """
+        if (device_info := self._main_device_info(device_specifications)) is None:
+            self._device_specifications = device_specifications
+            self._parent_device_id = self._registered_device_id = None
+            return None
+        if TYPE_CHECKING:
+            assert device_specifications is not None
         device_registry = dr.async_get(self.hass)
         config_entry_id = self._config_entry.entry_id
-        ensure_via_device_exists(
-            self.hass, self._device_specifications, self._config_entry
+        device = device_registry.async_get_or_create_from_info(
+            config_entry_id=config_entry_id, device_info=device_info
         )
-        device_info = self.device_info
-
-        if device_info is not None:
-            device_registry.async_get_or_create_device(
-                config_entry_id=config_entry_id, device_info=device_info
+        if CONF_CHILD_DEVICE not in device_specifications:
+            self._device_specifications = device_specifications
+            self._parent_device_id = None
+            self._registered_device_id = self._main_device_id = device.id
+            return device
+        try:
+            child_device = device_registry.async_get_or_create_child_from_info(
+                config_entry_id=config_entry_id,
+                device_info=self._child_device_info(device_specifications, device.id),
             )
+        except dr.DeviceInfoError:
+            # The parent device may have been registered for this child device only
+            self._config_entry.async_create_task(
+                self.hass,
+                async_cleanup_device_registry(
+                    self.hass,
+                    device.id,
+                    config_entry_id,
+                ),
+                "mqtt cleanup parent device",
+            )
+            raise
+        self._device_specifications = device_specifications
+        self._parent_device_id = self._main_device_id = device.id
+        self._registered_device_id = child_device.id
+        return child_device
 
-    @property
+    @callback
     @override
-    def device_info(self) -> DeviceInfo | None:
-        """Return a device description for device registry."""
-        info = device_info_from_specifications(self._device_specifications)
+    def add_to_platform_abort(self) -> None:
+        """Abort adding the entity and clean up a device it no longer uses.
+
+        Without a registry entry, this is the device registered for the entity.
+        A disabled entity is linked to its new device before the add is aborted,
+        leaving its previous device unused.
+        """
+        hass = self.hass
+        super().add_to_platform_abort()
+        if self.registry_entry is None:
+            unused_device_id = self._registered_device_id
+        elif self._previous_device_id != self.registry_entry.device_id:
+            unused_device_id = self._previous_device_id
+        else:
+            return
+        if unused_device_id is None:
+            return
+        self._config_entry.async_create_task(
+            hass,
+            async_cleanup_device_registry(
+                hass,
+                unused_device_id,
+                self._config_entry.entry_id,
+            ),
+            "mqtt cleanup device of aborted entity",
+        )
+
+    def _main_device_info(
+        self, device_specifications: dict[str, Any] | None
+    ) -> DeviceInfo | None:
+        """Return the device info from the device specifications."""
+        info = device_info_from_specifications(device_specifications)
         if info is not None and (
             via_device_id := _resolve_via_device_id(
-                self.hass, self._device_specifications, self._config_entry
+                self.hass, device_specifications, self._config_entry, info
             )
         ):
             info.via_device_id = via_device_id
         return info
+
+    def _child_device_info(
+        self, device_specifications: dict[str, Any], parent_device_id: str
+    ) -> ChildDeviceInfo:
+        """Return the child device info from the device specifications."""
+        child_device = device_specifications[CONF_CHILD_DEVICE]
+        info = ChildDeviceInfo(
+            identifiers={(DOMAIN, id_) for id_ in child_device[CONF_IDENTIFIERS]},
+            parent_device_id=parent_device_id,
+        )
+        if CONF_NAME in child_device:
+            info.name = child_device[CONF_NAME]
+        return info
+
+    async def device_info_discovery_update(self, config: DiscoveryInfoType) -> None:
+        """Handle updated discovery message.
+
+        Raises DeviceInfoError when the device can not be registered.
+        """
+        device_specifications = self._device_specifications_from_config(config)
+        ensure_via_device_exists(self.hass, device_specifications, self._config_entry)
+        device = self.async_register_device(device_specifications)
+        device_id = device.id if device is not None else None
+        # The entity platform only links the device when the entity is added
+        if (
+            self.registry_entry is None
+            or (old_device_id := self.registry_entry.device_id) == device_id
+        ):
+            return
+        er.async_get(self.hass).async_update_entity(self.entity_id, device_id=device_id)
+        await async_cleanup_device_registry(
+            self.hass,
+            old_device_id,
+            self._config_entry.entry_id,
+        )
+
+    @property
+    @override
+    def device_info(self) -> DeviceInfo | ChildDeviceInfo | None:
+        """Return a device description for device registry."""
+        if self._parent_device_id is not None:
+            if TYPE_CHECKING:
+                assert self._device_specifications is not None
+            return self._child_device_info(
+                self._device_specifications, self._parent_device_id
+            )
+        return self._main_device_info(self._device_specifications)
 
 
 class MqttEntity(
@@ -1520,7 +1844,6 @@ class MqttEntity(
     _attr_should_poll = False
     _default_name: str | None
     _entity_id_format: str
-    _previous_device_id: str | None = None
     _update_registry_entity_id: str | None = None
 
     def __init__(
@@ -1551,7 +1874,7 @@ class MqttEntity(
         MqttDiscoveryUpdateMixin.__init__(
             self, hass, discovery_data, self.discovery_update
         )
-        MqttEntityDeviceInfo.__init__(self, config.get(CONF_DEVICE), config_entry)
+        MqttEntityDeviceInfo.__init__(self, config, config_entry)
         ensure_via_device_exists(
             self.hass, self._device_specifications, self._config_entry
         )
@@ -1636,7 +1959,7 @@ class MqttEntity(
             )
             entity_registry.async_update_entity(
                 recreated_entry.entity_id,
-                disabled_by=None if reenable_condition else UNDEFINED,
+                disabled_by=None if reenable_condition else Undefined,
                 hidden_by=hidden_by,
             )
 
@@ -1680,12 +2003,11 @@ class MqttEntity(
         await self._async_finish_update_config()
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
         await self._subscribe_topics()
         await self.mqtt_async_added_to_hass()
         self._added_to_hass = True
@@ -1707,7 +2029,6 @@ class MqttEntity(
             self.hass,
             previous_device_id,
             self._config_entry.entry_id,
-            include_disabled_entities=True,
         )
 
     async def mqtt_async_added_to_hass(self) -> None:
@@ -1725,10 +2046,21 @@ class MqttEntity(
     async def discovery_update(self, discovery_payload: MQTTDiscoveryPayload) -> None:
         """Handle updated discovery message."""
         try:
-            config: DiscoveryInfoType = self.config_schema()(discovery_payload)
+            config: DiscoveryInfoType = validate_child_device_has_unique_id(
+                self.config_schema()(discovery_payload)
+            )
         except probatio.Invalid as err:
             async_handle_schema_error(discovery_payload, err)
             return
+        try:
+            await self.device_info_discovery_update(config)
+        except dr.DeviceInfoError as err:
+            # Cancel the update, the entity keeps its current config and device
+            _log_device_info_error(err)
+            return
+        if TYPE_CHECKING:
+            assert self._discovery_data is not None
+        self._discovery_data[ATTR_DISCOVERY_PAYLOAD] = discovery_payload
         self._config = config
         self._setup_from_config(self._config)
         self._setup_common_attributes_from_config(self._config)
@@ -1737,15 +2069,14 @@ class MqttEntity(
         # Prepare MQTT subscriptions
         self.attributes_prepare_discovery_update(config)
         self.availability_prepare_discovery_update(config)
-        self.device_info_discovery_update(config)
         self._subscriptions = {}
         self._prepare_subscribe_topics()
-        if self._subscriptions:
-            self._sub_state = subscription.async_prepare_subscribe_topics(
-                self.hass,
-                self._sub_state,
-                self._subscriptions,
-            )
+        # Also when empty, to unsubscribe topics removed by the update
+        self._sub_state = subscription.async_prepare_subscribe_topics(
+            self.hass,
+            self._sub_state,
+            self._subscriptions,
+        )
 
         # Finalize MQTT subscriptions
         await self.attributes_discovery_update(config)
@@ -1798,9 +2129,9 @@ class MqttEntity(
 
     def _set_entity_name(self, config: ConfigType) -> None:
         """Help setting the entity name if needed."""
-        entity_name: str | UndefinedType | None = config.get(CONF_NAME, UNDEFINED)
+        entity_name: str | Undefined | None = config.get(CONF_NAME, Undefined)
         # Only set _attr_name if it is needed
-        if entity_name is not UNDEFINED:
+        if entity_name is not Undefined:
             self._attr_name = entity_name
         elif not self._default_to_device_class_name():
             # Assign the default name
@@ -1846,13 +2177,13 @@ class MqttEntity(
 
     @callback
     def _attrs_have_changed(
-        self, attrs_snapshot: tuple[tuple[str, Any | UndefinedType], ...]
+        self, attrs_snapshot: tuple[tuple[str, Any | Undefined], ...]
     ) -> bool:
         """Return True if attributes on entity changed or if update is forced."""
         if self._attr_force_update:
             return True
         for attribute, last_value in attrs_snapshot:
-            if getattr(self, attribute, UNDEFINED) != last_value:
+            if getattr(self, attribute, Undefined) != last_value:
                 return True
         return False
 
@@ -1866,8 +2197,8 @@ class MqttEntity(
     ) -> None:
         """Process the message callback."""
         if attributes is not None:
-            attrs_snapshot: tuple[tuple[str, Any | UndefinedType], ...] = tuple(
-                (attribute, getattr(self, attribute, UNDEFINED))
+            attrs_snapshot: tuple[tuple[str, Any | Undefined], ...] = tuple(
+                (attribute, getattr(self, attribute, Undefined))
                 for attribute in attributes
             )
         mqtt_data = self.hass.data[DATA_MQTT]
@@ -1921,7 +2252,10 @@ def update_device(
     config_entry: ConfigEntry,
     config: ConfigType,
 ) -> str | None:
-    """Update device registry."""
+    """Update device registry.
+
+    Raises DeviceInfoError when the device can not be registered.
+    """
     if CONF_DEVICE not in config:
         return None
 
@@ -1934,9 +2268,11 @@ def update_device(
     device_info = device_info_from_specifications(specifications)
 
     if config_entry_id is not None and device_info is not None:
-        if via_device_id := _resolve_via_device_id(hass, specifications, config_entry):
+        if via_device_id := _resolve_via_device_id(
+            hass, specifications, config_entry, device_info
+        ):
             device_info.via_device_id = via_device_id
-        device = device_registry.async_get_or_create_device(
+        device = device_registry.async_get_or_create_from_info(
             config_entry_id=config_entry_id, device_info=device_info
         )
 

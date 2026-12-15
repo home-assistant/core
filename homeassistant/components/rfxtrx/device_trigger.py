@@ -20,8 +20,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 
-from . import DOMAIN
-from .const import EVENT_RFXTRX_EVENT
+from .const import DOMAIN, EVENT_RFXTRX_EVENT
 from .helpers import async_get_device_object
 
 CONF_SUBTYPE = "subtype"
@@ -113,8 +112,6 @@ async def async_attach_trigger(
     trigger_info: TriggerInfo,
 ) -> CALLBACK_TYPE:
     """Attach a trigger."""
-    config = TRIGGER_SCHEMA(config)
-
     event_data = {ATTR_DEVICE_ID: config[CONF_DEVICE_ID]}
     sub_type = config[CONF_SUBTYPE]
 

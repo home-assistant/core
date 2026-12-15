@@ -17,9 +17,9 @@ from homeassistant.components.mold_indicator.const import (
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_NAME,
     PERCENTAGE,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -30,7 +30,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Automatically path mold indicator."""
     with patch(
         "homeassistant.components.mold_indicator.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -72,15 +72,17 @@ async def load_integration(
     hass.states.async_set(
         "sensor.indoor_temp",
         "10",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "sensor.outdoor_temp",
         "10",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
-        "sensor.indoor_humidity", "0", {ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "sensor.indoor_humidity",
+        "0",
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
     await hass.async_block_till_done()
 

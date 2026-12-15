@@ -36,7 +36,7 @@ def mock_local_ip() -> Generator[AsyncMock]:
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Mock setting up a config entry."""
     with patch(
-        "homeassistant.components.wiim.async_setup_entry", return_value=True
+        "homeassistant.components.wiim.async_setup_entry", return_value=None
     ) as mock_setup:
         yield mock_setup
 
@@ -93,11 +93,16 @@ def mock_wiim_device() -> Generator[AsyncMock]:
         mock.current_media = None
         mock.current_track_duration = 0
         mock.play_mode = "Network"
-        mock.equalizer_mode = ""
+        mock.local_input_mode = "Network"
+        mock.equalizer_mode = None
+        mock.supported_equalizer_modes = ()
+        mock.async_refresh_equalizer = AsyncMock()
+        mock.async_get_equalizer_mode = AsyncMock()
         mock.current_position = 0
         mock.next_track_uri = ""
         mock.event_data = {}
         mock.general_event_callback = None
+        mock.equalizer_event_callback = None
         mock.av_transport_event_callback = None
         mock.rendering_control_event_callback = None
         mock.play_queue_event_callback = None

@@ -1,19 +1,31 @@
 """Fixtures for iZone integration tests."""
 
-from collections.abc import AsyncGenerator, Generator, Iterable
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable, Generator
 from unittest.mock import AsyncMock, Mock, patch
 
-from pizone import Controller, ControllerEndpoint, DiscoveryService, Zone
+from aiohttp import ClientSession
+from pizone import (
+    Controller,
+    ControllerEndpoint,
+    DiscoveredEndpoints,
+    DiscoveryService,
+    EndpointVerifyError,
+    UnpairedBridgeError,
+    VerifyFailure,
+    Zone,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.izone import discovery as izone_discovery
 from homeassistant.components.izone.const import DOMAIN
 from homeassistant.const import CONF_EXCLUDE, CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult, FlowResultType
 from homeassistant.setup import async_setup_component
+from homeassistant.util.network import is_ip_address
+
+# The UID every bridge reports until an installer pairs it.
+PLACEHOLDER_UID = "000000000"
 
 
 @pytest.fixture
@@ -56,8 +68,13 @@ def create_mock_controller(
     controller.bridge_connected = True
     controller.is_v2 = False
     controller.is_ipower = False
-    controller.mode = Controller.Mode.COOL
+    # pizone reports FREE_AIR as the mode whenever free air is on.
+    controller.mode = Controller.Mode.FREE_AIR if free_air else Controller.Mode.COOL
     controller.temp_setpoint = 24.0
+    controller.control_setpoint_owner = None
+    controller.control_setpoint = None
+    controller.airflow_lock = False
+    controller.airflow_min_lock = False
     controller.temp_return = 22.0
     controller.temp_supply = 16.0
     controller.temp_min = 15.0
@@ -81,6 +98,8 @@ def create_mock_controller(
         "Setpoint": "24.0",
         "Temp": "22.0",
         "RAS": ras_mode,
+        "Tag1": "1 Example Street",
+        "Tag2": "Exampleville",
         "CtrlZone": zone_ctrl,
         "EcoLock": "true",
         "EcoMax": "30.0",
@@ -140,24 +159,36 @@ def create_mock_zone(
     name: str = "Zone",
     temp_current: float | None = 22.5,
     temp_setpoint: float = 24.0,
+    zone_type: Zone.Type = Zone.Type.AUTO,
+    damper_position: int | None = 50,
+    sensor_type: Zone.SensorType | None = Zone.SensorType.WIRELESS,
+    rf_signal: Zone.RfSignal | None = Zone.RfSignal.FULL,
+    battery_level: Zone.BatteryLevel | None = Zone.BatteryLevel.FULL,
+    damper_fault: bool | None = False,
+    sensor_fault: bool | None = False,
 ) -> Mock:
     """Create a mock Zone with configurable parameters."""
     zone = Mock(spec=Zone)
     zone.index = index
     zone.name = name
-    zone.type = Zone.Type.AUTO
+    zone.type = zone_type
     zone.mode = Zone.Mode.AUTO
     zone.temp_current = temp_current
     zone.temp_setpoint = temp_setpoint
     zone.airflow_min = 0
     zone.airflow_max = 100
-    zone.is_on = True
+    zone.damper_position = damper_position
+    zone.sensor_type = sensor_type
+    zone.rf_signal = rf_signal
+    zone.battery_level = battery_level
+    zone.damper_fault = damper_fault
+    zone.sensor_fault = sensor_fault
     zone._zone_data = {
         "AirStreamDeviceUId": "000000001",
         "Id": 0,
         "Index": index,
         "Name": name,
-        "Type": "auto",
+        "Type": zone_type.value,
         "Mode": "auto",
         "SetPoint": temp_setpoint,
         "Temp": temp_current if temp_current is not None else 0,
@@ -181,65 +212,99 @@ def create_mock_zone(
     return zone
 
 
-@contextmanager
-def patch_discovered_controllers(
-    controllers: Mock | dict[str, Mock] | Iterable[Mock],
-) -> Generator[tuple[AsyncMock, AsyncMock, AsyncMock]]:
-    """Patch discovery helpers using mock controllers' uid/ip.
+class MockDiscovery:
+    """Mocked pizone discovery, with the controllers it can find on the LAN.
 
-    User Search scan notes each controller onto the Discovered shelf.
+    Offers a controller when pizone does: once it passes the HTTP check, when its
+    address changes, and on every ``discover_all``. A plain scan doesn't offer a
+    controller again.
     """
-    if isinstance(controllers, dict):
-        ctrl_list = list(controllers.values())
-    elif isinstance(controllers, Mock):
-        ctrl_list = [controllers]
-    else:
-        ctrl_list = list(controllers)
-    endpoints = {
-        controller.device_uid: endpoint_from_controller(controller)
-        for controller in ctrl_list
-    }
 
-    async def _discover_all(
-        hass: HomeAssistant,
-    ) -> dict[str, ControllerEndpoint]:
-        return dict(endpoints)
+    def __init__(self) -> None:
+        """Start with an empty LAN and no discovery service."""
+        self.controllers: dict[str, str] = {}
+        """IP address of each controller by UID; all of them answer a broadcast."""
+        self.names: dict[str, str] = {}
+        """IP address by host name."""
+        self.failures: dict[str, VerifyFailure] = {}
+        """Why an IP address fails the HTTP check."""
 
-    async def _scan(hass: HomeAssistant) -> None:
-        for endpoint in endpoints.values():
-            izone_discovery.async_note_integration_discovery(hass, endpoint)
+        self._known: dict[str, str] = {}
+        self._on_endpoint_discovered: Callable[[ControllerEndpoint], None]
+        self.service = Mock(spec=DiscoveryService)
+        self.service.scan.side_effect = self.scan
+        self.service.discover_all.side_effect = self.discover_all
+        self.service.discover_by_uid.side_effect = self._discover_by_uid
+        self.service.discover_by_host.side_effect = self.discover_by_host
+        self.create_discovery = AsyncMock(side_effect=self._create_discovery)
 
-    async def _discover_one(hass: HomeAssistant, uid: str) -> ControllerEndpoint | None:
-        return endpoints.get(uid)
+    async def _create_discovery(
+        self,
+        *,
+        on_endpoint_discovered: Callable[[ControllerEndpoint], None],
+        session: ClientSession,
+    ) -> Mock:
+        self._known.clear()
+        self._on_endpoint_discovered = on_endpoint_discovered
+        return self.service
 
-    async def _discover_by_host(
-        hass: HomeAssistant, host: str
-    ) -> ControllerEndpoint | None:
-        return next((ep for ep in endpoints.values() if ep.host == host), None)
+    def _verified(self, uid: str, host: str) -> ControllerEndpoint:
+        """Record a controller that passed the HTTP check, offering it if new."""
+        endpoint = ControllerEndpoint(uid, host)
+        if self._known.get(uid) != host:
+            self._known[uid] = host
+            self._on_endpoint_discovered(endpoint)
+        return endpoint
 
-    mock_discover_all = AsyncMock(side_effect=_discover_all)
-    mock_scan = AsyncMock(side_effect=_scan)
-    mock_discover_one = AsyncMock(side_effect=_discover_one)
-    mock_discover_by_host = AsyncMock(side_effect=_discover_by_host)
-    with (
-        patch(
-            "homeassistant.components.izone.discovery.async_discover_all_endpoints",
-            new=mock_discover_all,
-        ),
-        patch(
-            "homeassistant.components.izone.discovery.async_scan",
-            new=mock_scan,
-        ),
-        patch(
-            "homeassistant.components.izone.discovery.async_discover_endpoint",
-            new=mock_discover_one,
-        ),
-        patch(
-            "homeassistant.components.izone.discovery.async_discover_by_host",
-            new=mock_discover_by_host,
-        ),
+    async def scan(self) -> None:
+        """Receive a broadcast reply from every controller."""
+        for uid, host in self.controllers.items():
+            if uid != PLACEHOLDER_UID and host not in self.failures:
+                self._verified(uid, host)
+
+    async def discover_all(self) -> DiscoveredEndpoints:
+        """Scan, then offer the controllers that were already known again."""
+        already_known = self._known.copy()
+        await self.scan()
+        endpoints = [ControllerEndpoint(*item) for item in self._known.items()]
+        for endpoint in endpoints:
+            if already_known.get(endpoint.uid) == endpoint.host:
+                self._on_endpoint_discovered(endpoint)
+        return DiscoveredEndpoints(endpoints)
+
+    async def _discover_by_uid(self, uid: str) -> ControllerEndpoint | None:
+        if uid not in self._known:
+            await self.scan()
+        if uid in self._known:
+            return ControllerEndpoint(uid, self._known[uid])
+        if (host := self.controllers.get(uid)) is None:
+            return None
+        raise EndpointVerifyError(host, self.failures[host], uid=uid)
+
+    async def discover_by_host(self, host: str) -> ControllerEndpoint:
+        """Check one address or name, recording the controller that answers."""
+        address = host if is_ip_address(host) else self.names.get(host)
+        if address is None:
+            raise EndpointVerifyError(host, VerifyFailure.UNRESOLVED)
+        if address in self.failures:
+            raise EndpointVerifyError(host, self.failures[address])
+        for uid, controller_host in self.controllers.items():
+            if controller_host == address:
+                if uid == PLACEHOLDER_UID:
+                    raise UnpairedBridgeError("unpaired")
+                return self._verified(uid, address)
+        raise EndpointVerifyError(host, VerifyFailure.NO_REPLY)
+
+
+@pytest.fixture
+def mock_discovery() -> Generator[MockDiscovery]:
+    """Mock pizone discovery; tests set which controllers it can find."""
+    discovery = MockDiscovery()
+    with patch(
+        "homeassistant.components.izone.discovery.pizone.create_discovery",
+        new=discovery.create_discovery,
     ):
-        yield mock_discover_all, mock_discover_one, mock_scan
+        yield discovery
 
 
 async def async_start_user_discover(
@@ -298,7 +363,7 @@ async def async_load_yaml_exclude(hass: HomeAssistant, *uids: str) -> None:
     with (
         patch(
             "homeassistant.components.izone.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
         patch(
             "homeassistant.components.izone.discovery.async_ensure_discovery",
@@ -317,11 +382,11 @@ def mock_entry_setup() -> Generator[None]:
     with (
         patch(
             "homeassistant.components.izone.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
         patch(
             "homeassistant.components.izone.async_unload_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         yield
