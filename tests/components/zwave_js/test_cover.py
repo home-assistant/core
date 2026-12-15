@@ -20,24 +20,18 @@ from zwave_js_server.event import Event
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
+    CoverEntityCapabilityAttribute,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
 from homeassistant.components.zwave_js.const import LOGGER
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 
 from .common import replace_value_of_zwave_value
@@ -91,10 +85,12 @@ async def test_window_cover(
     state = hass.states.get(WINDOW_COVER_ENTITY)
 
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.WINDOW
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.WINDOW
+    )
 
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     # Test setting position
     await hass.services.async_call(
@@ -275,10 +271,10 @@ async def test_fibaro_fgr222_shutter_cover(
     """Test tilt function of the Fibaro Shutter devices."""
     state = hass.states.get(FIBARO_FGR_222_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.BLIND
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
 
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     # Test opening tilts
     await hass.services.async_call(
@@ -370,7 +366,7 @@ async def test_fibaro_fgr222_shutter_cover(
     fibaro_fgr222_shutter.receive_event(event)
     state = hass.states.get(FIBARO_FGR_222_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
 
 async def test_fibaro_fgr223_shutter_cover(
@@ -382,10 +378,10 @@ async def test_fibaro_fgr223_shutter_cover(
     """Test tilt function of the Fibaro Shutter devices."""
     state = hass.states.get(FIBARO_FGR_223_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.BLIND
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
 
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     # Test opening tilts
     await hass.services.async_call(
@@ -470,7 +466,7 @@ async def test_fibaro_fgr223_shutter_cover(
     fibaro_fgr223_shutter.receive_event(event)
     state = hass.states.get(FIBARO_FGR_223_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
 
 async def test_shelly_wave_shutter_cover_with_tilt(
@@ -485,10 +481,10 @@ async def test_shelly_wave_shutter_cover_with_tilt(
     """
     state = hass.states.get(SHELLY_WAVE_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.BLIND
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
 
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
 
     # Test opening tilts
     await hass.services.async_call(
@@ -575,7 +571,7 @@ async def test_shelly_wave_shutter_cover_with_tilt(
     qubino_shutter_firmware_14_2_0.receive_event(event)
     state = hass.states.get(SHELLY_WAVE_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 100
 
 
 async def test_aeotec_nano_shutter_cover(
@@ -589,10 +585,12 @@ async def test_aeotec_nano_shutter_cover(
     state = hass.states.get(AEOTEC_SHUTTER_COVER_ENTITY)
 
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    )
 
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     # Test opening
     await hass.services.async_call(
@@ -709,7 +707,7 @@ async def test_blind_cover(
     state = hass.states.get(BLIND_COVER_ENTITY)
 
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.BLIND
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
 
 
 async def test_shutter_cover(
@@ -722,7 +720,9 @@ async def test_shutter_cover(
     state = hass.states.get(SHUTTER_COVER_ENTITY)
 
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    )
 
 
 async def test_motor_barrier_cover(
@@ -736,7 +736,9 @@ async def test_motor_barrier_cover(
 
     state = hass.states.get(GDC_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.GARAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.GARAGE
+    )
 
     assert state.state == CoverState.CLOSED
 
@@ -929,10 +931,12 @@ async def test_motor_barrier_cover_no_primary_value(
 
     state = hass.states.get(GDC_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.GARAGE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.GARAGE
+    )
 
     assert state.state == STATE_UNKNOWN
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
 
 async def test_fibaro_fgr222_shutter_cover_no_tilt(
@@ -964,8 +968,8 @@ async def test_fibaro_fgr222_shutter_cover_no_tilt(
     state = hass.states.get(FIBARO_FGR_222_SHUTTER_COVER_ENTITY)
     assert state
     assert state.state == STATE_UNKNOWN
-    assert ATTR_CURRENT_POSITION not in state.attributes
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -1003,8 +1007,8 @@ async def test_fibaro_fgr222_shutter_cover_device_class(
 
     state = hass.states.get(FIBARO_FGR_222_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == device_class
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
 
 async def test_fibaro_fgr222_venetian_blind_without_tilt_value(
@@ -1026,8 +1030,8 @@ async def test_fibaro_fgr222_venetian_blind_without_tilt_value(
 
     state = hass.states.get(FIBARO_FGR_222_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.BLIND
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize("product_id", [0x0082, 0x0085])
@@ -1048,8 +1052,8 @@ async def test_shelly_wave_shutter_cover_venetian(
     assert hass.states.async_entity_ids_count("cover") == 1
     state = hass.states.get("cover.wave_shutter")
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.BLIND
-    assert ATTR_CURRENT_TILT_POSITION in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -1087,7 +1091,7 @@ async def test_fibaro_fgr223_variant_single_cover(
     assert hass.states.async_entity_ids_count("cover") == 1
     state = hass.states.get(FIBARO_FGR_223_SHUTTER_COVER_ENTITY)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == device_class
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
 
 
 @pytest.mark.parametrize("product_id", [0x0082, 0x0085])
@@ -1129,8 +1133,10 @@ async def test_shelly_wave_shutter_cover_no_tilt(
     assert hass.states.async_entity_ids_count("cover") == 1
     state = hass.states.get("cover.wave_shutter")
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.SHUTTER
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    )
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
 
 @pytest.mark.parametrize(
@@ -1172,9 +1178,9 @@ async def test_fibaro_fgr223_shutter_cover_no_tilt(
     state = hass.states.get(FIBARO_FGR_223_SHUTTER_COVER_ENTITY)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_DEVICE_CLASS] == device_class
-    assert ATTR_CURRENT_POSITION in state.attributes
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
+    assert CoverEntityStateAttribute.CURRENT_POSITION in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
 
 def _rekey_window_covering_value(
@@ -1258,7 +1264,7 @@ async def test_window_covering_device_class(
 
     states = hass.states.async_all(COVER_DOMAIN)
     assert len(states) == 1
-    assert states[0].attributes[ATTR_DEVICE_CLASS] == device_class
+    assert states[0].attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
 
 
 async def test_iblinds_v3_cover(
@@ -1271,18 +1277,26 @@ async def test_iblinds_v3_cover(
     entity_id = "cover.blind_west_bed_1_horizontal_slats_angle"
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.BLIND
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
     # This device has no state because there is no position value
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         CoverEntityFeature.CLOSE_TILT
         | CoverEntityFeature.OPEN_TILT
         | CoverEntityFeature.SET_TILT_POSITION
         | CoverEntityFeature.STOP_TILT
     )
-    assert ATTR_CURRENT_POSITION not in state.attributes
-    assert ATTR_CURRENT_TILT_POSITION in state.attributes
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION in state.attributes
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 0
+    # The open slat value 50 of the 0-99 scale reads back as 51
+    assert state.attributes[CoverEntityCapabilityAttribute.OPEN_TILT_POSITION] == 51
+    assert state.attributes[CoverEntityCapabilityAttribute.TILT_START_ANGLE] == -90
+    assert state.attributes[CoverEntityCapabilityAttribute.TILT_END_ANGLE] == 90
+    assert state.attributes[CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS] == [
+        0,
+        100,
+    ]
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -1381,15 +1395,15 @@ async def test_nice_ibt4zwave_cover(
     assert state
     # This device has no state because there is no position value
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         CoverEntityFeature.CLOSE
         | CoverEntityFeature.OPEN
         | CoverEntityFeature.SET_POSITION
         | CoverEntityFeature.STOP
     )
-    assert ATTR_CURRENT_POSITION in state.attributes
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.GATE
+    assert CoverEntityStateAttribute.CURRENT_POSITION in state.attributes
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.GATE
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -1432,6 +1446,59 @@ async def test_nice_ibt4zwave_cover(
     client.async_send_command.reset_mock()
 
 
+@pytest.mark.parametrize(
+    ("slat_value", "sent_value"),
+    [
+        pytest.param(0, 50, id="closed_at_0"),
+        pytest.param(99, 50, id="closed_at_99"),
+        pytest.param(50, 0, id="open"),
+    ],
+)
+async def test_iblinds_v3_toggle_tilt(
+    hass: HomeAssistant,
+    client: MagicMock,
+    iblinds_v3: Node,
+    integration: MockConfigEntry,
+    slat_value: int,
+    sent_value: int,
+) -> None:
+    """Test toggling the slats opens them at both closed ends."""
+    entity_id = "cover.blind_west_bed_1_horizontal_slats_angle"
+    iblinds_v3.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": 131,
+                "args": {
+                    "commandClassName": "Window Covering",
+                    "commandClass": 106,
+                    "endpoint": 0,
+                    "property": "currentValue",
+                    "propertyKey": 23,
+                    "newValue": slat_value,
+                    "prevValue": 0,
+                    "propertyName": "currentValue",
+                    "propertyKeyName": "Horizontal Slats Angle",
+                },
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.TOGGLE_TILT,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    args = client.async_send_command.call_args[0][0]
+    assert args["valueId"]["property"] == "targetValue"
+    assert args["value"] == sent_value
+
+
 async def test_window_covering_open_close(
     hass: HomeAssistant,
     client: MagicMock,
@@ -1448,8 +1515,8 @@ async def test_window_covering_open_close(
 
     # The entity has position support, but not tilt
     assert state
-    assert ATTR_CURRENT_POSITION in state.attributes
-    assert ATTR_CURRENT_TILT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_TILT_POSITION not in state.attributes
 
     # Test opening
     await hass.services.async_call(

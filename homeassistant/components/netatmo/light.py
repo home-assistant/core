@@ -5,7 +5,7 @@ from typing import Any, override
 
 from pyatmo import modules as NaModules
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -181,11 +181,11 @@ class NetatmoLight(NetatmoReachabilityEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn light on."""
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self.device.async_set_brightness(
-                round(kwargs[ATTR_BRIGHTNESS] / 2.55)
+                round(kwargs[LightServiceArgument.BRIGHTNESS] / 2.55)
             )
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
 
         else:
             await self.device.async_on()

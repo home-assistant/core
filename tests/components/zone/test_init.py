@@ -1,18 +1,24 @@
 """Test zone component."""
 
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant import setup
-from homeassistant.components import device_tracker, zone
-from homeassistant.components.zone import DOMAIN
-from homeassistant.components.zone.const import ZoneEntityStateAttribute
-from homeassistant.components.zone.services import ZoneService
-from homeassistant.const import CONF_NAME, EntityStateAttribute
+from homeassistant.components import zone
+from homeassistant.components.device_tracker import DeviceTrackerEntityStateAttribute
+from homeassistant.components.person import PersonEntityStateAttribute
+from homeassistant.components.zone import DOMAIN, ZoneService, _zone_relation
+from homeassistant.components.zone.const import ZoneEntityStateAttribute, ZoneRelation
+from homeassistant.const import CONF_NAME, STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry as er
@@ -102,6 +108,7 @@ async def test_setup_name_can_be_same_on_multiple_zones(hass: HomeAssistant) -> 
     assert len(hass.states.async_entity_ids(DOMAIN)) == 3
 
 
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_active_zone_skips_passive_zones(hass: HomeAssistant) -> None:
     """Test active and passive zones."""
     assert await setup.async_setup_component(
@@ -127,6 +134,7 @@ async def test_active_zone_skips_passive_zones(hass: HomeAssistant) -> None:
     assert in_zones == ["zone.passive_zone"]
 
 
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_active_zone_skips_passive_zones_2(hass: HomeAssistant) -> None:
     """Test active and passive zones."""
     assert await setup.async_setup_component(
@@ -151,6 +159,7 @@ async def test_active_zone_skips_passive_zones_2(hass: HomeAssistant) -> None:
     assert in_zones == ["zone.active_zone"]
 
 
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_active_zone_prefers_smaller_zone_if_same_distance(
     hass: HomeAssistant,
 ) -> None:
@@ -185,6 +194,7 @@ async def test_active_zone_prefers_smaller_zone_if_same_distance(
     assert in_zones == ["zone.small_zone", "zone.big_zone"]
 
 
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_active_zone_prefers_smaller_zone_if_same_distance_2(
     hass: HomeAssistant,
 ) -> None:
@@ -213,6 +223,7 @@ async def test_active_zone_prefers_smaller_zone_if_same_distance_2(
     assert in_zones == ["zone.smallest_zone"]
 
 
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_active_zone_prefers_smaller_zone_over_closer_zone(
     hass: HomeAssistant,
 ) -> None:
@@ -254,6 +265,7 @@ async def test_active_zone_prefers_smaller_zone_over_closer_zone(
     assert in_zones == ["zone.small_zone", "zone.big_zone"]
 
 
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_in_zone_works_for_passive_zones(hass: HomeAssistant) -> None:
     """Test working in passive zones."""
     latitude = 32.880600
@@ -277,8 +289,30 @@ async def test_in_zone_works_for_passive_zones(hass: HomeAssistant) -> None:
     assert zone.in_zone(hass.states.get("zone.passive_zone"), latitude, longitude)
 
 
+@pytest.mark.parametrize(
+    ("improved_presence_detection", "expected_active_zone", "expected_in_zones"),
+    [
+        pytest.param(
+            False,
+            "zone.home",
+            ["zone.home", "zone.small_zone", "zone.big_zone"],
+            id="overlap",
+        ),
+        # The accuracy circle only overlaps the home zone
+        pytest.param(
+            True,
+            "zone.small_zone",
+            ["zone.small_zone", "zone.big_zone"],
+            id="containment",
+        ),
+    ],
+    indirect=["improved_presence_detection"],
+)
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_async_active_zone_with_non_zero_radius(
     hass: HomeAssistant,
+    expected_active_zone: str,
+    expected_in_zones: list[str],
 ) -> None:
     """Test async_active_zone with a non-zero radius."""
     latitude = 32.880600
@@ -311,16 +345,166 @@ async def test_async_active_zone_with_non_zero_radius(
     assert home_state.attributes["longitude"] == -117.22743
 
     active_zone = zone.async_active_zone(hass, latitude, longitude, 5000)
-    assert active_zone.entity_id == "zone.home"
+    assert active_zone.entity_id == expected_active_zone
     active_zone, in_zones = zone.async_in_zones(hass, latitude, longitude, 5000)
-    assert active_zone.entity_id == "zone.home"
-    assert in_zones == ["zone.home", "zone.small_zone", "zone.big_zone"]
+    assert active_zone.entity_id == expected_active_zone
+    assert in_zones == expected_in_zones
 
     active_zone = zone.async_active_zone(hass, latitude, longitude, 0)
     assert active_zone.entity_id == "zone.small_zone"
     active_zone, in_zones = zone.async_in_zones(hass, latitude, longitude, 0)
     assert active_zone.entity_id == "zone.small_zone"
     assert in_zones == ["zone.small_zone", "zone.big_zone"]
+
+
+@pytest.mark.parametrize(
+    ("latitude", "radius", "expected_relation"),
+    [
+        pytest.param(0.0, 500, ZoneRelation.CONTAINED, id="contained"),
+        pytest.param(0.0, 0, ZoneRelation.CONTAINED, id="contained_point"),
+        pytest.param(0.0, None, ZoneRelation.CONTAINED, id="contained_no_accuracy"),
+        pytest.param(0.0, 1500, ZoneRelation.OVERLAPPING, id="circle_larger_than_zone"),
+        pytest.param(0.018, 1500, ZoneRelation.OVERLAPPING, id="overlapping"),
+        pytest.param(0.018, 500, ZoneRelation.SEPARATED, id="separated"),
+        pytest.param(0.018, None, ZoneRelation.SEPARATED, id="separated_no_accuracy"),
+    ],
+)
+async def test_zone_relation(
+    hass: HomeAssistant,
+    latitude: float,
+    radius: float | None,
+    expected_relation: ZoneRelation,
+) -> None:
+    """Test the relation between an accuracy circle and a zone."""
+    assert await setup.async_setup_component(
+        hass,
+        zone.DOMAIN,
+        {"zone": [{"name": "Test", "latitude": 0, "longitude": 0, "radius": 1000}]},
+    )
+    zone_state = hass.states.get("zone.test")
+
+    assert zone.zone_relation(zone_state, latitude, 0, radius) is expected_relation
+
+
+@pytest.mark.parametrize(
+    ("zone_dist", "radius", "expected_relation"),
+    [
+        pytest.param(600, 400, ZoneRelation.CONTAINED, id="tangent_inside"),
+        pytest.param(1400, 400, ZoneRelation.SEPARATED, id="tangent_outside"),
+        pytest.param(1000, 0, ZoneRelation.SEPARATED, id="point_on_edge"),
+        pytest.param(999, 0, ZoneRelation.CONTAINED, id="point_inside"),
+        pytest.param(999, -50, ZoneRelation.CONTAINED, id="negative_radius_inside"),
+        pytest.param(1001, -50, ZoneRelation.SEPARATED, id="negative_radius_outside"),
+    ],
+)
+def test_zone_relation_boundaries(
+    zone_dist: float, radius: float, expected_relation: ZoneRelation
+) -> None:
+    """Test the relation at the zone boundary of a zone with radius 1000."""
+    assert _zone_relation(zone_dist, 1000, radius) is expected_relation
+
+
+async def test_zone_relation_unavailable_zone(hass: HomeAssistant) -> None:
+    """Test the relation to an unavailable zone can't be calculated."""
+    hass.states.async_set("zone.test", STATE_UNAVAILABLE, {})
+
+    assert zone.zone_relation(hass.states.get("zone.test"), 0, 0, 0) is None
+
+
+@pytest.mark.parametrize(
+    (
+        "improved_presence_detection",
+        "latitude",
+        "radius",
+        "previous_in_zones",
+        "expected_in_zones",
+    ),
+    [
+        pytest.param(False, 0.0, 500, [], ["zone.test"], id="overlap-contained"),
+        pytest.param(True, 0.0, 500, [], ["zone.test"], id="containment-contained"),
+        pytest.param(
+            False, 0.018, 500, ["zone.test"], [], id="overlap-separated_was_inside"
+        ),
+        pytest.param(
+            True, 0.018, 500, ["zone.test"], [], id="containment-separated_was_inside"
+        ),
+        pytest.param(
+            False, 0.018, 1500, [], ["zone.test"], id="overlap-overlapping_was_outside"
+        ),
+        pytest.param(
+            True, 0.018, 1500, [], [], id="containment-overlapping_was_outside"
+        ),
+        pytest.param(
+            False,
+            0.018,
+            1500,
+            ["zone.test"],
+            ["zone.test"],
+            id="overlap-overlapping_was_inside",
+        ),
+        pytest.param(
+            True,
+            0.018,
+            1500,
+            ["zone.test"],
+            ["zone.test"],
+            id="containment-overlapping_was_inside",
+        ),
+        pytest.param(
+            True,
+            0.0,
+            1500,
+            ["zone.test"],
+            ["zone.test"],
+            id="containment-circle_larger_than_zone_was_inside",
+        ),
+    ],
+    indirect=["improved_presence_detection"],
+)
+@pytest.mark.usefixtures("improved_presence_detection")
+async def test_async_in_zones_previous_in_zones(
+    hass: HomeAssistant,
+    latitude: float,
+    radius: float,
+    previous_in_zones: list[str],
+    expected_in_zones: list[str],
+) -> None:
+    """Test an overlapping accuracy circle keeps the previous zones."""
+    assert await setup.async_setup_component(
+        hass,
+        zone.DOMAIN,
+        {"zone": [{"name": "Test", "latitude": 0, "longitude": 0, "radius": 1000}]},
+    )
+
+    active_zone, in_zones = zone.async_in_zones(
+        hass, latitude, 0, radius, previous_in_zones
+    )
+
+    assert in_zones == expected_in_zones
+    # zone.test is the only zone near the location, so a zone the location is
+    # in is also the active zone
+    assert [z.entity_id for z in (active_zone,) if z] == expected_in_zones
+
+
+@pytest.mark.usefixtures("improved_presence_detection")
+async def test_async_in_zones_force_overlap(hass: HomeAssistant) -> None:
+    """Test force_overlap uses the default overlap test with both methods."""
+    assert await setup.async_setup_component(
+        hass,
+        zone.DOMAIN,
+        {"zone": [{"name": "Test", "latitude": 0, "longitude": 0, "radius": 1000}]},
+    )
+
+    # The accuracy circle only overlaps the zone
+    active_zone, in_zones = zone.async_in_zones(
+        hass, 0.018, 0, 1500, force_overlap=True
+    )
+    assert active_zone.entity_id == "zone.test"
+    assert in_zones == ["zone.test"]
+    assert (
+        zone.async_active_zone(hass, 0.018, 0, 1500, force_overlap=True).entity_id
+        == "zone.test"
+    )
 
 
 async def test_core_config_update(hass: HomeAssistant) -> None:
@@ -604,8 +788,8 @@ async def test_import_config_entry(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.attributes[EntityStateAttribute.LATITUDE] == 1
     assert state.attributes[EntityStateAttribute.LONGITUDE] == 2
-    assert state.attributes[zone.ATTR_RADIUS] == 3
-    assert state.attributes[zone.ATTR_PASSIVE] is False
+    assert state.attributes[ZoneEntityStateAttribute.RADIUS] == 3
+    assert state.attributes[ZoneEntityStateAttribute.PASSIVE] is False
     assert state.attributes[EntityStateAttribute.ICON] == "mdi:from-config-entry"
 
 
@@ -614,6 +798,7 @@ async def test_zone_empty_setup(hass: HomeAssistant) -> None:
     assert await setup.async_setup_component(hass, DOMAIN, {"zone": {}})
 
 
+@pytest.mark.usefixtures("improved_presence_detection")
 async def test_unavailable_zone(hass: HomeAssistant) -> None:
     """Test active zone with unavailable zones.
 
@@ -836,6 +1021,7 @@ async def test_async_get_enclosing_zones_skips_unavailable_other(
 @pytest.mark.parametrize(
     (
         "tracked_domain",
+        "in_zones_attr",
         "tracked_attr",
         "untracked_attr",
         "test_zone_states",
@@ -844,6 +1030,7 @@ async def test_async_get_enclosing_zones_skips_unavailable_other(
     [
         pytest.param(
             "person",
+            PersonEntityStateAttribute.IN_ZONES,
             ZoneEntityStateAttribute.PERSONS,
             ZoneEntityStateAttribute.DEVICE_TRACKERS,
             ["0", "1", "2", "1", "2", "1", "0"],
@@ -852,6 +1039,7 @@ async def test_async_get_enclosing_zones_skips_unavailable_other(
         ),
         pytest.param(
             "device_tracker",
+            DeviceTrackerEntityStateAttribute.IN_ZONES,
             ZoneEntityStateAttribute.DEVICE_TRACKERS,
             ZoneEntityStateAttribute.PERSONS,
             # Device trackers are not counted towards the zone state.
@@ -864,6 +1052,7 @@ async def test_async_get_enclosing_zones_skips_unavailable_other(
 async def test_state(
     hass: HomeAssistant,
     tracked_domain: str,
+    in_zones_attr: DeviceTrackerEntityStateAttribute | PersonEntityStateAttribute,
     tracked_attr: ZoneEntityStateAttribute,
     untracked_attr: ZoneEntityStateAttribute,
     test_zone_states: list[str],
@@ -898,7 +1087,9 @@ async def test_state(
 
     # Entity enters the zone
     hass.states.async_set(
-        one, "Test Zone", {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]}
+        one,
+        "Test Zone",
+        {in_zones_attr: ["zone.test_zone"]},
     )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[1], [one])
@@ -906,28 +1097,32 @@ async def test_state(
 
     # A second entity enters the zone (case insensitive state)
     hass.states.async_set(
-        two, "TEST zone", {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]}
+        two,
+        "TEST zone",
+        {in_zones_attr: ["zone.test_zone"]},
     )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[2], sorted([one, two]))
     assert_zone("zone.home", home_states[2], [])
 
     # The first entity moves to another zone
-    hass.states.async_set(one, "home", {device_tracker.ATTR_IN_ZONES: ["zone.home"]})
+    hass.states.async_set(one, "home", {in_zones_attr: ["zone.home"]})
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[3], [two])
     assert_zone("zone.home", home_states[3], [one])
 
     # The first entity is in two zones
     hass.states.async_set(
-        one, "home", {device_tracker.ATTR_IN_ZONES: ["zone.home", "zone.test_zone"]}
+        one,
+        "home",
+        {in_zones_attr: ["zone.home", "zone.test_zone"]},
     )
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[4], sorted([one, two]))
     assert_zone("zone.home", home_states[4], [one])
 
     # The first entity enters not_home
-    hass.states.async_set(one, "not_home", {device_tracker.ATTR_IN_ZONES: []})
+    hass.states.async_set(one, "not_home", {in_zones_attr: []})
     await hass.async_block_till_done()
     assert_zone("zone.test_zone", test_zone_states[5], [two])
     assert_zone("zone.home", home_states[5], [])
@@ -955,12 +1150,12 @@ async def test_persons_and_device_trackers_tracked_independently(
     hass.states.async_set(
         "person.person1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {PersonEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     hass.states.async_set(
         "device_tracker.tracker1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     await hass.async_block_till_done()
 
@@ -979,12 +1174,12 @@ async def test_trackers_present_before_zone_setup(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "person.person1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {PersonEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
     hass.states.async_set(
         "device_tracker.tracker1",
         "Test Zone",
-        {device_tracker.ATTR_IN_ZONES: ["zone.test_zone"]},
+        {DeviceTrackerEntityStateAttribute.IN_ZONES: ["zone.test_zone"]},
     )
 
     info = {
@@ -1004,3 +1199,37 @@ async def test_trackers_present_before_zone_setup(hass: HomeAssistant) -> None:
     assert state.attributes[ZoneEntityStateAttribute.DEVICE_TRACKERS] == [
         "device_tracker.tracker1"
     ]
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(zone, id="zone"),
+        pytest.param(zone.const, id="zone.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(ZoneEntityStateAttribute.PASSIVE, id="ATTR_PASSIVE"),
+        pytest.param(ZoneEntityStateAttribute.RADIUS, id="ATTR_RADIUS"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: ZoneEntityStateAttribute,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, zone, ZoneService.RELOAD, "SERVICE_", "2028.2.0"
+    )
