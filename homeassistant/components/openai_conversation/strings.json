@@ -259,8 +259,14 @@
     }
   },
   "exceptions": {
+    "chatgpt_ineligible": {
+      "message": "Your ChatGPT account or workspace doesn't allow this app to use your plan."
+    },
     "chatgpt_limit": {
       "message": "ChatGPT usage is temporarily limited. Check your usage in ChatGPT settings."
+    },
+    "chatgpt_request": {
+      "message": "ChatGPT rejected the request. Check the selected model and its settings."
     },
     "chatgpt_sign_in": {
       "message": "Sign in with ChatGPT again to continue."

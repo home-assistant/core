@@ -816,7 +816,7 @@ cached-ipaddress==1.1.2
 caldav==3.7.0a0
 
 # homeassistant.components.openai_conversation
-chatgpt-plan-auth==1.0.2
+chatgpt-connect==0.1.0
 
 # homeassistant.components.chef_iq
 chefiq-ble==1.1.1

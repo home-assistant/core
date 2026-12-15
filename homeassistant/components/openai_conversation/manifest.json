@@ -11,5 +11,5 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "quality_scale": "bronze",
-  "requirements": ["chatgpt-plan-auth==1.0.2", "openai==3.60.0"]
+  "requirements": ["chatgpt-connect==0.1.0", "openai==3.60.0"]
 }

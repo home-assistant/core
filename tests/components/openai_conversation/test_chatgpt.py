@@ -24,7 +24,12 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import intent, llm
 from homeassistant.util import dt as dt_util
 
-from . import async_start_flow, create_function_tool_call_item, create_message_item
+from . import (
+    async_start_flow,
+    create_function_tool_call_item,
+    create_message_item,
+    create_reasoning_item,
+)
 
 from tests.components.conversation import MockChatLog, mock_chat_log  # noqa: F401
 
@@ -227,21 +232,24 @@ async def test_invalid_identity(
     assert not hass.config_entries.async_entries(DOMAIN)
 
 
+@pytest.mark.parametrize("summary", [None, "summary"])
 async def test_plan_assist(
     hass: HomeAssistant,
     plan_entry: ConfigEntry,
     mock_create_stream: AsyncMock,
     mock_chat_log: MockChatLog,  # noqa: F811
+    summary: str | None,
 ) -> None:
     """Replay a namespaced tool call and its output without server-side storage."""
     mock_chat_log.mock_tool_results({"call_1": "ok"})
     mock_create_stream.return_value = [
-        create_function_tool_call_item(
+        create_reasoning_item("rs_1", 0, summary)
+        + create_function_tool_call_item(
             id="fc_1",
             arguments="{}",
             call_id="call_1",
             name="test_tool",
-            output_index=0,
+            output_index=1,
         ),
         create_message_item(id="msg_A", text="Done", output_index=0),
     ]
@@ -271,6 +279,8 @@ async def test_plan_assist(
     call = next(item for item in args["input"] if item["type"] == "function_call")
     assert call["namespace"] == args["tools"][0]["name"]
     assert call["call_id"] == "call_1"
+    reasoning = next(item for item in args["input"] if item["type"] == "reasoning")
+    assert reasoning["encrypted_content"] == "AAABBB"
 
 
 async def test_rotate(
@@ -391,7 +401,7 @@ async def test_change_plan_model(
     )
     assert result["step_id"] == "model"
     assert (
-        not {"service_tier", "code_interpreter", "image_model"}
+        not {"service_tier", "code_interpreter", "image_model", "user_location"}
         & result["data_schema"].schema.keys()
     )
     result = await hass.config_entries.subentries.async_configure(step["flow_id"], {})
@@ -520,7 +530,7 @@ async def test_reconfigure_rejects_other_registration(
 
 async def _assert_conversation_error(
     hass: HomeAssistant, transport: AsyncMock, *, reauth: bool
-) -> None:
+) -> str:
     """Check that a failed conversation never retries with other credentials."""
     result = await conversation.async_converse(
         hass, "Hello", None, Context(), agent_id="conversation.openai_conversation"
@@ -529,6 +539,7 @@ async def _assert_conversation_error(
     assert result.response.response_type is intent.IntentResponseType.ERROR
     assert bool(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) is reauth
     transport.assert_awaited_once()
+    return result.response.speech["plain"]["speech"]
 
 
 @pytest.mark.parametrize(
@@ -736,6 +747,7 @@ async def test_wrong_redirect_uri(
     [
         pytest.param(httpx2.Response(503), id="outage"),
         pytest.param(httpx2.Response(200, json=[]), id="bad-jwks"),
+        pytest.param(httpx2.Response(200, json={"keys": []}), id="empty-jwks"),
     ],
 )
 async def test_issuer_unavailable(
@@ -752,3 +764,108 @@ async def test_issuer_unavailable(
     )
     assert result["errors"] == {"base": "cannot_connect"}
     assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    ("event_type", "code", "message", "reauth"),
+    [
+        (
+            "response.failed",
+            "rate_limit_exceeded",
+            "usage is temporarily limited",
+            False,
+        ),
+        (
+            "response.failed",
+            "subscription_sharing_usage_limit_exceeded",
+            "usage is temporarily limited",
+            False,
+        ),
+        (
+            "response.failed",
+            "subscription_sharing_usage_unavailable",
+            "Try again later",
+            False,
+        ),
+        (
+            "response.failed",
+            "subscription_sharing_invalid_user",
+            "Sign in with ChatGPT",
+            True,
+        ),
+        ("error", "rate_limit_exceeded", "usage is temporarily limited", False),
+    ],
+)
+@pytest.mark.usefixtures("plan_entry")
+async def test_stream_failure(
+    hass: HomeAssistant,
+    transport: AsyncMock,
+    event_type: str,
+    code: str,
+    message: str,
+    reauth: bool,
+) -> None:
+    """Apply plan-specific recovery when an HTTP 200 stream ends in an error."""
+    error = {"code": code, "message": "Private error detail"}
+    event = (
+        {"type": event_type, "sequence_number": 0, **error}
+        if event_type == "error"
+        else {
+            "type": event_type,
+            "sequence_number": 0,
+            "response": {
+                "id": "resp_test",
+                "object": "response",
+                "created_at": 1760000000,
+                "output": [],
+                "model": MODEL,
+                "status": "failed",
+                "error": error,
+            },
+        }
+    )
+    transport.reset_mock()
+    transport.side_effect = [
+        httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"event: {event_type}\ndata: {json.dumps(event)}\n\n".encode(),
+        )
+    ]
+    speech = await _assert_conversation_error(hass, transport, reauth=reauth)
+    assert message in speech
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "message"),
+    [
+        (
+            400,
+            "subscription_sharing_unsupported_capability",
+            "Check the selected model",
+        ),
+        (403, "subscription_sharing_user_not_eligible", "account or workspace"),
+        (400, "invalid_request_error", "Check the selected model"),
+    ],
+)
+@pytest.mark.usefixtures("plan_entry")
+async def test_plan_request_rejected(
+    hass: HomeAssistant,
+    transport: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    code: str,
+    message: str,
+) -> None:
+    """Log actionable provider codes without the private response body."""
+    caplog.clear()
+    transport.reset_mock()
+    transport.side_effect = [
+        httpx2.Response(
+            status, json={"error": {"code": code, "message": "Private error detail"}}
+        )
+    ]
+    speech = await _assert_conversation_error(hass, transport, reauth=False)
+    assert message in speech
+    assert code in caplog.text
+    assert "Private error detail" not in caplog.text

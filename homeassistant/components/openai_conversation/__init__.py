@@ -2,7 +2,7 @@
 
 from types import MappingProxyType
 
-from chatgpt_plan_auth import ChatGPTCredentials, ChatGPTPlanAuthError
+from chatgpt_connect import AuthenticationError, ChatGPTError, Credentials
 import openai
 
 # The client imports its responses and audio resources lazily on first use,
@@ -22,12 +22,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType, Undefined
 
-from .chatgpt import (
-    async_chatgpt_client,
-    async_chatgpt_models,
-    is_auth_error,
-    uses_chatgpt,
-)
+from .chatgpt import async_chatgpt_client, async_chatgpt_models, uses_chatgpt
 from .const import (
     CONF_CHAT_MODEL,
     CONF_REASONING_SUMMARY,
@@ -71,14 +66,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> No
     auth = None
     try:
         if uses_chatgpt(entry):
-            client, auth = await async_chatgpt_client(
-                hass, ChatGPTCredentials.from_entry_data(entry.data), entry
+            auth = await async_chatgpt_client(
+                hass, Credentials.from_dict(entry.data), entry
             )
+            client = auth.sdk
             await async_chatgpt_models(client)
         else:
             client = await async_api_key_client(hass, entry.data[CONF_API_KEY])
-    except (openai.OpenAIError, ChatGPTPlanAuthError) as err:
-        if is_auth_error(err):
+    except (openai.OpenAIError, ChatGPTError) as err:
+        if isinstance(err, (openai.AuthenticationError, AuthenticationError)):
             raise ConfigEntryAuthFailed from err
         raise ConfigEntryNotReady from err
 
@@ -96,7 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> No
         if (
             auth
             and entry.data is not current_data
-            and entry.data == auth.credentials.as_entry_data()
+            and entry.data == auth.credentials.to_dict()
         ):
             current_data = entry.data
             return

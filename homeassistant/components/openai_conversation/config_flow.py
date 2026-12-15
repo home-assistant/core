@@ -5,11 +5,11 @@ import json
 import logging
 from typing import Any, override
 
-from chatgpt_plan_auth import (
+from chatgpt_connect import (
+    AuthenticationError,
     AuthorizationRequest,
-    ChatGPTCredentials,
-    ChatGPTPlanAuthError,
-    ChatGPTPlanAuthFatalError,
+    ChatGPTError,
+    Credentials,
 )
 import openai
 import probatio
@@ -36,6 +36,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import llm
 from homeassistant.helpers.field_visibility import FieldCondition
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -55,8 +56,6 @@ from .chatgpt import (
     async_authorization_request,
     async_chatgpt_client,
     async_chatgpt_models,
-    async_sign_in,
-    is_auth_error,
     uses_chatgpt,
 )
 from .const import (
@@ -159,12 +158,12 @@ async def _async_model_selector(
     """Offer the current plan catalog and select an available model."""
     try:
         models = await async_chatgpt_models(client)
-    except (openai.OpenAIError, ChatGPTPlanAuthError) as err:
-        if not is_auth_error(err):
-            raise data_entry_flow.AbortFlow("catalog_unavailable") from err
+    except AuthenticationError as err:
         if entry is not None:
             entry.async_start_reauth(hass)
         raise data_entry_flow.AbortFlow("invalid_auth") from err
+    except ChatGPTError as err:
+        raise data_entry_flow.AbortFlow("catalog_unavailable") from err
 
     if current not in {model["value"] for model in models}:
         current = models[0]["value"]
@@ -181,7 +180,7 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
 
     _existing_entry: OpenAIConfigEntry | None = None
     _authorization: AuthorizationRequest
-    _credentials: ChatGPTCredentials
+    _credentials: Credentials
 
     @override
     async def async_step_user(
@@ -204,20 +203,18 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._async_show_chatgpt_form()
 
         try:
-            credentials = await async_sign_in(
-                self.hass, self._authorization, user_input[CONF_URL]
+            credentials = await self._authorization.exchange(
+                user_input[CONF_URL], http_client=get_async_client(self.hass)
             )
-        except ChatGPTPlanAuthFatalError:
+        except AuthenticationError:
             return await self._async_show_chatgpt_form("invalid_auth")
-        except ChatGPTPlanAuthError:
+        except ChatGPTError:
             return await self._async_show_chatgpt_form("cannot_connect")
 
         await self.async_set_unique_id(credentials.unique_id)
         if self._existing_entry is not None:
             self._abort_if_unique_id_mismatch()
-            return self._update_credentials(
-                self._existing_entry, credentials.as_entry_data()
-            )
+            return self._update_credentials(self._existing_entry, credentials.to_dict())
 
         self._abort_if_unique_id_configured()
         self._credentials = credentials
@@ -250,13 +247,13 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             return self.async_create_entry(
                 title="ChatGPT plan",
-                data=self._credentials.as_entry_data(),
+                data=self._credentials.to_dict(),
                 subentries=_default_subentries(user_input[CONF_CHAT_MODEL]),
             )
 
-        client, auth = await async_chatgpt_client(self.hass, self._credentials)
-        model, selector = await _async_model_selector(self.hass, client)
-        self._credentials = auth.credentials
+        client = await async_chatgpt_client(self.hass, self._credentials)
+        model, selector = await _async_model_selector(self.hass, client.sdk)
+        self._credentials = client.credentials
         return self.async_show_form(
             step_id="chatgpt_model",
             data_schema=probatio.Schema(
@@ -656,7 +653,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         add_toggle(
             CONF_WEB_SEARCH_USER_LOCATION,
             RECOMMENDED_WEB_SEARCH_USER_LOCATION,
-            web_search,
+            web_search and not model.chatgpt,
         )
         add_toggle(
             CONF_WEB_SEARCH_INLINE_CITATIONS,

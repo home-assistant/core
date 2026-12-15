@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from chatgpt_plan_auth import ChatGPTPlanAuthError
+from chatgpt_connect import ChatGPTError, ErrorKind, normalize_error, provider_error
 import openai
 from openai._streaming import AsyncStream
 from openai.types.responses import (
@@ -77,7 +77,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.json import json_dumps
 from homeassistant.util import slugify
 
-from .chatgpt import is_auth_error, uses_chatgpt
+from .chatgpt import uses_chatgpt
 from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_INTERPRETER,
@@ -317,6 +317,8 @@ def _convert_content_to_param(
 def _check_response(
     chat_log: conversation.ChatLog,
     event: ResponseCompletedEvent | ResponseIncompleteEvent | ResponseFailedEvent,
+    *,
+    chatgpt: bool,
 ) -> None:
     """Trace usage for every terminal event, including unsuccessful responses."""
     response = event.response
@@ -331,6 +333,8 @@ def _check_response(
         )
 
     if isinstance(event, ResponseFailedEvent):
+        if chatgpt:
+            raise provider_error(response.error.code if response.error else None)
         reason = response.error.message if response.error else "unknown reason"
         raise HomeAssistantError(f"OpenAI response failed: {reason}")
 
@@ -348,6 +352,8 @@ async def _transform_stream(
     chat_log: conversation.ChatLog,
     stream: AsyncStream[ResponseStreamEvent],
     remove_citations: bool = False,
+    *,
+    chatgpt: bool = False,
 ) -> AsyncGenerator[
     conversation.AssistantContentDeltaDict | conversation.ToolResultContentDeltaDict
 ]:
@@ -502,7 +508,7 @@ async def _transform_stream(
             event,
             (ResponseCompletedEvent, ResponseIncompleteEvent, ResponseFailedEvent),
         ):
-            _check_response(chat_log, event)
+            _check_response(chat_log, event, chatgpt=chatgpt)
             if (
                 event.response.output
                 and isinstance(
@@ -517,6 +523,8 @@ async def _transform_stream(
             ):
                 yield {"content": ""}
         elif isinstance(event, ResponseErrorEvent):
+            if chatgpt:
+                raise provider_error(event.code)
             raise HomeAssistantError(f"OpenAI response error: {event.message}")
 
 
@@ -635,7 +643,7 @@ class OpenAIBaseLLMEntity(Entity):
                 CONF_WEB_SEARCH_CONTEXT_SIZE, RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE
             ),
         )
-        if options.get(CONF_WEB_SEARCH_USER_LOCATION):
+        if not self._model.chatgpt and options.get(CONF_WEB_SEARCH_USER_LOCATION):
             web_search["user_location"] = UserLocation(
                 type="approximate",
                 city=options.get(CONF_WEB_SEARCH_CITY, ""),
@@ -746,7 +754,9 @@ class OpenAIBaseLLMEntity(Entity):
 
                 content_stream = chat_log.async_add_delta_content_stream(
                     self.entity_id,
-                    _transform_stream(chat_log, stream, remove_citations),
+                    _transform_stream(
+                        chat_log, stream, remove_citations, chatgpt=self._model.chatgpt
+                    ),
                 )
                 messages.extend(
                     _convert_content_to_param(
@@ -754,7 +764,7 @@ class OpenAIBaseLLMEntity(Entity):
                         namespace=namespace,
                     )
                 )
-            except (openai.OpenAIError, ChatGPTPlanAuthError) as err:
+            except (openai.OpenAIError, ChatGPTError) as err:
                 if isinstance(err, openai.RateLimitError) and _use_fallback_tier(
                     model_args, err
                 ):
@@ -765,7 +775,7 @@ class OpenAIBaseLLMEntity(Entity):
                 break
 
     def _response_error(
-        self, err: openai.OpenAIError | ChatGPTPlanAuthError
+        self, err: openai.OpenAIError | ChatGPTError
     ) -> HomeAssistantError:
         """Report failures in terms of the account used for this request."""
         if self._model.chatgpt:
@@ -797,19 +807,26 @@ class OpenAIBaseLLMEntity(Entity):
         return HomeAssistantError("Error talking to OpenAI")
 
     def _chatgpt_error(
-        self, err: openai.OpenAIError | ChatGPTPlanAuthError
+        self, err: openai.OpenAIError | ChatGPTError
     ) -> HomeAssistantError:
         """Only ask for a new sign-in after losing access to the account."""
-        if is_auth_error(err):
+        error = normalize_error(err)
+        if error.kind is ErrorKind.AUTHENTICATION:
             self.entry.async_start_reauth(self.hass)
-            key = "chatgpt_sign_in"
-        elif isinstance(err, openai.RateLimitError) or (
-            isinstance(err, openai.APIError)
-            and err.code == "subscription_sharing_usage_limit_exceeded"
-        ):
-            key = "chatgpt_limit"
-        else:
-            key = "chatgpt_unavailable"
+        elif error.kind is not ErrorKind.LIMIT:
+            LOGGER.error(
+                "ChatGPT request failed (status %s, code %s)",
+                error.status,
+                error.code or error.kind,
+            )
+        key = {
+            ErrorKind.AUTHENTICATION: "chatgpt_sign_in",
+            ErrorKind.LIMIT: "chatgpt_limit",
+            ErrorKind.INELIGIBLE: "chatgpt_ineligible",
+            ErrorKind.REQUEST: "chatgpt_request",
+            ErrorKind.UNSUPPORTED: "chatgpt_request",
+            ErrorKind.UNAVAILABLE: "chatgpt_unavailable",
+        }[error.kind]
         return HomeAssistantError(translation_domain=DOMAIN, translation_key=key)
 
 
