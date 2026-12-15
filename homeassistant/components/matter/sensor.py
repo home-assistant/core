@@ -254,12 +254,29 @@ CONCENTRATION_LEVEL_MAP = {
     _tvoc.Enums.LevelValueEnum.kUnknownEnumValue: None,
 }
 
+CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR = "gCO2eq/kWh"
+
+_carbon_level = clusters.ElectricalGridConditions.Enums.ThreeLevelEnum
+CARBON_LEVEL_MAP = {
+    # enum with known Carbon Level values which we can translate
+    _carbon_level.kLow: "low",
+    _carbon_level.kMedium: "medium",
+    _carbon_level.kHigh: "high",
+    _carbon_level.kUnknownEnumValue: None,
+}
+
 EVE_CLUSTER_WEATHER_MAP = {
     # enum with known Weather state values which we can translate
     1: "sunny",
     3: "cloudy",
     6: "rainy",
     14: "stormy",
+}
+
+METER_TYPE_MAP = {
+    0: "utility",
+    1: "private",
+    2: "generic",
 }
 
 OPERATIONAL_STATE_MAP = {
@@ -1474,6 +1491,72 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
         entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonIntensity",
+            translation_key="grid_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            device_to_ha=lambda x: x.gridCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonLevel",
+            translation_key="grid_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.gridCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonIntensity",
+            translation_key="local_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: x.localCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonLevel",
+            translation_key="local_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.localCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
             key="ElectricalMeasurementActivePower",
             device_class=SensorDeviceClass.POWER,
             native_unit_of_measurement=UnitOfPower.WATT,
@@ -2126,6 +2209,55 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterSensor,
         required_attributes=(clusters.GeneralDiagnostics.Attributes.BootReason,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationMeterSerialNumber",
+            translation_key="meter_serial_number",
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            clusters.MeterIdentification.Attributes.MeterSerialNumber,
+        ),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationMeterType",
+            translation_key="meter_type",
+            device_class=SensorDeviceClass.ENUM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            options=list(METER_TYPE_MAP.values()),
+            device_to_ha=lambda value: METER_TYPE_MAP.get(int(value)),
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.MeterIdentification.Attributes.MeterType,),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationPointOfDelivery",
+            translation_key="point_of_delivery",
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.MeterIdentification.Attributes.PointOfDelivery,),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="MeterIdentificationProtocolVersion",
+            translation_key="meter_protocol_version",
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(clusters.MeterIdentification.Attributes.ProtocolVersion,),
+        allow_none_value=True,
     ),
     # CommodityPrice cluster sensors
     MatterDiscoverySchema(

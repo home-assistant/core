@@ -9,23 +9,15 @@ from typing import Any, override
 from PyViCare.PyViCareHeatingDevice import HeatingCircuit as PyViCareHeatingCircuit
 from PyViCare.PyViCareUtils import (
     PyViCareCommandError,
-    PyViCareDeviceCommunicationError,
-    PyViCareInternalServerError,
-    PyViCareInvalidDataError,
     PyViCareNotSupportedFeatureError,
-    PyViCareRateLimitError,
 )
 
 from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_MODE,
-    ATTR_TEMPERATURE,
-    PRECISION_TENTHS,
-    UnitOfTemperature,
-)
+from homeassistant.const import ATTR_MODE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -34,7 +26,7 @@ from .const import DOMAIN
 from .entity import ViCareEntity
 from .services import ATTR_FROM, ATTR_TO, HA_TO_VICARE_CIRCULATION_MODE, WEEKDAYS
 from .types import ViCareConfigEntry, ViCareDevice
-from .utils import get_circuits
+from .utils import VICARE_API_ERRORS, get_circuits
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,13 +63,6 @@ HA_TO_VICARE_HVAC_DHW = {
 VICARE_TO_HA_CIRCULATION_MODE = {
     value: key for key, value in HA_TO_VICARE_CIRCULATION_MODE.items()
 }
-
-VICARE_API_ERRORS = (
-    PyViCareDeviceCommunicationError,
-    PyViCareInternalServerError,
-    PyViCareInvalidDataError,
-    PyViCareRateLimitError,
-)
 
 
 def _to_vicare_time(value: time) -> str:
@@ -161,7 +146,7 @@ class ViCareWater(ViCareEntity, WaterHeaterEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(WaterHeaterServiceArgument.TEMPERATURE)) is not None:
             self._api.setDomesticHotWaterTemperature(temp)
             self._attr_native_target_temperature = temp
 

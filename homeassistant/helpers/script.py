@@ -116,6 +116,7 @@ from .validation_errors import (
     ValidationErrorInfo,
     ValidationErrors,
     iter_validation_errors,
+    unexpected_validation_error,
 )
 
 SCRIPT_MODE_PARALLEL = "parallel"
@@ -394,11 +395,12 @@ async def _async_validate_nested_blocks(
     config: ConfigType,
     layout: _Layout,
     path: tuple[str | int, ...] = (),
-) -> None:
-    """Validate the blocks in config in place, following layout.
+) -> ConfigType:
+    """Return a copy of config with its blocks validated, following layout.
 
     The path of config in the action is prepended to validation errors.
     """
+    config = copy(config)
     for key, nested in layout.items():
         if isinstance(nested, _Block):
             if nested.optional and key not in config:
@@ -411,12 +413,17 @@ async def _async_validate_nested_blocks(
                 err.prepend([*path, key])
                 raise
         elif isinstance(nested, list):
-            for index, item in enumerate(config[key]):
+            config[key] = [
                 await _async_validate_nested_blocks(
                     hass, item, nested[0], (*path, key, index)
                 )
+                for index, item in enumerate(config[key])
+            ]
         else:
-            await _async_validate_nested_blocks(hass, config[key], nested, (*path, key))
+            config[key] = await _async_validate_nested_blocks(
+                hass, config[key], nested, (*path, key)
+            )
+    return config
 
 
 async def async_validate_actions_config(
@@ -455,8 +462,7 @@ async def async_validate_action_config(
 
     # Only the nested blocks are validated: _async_collect_platform_errors
     # relies on an action with nested blocks having no errors of its own
-    await _async_validate_nested_blocks(hass, config, layout)
-    return config
+    return await _async_validate_nested_blocks(hass, config, layout)
 
 
 _BLOCK_SCHEMAS: dict[_BlockKind, Callable[[Any], list[Any]]] = {
@@ -592,6 +598,15 @@ async def _async_collect_platform_errors(
             await _ITEM_VALIDATORS[item_kind](hass, validated)
         except (probatio.Invalid, exceptions.HomeAssistantError) as err:
             errors.extend(iter_validation_errors(err, path))
+        except Exception as err:
+            # A bug in the validator of an integration, logged here as each
+            # item is validated once
+            _LOGGER.exception(
+                "Unexpected error validating %s: %s", item_kind.removesuffix("s"), item
+            )
+            errors.extend(
+                iter_validation_errors(unexpected_validation_error(err), path)
+            )
     return errors
 
 
@@ -618,7 +633,8 @@ async def async_validate_block_collect_errors(
     Raises ValidationErrors if the block is not valid. The path of each error
     is its path in the submitted block. The errors of the schema come first,
     followed by the errors of the platforms for the items which pass their
-    own schema.
+    own schema. An exception of a platform which is not a validation error is
+    collected as the error of its item, and is logged with its traceback.
     """
     validated: list[Any] | None = None
     schema_errors: list[ValidationErrorInfo] = []
@@ -633,6 +649,12 @@ async def async_validate_block_collect_errors(
             return await _async_validate_block(hass, kind, validated)
         except (probatio.Invalid, exceptions.HomeAssistantError) as err:
             fail_fast_errors = list(iter_validation_errors(err))
+        except Exception as err:  # noqa: BLE001
+            # A bug in the validator of an integration, located and logged by
+            # the walk below
+            fail_fast_errors = list(
+                iter_validation_errors(unexpected_validation_error(err))
+            )
 
     # Not awaited in an except block: each error would be chained in a cycle
     platform_errors = await _async_collect_platform_errors(hass, kind, submitted)

@@ -9,12 +9,9 @@ import aiohttp
 from lunatone_rest_api_client import DALIBroadcast
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
     brightness_supported,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -240,24 +237,31 @@ class LunatoneLight(LunatoneEntity[LunatoneDevicesDataUpdateCoordinator], LightE
         """Instruct the light to turn on."""
         try:
             if brightness_supported(self.supported_color_modes):
-                if ATTR_COLOR_TEMP_KELVIN in kwargs:
+                if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
                     await self._device.fade_to_color_temperature(
-                        kwargs[ATTR_COLOR_TEMP_KELVIN]
+                        kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
                     )
-                if ATTR_RGB_COLOR in kwargs:
+                if LightServiceArgument.RGB_COLOR in kwargs:
                     await self._device.fade_to_rgbw_color(
-                        tuple(color / 255 for color in kwargs[ATTR_RGB_COLOR])
+                        tuple(
+                            color / 255
+                            for color in kwargs[LightServiceArgument.RGB_COLOR]
+                        )
                     )
-                if ATTR_RGBW_COLOR in kwargs:
-                    rgbw_color = tuple(color / 255 for color in kwargs[ATTR_RGBW_COLOR])
+                if LightServiceArgument.RGBW_COLOR in kwargs:
+                    rgbw_color = tuple(
+                        color / 255 for color in kwargs[LightServiceArgument.RGBW_COLOR]
+                    )
                     await self._device.fade_to_rgbw_color(
                         rgbw_color[:-1], rgbw_color[-1]
                     )
-                if ATTR_BRIGHTNESS in kwargs or not self.is_on:
+                if LightServiceArgument.BRIGHTNESS in kwargs or not self.is_on:
                     await self._device.fade_to_brightness(
                         brightness_to_value(
                             self.BRIGHTNESS_SCALE,
-                            kwargs.get(ATTR_BRIGHTNESS, self._last_brightness),
+                            kwargs.get(
+                                LightServiceArgument.BRIGHTNESS, self._last_brightness
+                            ),
                         )
                     )
             else:
@@ -375,7 +379,7 @@ class LunatoneLineBroadcastLight(
             await self._broadcast.fade_to_brightness(
                 brightness_to_value(
                     self.BRIGHTNESS_SCALE,
-                    kwargs.get(ATTR_BRIGHTNESS, self._last_brightness),
+                    kwargs.get(LightServiceArgument.BRIGHTNESS, self._last_brightness),
                 )
             )
         except aiohttp.ClientConnectionError as ex:

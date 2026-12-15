@@ -512,7 +512,7 @@
       "message": "Could not determine the model of Switchbot {sensor_type} with address {address} from its Bluetooth advertisements; an actively scanning Bluetooth adapter or proxy in range may be required: {reason}"
     },
     "not_keypad_vision_device": {
-      "message": "This service is only supported for SwitchBot Keypad Vision devices."
+      "message": "This action is only supported for SwitchBot Keypad Vision devices."
     },
     "operation_error": {
       "message": "An error occurred while performing the action: {error}"
@@ -542,10 +542,10 @@
   },
   "services": {
     "add_password": {
-      "description": "Add a password to your keypad vision device.",
+      "description": "Adds a password to your Keypad Vision device.",
       "fields": {
         "device_id": {
-          "description": "The device ID of the keypad vision device",
+          "description": "The device ID of the Keypad Vision device",
           "name": "Device ID"
         },
         "password": {
@@ -556,10 +556,10 @@
       "name": "Add password"
     },
     "get_keypad_info": {
-      "description": "Retrieve keypad settings, firmware and hardware versions, and aggregate credential counts from a keypad vision device.",
+      "description": "Retrieves keypad settings, firmware and hardware versions, and aggregate credential counts from a Keypad Vision device.",
       "fields": {
         "device_id": {
-          "description": "The device ID of the keypad vision device",
+          "description": "The device ID of the Keypad Vision device",
           "name": "Device ID"
         }
       },

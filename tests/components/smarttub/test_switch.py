@@ -1,27 +1,33 @@
 """Test the SmartTub switch platform."""
 
+from collections.abc import Generator
+from unittest.mock import patch
+
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
-@pytest.mark.parametrize(
-    ("pump_id", "entity_suffix", "expected_state"),
-    [
-        ("CP", "circulation_pump", STATE_OFF),
-        ("P1", "jet_p1", STATE_OFF),
-        ("P2", "jet_p2", STATE_ON),
-    ],
-)
+@pytest.fixture(autouse=True)
+def platforms() -> Generator[None]:
+    """Limit the loaded platforms to switch."""
+    with patch("homeassistant.components.smarttub.PLATFORMS", [Platform.SWITCH]):
+        yield
+
+
 async def test_pump_state(
-    spa, setup_entry, hass: HomeAssistant, pump_id, entity_suffix, expected_state
+    setup_entry,
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
 ) -> None:
     """Test pump entity initial state."""
-    entity_id = f"switch.{spa.brand}_{spa.model}_{entity_suffix}"
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == expected_state
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 @pytest.mark.parametrize(

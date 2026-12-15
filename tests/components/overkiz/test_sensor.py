@@ -15,9 +15,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.overkiz.const import UPDATE_INTERVAL
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfEnergy,
 )
@@ -280,7 +280,10 @@ async def test_sensor_dynamic_unit_with_zero_value(
 
     state = hass.states.get(COZYTOUCH_DHW.entity_id)
     assert state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.WATT_HOUR
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.WATT_HOUR
+    )
 
     # The unit is resolved on every state write, so switching the device's
     # reported unit after setup is picked up by the next event
@@ -314,7 +317,10 @@ async def test_sensor_dynamic_unit_with_zero_value(
     state = hass.states.get(COZYTOUCH_DHW.entity_id)
     assert state
     assert state.state == "0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
 
 
 async def test_sensor_error_code_state_update(
