@@ -3074,9 +3074,20 @@ async def test_unix_socket_fallback_network_probe_error(
 ) -> None:
     """Test an error in the network probe does not stop the reconnect loop."""
     mqtt_client_mock = setup_with_birth_msg_client_mock
-    with patch(
-        "homeassistant.components.mqtt.client.try_connection",
-        side_effect=FileNotFoundError("no certificate"),
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(
+        return_value=ADDON_DISCOVERY
+    )
+    with (
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=addon_manager,
+        ),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            side_effect=FileNotFoundError("no certificate"),
+        ) as mock_try_connection,
     ):
         await _async_lose_connection(hass, mqtt_client_mock)
         reconnects = mqtt_client_mock.reconnect.call_count
@@ -3085,6 +3096,7 @@ async def test_unix_socket_fallback_network_probe_error(
         )
         await hass.async_block_till_done()
 
+    mock_try_connection.assert_called()
     assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
     assert mqtt_client_mock.reconnect.call_count > reconnects
 
