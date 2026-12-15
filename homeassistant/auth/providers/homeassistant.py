@@ -367,8 +367,8 @@ class HassAuthProvider(AuthProvider):
         except BaseException:
             # Not kept either, so removing it again doesn't depend on saving.
             self.data.async_remove_auth(username)
-            if not save.done():
-                self.data.async_delay_save()
+            # The write may have finished before a cancellation, so save the removal.
+            self.data.async_delay_save()
             raise
         self.data.async_mark_saved(username)
 

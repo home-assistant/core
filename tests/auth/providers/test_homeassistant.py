@@ -296,6 +296,41 @@ async def test_add_hashed_auth_cancelled_while_writing(
         data.validate_login("test-user", "test-pass")
 
 
+async def test_add_hashed_auth_cancelled_after_writing(
+    hass: HomeAssistant, data: hass_auth.Data, hass_storage: dict[str, Any]
+) -> None:
+    """Test a password written just before its adding is cancelled isn't kept."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    hashed_password = await provider.async_hash_password("test-pass")
+    finish_write = asyncio.Event()
+    write = data._store._io.async_write
+    task: asyncio.Task[None] | None = None
+
+    async def write_then_cancel(mode: str, json_data: str | bytes) -> None:
+        await finish_write.wait()
+        await write(mode, json_data)
+        # The cancellation arrives before the adding resumes after the write.
+        assert task is not None
+        if not task.done():
+            task.cancel()
+
+    with patch.object(data._store._io, "async_write", write_then_cancel):
+        task = hass.async_create_task(
+            provider.async_add_hashed_auth("test-user", hashed_password)
+        )
+        finish_write.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await hass.async_block_till_done()
+
+    assert hass_storage[hass_auth.STORAGE_KEY]["data"]["users"] == []
+    with pytest.raises(hass_auth.InvalidAuth):
+        data.validate_login("test-user", "test-pass")
+
+
 async def test_add_hashed_auth_no_login_until_saved(
     hass: HomeAssistant, data: hass_auth.Data
 ) -> None:
