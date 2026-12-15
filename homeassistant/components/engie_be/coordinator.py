@@ -41,6 +41,7 @@ from .const import (
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
+    VEHICLE_DEVICE_PREFIX,
     VEHICLES_SCAN_INTERVAL,
 )
 
@@ -151,10 +152,12 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
             for agreement in account.customer_account.business_agreements
         ]
         self.any_agreements = bool(all_agreements)
-        self.customer_account_numbers = [
+        # Like the households, keep the accounts when a poll lists none
+        if account_numbers := [
             account.customer_account.customer_account_number
             for account in relations.accounts
-        ]
+        ]:
+            self.customer_account_numbers = account_numbers
         agreements = {
             agreement.business_agreement_number: agreement
             for agreement in all_agreements
@@ -498,6 +501,15 @@ class EngieBeVehicleData:
 
     vehicle: ElectricVehicle
     departure: datetime | None
+
+
+def vehicle_ids(identifiers: Iterable[tuple[str, str]]) -> set[int]:
+    """Return the ids of the vehicles that device identifiers stand for."""
+    return {
+        int(identifier.removeprefix(VEHICLE_DEVICE_PREFIX))
+        for domain, identifier in identifiers
+        if domain == DOMAIN and identifier.startswith(VEHICLE_DEVICE_PREFIX)
+    }
 
 
 class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleData]]):

@@ -26,13 +26,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import (
-    CONF_REFRESH_TOKEN,
-    CONTRACTS_RETRY_INTERVAL,
-    DOMAIN,
-    LOGGER,
-    VEHICLE_DEVICE_PREFIX,
-)
+from .const import CONF_REFRESH_TOKEN, CONTRACTS_RETRY_INTERVAL, DOMAIN, LOGGER
 from .coordinator import (
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
@@ -41,6 +35,7 @@ from .coordinator import (
     EngieBeVehiclesCoordinator,
     invalid_auth_error,
     mask_identifier,
+    vehicle_ids,
 )
 
 _PLATFORMS: list[Platform] = [
@@ -204,15 +199,6 @@ async def _async_create_households(
     return households
 
 
-def _vehicle_ids(device_entry: dr.AnyDeviceEntry) -> set[int]:
-    """Return the ids of the vehicles a device stands for."""
-    return {
-        int(identifier.removeprefix(VEHICLE_DEVICE_PREFIX))
-        for domain, identifier in device_entry.identifiers
-        if domain == DOMAIN and identifier.startswith(VEHICLE_DEVICE_PREFIX)
-    }
-
-
 @callback
 def _async_remove_stale_devices(
     device_registry: dr.DeviceRegistry, entry: EngieBeConfigEntry, bans: set[str]
@@ -222,7 +208,7 @@ def _async_remove_stale_devices(
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
     ):
-        if _vehicle_ids(device_entry):
+        if vehicle_ids(device_entry.identifiers):
             continue
         if device_entry.identifiers.isdisjoint(identifiers):
             device_registry.async_remove_device(device_entry.id)
@@ -445,14 +431,14 @@ async def async_remove_config_entry_device(
     """Allow removing the device of a business agreement that is no longer active."""
     _raise_if_removal_not_allowed(entry)
     runtime_data = entry.runtime_data
-    if vehicle_ids := _vehicle_ids(device_entry):
+    if removed_vehicle_ids := vehicle_ids(device_entry.identifiers):
         vehicles = runtime_data.vehicles
         if not vehicles.last_update_success or vehicles.data is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="remove_device_vehicles_unknown",
             )
-        if not vehicle_ids.isdisjoint(vehicles.data):
+        if not removed_vehicle_ids.isdisjoint(vehicles.data):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="remove_device_active_vehicle",

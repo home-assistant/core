@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from aioengiebelgium import (
     ChargingSessionChargeSettings,
+    CustomerAccountRelations,
     ElectricVehiclesResponse,
     EngieBeAuthenticationError,
     EngieBeCommunicationError,
@@ -594,3 +595,72 @@ async def test_remove_vehicle_device_while_sessions_unknown(
         " once ENGIE Belgium is reachable"
     )
     assert device_registry.async_get(device.id) is not None
+
+
+async def test_disabled_entity_comes_back_after_device_removal(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing the device of a disabled entity lets a later session add it again."""
+    client = mock_engie_client.return_value
+    assert await async_setup_component(hass, "config", {})
+    await setup_entry(hass, mock_config_entry)
+    entity_registry.async_update_entity(
+        ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID) is None
+
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        EngieBeCommunicationError("not found", status=404)
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+    )
+    assert device is not None
+    response = await (await hass_ws_client(hass)).remove_device(device.id)
+    assert response["success"]
+    assert entity_registry.async_get(ENTITY_ID) is None
+
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        build_charge_settings_for_vehicle
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # The registry restores the user's choice to keep it disabled
+    entry = entity_registry.async_get(ENTITY_ID)
+    assert entry is not None
+    assert entry.disabled_by is er.RegistryEntryDisabler.USER
+
+
+async def test_relations_poll_without_accounts_keeps_vehicles(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a relations poll that lists no accounts does not make the vehicles unavailable."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+
+    client.async_get_customer_account_relations.return_value = CustomerAccountRelations(
+        accounts=()
+    )
+    freezer.tick(RELATIONS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE

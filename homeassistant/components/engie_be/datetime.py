@@ -1,6 +1,5 @@
 """Datetime platform for the ENGIE Belgium integration."""
 
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, override
@@ -12,15 +11,16 @@ from aioengiebelgium import (
 )
 
 from homeassistant.components.datetime import DateTimeEntity
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import ATTRIBUTION, DOMAIN, VEHICLE_DEVICE_PREFIX
-from .coordinator import EngieBeVehicleData, EngieBeVehiclesCoordinator
+from .coordinator import EngieBeVehicleData, EngieBeVehiclesCoordinator, vehicle_ids
 
 if TYPE_CHECKING:
     from . import EngieBeConfigEntry
@@ -51,11 +51,24 @@ async def async_setup_entry(
             return
         known_vehicles.update(new_vehicles)
         async_add_entities(
-            EngieBeDepartureTime(coordinator, vehicle_id, known_vehicles.discard)
-            for vehicle_id in new_vehicles
+            EngieBeDepartureTime(coordinator, vehicle_id) for vehicle_id in new_vehicles
         )
 
+    @callback
+    def _async_device_removed(
+        event: Event[dr.EventDeviceRegistryUpdatedData],
+    ) -> None:
+        """Let a later session add the entity of a removed vehicle device again."""
+        if event.data["action"] != "remove":
+            return
+        device = event.data["device"]
+        if device["config_entry_id"] == entry.entry_id:
+            known_vehicles.difference_update(vehicle_ids(device["identifiers"]))
+
     entry.async_on_unload(coordinator.async_add_listener(_async_add_vehicles))
+    entry.async_on_unload(
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _async_device_removed)
+    )
     _async_add_vehicles()
 
 
@@ -72,12 +85,10 @@ class EngieBeDepartureTime(
         self,
         coordinator: EngieBeVehiclesCoordinator,
         vehicle_id: int,
-        forget_vehicle: Callable[[int], None],
     ) -> None:
         """Initialize the departure time entity."""
         super().__init__(coordinator)
         self._vehicle_id = vehicle_id
-        self._forget_vehicle = forget_vehicle
         vehicle = coordinator.data[vehicle_id].vehicle
         self._attr_unique_id = f"{vehicle_id}_departure_time"
         self._attr_device_info = DeviceInfo(
@@ -86,12 +97,6 @@ class EngieBeDepartureTime(
             model=vehicle.model_name,
             name=vehicle.display_name or vehicle.model_name,
         )
-
-    @override
-    async def async_removed_from_registry(self) -> None:
-        """Let a later session add the entity again."""
-        await super().async_removed_from_registry()
-        self._forget_vehicle(self._vehicle_id)
 
     @property
     @override
