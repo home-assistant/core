@@ -49,11 +49,11 @@ async def test_user_flow(hass: HomeAssistant, mock_meter: MagicMock) -> None:
 
 
 @pytest.mark.usefixtures("mock_meter")
-async def test_duplicate(hass: HomeAssistant) -> None:
+async def test_duplicate(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
     """Reject the same serial number at a different address."""
-    MockConfigEntry(domain=DOMAIN, unique_id="test-meter", data=MOCK_INPUT).add_to_hass(
-        hass
-    )
+    mock_config_entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_USER},
@@ -130,6 +130,7 @@ async def test_partial_yaml_import(
         )
         issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
         assert issue
+        assert issue.breaks_in_ha_version == "2027.7.0"
         assert issue.translation_placeholders == {"host": "192.0.2.1", "port": "80"}
         assert not issue_registry.async_get_issue(
             DOMAIN, "deprecated_yaml_192.0.2.1:8080"
@@ -142,6 +143,7 @@ async def test_partial_yaml_import(
         assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
         issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:8080")
         assert issue
+        assert issue.breaks_in_ha_version == "2027.7.0"
         assert issue.translation_placeholders == {"host": "192.0.2.1", "port": "8080"}
 
 
@@ -160,16 +162,17 @@ async def test_offline_import(
 
 @pytest.mark.usefixtures("mock_meter")
 async def test_existing_yaml_entry(
-    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+    mock_config_entry: MockConfigEntry,
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """A previously imported meter must not create a second entry."""
-    existing = MockConfigEntry(domain=DOMAIN, unique_id="test-meter", data=MOCK_INPUT)
-    existing.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
     assert await async_setup_component(
         hass, "sensor", {"sensor": {"platform": DOMAIN, **MOCK_INPUT}}
     )
     await hass.async_block_till_done()
-    assert hass.config_entries.async_entries(DOMAIN) == [existing]
+    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
     assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml_192.0.2.1:80")
 
 

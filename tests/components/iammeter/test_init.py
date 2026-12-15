@@ -14,26 +14,31 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import MOCK_DATA, MOCK_INPUT
+from . import MOCK_DATA
 
 
 @pytest.mark.parametrize(
     "failure", [RequestsConnectionError(), {**MOCK_DATA, "sn": "replaced"}]
 )
 async def test_setup_retry(
-    hass: HomeAssistant, mock_meter: MagicMock, failure: Exception | dict[str, object]
+    hass: HomeAssistant,
+    mock_meter: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    failure: Exception | dict[str, object],
 ) -> None:
     """Retry when the configured meter cannot be reached."""
     mock_meter.side_effect = [failure]
-    entry = MockConfigEntry(domain=DOMAIN, unique_id="test-meter", data=MOCK_INPUT)
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 async def test_three_phase(
-    hass: HomeAssistant, mock_meter: MagicMock, entity_registry: er.EntityRegistry
+    hass: HomeAssistant,
+    mock_meter: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Keep the existing power factor unit and 30 second polling interval."""
     data = {
@@ -42,15 +47,14 @@ async def test_three_phase(
         **{f"PF_{phase}": 0.95 for phase in ("A", "B", "C", "Net")},
     }
     mock_meter.return_value = data
-    entry = MockConfigEntry(domain=DOMAIN, unique_id="test-meter", data=MOCK_INPUT)
-    entry.add_to_hass(hass)
+    mock_config_entry.add_to_hass(hass)
     entity = entity_registry.async_get_or_create(
         Platform.SENSOR, DOMAIN, "test-meter_PF_A", suggested_object_id="existing_pf"
     )
     entity_registry.async_update_entity_options(
         entity.entity_id, "sensor", {"unit_of_measurement": "%"}
     )
-    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     state = hass.states.get(entity.entity_id)
     assert state is not None
@@ -61,5 +65,5 @@ async def test_three_phase(
     await hass.async_block_till_done()
     assert (state := hass.states.get(entity.entity_id)) is not None
     assert state.state == "75.0"
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED

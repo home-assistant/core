@@ -123,6 +123,7 @@ async def async_setup_platform(
         hass,
         DOMAIN,
         f"deprecated_yaml_{config[CONF_HOST]}:{config[CONF_PORT]}",
+        breaks_in_ha_version="2027.7.0",
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_yaml",
