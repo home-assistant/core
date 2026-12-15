@@ -1,5 +1,6 @@
 """Datetime platform for the ENGIE Belgium integration."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from http import HTTPStatus
@@ -14,6 +15,7 @@ from aioengiebelgium import (
 from homeassistant.components.datetime import DateTimeEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -48,7 +50,8 @@ async def async_setup_entry(
             return
         known_vehicles.update(new_vehicles)
         async_add_entities(
-            EngieBeDepartureTime(coordinator, vehicle_id) for vehicle_id in new_vehicles
+            EngieBeDepartureTime(coordinator, vehicle_id, known_vehicles.discard)
+            for vehicle_id in new_vehicles
         )
 
     entry.async_on_unload(coordinator.async_add_listener(_async_add_vehicles))
@@ -65,11 +68,15 @@ class EngieBeDepartureTime(
     _attr_translation_key = "departure_time"
 
     def __init__(
-        self, coordinator: EngieBeVehiclesCoordinator, vehicle_id: int
+        self,
+        coordinator: EngieBeVehiclesCoordinator,
+        vehicle_id: int,
+        forget_vehicle: Callable[[int], None],
     ) -> None:
         """Initialize the departure time entity."""
         super().__init__(coordinator)
         self._vehicle_id = vehicle_id
+        self._forget_vehicle = forget_vehicle
         vehicle = coordinator.data[vehicle_id].vehicle
         self._attr_unique_id = f"{vehicle_id}_departure_time"
         self._attr_device_info = DeviceInfo(
@@ -78,6 +85,13 @@ class EngieBeDepartureTime(
             model=vehicle.model_name,
             name=vehicle.display_name or vehicle.model_name,
         )
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Let a later session add the entity again once it left the registry."""
+        await super().async_will_remove_from_hass()
+        if er.async_get(self.hass).async_get(self.entity_id) is None:
+            self._forget_vehicle(self._vehicle_id)
 
     @property
     @override

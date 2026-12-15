@@ -497,3 +497,15 @@ async def test_remove_vehicle_device(
     response = await ws_client.remove_device(device.id)
     assert response["success"]
     assert device_registry.async_get(device.id) is None
+    assert hass.states.get(ENTITY_ID) is None
+
+    # A later session adds the vehicle again without reloading the entry
+    mock_engie_client.return_value.async_get_latest_charging_session_charge_settings.side_effect = build_charge_settings_for_vehicle
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+    )
+    assert hass.states.get(ENTITY_ID) is not None
