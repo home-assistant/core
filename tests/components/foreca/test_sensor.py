@@ -140,7 +140,7 @@ async def test_sensors_without_values(
         await init_integration(hass, mock_config_entry)
 
     states = hass.states.async_all(Platform.SENSOR)
-    assert len(states) == 30
+    assert len(states) == 31
     assert {state.state for state in states} == {STATE_UNKNOWN}
 
 
