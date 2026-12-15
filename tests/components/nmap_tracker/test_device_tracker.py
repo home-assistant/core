@@ -287,7 +287,7 @@ async def test_reload_with_failed_first_scan(
     mock_port_scanner: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a failed first scan defers reconciliation until a successful scan."""
+    """Test a failed first scan defers reconciliation and retains ownership."""
     await _async_setup_at_startup(hass, mock_config_entry)
     assert hass.states.get(ENTITY_ID).state == STATE_HOME
 
@@ -297,6 +297,17 @@ async def test_reload_with_failed_first_scan(
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_port_scanner.scan.side_effect = None
+    overlapping_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options=mock_config_entry.options,
+        version=1,
+        minor_version=2,
+    )
+    overlapping_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(overlapping_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
     mock_port_scanner.scan.return_value = {"scan": {}}
     freezer.tick(timedelta(seconds=TRACKER_SCAN_INTERVAL))
     async_fire_time_changed(hass)
