@@ -32,14 +32,18 @@ SERVICE_SCHEMA = probatio.Schema(
 )
 
 
-def _update(call: ServiceCall) -> None:
+async def _update(call: ServiceCall) -> None:
     """Service call to manually update the data."""
     hass = call.hass
     called_host = call.data.get(Iperf3ServiceArgument.HOST)
     entries: list[Iperf3ConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
-    for entry in entries:
-        if called_host is None or called_host == entry.data[CONF_HOST]:
-            entry.runtime_data.update()
+
+    def update() -> None:
+        for entry in entries:
+            if called_host is None or called_host == entry.data[CONF_HOST]:
+                entry.runtime_data.update()
+
+    await hass.async_add_executor_job(update)
 
 
 @callback
