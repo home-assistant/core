@@ -7,7 +7,12 @@ from aioamazondevices.exceptions import (
     CannotConnect,
     CannotRetrieveData,
 )
-from aioamazondevices.structures import AmazonListInfo, AmazonListType
+from aioamazondevices.structures import (
+    AmazonListInfo,
+    AmazonListItem,
+    AmazonListItemStatus,
+    AmazonListType,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -15,9 +20,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components.alexa_devices.const import DOMAIN
 from homeassistant.components.alexa_devices.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import slugify
 
 from . import setup_integration
 from .const import (
@@ -26,9 +32,13 @@ from .const import (
     TEST_DEVICE_2,
     TEST_DEVICE_2_SN,
     TEST_NOTIFICATIONS,
+    TEST_USERNAME,
 )
 
 SYNC_METHODS = ["sync_dnd_state", "sync_media_state", "sync_notifications"]
+
+SHOPPING_LIST_ENTITY_ID = f"todo.{slugify(TEST_USERNAME)}_shopping_list"
+TODO_LIST_ENTITY_ID = f"todo.{slugify(TEST_USERNAME)}_to_do_list"
 
 
 async def test_coordinator_stale_device(
@@ -349,9 +359,34 @@ async def test_coordinator_polls_todo_lists(
         AmazonListInfo(id="shopping_list_id", name=None, list_type=AmazonListType.SHOP),
         AmazonListInfo(id="todo_list_id", name=None, list_type=AmazonListType.TODO),
     ]
-    mock_amazon_devices_client.get_todo_list_items = AsyncMock(return_value={})
+    list_items: dict[str, dict[str, AmazonListItem]] = {
+        "shopping_list_id": {},
+        "todo_list_id": {},
+    }
+    mock_amazon_devices_client.get_todo_list_items = AsyncMock(
+        side_effect=lambda list_id: dict(list_items.get(list_id, {}))
+    )
 
     await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+
+    assert hass.states.get(SHOPPING_LIST_ENTITY_ID).state == "0"
+    assert hass.states.get(TODO_LIST_ENTITY_ID).state == "0"
+
+    # Items changed outside Home Assistant (e.g. via the Alexa app);
+    # no push event is delivered, so only the poll can pick them up.
+    list_items["shopping_list_id"]["item_1"] = AmazonListItem(
+        id="item_1",
+        name="Bubble tea",
+        status=AmazonListItemStatus.ACTIVE,
+        version=1,
+    )
+    list_items["todo_list_id"]["item_2"] = AmazonListItem(
+        id="item_2",
+        name="Task 1",
+        status=AmazonListItemStatus.ACTIVE,
+        version=1,
+    )
     mock_amazon_devices_client.get_todo_list_items.reset_mock()
 
     freezer.tick(SCAN_INTERVAL)
@@ -364,6 +399,12 @@ async def test_coordinator_polls_todo_lists(
         for call in mock_amazon_devices_client.get_todo_list_items.await_args_list
     }
     assert polled_ids == {"shopping_list_id", "todo_list_id"}
+
+    # The polled items are exposed by the todo entities
+    assert set(coordinator.todo_list_items["shopping_list_id"]) == {"item_1"}
+    assert set(coordinator.todo_list_items["todo_list_id"]) == {"item_2"}
+    assert hass.states.get(SHOPPING_LIST_ENTITY_ID).state == "1"
+    assert hass.states.get(TODO_LIST_ENTITY_ID).state == "1"
 
 
 async def test_coordinator_todo_poll_failure_is_isolated(
@@ -380,11 +421,22 @@ async def test_coordinator_todo_poll_failure_is_isolated(
     mock_amazon_devices_client.get_todo_list_items = AsyncMock(return_value={})
 
     await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
     mock_amazon_devices_client.get_todo_list_items.reset_mock()
-    mock_amazon_devices_client.get_todo_list_items.side_effect = [
-        CannotRetrieveData("boom"),
-        {},
-    ]
+
+    polled_item = AmazonListItem(
+        id="item_2",
+        name="Task 1",
+        status=AmazonListItemStatus.ACTIVE,
+        version=1,
+    )
+
+    async def get_todo_list_items(list_id: str) -> dict[str, AmazonListItem]:
+        if list_id == "shopping_list_id":
+            raise CannotRetrieveData("boom")
+        return {"item_2": polled_item}
+
+    mock_amazon_devices_client.get_todo_list_items.side_effect = get_todo_list_items
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -393,3 +445,40 @@ async def test_coordinator_todo_poll_failure_is_isolated(
     assert mock_config_entry.state == ConfigEntryState.LOADED
     # Polling continued to the second list after the first one failed
     assert mock_amazon_devices_client.get_todo_list_items.await_count == 2
+
+    # The failed list keeps its previously synced items, the other list
+    # shows the newly polled ones, and both entities stay available
+    assert coordinator.todo_list_items["shopping_list_id"] == {}
+    assert coordinator.todo_list_items["todo_list_id"] == {"item_2": polled_item}
+    assert hass.states.get(SHOPPING_LIST_ENTITY_ID).state == "0"
+    assert hass.states.get(TODO_LIST_ENTITY_ID).state == "1"
+
+
+async def test_coordinator_todo_poll_auth_failure_triggers_reauth(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an auth failure while polling todo lists propagates for reauth."""
+    mock_amazon_devices_client.todo_lists = [
+        AmazonListInfo(id="shopping_list_id", name=None, list_type=AmazonListType.SHOP),
+        AmazonListInfo(id="todo_list_id", name=None, list_type=AmazonListType.TODO),
+    ]
+    mock_amazon_devices_client.get_todo_list_items = AsyncMock(return_value={})
+
+    await setup_integration(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    mock_amazon_devices_client.get_todo_list_items.reset_mock()
+    mock_amazon_devices_client.get_todo_list_items.side_effect = CannotAuthenticate(
+        "expired"
+    )
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # The auth failure aborts polling instead of being logged and swallowed
+    assert mock_amazon_devices_client.get_todo_list_items.await_count == 1
+    assert coordinator.last_update_success is False
+    assert hass.states.get(TODO_LIST_ENTITY_ID).state == STATE_UNAVAILABLE

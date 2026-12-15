@@ -279,7 +279,11 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
                 for todo_list in self.api.todo_lists:
                     try:
                         await self.refresh_todo_list_items(todo_list.id)
-                    except Exception as err:  # noqa: BLE001
+                    except HomeAssistantError as err:
+                        # refresh_todo_list_items surfaces API failures as
+                        # HomeAssistantError (see alexa_api_call). An auth
+                        # failure must propagate so reauthentication is
+                        # triggered instead of polling stale lists forever.
                         if isinstance(err.__cause__, CannotAuthenticate):
                             raise ConfigEntryAuthFailed from err
                         LOGGER.debug(
