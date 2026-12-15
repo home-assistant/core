@@ -658,7 +658,7 @@ class Light(HomeAccessory):
             events.append(f"brightness at {brightness_pct}%")
         # The white channel tuples below already carry the brightness.
         brightness_in_colour = False
-        warm_colour_tuple = False
+        warm_colour = False
         # Handle white channels
         if CHAR_COLOR_TEMPERATURE in char_values:
             temp = char_values[CHAR_COLOR_TEMPERATURE]
@@ -672,6 +672,7 @@ class Light(HomeAccessory):
                 ((brightness_pct or self.char_brightness.value) * 255) / 100
             )
             if (rgb := self._warm_rgb_color(temp)) is not None:
+                warm_colour = True
                 # The light helper converts rgb_color to RGBW/RGBWW by moving
                 # the common part into the white channels, which would light
                 # the white LEDs. Send the calibrated colour on the colour
@@ -680,10 +681,8 @@ class Light(HomeAccessory):
                     params[LightServiceArgument.RGB_COLOR] = rgb
                 elif self.rgbww_supported:
                     params[LightServiceArgument.RGBWW_COLOR] = (*rgb, 0, 0)
-                    warm_colour_tuple = True
                 elif self.rgbw_supported:
                     params[LightServiceArgument.RGBW_COLOR] = (*rgb, 0)
-                    warm_colour_tuple = True
                 else:
                     params[LightServiceArgument.RGB_COLOR] = rgb
             elif self.color_temp_supported:
@@ -713,8 +712,8 @@ class Light(HomeAccessory):
             events.append(f"set color at {hue_sat}")
             params[LightServiceArgument.HS_COLOR] = hue_sat
 
-        if warm_colour_tuple and not brightness_pct:
-            # The tuple is full scale. Without a brightness some integrations
+        if warm_colour and not brightness_pct:
+            # The colour is full scale. Without a brightness some integrations
             # apply it as is and raise a dimmed bulb to full output.
             brightness_pct = self.char_brightness.value
         if brightness_pct and not brightness_in_colour:

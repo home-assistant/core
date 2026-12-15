@@ -961,6 +961,18 @@ async def test_a_slow_write_from_the_home_app_still_lands_after_the_accessory_st
             (255, 124, 7, 0),
             id="rgbw",
         ),
+        pytest.param(
+            [ColorMode.COLOR_TEMP, ColorMode.RGB],
+            LightServiceArgument.RGB_COLOR,
+            (255, 124, 7),
+            id="rgb",
+        ),
+        pytest.param(
+            [ColorMode.COLOR_TEMP, ColorMode.HS],
+            LightServiceArgument.RGB_COLOR,
+            (255, 124, 7),
+            id="hs",
+        ),
     ],
 )
 async def test_a_warm_adaptive_point_keeps_the_brightness_of_the_light(
@@ -970,7 +982,7 @@ async def test_a_warm_adaptive_point_keeps_the_brightness_of_the_light(
     color_key: str,
     expected_colour: tuple[int, ...],
 ) -> None:
-    """A colour tuple carries no brightness, so the current one goes with it."""
+    """A warm colour carries no brightness, so the current one goes with it."""
     hass.states.async_set(
         "light.demo",
         STATE_ON,
