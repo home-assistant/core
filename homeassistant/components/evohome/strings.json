@@ -90,6 +90,10 @@
     }
   },
   "issues": {
+    "deprecated_yaml": {
+      "description": "Configuring Honeywell Total Connect Comfort (Europe) using YAML is being removed. Your existing YAML configuration has been imported into the UI automatically. Remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant to fix this issue.\n\nThe `scan_interval` and `location_idx` options were not imported, as they are no longer used:\n- The integration now polls every 5 minutes. To poll at another interval, disable polling for the integration, and call the `homeassistant.update_entity` action from an automation.\n- Every location of your account that has a heating system is now set up. If your account has more than one location, check for new entities, and disable any you don't want. If you set up other locations some other way, such as with a custom integration, remove that setup and delete its entities, then give the new entities their entity IDs, so your automations keep working.",
+      "title": "The evohome YAML configuration is being removed"
+    },
     "deprecated_yaml_import_issue_cannot_connect": {
       "description": "The YAML configuration of Honeywell Total Connect Comfort (Europe) could not be imported, as Home Assistant could not connect to the vendor's API. Restart Home Assistant to try again, or set up the integration in the UI, then remove the `evohome:` key from your `configuration.yaml` file and restart Home Assistant.",
       "title": "The evohome YAML configuration import failed"

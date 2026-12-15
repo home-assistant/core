@@ -21,12 +21,7 @@ from homeassistant.const import (
     EVENT_STATE_CHANGED,
     Platform,
 )
-from homeassistant.core import (
-    DOMAIN as HOMEASSISTANT_DOMAIN,
-    Event,
-    EventStateChangedData,
-    HomeAssistant,
-)
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -337,9 +332,7 @@ async def test_import_yaml(
     assert entries[0].data == config
     assert entries[0].unique_id == USER_ID
 
-    issue = issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
-    )
+    issue = issue_registry.async_get_issue(DOMAIN, "deprecated_yaml")
     assert issue is not None
     assert issue.breaks_in_ha_version == "2027.7.0"
 
@@ -397,9 +390,7 @@ async def test_import_yaml_already_configured(
     assert mock_config_entry.data == config
     mock_setup.assert_awaited_once()  # by the entry's setup, not by the import
     assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
-    )
+    assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml")
 
 
 async def test_import_yaml_already_in_progress(
@@ -419,9 +410,7 @@ async def test_import_yaml_already_in_progress(
     assert not issue_registry.async_get_issue(
         DOMAIN, "deprecated_yaml_import_issue_already_in_progress"
     )
-    assert issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
-    )
+    assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml")
 
 
 async def test_import_yaml_scan_interval_dropped(
@@ -495,9 +484,7 @@ async def test_import_yaml_failed(
     assert issue_registry.async_get_issue(
         DOMAIN, f"deprecated_yaml_import_issue_{reason}"
     )
-    assert not issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
-    )
+    assert not issue_registry.async_get_issue(DOMAIN, "deprecated_yaml")
 
 
 async def test_import_yaml_no_systems(
