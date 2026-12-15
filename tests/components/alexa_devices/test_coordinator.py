@@ -407,11 +407,19 @@ async def test_coordinator_polls_todo_lists(
     assert hass.states.get(TODO_LIST_ENTITY_ID).state == "1"
 
 
+@pytest.mark.parametrize(
+    "list_error",
+    [
+        pytest.param(CannotRetrieveData("boom"), id="cannot_retrieve_data"),
+        pytest.param(TimeoutError("timed out"), id="timeout"),
+    ],
+)
 async def test_coordinator_todo_poll_failure_is_isolated(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    list_error: Exception,
 ) -> None:
     """Test a failing todo list poll does not fail the coordinator refresh."""
     mock_amazon_devices_client.todo_lists = [
@@ -433,7 +441,7 @@ async def test_coordinator_todo_poll_failure_is_isolated(
 
     async def get_todo_list_items(list_id: str) -> dict[str, AmazonListItem]:
         if list_id == "shopping_list_id":
-            raise CannotRetrieveData("boom")
+            raise list_error
         return {"item_2": polled_item}
 
     mock_amazon_devices_client.get_todo_list_items.side_effect = get_todo_list_items
@@ -470,15 +478,23 @@ async def test_coordinator_todo_poll_auth_failure_triggers_reauth(
     await setup_integration(hass, mock_config_entry)
     coordinator = mock_config_entry.runtime_data
     mock_amazon_devices_client.get_todo_list_items.reset_mock()
-    mock_amazon_devices_client.get_todo_list_items.side_effect = CannotAuthenticate(
-        "expired"
-    )
+
+    async def get_todo_list_items(list_id: str) -> dict[str, AmazonListItem]:
+        if list_id == "todo_list_id":
+            raise CannotAuthenticate("expired")
+        return {}
+
+    mock_amazon_devices_client.get_todo_list_items.side_effect = get_todo_list_items
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    # The auth failure aborts polling instead of being logged and swallowed
-    assert mock_amazon_devices_client.get_todo_list_items.await_count == 1
+    # The auth failure on the second list aborts polling instead of being
+    # logged and swallowed. The successful first fetch must not have
+    # published the entities as available mid-refresh: the coordinator
+    # ends the failed refresh unavailable.
+    assert mock_amazon_devices_client.get_todo_list_items.await_count == 2
     assert coordinator.last_update_success is False
+    assert hass.states.get(SHOPPING_LIST_ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get(TODO_LIST_ENTITY_ID).state == STATE_UNAVAILABLE
