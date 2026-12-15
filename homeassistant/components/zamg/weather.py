@@ -5,7 +5,7 @@ from functools import partial
 from itertools import pairwise
 from typing import Literal, override
 
-from zamg import NwpForecastRecord, symbol_to_condition
+from zamg import NwpForecast, NwpForecastRecord, symbol_to_condition
 
 from homeassistant.components.weather import (
     CoordinatorWeatherEntity,
@@ -119,9 +119,20 @@ class ZamgWeather(
         self.async_write_ha_state()
 
     @property
+    def _valid_forecast(self) -> NwpForecast | None:
+        """Return the forecast, unless it could not be refreshed for too long."""
+        last_success = self.forecast_coordinator.last_update_success_time
+        if (
+            last_success is None
+            or dt_util.utcnow() - last_success >= FORECAST_VALID_TIME
+        ):
+            return None
+        return self.forecast_coordinator.data
+
+    @property
     def _current_forecast_record(self) -> NwpForecastRecord | None:
         """Return the forecast record for the hour in progress."""
-        if (forecast := self.forecast_coordinator.data) is None:
+        if (forecast := self._valid_forecast) is None:
             return None
         return forecast.current_record(dt_util.utcnow())
 
@@ -129,11 +140,12 @@ class ZamgWeather(
     @override
     def condition(self) -> str | None:
         """Return the current condition from the forecast."""
-        if (record := self._current_forecast_record) is None:
+        if (forecast := self._valid_forecast) is None or (
+            record := forecast.current_record(dt_util.utcnow())
+        ) is None:
             return None
         return symbol_to_condition(
-            record.symbol,
-            is_daytime=self.forecast_coordinator.data.is_daytime(record),
+            record.symbol, is_daytime=forecast.is_daytime(record)
         )
 
     @property

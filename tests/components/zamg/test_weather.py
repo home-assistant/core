@@ -219,7 +219,7 @@ async def test_forecast_subscription(
     ]
 
 
-async def test_forecast_is_dropped_when_too_old(
+async def test_forecast_expires(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
@@ -227,15 +227,29 @@ async def test_forecast_is_dropped_when_too_old(
     mock_zamg_coordinator: MagicMock,
     mock_nwp_client: MagicMock,
 ) -> None:
-    """Test no forecast is returned when it could not be fetched for too long."""
+    """Test forecast values are dropped when it could not be fetched for too long."""
     entity_id = await _setup(
         hass, entity_registry, mock_config_entry, mock_zamg_coordinator
     )
     mock_nwp_client.get_forecast.side_effect = ZamgApiError("Got status 503")
 
-    freezer.tick(timedelta(hours=3, minutes=1))
+    freezer.tick(timedelta(hours=2))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state.state == "snowy"
+    assert state.attributes[WeatherEntityStateAttribute.CLOUD_COVERAGE] == 100.0
+
+    # The record of 17:00 has a condition, but the forecast is 4 hours old.
+    freezer.tick(timedelta(hours=2, minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_UNKNOWN
+    assert WeatherEntityStateAttribute.CLOUD_COVERAGE not in state.attributes
+    assert state.attributes[WeatherEntityStateAttribute.TEMPERATURE] == 4.2
 
     response = await hass.services.async_call(
         WEATHER_DOMAIN,
