@@ -511,7 +511,7 @@ async def test_via_device_id_chain(
 ) -> None:
     """Test the host -> camera -> chime devices are linked via via_device_id."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID":
             return support_uid
         return True
@@ -633,7 +633,7 @@ async def test_migrate_entity_ids(
 ) -> None:
     """Test entity ids that need to be migrated."""
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return support_uid
         if capability == "UID":
@@ -706,7 +706,7 @@ async def test_migrate_entity_id_zoom(
     original_id = f"{TEST_UID}_0_zoom"
     new_id = f"{TEST_UID}_1_zoom"
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -775,7 +775,7 @@ async def test_migrate_with_already_existing_device(
     new_dev_id = f"{TEST_UID}_{TEST_UID_CAM}"
     domain = Platform.SWITCH
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
@@ -840,7 +840,7 @@ async def test_migrate_with_already_existing_entity(
     dev_id = f"{TEST_UID}_{TEST_UID_CAM}"
     domain = Platform.SWITCH
 
-    def mock_supported(ch, capability):
+    def mock_supported(ch, capability, sub_channel=None):
         if capability == "UID" and ch is None:
             return True
         if capability == "UID":
