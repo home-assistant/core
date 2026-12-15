@@ -8,11 +8,18 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.ezviz.const import ATTR_TYPE_CAMERA, DOMAIN
+from homeassistant.components.ezviz.const import (
+    ATTR_TYPE_CAMERA,
+    CONF_FFMPEG_ARGUMENTS,
+    DEFAULT_FFMPEG_ARGUMENTS,
+    DEFAULT_TIMEOUT,
+    DOMAIN,
+)
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_PASSWORD,
+    CONF_TIMEOUT,
     CONF_TYPE,
     CONF_USERNAME,
     SERVICE_TURN_OFF,
@@ -45,6 +52,10 @@ def camera_entry() -> MockConfigEntry:
             CONF_TYPE: ATTR_TYPE_CAMERA,
             CONF_USERNAME: "admin",
             CONF_PASSWORD: "ABCDEF",
+        },
+        options={
+            CONF_FFMPEG_ARGUMENTS: DEFAULT_FFMPEG_ARGUMENTS,
+            CONF_TIMEOUT: DEFAULT_TIMEOUT,
         },
     )
 
