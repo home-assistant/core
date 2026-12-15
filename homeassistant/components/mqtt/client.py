@@ -96,7 +96,7 @@ from .models import (
     PublishPayloadType,
     ReceiveMessage,
 )
-from .repairs import async_create_unix_socket_unavailable_issue
+from .repairs import async_create_unix_socket_unavailable_issue, async_get_app_discovery
 from .util import (
     EnsureJobAfterCooldown,
     get_broker_address,
@@ -862,6 +862,10 @@ class MQTT:
 
     async def _async_fall_back_to_network(self) -> None:
         """Reload on the network if the unix socket is unavailable."""
+        if (
+            discovery := await async_get_app_discovery(self.hass, self.config_entry)
+        ) is None:
+            return
         network_conf = self.conf | {CONF_USE_UNIX_SOCKET: False}
         try:
             can_connect = await self.hass.async_add_executor_job(
@@ -877,8 +881,10 @@ class MQTT:
             "connection to %s",
             self.conf[CONF_BROKER],
         )
-        self.hass.data[DATA_MQTT_SOCKET_FALLBACK] = True
-        await async_create_unix_socket_unavailable_issue(self.hass, self.config_entry)
+        self.hass.data[DATA_MQTT_SOCKET_FALLBACK] = dict(self.config_entry.data)
+        async_create_unix_socket_unavailable_issue(
+            self.hass, self.config_entry, discovery
+        )
         self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
     async def _async_restore_unix_socket(self) -> None:

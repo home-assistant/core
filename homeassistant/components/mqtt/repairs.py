@@ -208,14 +208,21 @@ class MQTTUnixSocketAvailable(RepairsFlow):
             entry = self.hass.config_entries.async_get_entry(self.entry_id)
             if TYPE_CHECKING:
                 assert entry is not None
-            self.hass.config_entries.async_update_entry(
-                entry,
-                data=entry.data
-                | {
-                    CONF_SOCKET: discovery[CONF_SOCKET],
-                    CONF_USE_UNIX_SOCKET: True,
-                },
-            )
+            socket_data = entry.data | {
+                CONF_SOCKET: discovery[CONF_SOCKET],
+                CONF_USE_UNIX_SOCKET: True,
+            }
+            from .client import try_connection  # noqa: PLC0415
+
+            try:
+                can_connect = await self.hass.async_add_executor_job(
+                    try_connection, dict(socket_data)
+                )
+            except OSError:
+                can_connect = False
+            if not can_connect:
+                return self.async_abort(reason="cannot_connect")
+            self.hass.config_entries.async_update_entry(entry, data=socket_data)
             return self.async_create_entry(data={})
 
         return self.async_show_form(
@@ -225,19 +232,28 @@ class MQTTUnixSocketAvailable(RepairsFlow):
         )
 
 
-async def async_create_unix_socket_unavailable_issue(
+async def async_get_app_discovery(
     hass: HomeAssistant, entry: ConfigEntry
-) -> None:
-    """Create an issue to make the network connection permanent after a fallback."""
+) -> Mapping[str, Any] | None:
+    """Return the Mosquitto app discovery if the entry connects to the app broker."""
     if not is_hassio(hass):
-        return
+        return None
     try:
         discovery = await get_addon_manager(hass).async_get_addon_discovery_info()
     except AddonError:
-        return
+        return None
+    if discovery[CONF_HOST] != (entry.data | entry.options)[CONF_BROKER]:
+        return None
+    return discovery
+
+
+@callback
+def async_create_unix_socket_unavailable_issue(
+    hass: HomeAssistant, entry: ConfigEntry, discovery: Mapping[str, Any]
+) -> None:
+    """Create an issue to make the network connection permanent after a fallback."""
     if (
-        discovery[CONF_HOST] == (entry.data | entry.options)[CONF_BROKER]
-        and CONF_SOCKET not in discovery
+        CONF_SOCKET not in discovery
         and discovery.get(CONF_USERNAME)
         and discovery.get(CONF_PASSWORD)
     ):
@@ -259,15 +275,17 @@ async def async_check_unix_socket_available(
 ) -> None:
     """Create an issue if the Mosquitto app offers a unix socket the entry does not use."""
     conf = entry.data | entry.options
-    discovery: Mapping[str, Any] | None = None
-    if is_hassio(hass) and CONF_BROKER in conf and not conf.get(CONF_USE_UNIX_SOCKET):
-        try:
-            discovery = await get_addon_manager(hass).async_get_addon_discovery_info()
-        except AddonError:
-            discovery = None
+    if not (
+        is_hassio(hass) and CONF_BROKER in conf and not conf.get(CONF_USE_UNIX_SOCKET)
+    ):
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_UNIX_SOCKET_AVAILABLE)
+        return
+    try:
+        discovery = await get_addon_manager(hass).async_get_addon_discovery_info()
+    except AddonError:
+        return
     if (
-        discovery
-        and discovery[CONF_HOST] == conf[CONF_BROKER]
+        discovery[CONF_HOST] == conf[CONF_BROKER]
         and discovery[CONF_PORT] == conf.get(CONF_PORT, DEFAULT_PORT)
         and discovery.get(CONF_USERNAME) == conf.get(CONF_USERNAME)
         and await async_hassio_socket_available(hass, discovery)

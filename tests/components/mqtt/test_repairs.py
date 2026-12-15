@@ -1181,12 +1181,11 @@ async def test_unix_socket_available_issue(
         ),
         patch("pathlib.Path.is_socket", return_value=socket_exists),
     ):
-        entry = await _async_setup_entry(hass, mqtt_mock_entry, entry_data)
+        await _async_setup_entry(hass, mqtt_mock_entry, entry_data)
         await hass.async_block_till_done(wait_background_tasks=True)
 
     issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_available")
     assert (issue is not None) is issue_created
-    assert issue is None or issue.config_entry_id == entry.entry_id
 
 
 async def test_unix_socket_available_issue_removed(
@@ -1205,7 +1204,9 @@ async def test_unix_socket_available_issue_removed(
     ):
         entry = await _async_setup_entry(hass, mqtt_mock_entry, NETWORK_ENTRY_DATA)
         await hass.async_block_till_done(wait_background_tasks=True)
-        assert issue_registry.async_get_issue(DOMAIN, "unix_socket_available")
+        issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_available")
+        assert issue is not None
+        assert issue.config_entry_id == entry.entry_id
 
         hass.config_entries.async_update_entry(
             entry,
@@ -1217,11 +1218,19 @@ async def test_unix_socket_available_issue_removed(
 
 
 @pytest.mark.parametrize(
-    ("discovery", "addon_error", "socket_exists", "expected_type", "expected_data"),
+    (
+        "discovery",
+        "addon_error",
+        "socket_exists",
+        "connect_result",
+        "expected_type",
+        "expected_data",
+    ),
     [
         pytest.param(
             SOCKET_DISCOVERY,
             None,
+            True,
             True,
             "create_entry",
             SWITCHED_TO_SOCKET_DATA,
@@ -1229,7 +1238,26 @@ async def test_unix_socket_available_issue_removed(
         ),
         pytest.param(
             SOCKET_DISCOVERY,
+            None,
+            True,
+            False,
+            "abort",
+            NETWORK_ENTRY_DATA,
+            id="socket_refuses_connection",
+        ),
+        pytest.param(
+            SOCKET_DISCOVERY,
+            None,
+            True,
+            FileNotFoundError("no certificate"),
+            "abort",
+            NETWORK_ENTRY_DATA,
+            id="connection_test_fails",
+        ),
+        pytest.param(
+            SOCKET_DISCOVERY,
             AddonError,
+            True,
             True,
             "abort",
             NETWORK_ENTRY_DATA,
@@ -1239,6 +1267,7 @@ async def test_unix_socket_available_issue_removed(
             SOCKET_DISCOVERY | {"host": "other-broker"},
             None,
             True,
+            True,
             "abort",
             NETWORK_ENTRY_DATA,
             id="broker_changed",
@@ -1246,6 +1275,7 @@ async def test_unix_socket_available_issue_removed(
         pytest.param(
             ADDON_DISCOVERY,
             None,
+            True,
             True,
             "abort",
             NETWORK_ENTRY_DATA,
@@ -1255,6 +1285,7 @@ async def test_unix_socket_available_issue_removed(
             SOCKET_DISCOVERY,
             None,
             False,
+            True,
             "abort",
             NETWORK_ENTRY_DATA,
             id="socket_not_reachable",
@@ -1269,6 +1300,7 @@ async def test_unix_socket_available_fix_flow(
     discovery: dict[str, Any],
     addon_error: type[Exception] | None,
     socket_exists: bool,
+    connect_result: bool | Exception,
     expected_type: str,
     expected_data: dict[str, Any],
 ) -> None:
@@ -1298,9 +1330,44 @@ async def test_unix_socket_available_fix_flow(
             return_value=_addon_manager(discovery, addon_error),
         ),
         patch("pathlib.Path.is_socket", return_value=socket_exists),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            side_effect=[connect_result],
+        ),
     ):
         data = await process_repair_fix_flow(client, data["flow_id"])
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert data["type"] == expected_type
     assert dict(entry.data) == expected_data
+
+
+async def test_unix_socket_available_issue_kept_without_discovery(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is kept when the discovery is temporarily unavailable."""
+    with (
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=_addon_manager(SOCKET_DISCOVERY, None),
+        ),
+        patch("pathlib.Path.is_socket", return_value=True),
+    ):
+        entry = await _async_setup_entry(hass, mqtt_mock_entry, NETWORK_ENTRY_DATA)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert issue_registry.async_get_issue(DOMAIN, "unix_socket_available")
+
+    with (
+        patch("homeassistant.components.mqtt.repairs.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=_addon_manager(SOCKET_DISCOVERY, AddonError),
+        ),
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert issue_registry.async_get_issue(DOMAIN, "unix_socket_available")

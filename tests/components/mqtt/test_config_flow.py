@@ -6984,17 +6984,17 @@ async def test_step_hassio_reauth_unix_socket_entry_without_broker(
 
 
 @pytest.mark.parametrize(
-    ("fallback_active", "probe_uses_socket"),
+    ("fallback_state", "probe_uses_socket"),
     [
-        pytest.param(True, False, id="fallback_active"),
-        pytest.param(False, True, id="socket_active"),
+        pytest.param({"fallback": True}, False, id="fallback_active"),
+        pytest.param({}, True, id="socket_active"),
     ],
 )
 @pytest.mark.usefixtures("mqtt_client_mock", "mock_reload_after_entry_update")
 async def test_reauth_probe_transport_during_socket_fallback(
     hass: HomeAssistant,
     mock_try_connection: MagicMock,
-    fallback_active: bool,
+    fallback_state: dict[str, Any],
     probe_uses_socket: bool,
 ) -> None:
     """Test reauth validates the credentials on the active transport."""
@@ -7014,7 +7014,7 @@ async def test_reauth_probe_transport_during_socket_fallback(
     )
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = fallback_active
+    hass.data[DATA_MQTT_SOCKET_FALLBACK] = fallback_state
 
     result = await config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(
