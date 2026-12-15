@@ -1102,10 +1102,8 @@ class NodeEvents:
         # the value_id format. Some time in the future, this call (as well as the
         # helper functions) can be removed.
         async_migrate_discovered_value(
-            self.hass,
             self.ent_reg,
             self.controller_events.registered_unique_ids[device.id][platform],
-            device,
             self.controller_events.driver_events.driver,
             disc_info,
         )
