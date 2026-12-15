@@ -8,7 +8,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import HVACMode
-from homeassistant.components.coolmaster.climate import CoolmasterClimate
 from homeassistant.components.coolmaster.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
@@ -67,6 +66,17 @@ TEST_UNITS: dict[str, dict[str, Any]] = {
         "temperature": 25,
         "temperature_unit": "celsius",
         "fan_speed": "ULTRA",  # Test unknown fan speed handling
+        "mode": "cool",
+        "error_code": None,
+        "clean_filter": False,
+        "swing": None,
+    },
+    "L1.105": {
+        "is_on": True,
+        "thermostat": 25,
+        "temperature": 25,
+        "temperature_unit": "celsius",
+        "fan_speed": "top",
         "mode": "cool",
         "error_code": None,
         "clean_filter": False,
@@ -267,15 +277,3 @@ async def config_entry_with_empty_status(hass: HomeAssistant) -> MockConfigEntry
     await hass.async_block_till_done()
 
     return config_entry
-
-
-@pytest.fixture(autouse=True)
-def reset_warned_fan_speeds():
-    """Reset the warned unknown fan speeds set before each test."""
-    # TODO(2026.7.0): When support for unknown fan speeds
-    # is removed, delete this fixture. This is necessary
-    # because `warned_unknown_fan_speeds` is a class variable
-    # and would persist across tests otherwise.
-    CoolmasterClimate.warned_unknown_fan_speeds.clear()
-    yield
-    CoolmasterClimate.warned_unknown_fan_speeds.clear()

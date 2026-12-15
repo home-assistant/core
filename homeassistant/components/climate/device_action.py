@@ -22,8 +22,8 @@ from homeassistant.helpers.entity import get_capability, get_supported_features
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType
 
 from .const import (
-    ATTR_HVAC_MODE,
-    ATTR_PRESET_MODE,
+    CONF_HVAC_MODE,
+    CONF_PRESET_MODE,
     DOMAIN,
     HVAC_MODES,
     ClimateEntityCapabilityAttribute,
@@ -38,7 +38,7 @@ SET_HVAC_MODE_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
         probatio.Required(CONF_TYPE): "set_hvac_mode",
         probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
-        probatio.Required(ATTR_HVAC_MODE): probatio.In(HVAC_MODES),
+        probatio.Required(CONF_HVAC_MODE): probatio.In(HVAC_MODES),
     }
 )
 
@@ -46,7 +46,7 @@ SET_PRESET_MODE_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
         probatio.Required(CONF_TYPE): "set_preset_mode",
         probatio.Required(CONF_ENTITY_ID): cv.entity_id_or_uuid,
-        probatio.Required(ATTR_PRESET_MODE): str,
+        probatio.Required(CONF_PRESET_MODE): str,
     }
 )
 
@@ -100,10 +100,10 @@ async def async_call_action_from_config(
 
     if config[CONF_TYPE] == "set_hvac_mode":
         service = ClimateService.SET_HVAC_MODE
-        service_data[ClimateServiceArgument.HVAC_MODE] = config[ATTR_HVAC_MODE]
+        service_data[ClimateServiceArgument.HVAC_MODE] = config[CONF_HVAC_MODE]
     elif config[CONF_TYPE] == "set_preset_mode":
         service = ClimateService.SET_PRESET_MODE
-        service_data[ClimateServiceArgument.PRESET_MODE] = config[ATTR_PRESET_MODE]
+        service_data[ClimateServiceArgument.PRESET_MODE] = config[CONF_PRESET_MODE]
 
     await hass.services.async_call(
         DOMAIN, service, service_data, blocking=True, context=context
@@ -132,7 +132,7 @@ async def async_get_action_capabilities(
             )
         except HomeAssistantError:
             hvac_modes = []
-        fields[probatio.Required(ATTR_HVAC_MODE)] = probatio.In(hvac_modes)
+        fields[probatio.Required(CONF_HVAC_MODE)] = probatio.In(hvac_modes)
     elif action_type == "set_preset_mode":
         try:
             entry = async_get_entity_registry_entry_or_raise(hass, entity_id_or_uuid)
@@ -146,6 +146,6 @@ async def async_get_action_capabilities(
             )
         except HomeAssistantError:
             preset_modes = []
-        fields[probatio.Required(ATTR_PRESET_MODE)] = probatio.In(preset_modes)
+        fields[probatio.Required(CONF_PRESET_MODE)] = probatio.In(preset_modes)
 
     return {"extra_fields": probatio.Schema(fields)}

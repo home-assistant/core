@@ -7,6 +7,7 @@ from datetime import timedelta
 import errno
 import io
 from ipaddress import ip_address
+import logging
 import os
 from pathlib import Path
 import ssl
@@ -33,10 +34,11 @@ from telegram import (
     File,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputFile,
     Message,
     Update,
 )
-from telegram.constants import ChatAction, ChatType, InputMediaType
+from telegram.constants import ChatAction, ChatType, InputMediaType, ParseMode
 from telegram.error import (
     InvalidToken,
     NetworkError,
@@ -1756,7 +1758,13 @@ async def test_send_video(
 
 
 @pytest.mark.parametrize(
-    ("service_data", "get_kwargs", "translation_key", "translation_placeholders"),
+    (
+        "service_data",
+        "get_kwargs",
+        "translation_key",
+        "translation_placeholders",
+        "retry_warnings",
+    ),
     [
         pytest.param(
             {
@@ -1772,6 +1780,7 @@ async def test_send_video(
                 "url": "http://10.0.0.1:10443",
                 "error": "Server disconnected without sending a response.",
             },
+            [],
             id="server_disconnected",
         ),
         pytest.param(
@@ -1784,13 +1793,20 @@ async def test_send_video(
             {"return_value": AsyncMock(status_code=404, text="Success")},
             "failed_to_load_url_status",
             {"url": "https://mock:8443", "status_code": "404"},
+            [
+                f"Status code 404 (retry #{retry}) loading https://mock:8443"
+                for retry in range(1, 6)
+            ],
             id="status_code",
         ),
         pytest.param(
-            {TelegramBotServiceArgument.URL: "https://mock"},
+            {
+                TelegramBotServiceArgument.URL: "https://user:secret@mock/secret-id/snap.jpg?token=secret"
+            },
             {"return_value": AsyncMock(status_code=200, content=b"")},
             "failed_to_load_url_empty",
             {"url": "https://mock"},
+            [f"Empty data (retry #{retry}) in https://mock" for retry in range(1, 6)],
             id="empty_response",
         ),
         pytest.param(
@@ -1810,6 +1826,7 @@ async def test_send_video(
                 "url": "URL",
                 "error": "Request URL is missing an 'http://' or 'https://' protocol.",
             },
+            [],
             id="invalid_url",
         ),
         pytest.param(
@@ -1824,6 +1841,7 @@ async def test_send_video(
                 "url": "URL",
                 "error": "Request URL is missing an 'http://' or 'https://' protocol.",
             },
+            [],
             id="no_scheme_with_secret",
         ),
         pytest.param(
@@ -1831,6 +1849,7 @@ async def test_send_video(
             {"side_effect": httpx2.InvalidURL("Invalid port: 'port'")},
             "failed_to_load_url",
             {"url": "URL", "error": "Invalid port: 'port'"},
+            [],
             id="invalid_port_with_credentials",
         ),
     ],
@@ -1843,8 +1862,11 @@ async def test_send_video_url_error(
     get_kwargs: dict[str, Any],
     translation_key: str,
     translation_placeholders: dict[str, str],
+    retry_warnings: list[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test loading a URL fails with the origin of the URL in the error."""
+    """Test loading a URL fails with only the origin of the URL in errors and logs."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.telegram_bot")
     mock_broadcast_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1864,6 +1886,196 @@ async def test_send_video_url_error(
     assert err.value.translation_domain == DOMAIN
     assert err.value.translation_key == translation_key
     assert err.value.translation_placeholders == translation_placeholders
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ] == retry_warnings
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "file_name", "input_file_name", "mime_type"),
+    [
+        pytest.param(
+            "https://user:secret@mock:8443/api/secret-id/snap.jpg?token=secret#secret",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="credentials_path_query",
+        ),
+        pytest.param(
+            "https://mock/my%20snap.jpg",
+            "my snap.jpg",
+            "my snap.jpg",
+            "image/jpeg",
+            id="percent_encoded",
+        ),
+        pytest.param(
+            "https://user:secret@mock/?token=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="no_path",
+        ),
+        pytest.param(
+            "https://mock/snap.jpg;jsessionid=secret",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="path_parameters",
+        ),
+        pytest.param(
+            "https://mock/;jsessionid=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="only_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/notes%3Bfinal.pdf",
+            "notes;final.pdf",
+            "notes;final.pdf",
+            "application/pdf",
+            id="encoded_semicolon",
+        ),
+        pytest.param(
+            "https://mock/notes%3Bfinal.pdf;jsessionid=secret",
+            "notes;final.pdf",
+            "notes;final.pdf",
+            "application/pdf",
+            id="encoded_semicolon_and_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/a%3Bb.pdf;c%3Bd",
+            "a;b.pdf",
+            "a;b.pdf",
+            "application/pdf",
+            id="encoded_semicolon_in_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/a/snap.jpg/..",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="dot_dot_segment",
+        ),
+        pytest.param(
+            "https://mock/a/snap.jpg/.",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="dot_segment",
+        ),
+        pytest.param(
+            "https://mock/a/%2e%2e",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="encoded_dot_dot_segment",
+        ),
+        pytest.param(
+            "https://mock/a/..;jsessionid=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="dot_dot_segment_and_path_parameters",
+        ),
+        pytest.param(
+            "https://mock/a%2F..",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="encoded_slash_dot_dot",
+        ),
+        pytest.param(
+            "https://mock/snap%E9.jpg",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="invalid_utf8",
+        ),
+        pytest.param(
+            "https://mock/dir%2Fsnap.jpg",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="encoded_slash",
+        ),
+        pytest.param(
+            "https://mock/snap%0D%0A%00.jpg",
+            "snap.jpg",
+            "snap.jpg",
+            "image/jpeg",
+            id="control_characters",
+        ),
+        pytest.param(
+            "https://mock/snap%E2%80%AEgpj.png",
+            "snapgpj.png",
+            "snapgpj.png",
+            "image/png",
+            id="bidi_override",
+        ),
+        # yarl can't parse this URL, so this covers the fallback when the file
+        # name can't be parsed
+        pytest.param(
+            "https://user:secret@[mock/snap.jpg?token=secret",
+            None,
+            "application.octet-stream",
+            "application/octet-stream",
+            id="invalid_url",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_send_document_url_file_name(
+    hass: HomeAssistant,
+    mock_broadcast_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    url: str,
+    file_name: str | None,
+    input_file_name: str,
+    mime_type: str,
+) -> None:
+    """Test the file name sent to Telegram and the logs leave out URL secrets."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.telegram_bot")
+    mock_broadcast_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.bot.httpx2.AsyncClient.get",
+            return_value=AsyncMock(status_code=200, content=b"mock content"),
+        ),
+        patch(
+            "homeassistant.components.telegram_bot.bot.Bot.send_document",
+            AsyncMock(
+                return_value=Message(
+                    message_id=12345,
+                    date=dt_util.utcnow(),
+                    chat=Chat(id=123456, type=ChatType.PRIVATE),
+                )
+            ),
+        ) as mock_send_document,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_DOCUMENT,
+            {
+                TelegramBotServiceArgument.URL: url,
+                TelegramBotServiceArgument.VERIFY_SSL: True,
+            },
+            blocking=True,
+        )
+
+    document = mock_send_document.call_args.kwargs["document"]
+    assert getattr(document, "name", None) == file_name
+    input_file = InputFile(document)
+    assert input_file.filename == input_file_name
+    assert input_file.mimetype == mime_type
+    assert "file downloaded: " in caplog.text
+    assert "secret" not in caplog.text
 
 
 URL_SERVICE_PARAMS = [
@@ -2609,6 +2821,162 @@ async def test_notify_entity_send_message(
     }
 
 
+@pytest.mark.parametrize(
+    ("service_input", "expected_thread_id"),
+    [
+        pytest.param({}, 987, id="thread from notify entity subentry"),
+        pytest.param(
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 555},
+            555,
+            id="explicit thread id wins",
+        ),
+    ],
+)
+async def test_send_message_to_notify_entity_with_message_thread(
+    hass: HomeAssistant,
+    webhook_bot_with_message_thread: None,
+    service_input: dict[str, Any],
+    expected_thread_id: int,
+) -> None:
+    """Test send message to a thread notify entity applies its thread id."""
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.send_message",
+        AsyncMock(
+            return_value=Message(
+                message_id=12345,
+                date=dt_util.utcnow(),
+                chat=Chat(id=12345678, type=ChatType.SUPERGROUP),
+            )
+        ),
+    ) as mock_send_message:
+        await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_MESSAGE,
+            {
+                CommonServiceArgument.ENTITY_ID: "notify.mock_chat_987",
+                TelegramBotServiceArgument.MESSAGE: "test_message",
+                **service_input,
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+        mock_send_message.assert_called_once_with(
+            12345678,
+            "test_message",
+            parse_mode=ParseMode.MARKDOWN,
+            disable_web_page_preview=None,
+            disable_notification=False,
+            reply_to_message_id=None,
+            reply_markup=None,
+            message_thread_id=expected_thread_id,
+        )
+
+
+@pytest.mark.parametrize(
+    (
+        "broadcast_bot_with_message_threads",
+        "service_input",
+        "expected_entity_id",
+        "expected_thread_id",
+    ),
+    [
+        pytest.param(
+            (987, None, 555),
+            {},
+            "notify.mock_chat",
+            None,
+            id="no thread requested takes the chat subentry",
+        ),
+        pytest.param(
+            (987, None, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 555},
+            "notify.mock_chat_555",
+            555,
+            id="thread takes the matching thread subentry",
+        ),
+        pytest.param(
+            (987, None, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 42},
+            "notify.mock_chat",
+            42,
+            id="unknown thread takes the chat subentry",
+        ),
+        pytest.param(
+            (987, 555),
+            {},
+            "notify.mock_chat_987",
+            None,
+            id="no thread requested sends to the General topic",
+        ),
+        pytest.param(
+            (987, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 555},
+            "notify.mock_chat_555",
+            555,
+            id="thread takes the matching thread-only subentry",
+        ),
+        pytest.param(
+            (987, 555),
+            {TelegramBotServiceArgument.MESSAGE_THREAD_ID: 42},
+            "notify.mock_chat_987",
+            42,
+            id="unknown thread takes the first thread subentry",
+        ),
+    ],
+    indirect=["broadcast_bot_with_message_threads"],
+)
+async def test_send_message_to_chat_with_message_threads(
+    hass: HomeAssistant,
+    broadcast_bot_with_message_threads: None,
+    service_input: dict[str, Any],
+    expected_entity_id: str,
+    expected_thread_id: int | None,
+) -> None:
+    """Test send message to a chat with message thread subentries."""
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.send_message",
+        AsyncMock(
+            return_value=Message(
+                message_id=12345,
+                date=dt_util.utcnow(),
+                chat=Chat(id=12345678, type=ChatType.SUPERGROUP),
+            )
+        ),
+    ) as mock_send_message:
+        response = await hass.services.async_call(
+            DOMAIN,
+            TelegramBotService.SEND_MESSAGE,
+            {
+                TelegramBotServiceArgument.CHAT_ID: 12345678,
+                TelegramBotServiceArgument.MESSAGE: "test_message",
+                **service_input,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    mock_send_message.assert_called_once_with(
+        12345678,
+        "test_message",
+        parse_mode=ParseMode.MARKDOWN,
+        disable_web_page_preview=None,
+        disable_notification=False,
+        reply_to_message_id=None,
+        reply_markup=None,
+        message_thread_id=expected_thread_id,
+    )
+    assert response == {
+        TelegramBotServiceResponse.CHATS: [
+            {
+                TelegramBotServiceResponse.CHAT_ID: 12345678,
+                TelegramBotServiceResponse.MESSAGE_ID: 12345,
+                TelegramBotServiceResponse.ENTITY_ID: expected_entity_id,
+            }
+        ]
+    }
+
+
 async def test_notify_entity_not_found(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
@@ -3205,8 +3573,10 @@ async def test_send_media_group(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
     mock_external_calls: None,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the send_media_group service with multiple media types."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.telegram_bot")
     mock_broadcast_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_broadcast_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -3223,7 +3593,7 @@ async def test_send_media_group(
                 TelegramBotServiceArgument.MEDIA: [
                     {
                         TelegramBotServiceArgument.MEDIA_TYPE: InputMediaType.PHOTO,
-                        TelegramBotServiceArgument.URL: "https://mock/photo.jpg",
+                        TelegramBotServiceArgument.URL: "https://user:secret@mock/secret-id/photo.jpg?token=secret",
                         TelegramBotServiceArgument.CAPTION: "mock photo",
                     },
                     {
@@ -3256,6 +3626,10 @@ async def test_send_media_group(
             }
         ]
     }
+    assert "downloaded: https://mock" in [
+        record.getMessage() for record in caplog.records
+    ]
+    assert "secret" not in caplog.text
 
 
 async def test_send_media_group_caption_parse_mode(
@@ -3300,7 +3674,7 @@ async def test_send_media_group_caption_parse_mode(
                     },
                     {
                         TelegramBotServiceArgument.MEDIA_TYPE: InputMediaType.PHOTO,
-                        TelegramBotServiceArgument.URL: "https://mock/photo2.jpg",
+                        TelegramBotServiceArgument.URL: "https://mock/photo2.jpg?token=secret",
                     },
                 ],
             },
@@ -3311,6 +3685,7 @@ async def test_send_media_group_caption_parse_mode(
     media = mock_send_media_group.call_args.kwargs["media"]
     assert media[0].caption == "*bold*"
     assert media[0].parse_mode == TelegramBotParseMode.MARKDOWN
+    assert [item.media.filename for item in media] == ["photo.jpg", "photo2.jpg"]
 
 
 @pytest.mark.parametrize(
