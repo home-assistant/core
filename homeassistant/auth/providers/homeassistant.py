@@ -238,6 +238,12 @@ class Data:
         if self._data is not None:
             await self._store.async_save(self._data)
 
+    @callback
+    def async_delay_save(self) -> None:
+        """Save data after the writes already running."""
+        if (data := self._data) is not None:
+            self._store.async_delay_save(lambda: data)
+
 
 @AUTH_PROVIDERS.register("homeassistant")
 class HassAuthProvider(AuthProvider):
@@ -339,11 +345,16 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.add_hashed_auth(username, hashed_password)
+        # Cancelling can't stop a write that already runs, so it keeps the store
+        # until it is done and the removal below is saved after it.
+        save = self.hass.async_create_task(self.data.async_save())
         try:
-            await self.data.async_save()
+            await asyncio.shield(save)
         except BaseException:
             # Not kept either, so removing it again doesn't depend on saving.
             self.data.async_remove_auth(username)
+            if not save.done():
+                self.data.async_delay_save()
             raise
 
     async def async_remove_auth(self, username: str) -> None:

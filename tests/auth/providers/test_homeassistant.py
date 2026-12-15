@@ -257,6 +257,45 @@ async def test_add_auth_concurrent_same_username(
     assert [user["username"] for user in data.users] == ["test-user"]
 
 
+async def test_add_hashed_auth_cancelled_while_writing(
+    hass: HomeAssistant, data: hass_auth.Data, hass_storage: dict[str, Any]
+) -> None:
+    """Test a password whose adding is cancelled during the write isn't stored."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    hashed_password = await provider.async_hash_password("test-pass")
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+    write = data._store._io.async_write
+
+    async def finish_then_write(mode: str, json_data: str | bytes) -> None:
+        await finish_write.wait()
+        await write(mode, json_data)
+
+    async def executor_write(mode: str, json_data: str | bytes) -> None:
+        writing.set()
+        # Cancelling the caller doesn't stop a write running in the executor.
+        await asyncio.shield(hass.async_create_task(finish_then_write(mode, json_data)))
+
+    with patch.object(data._store._io, "async_write", executor_write):
+        task = hass.async_create_task(
+            provider.async_add_hashed_auth("test-user", hashed_password)
+        )
+        await writing.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        finish_write.set()
+        await hass.async_block_till_done()
+
+    assert hass_storage[hass_auth.STORAGE_KEY]["data"]["users"] == []
+    with pytest.raises(hass_auth.InvalidAuth):
+        data.validate_login("test-user", "test-pass")
+
+
 def test_change_username(data: hass_auth.Data) -> None:
     """Test changing username."""
     data.add_auth("test-user", "test-pass")
