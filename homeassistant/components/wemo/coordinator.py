@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass, fields
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 import logging
 from typing import Literal, override
@@ -23,6 +23,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_UPNP, DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, WEMO_SUBSCRIPTION_EVENT
 from .models import DATA_WEMO
@@ -105,6 +106,7 @@ class DeviceCoordinator(DataUpdateCoordinator[None]):
         self.device_info = _create_device_info(wemo)
         self.supports_long_press = isinstance(wemo, LongPressMixin)
         self.update_lock = asyncio.Lock()
+        self.last_update_time: datetime | None = None
 
     @callback
     def async_setup(self, device_id: str) -> None:
@@ -266,6 +268,7 @@ class DeviceCoordinator(DataUpdateCoordinator[None]):
                     translation_domain=DOMAIN,
                     translation_key="update_failed",
                 ) from err
+            self.last_update_time = dt_util.utcnow()
 
 
 def _create_device_info(wemo: WeMoDevice) -> DeviceInfo:

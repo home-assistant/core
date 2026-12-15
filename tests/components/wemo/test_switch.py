@@ -1,6 +1,10 @@
 """Tests for the Wemo switch entity."""
 
+from datetime import timedelta
+
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 import pywemo
 
 from homeassistant.components.homeassistant import (
@@ -27,6 +31,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from . import entity_test_helpers
 from .conftest import (
@@ -123,13 +128,18 @@ async def test_turn_off_state(hass: HomeAssistant, wemo_entity) -> None:
     )
 
 
-async def test_insight_state_attributes(hass: HomeAssistant, pywemo_registry) -> None:
+async def test_insight_state_attributes(
+    hass: HomeAssistant, pywemo_registry, freezer: FrozenDateTimeFactory
+) -> None:
     """Verify the switch attributes are set for the Insight device."""
+    freezer.move_to("2026-01-01 12:00:00+00:00")
     await async_setup_component(hass, HA_DOMAIN, {})
     with create_pywemo_device(pywemo_registry, "Insight") as insight:
         wemo_entity = await async_create_wemo_entity(hass, insight, "")
         attributes = hass.states.get(wemo_entity.entity_id).attributes
-        assert attributes[ATTR_ON_LATEST_TIME] == "00d 00h 20m 34s"
+        assert attributes[ATTR_ON_LATEST_TIME] == dt_util.utcnow() - timedelta(
+            seconds=1234
+        )
         assert attributes[ATTR_ON_TODAY_TIME] == "00d 01h 34m 38s"
         assert attributes[ATTR_ON_TOTAL_TIME] == "00d 02h 30m 12s"
         assert attributes[ATTR_POWER_THRESHOLD] == MOCK_INSIGHT_STATE_THRESHOLD_POWER
@@ -160,6 +170,28 @@ async def test_insight_state_attributes(hass: HomeAssistant, pywemo_registry) ->
         await async_update()
         attributes = hass.states.get(wemo_entity.entity_id).attributes
         assert attributes[ATTR_CURRENT_STATE_DETAIL] == STATE_UNKNOWN
+
+
+async def test_insight_on_latest_time_no_drift_without_refresh(
+    hass: HomeAssistant, pywemo_registry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Verify on_latest_time does not drift when subscribed polling is skipped."""
+    freezer.move_to("2026-01-01 12:00:00+00:00")
+    pywemo_registry.is_subscribed.return_value = True
+    with create_pywemo_device(pywemo_registry, "Insight") as insight:
+        insight.get_state.return_value = 1
+        wemo_entity = await async_create_wemo_entity(hass, insight, "")
+        expected_on_latest_time = dt_util.utcnow() - timedelta(seconds=1234)
+        attributes = hass.states.get(wemo_entity.entity_id).attributes
+        assert attributes[ATTR_ON_LATEST_TIME] == expected_on_latest_time
+
+        # Advance time past the 30s coordinator interval without new Insight data.
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        attributes = hass.states.get(wemo_entity.entity_id).attributes
+        assert attributes[ATTR_ON_LATEST_TIME] == expected_on_latest_time
 
 
 async def test_maker_state_attributes(hass: HomeAssistant, pywemo_registry) -> None:
