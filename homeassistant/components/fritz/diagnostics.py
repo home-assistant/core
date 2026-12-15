@@ -5,8 +5,10 @@ from typing import Any
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
 from .coordinator import FritzConfigEntry
+from .profile import DEFAULT_PROFILE_NAMES, GUEST_PROFILE_UID
 
 TO_REDACT = {CONF_USERNAME, CONF_PASSWORD}
 
@@ -43,10 +45,25 @@ async def async_get_config_entry_diagnostics(
                     "hostname": device.hostname,
                     "is_connected": device.is_connected,
                     "last_activity": device.last_activity,
+                    "profile": (
+                        avm_wrapper.profiles.get(
+                            avm_wrapper.device_profiles.get(dr.format_mac(mac), "")
+                        )
+                        or (
+                            avm_wrapper.profiles.get(
+                                GUEST_PROFILE_UID,
+                                DEFAULT_PROFILE_NAMES[GUEST_PROFILE_UID],
+                            )
+                            if dr.format_mac(mac) in avm_wrapper.guest_wlan_macs
+                            and avm_wrapper.profiles
+                            else None
+                        )
+                    ),
                     "wan_access": device.wan_access,
                 }
-                for _, device in avm_wrapper.devices.items()
+                for mac, device in avm_wrapper.devices.items()
             ],
+            "profiles": avm_wrapper.profiles,
             "cpu_temperatures": await hass.async_add_executor_job(
                 avm_wrapper.fritz_status.get_cpu_temperatures
             ),

@@ -108,6 +108,16 @@
         "name": "Wake on LAN"
       }
     },
+    "select": {
+      "internet_profile": {
+        "name": "Internet profile",
+        "state": {
+          "guest": "Guest",
+          "standard": "Standard",
+          "unrestricted": "Unrestricted"
+        }
+      }
+    },
     "sensor": {
       "connection_type": {
         "name": "WAN access type"
@@ -209,6 +219,9 @@
     "error_refresh_hosts_info": {
       "message": "Error refreshing hosts info"
     },
+    "error_set_device_profile": {
+      "message": "Error setting access profile on the FRITZ!Box."
+    },
     "error_upnp_disabled": {
       "message": "UPnP is disabled on the FRITZ!Box. Please enable UPnP to use this integration."
     },
@@ -235,6 +248,12 @@
     },
     "update_failed": {
       "message": "Error while updating the data: {error}"
+    }
+  },
+  "issues": {
+    "profile_auth_failed": {
+      "description": "Home Assistant could not authenticate with the FRITZ!Box web interface on `{host}` to manage device access profiles. Verify that the configured FRITZ!Box user has \"FRITZ!Box Settings\" (BoxAdmin) permissions and does not require additional 2FA confirmation for profile changes, then reload the integration.",
+      "title": "FRITZ!Box access profile authentication failed"
     }
   },
   "options": {

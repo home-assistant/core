@@ -44,9 +44,7 @@ rules:
   discovery: done
   docs-data-update: done
   docs-examples: done
-  docs-known-limitations:
-    status: exempt
-    comment: no known limitations, yet
+  docs-known-limitations: done
   docs-supported-devices: done
   docs-supported-functions: done
   docs-troubleshooting: done
@@ -59,9 +57,7 @@ rules:
   exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
-  repair-issues:
-    status: exempt
-    comment: no known use cases for repair issues or flows, yet
+  repair-issues: done
   stale-devices: done
 
   # Platinum
