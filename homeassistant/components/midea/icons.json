@@ -71,6 +71,9 @@
       "dry_program": {
         "default": "mdi:tumble-dryer"
       },
+      "error_code": {
+        "default": "mdi:alert-circle-outline"
+      },
       "filter_life": {
         "default": "mdi:air-filter"
       },
