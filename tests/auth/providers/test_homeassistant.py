@@ -296,6 +296,39 @@ async def test_add_hashed_auth_cancelled_while_writing(
         data.validate_login("test-user", "test-pass")
 
 
+async def test_add_hashed_auth_no_login_until_saved(
+    hass: HomeAssistant, data: hass_auth.Data
+) -> None:
+    """Test a password can't log in before it is saved, as it may be removed again."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    hashed_password = await provider.async_hash_password("test-pass")
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+    write = data._store._io.async_write
+
+    async def slow_write(mode: str, json_data: str | bytes) -> None:
+        writing.set()
+        await finish_write.wait()
+        await write(mode, json_data)
+
+    with patch.object(data._store._io, "async_write", slow_write):
+        task = hass.async_create_task(
+            provider.async_add_hashed_auth("test-user", hashed_password)
+        )
+        await writing.wait()
+
+        with pytest.raises(hass_auth.InvalidAuth):
+            await provider.async_validate_login("test-user", "test-pass")
+
+        finish_write.set()
+        await task
+
+    await provider.async_validate_login("test-user", "test-pass")
+
+
 def test_change_username(data: hass_auth.Data) -> None:
     """Test changing username."""
     data.add_auth("test-user", "test-pass")
