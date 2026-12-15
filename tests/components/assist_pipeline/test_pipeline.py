@@ -3079,7 +3079,6 @@ async def test_waiting_phrase_before_error_of_agent_that_streamed(
 @pytest.mark.usefixtures("init_components")
 async def test_error_after_partial_answer_without_waiting_phrase(
     hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
 ) -> None:
@@ -3138,6 +3137,41 @@ async def test_waiting_phrase_after_whitespace_only_text(
 
     assert await _async_read_tts_stream(hass, run.events) == (
         f"{WAITING_PHRASE}\n\n\n\n{WAITING_ANSWER}"
+    )
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_waiting_phrase_agent_returns_before_engine_reads(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_chat_session: chat_session.ChatSession,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test the agent returning before the engine reads the phrase."""
+
+    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
+        freezer.tick(WAITING_PHRASE_DELAY)
+        async_fire_time_changed(hass)
+        return WAITING_ANSWER
+
+    pipeline_input, run = await _async_prepare_waiting_phrase_pipeline(
+        hass, mock_chat_session, mock_tts_entity
+    )
+    stream_tts_audio = mock_tts_entity.async_stream_tts_audio
+
+    async def async_stream_tts_audio_late(
+        request: tts.TTSAudioRequest,
+    ) -> tts.TTSAudioResponse:
+        """Mock an engine that needs time before it reads the text."""
+        await asyncio.sleep(0)
+        return await stream_tts_audio(request)
+
+    mock_tts_entity.async_stream_tts_audio = async_stream_tts_audio_late
+    with _patch_converse(_mock_agent_converse(hass, behavior)):
+        await pipeline_input.execute()
+
+    assert await _async_read_tts_stream(hass, run.events) == (
+        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
     )
 
 
@@ -5613,38 +5647,3 @@ async def test_audio_agent_requires_response_transcript(
     assert any(event.data == {"tts_start_streaming": True} for event in events)
     error = next(event for event in events if event.type == PipelineEventType.ERROR)
     assert error.data["code"] == "intent-missing-response-transcript"
-
-
-@pytest.mark.usefixtures("init_components")
-async def test_waiting_phrase_agent_returns_before_engine_reads(
-    hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
-    mock_chat_session: chat_session.ChatSession,
-    mock_tts_entity: MockTTSEntity,
-) -> None:
-    """Test the agent returning before the engine reads the phrase."""
-
-    async def behavior(chat_log: conversation.ChatLog, agent_id: str) -> str:
-        freezer.tick(WAITING_PHRASE_DELAY)
-        async_fire_time_changed(hass)
-        return WAITING_ANSWER
-
-    pipeline_input, run = await _async_prepare_waiting_phrase_pipeline(
-        hass, mock_chat_session, mock_tts_entity
-    )
-    stream_tts_audio = mock_tts_entity.async_stream_tts_audio
-
-    async def async_stream_tts_audio_late(
-        request: tts.TTSAudioRequest,
-    ) -> tts.TTSAudioResponse:
-        """Mock an engine that needs time before it reads the text."""
-        await asyncio.sleep(0)
-        return await stream_tts_audio(request)
-
-    mock_tts_entity.async_stream_tts_audio = async_stream_tts_audio_late
-    with _patch_converse(_mock_agent_converse(hass, behavior)):
-        await pipeline_input.execute()
-
-    assert await _async_read_tts_stream(hass, run.events) == (
-        f"{WAITING_PHRASE}\n\n{WAITING_ANSWER}"
-    )
