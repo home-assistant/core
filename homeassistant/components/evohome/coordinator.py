@@ -147,14 +147,6 @@ _ERR_SCHEDULE_UPDATE: Final = (
 type EvoConfigEntry = ConfigEntry[EvoData]
 
 
-def _credentials_invalid_error() -> ConfigEntryAuthFailed:
-    """Return the error that starts a reauth, as the vendor refused the credentials."""
-    return ConfigEntryAuthFailed(
-        translation_domain=DOMAIN,
-        translation_key="api_credentials_invalid",
-    )
-
-
 class EvoAccountCoordinator(DataUpdateCoordinator[_HighPrecisionTemps]):
     """Coordinator for an evohome account (the user's config, high-precision temps).
 
@@ -205,7 +197,10 @@ class EvoAccountCoordinator(DataUpdateCoordinator[_HighPrecisionTemps]):
 
         except ec2.BadUserCredentialsError as err:
             _log_api_call_failure(self.logger, err)
-            raise _credentials_invalid_error() from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="api_credentials_invalid",
+            ) from err
 
         except ec2.ApiConnectionFailedError as err:
             _log_api_call_failure(self.logger, err)
@@ -403,7 +398,10 @@ class EvoLocationCoordinator(DataUpdateCoordinator[EvoLocStatusT]):
 
         except ec2.BadUserCredentialsError as err:
             _log_api_call_failure(self.logger, err)
-            raise _credentials_invalid_error() from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="api_credentials_invalid",
+            ) from err
 
         except ec2.ApiConnectionFailedError as err:
             _log_api_call_failure(self.logger, err)
