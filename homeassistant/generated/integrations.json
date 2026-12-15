@@ -12337,15 +12337,6 @@
         }
       }
     },
-    "qrcode": {
-      "name": "QR Code",
-      "integration_type": "hub",
-      "categories": [
-        "ai_voice.image_recognition"
-      ],
-      "config_flow": false,
-      "iot_class": "calculated"
-    },
     "quadrafire": {
       "name": "Quadra-Fire",
       "integration_type": "virtual",
