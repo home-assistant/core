@@ -8,7 +8,7 @@
       "api_error": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "error": {
-      "out_of_benelux": "The location is outside of Benelux. Pick a location in Benelux."
+      "out_of_be_lux": "The location is outside Belgium and Luxembourg. Pick a zone in Belgium or Luxembourg."
     },
     "step": {
       "user": {
@@ -158,7 +158,7 @@
           "radar_style": "Radar style"
         },
         "data_description": {
-          "dark_mode": "Draw the radar on a dark background. The Dutch radar is only available on a light background.",
+          "dark_mode": "Draw the radar on a dark background.",
           "language_override": "[%key:component::irm_kmi::common::language_override_description%]",
           "radar_style": "Colors of the rain radar."
         },
