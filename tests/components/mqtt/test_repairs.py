@@ -6,7 +6,7 @@ import dataclasses
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -36,6 +36,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.plugins import ClientSessionGenerator
 from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
+from homeassistant.components.hassio import AddonError
 from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.const import (
     CONF_BROKER,
@@ -951,3 +952,95 @@ async def test_subentry_migration_issue_removed(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert issue_registry.async_get_issue(DOMAIN, subentry_id) is None
+
+
+@pytest.mark.parametrize(
+    ("addon_error", "expected_type", "expected_data"),
+    [
+        pytest.param(
+            None,
+            "create_entry",
+            {
+                CONF_BROKER: "core-mosquitto",
+                "port": 1884,
+                "username": "mock-user",
+                "password": "mock-pass",
+                "socket": "/share/core-mosquitto/mosquitto.sock",
+                "use_unix_socket": False,
+            },
+            id="switch_to_network",
+        ),
+        pytest.param(
+            AddonError,
+            "abort",
+            {
+                CONF_BROKER: "core-mosquitto",
+                "port": 1883,
+                "username": "old-user",
+                "password": "old-pass",
+                "socket": "/share/core-mosquitto/mosquitto.sock",
+                "use_unix_socket": True,
+            },
+            id="discovery_unavailable",
+        ),
+    ],
+)
+async def test_unix_socket_unavailable_fix_flow(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    issue_registry: ir.IssueRegistry,
+    hass_client: ClientSessionGenerator,
+    addon_error: type[Exception] | None,
+    expected_type: str,
+    expected_data: dict[str, Any],
+) -> None:
+    """Test the repair flow switches the MQTT connection back to the network."""
+    assert await async_setup_component(hass, "repairs", {})
+    entry = await _async_setup_entry(
+        hass,
+        mqtt_mock_entry,
+        {
+            CONF_BROKER: "core-mosquitto",
+            "port": 1883,
+            "username": "old-user",
+            "password": "old-pass",
+            "socket": "/share/core-mosquitto/mosquitto.sock",
+            "use_unix_socket": True,
+        },
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "unix_socket_unavailable",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        data={"entry_id": entry.entry_id, "host": "core-mosquitto"},
+        translation_key="unix_socket_unavailable",
+        translation_placeholders={"broker": "core-mosquitto"},
+    )
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(
+        return_value={
+            "host": "core-mosquitto",
+            "port": 1884,
+            "username": "mock-user",
+            "password": "mock-pass",
+        },
+        side_effect=addon_error,
+    )
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, "unix_socket_unavailable")
+    assert data["step_id"] == "confirm"
+    assert data["description_placeholders"] == {"broker": "core-mosquitto"}
+
+    with patch(
+        "homeassistant.components.mqtt.repairs.get_addon_manager",
+        return_value=addon_manager,
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert data["type"] == expected_type
+    assert dict(entry.data) == expected_data

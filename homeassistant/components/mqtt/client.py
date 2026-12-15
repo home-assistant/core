@@ -21,9 +21,11 @@ from cryptography.x509 import Certificate
 import paho.mqtt.client as mqtt
 from paho.mqtt.matcher import MQTTMatcher
 
+from homeassistant.components.hassio import AddonError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_CLIENT_ID,
+    CONF_HOST,
     CONF_PASSWORD,
     CONF_PORT,
     CONF_USERNAME,
@@ -45,6 +47,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_send,
 )
 from homeassistant.helpers.frame import ReportBehavior, report_usage
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.importlib import async_import_module
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
@@ -52,9 +55,11 @@ from homeassistant.setup import SetupPhases, async_pause_setup
 from homeassistant.util.collection import chunked_or_all
 from homeassistant.util.logging import catch_log_exception, log_exception
 
+from .addon import get_addon_manager
 from .async_client import AsyncMQTTClient
 from .const import (
     CONF_BIRTH_MESSAGE,
+    CONF_BROKER,
     CONF_CERTIFICATE,
     CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT,
@@ -62,6 +67,7 @@ from .const import (
     CONF_CLIENT_KEY,
     CONF_CLIENT_KEY_FILE,
     CONF_KEEPALIVE,
+    CONF_SOCKET,
     CONF_TLS_INSECURE,
     CONF_TRANSPORT,
     CONF_USE_UNIX_SOCKET,
@@ -77,6 +83,7 @@ from .const import (
     DEFAULT_WILL,
     DEFAULT_WS_PATH,
     DOMAIN,
+    ISSUE_UNIX_SOCKET_UNAVAILABLE,
     MQTT_CONNECTION_STATE,
     MQTT_PROCESSED_SUBSCRIPTIONS,
     TRANSPORT_UNIX,
@@ -845,8 +852,47 @@ class MQTT:
                     _LOGGER.debug(
                         "Error re-connecting to MQTT server due to exception: %s", err
                     )
+                    if (
+                        self.conf.get(CONF_USE_UNIX_SOCKET)
+                        and CONF_BROKER in self.conf
+                        and is_hassio(self.hass)
+                        and ir.async_get(self.hass).async_get_issue(
+                            DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE
+                        )
+                        is None
+                    ):
+                        await self._async_create_unix_socket_issue()
 
             await asyncio.sleep(RECONNECT_INTERVAL_SECONDS)
+
+    async def _async_create_unix_socket_issue(self) -> None:
+        """Offer to switch to the network if the Mosquitto app disabled its socket."""
+        try:
+            discovery = await get_addon_manager(
+                self.hass
+            ).async_get_addon_discovery_info()
+        except AddonError:
+            return
+        if (
+            discovery[CONF_HOST] == self.conf[CONF_BROKER]
+            and CONF_SOCKET not in discovery
+            and discovery.get(CONF_USERNAME)
+            and discovery.get(CONF_PASSWORD)
+        ):
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                ISSUE_UNIX_SOCKET_UNAVAILABLE,
+                config_entry_id=self.config_entry.entry_id,
+                is_fixable=True,
+                severity=ir.IssueSeverity.ERROR,
+                data={
+                    "entry_id": self.config_entry.entry_id,
+                    CONF_HOST: discovery[CONF_HOST],
+                },
+                translation_key=ISSUE_UNIX_SOCKET_UNAVAILABLE,
+                translation_placeholders={"broker": discovery[CONF_HOST]},
+            )
 
     async def async_disconnect(self, disconnect_paho_client: bool = False) -> None:
         """Stop the MQTT client.
@@ -1262,6 +1308,7 @@ class MQTT:
             return
 
         ir.async_delete_issue(self.hass, DOMAIN, UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID)
+        ir.async_delete_issue(self.hass, DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE)
         self.connected = True
         async_dispatcher_send(self.hass, MQTT_CONNECTION_STATE, True)
         _LOGGER.debug(

@@ -8,7 +8,7 @@ import socket
 import ssl
 import time
 from typing import Any
-from unittest.mock import ANY, MagicMock, Mock, call, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, Mock, call, patch
 
 import certifi
 import paho.mqtt.client as paho_mqtt
@@ -27,6 +27,7 @@ from pytest_homeassistant.typing import (
 )
 
 from homeassistant.components import mqtt
+from homeassistant.components.hassio import AddonError
 from homeassistant.components.mqtt.client import (
     RECONNECT_INTERVAL_SECONDS,
     SubscribePayloadType,
@@ -35,6 +36,8 @@ from homeassistant.components.mqtt.const import (
     CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT_FILE,
     CONF_CLIENT_KEY_FILE,
+    CONF_SOCKET,
+    CONF_USE_UNIX_SOCKET,
     DOMAIN,
     SUPPORTED_COMPONENTS,
 )
@@ -45,6 +48,9 @@ from homeassistant.components.mqtt.models import (
 )
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_USERNAME,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     UnitOfTemperature,
@@ -2862,3 +2868,120 @@ async def test_subscriptions_id_generation(hass: HomeAssistant) -> None:
         generator.get_or_generate("test7/#")
     assert exc.value.translation_domain == DOMAIN
     assert exc.value.translation_key == "mqtt_max_subscription_id_reached"
+
+
+SOCKET_ENTRY_DATA = {
+    mqtt.CONF_BROKER: "core-mosquitto",
+    CONF_PORT: 1883,
+    CONF_USERNAME: "old-user",
+    CONF_PASSWORD: "old-pass",
+    CONF_SOCKET: "/share/core-mosquitto/mosquitto.sock",
+    CONF_USE_UNIX_SOCKET: True,
+}
+ADDON_DISCOVERY = {
+    "host": "core-mosquitto",
+    "port": 1884,
+    "username": "mock-user",
+    "password": "mock-pass",
+}
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+@pytest.mark.parametrize(
+    ("discovery", "addon_error", "issue_created"),
+    [
+        pytest.param(ADDON_DISCOVERY, None, True, id="socket_disabled"),
+        pytest.param(
+            ADDON_DISCOVERY | {"socket": SOCKET_ENTRY_DATA[CONF_SOCKET]},
+            None,
+            False,
+            id="socket_still_advertised",
+        ),
+        pytest.param(ADDON_DISCOVERY, AddonError, False, id="no_discovery"),
+        pytest.param(
+            {k: v for k, v in ADDON_DISCOVERY.items() if k != "password"},
+            None,
+            False,
+            id="incomplete_discovery",
+        ),
+        pytest.param(
+            ADDON_DISCOVERY | {"host": "other-broker"}, None, False, id="other_broker"
+        ),
+    ],
+)
+async def test_unix_socket_unavailable_issue(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    issue_registry: ir.IssueRegistry,
+    discovery: dict[str, Any],
+    addon_error: type[Exception] | None,
+    issue_created: bool,
+) -> None:
+    """Test an issue offers the network when the unix socket connection is lost."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(
+        return_value=discovery, side_effect=addon_error
+    )
+
+    mqtt_client_mock.reconnect.side_effect = FileNotFoundError("no socket")
+    with (
+        patch("homeassistant.components.mqtt.client.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.client.get_addon_manager",
+            return_value=addon_manager,
+        ),
+    ):
+        mqtt_client_mock.disconnect()
+        mqtt_client_mock.on_disconnect(None, None, 0, MockMqttReasonCode())
+        await hass.async_block_till_done()
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
+        )
+        await hass.async_block_till_done()
+
+    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+    assert (issue is not None) is issue_created
+    assert dict(entry.data) == SOCKET_ENTRY_DATA
+
+
+@pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
+async def test_unix_socket_unavailable_issue_removed_on_connect(
+    hass: HomeAssistant,
+    setup_with_birth_msg_client_mock: MqttMockPahoClient,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the issue is removed when the connection is restored."""
+    mqtt_client_mock = setup_with_birth_msg_client_mock
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(
+        return_value=ADDON_DISCOVERY
+    )
+
+    mqtt_client_mock.reconnect.side_effect = FileNotFoundError("no socket")
+    with (
+        patch("homeassistant.components.mqtt.client.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.client.get_addon_manager",
+            return_value=addon_manager,
+        ),
+    ):
+        mqtt_client_mock.disconnect()
+        mqtt_client_mock.on_disconnect(None, None, 0, MockMqttReasonCode())
+        await hass.async_block_till_done()
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS)
+        )
+        await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable")
+    assert issue is not None
+    assert issue.is_fixable is True
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.data == {"entry_id": entry.entry_id, "host": "core-mosquitto"}
+
+    mqtt_client_mock.reconnect.side_effect = None
+    mqtt_client_mock.on_connect(None, None, None, MockMqttReasonCode(), None)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, "unix_socket_unavailable") is None

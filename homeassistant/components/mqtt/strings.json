@@ -1254,6 +1254,20 @@
       },
       "title": "MQTT device \"{name}\" subentry migration to YAML"
     },
+    "unix_socket_unavailable": {
+      "fix_flow": {
+        "abort": {
+          "discovery_unavailable": "The Mosquitto broker app does not report its connection details. Make sure the app is running, then try again."
+        },
+        "step": {
+          "confirm": {
+            "description": "Home Assistant lost the connection to MQTT broker {broker} through the unix socket, and the Mosquitto broker app no longer offers a unix socket. Select **Submit** to connect to the broker over the network again. If the unix socket is turned on again in the app, Home Assistant reconnects through the socket and this issue is removed.",
+            "title": "[%key:component::mqtt::issues::unix_socket_unavailable::title%]"
+          }
+        }
+      },
+      "title": "The MQTT unix socket is not available"
+    },
     "unsupported_protocol_version": {
       "description": "MQTT broker {broker} does not support MQTT protocol version 5, so Home Assistant cannot connect to it. Home Assistant only supports MQTT protocol version 5.\n\nUpdate your MQTT broker, or switch to a broker that supports MQTT protocol version 5, like the Mosquitto broker app. Then reload the MQTT integration or restart Home Assistant to fix this issue.",
       "title": "MQTT broker does not support MQTT protocol version 5"

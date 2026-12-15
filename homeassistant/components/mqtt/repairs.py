@@ -10,19 +10,24 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from cryptography.x509 import Certificate
 import probatio
 
+from homeassistant.components.hassio import AddonError
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
+from .addon import get_addon_manager
 from .const import (
     CONF_BROKER,
     CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT_FILE,
     CONF_CLIENT_KEY_FILE,
+    CONF_USE_UNIX_SOCKET,
     DOMAIN,
+    ISSUE_UNIX_SOCKET_UNAVAILABLE,
 )
 from .util import load_certificate_file
 
@@ -111,6 +116,54 @@ class MQTTClientCertificateReload(RepairsFlow):
             step_id="confirm",
             data_schema=probatio.Schema({}),
             description_placeholders=self.placeholders,
+        )
+
+
+class MQTTUnixSocketUnavailable(RepairsFlow):
+    """Handler to switch the MQTT connection back to the network."""
+
+    def __init__(self, entry_id: str, broker: str) -> None:
+        """Initialize the flow."""
+        self.entry_id = entry_id
+        self.broker = broker
+
+    async def async_step_init(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Handle the first step of a fix flow."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Handle the confirm step of a fix flow."""
+        if user_input is not None:
+            try:
+                discovery = await get_addon_manager(
+                    self.hass
+                ).async_get_addon_discovery_info()
+            except AddonError:
+                return self.async_abort(reason="discovery_unavailable")
+            entry = self.hass.config_entries.async_get_entry(self.entry_id)
+            if TYPE_CHECKING:
+                assert entry is not None
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data=entry.data
+                | {
+                    CONF_BROKER: discovery[CONF_HOST],
+                    CONF_PORT: discovery[CONF_PORT],
+                    CONF_USERNAME: discovery[CONF_USERNAME],
+                    CONF_PASSWORD: discovery[CONF_PASSWORD],
+                    CONF_USE_UNIX_SOCKET: False,
+                },
+            )
+            return self.async_create_entry(data={})
+
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=probatio.Schema({}),
+            description_placeholders={"broker": self.broker},
         )
 
 
@@ -251,6 +304,10 @@ async def async_create_fix_flow(
             placeholders={
                 key: str(data[key]) for key in ("broker", "expiry", "client_cert_file")
             },
+        )
+    if issue_id == ISSUE_UNIX_SOCKET_UNAVAILABLE:
+        return MQTTUnixSocketUnavailable(
+            entry_id=str(data["entry_id"]), broker=str(data[CONF_HOST])
         )
     entry_id: str = data["entry_id"]  # type: ignore[assignment]
     subentry_id: str = data["subentry_id"]  # type: ignore[assignment]
