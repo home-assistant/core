@@ -523,14 +523,10 @@ class ZoneDevice(IZoneCoordinatorEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temp = _normalize_setpoint(kwargs[ClimateServiceArgument.TEMPERATURE])
-        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
-        if hvac_mode is not None:
-            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
-        # Setting the temperature also selects auto, so any other mode goes last.
-        await self._async_run_and_update(self._zone.set_temp_setpoint(temp))
-        if hvac_mode not in (None, HVACMode.HEAT_COOL):
-            await self.async_set_hvac_mode(hvac_mode)
+        # Any hvac_mode is ignored: a zone only has a target temperature in auto.
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
+            temp = _normalize_setpoint(temp)
+            await self._async_run_and_update(self._zone.set_temp_setpoint(temp))
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
