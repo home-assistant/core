@@ -541,7 +541,7 @@ class LinkUserView(HomeAssistantView):
         if linked_user != user:
             try:
                 await hass.auth.async_link_user(user, entry.credentials)
-            except StaleCredentialsError:
+            except DuplicateCredentialsError, StaleCredentialsError:
                 return self.json_message(
                     "Invalid code", status_code=HTTPStatus.BAD_REQUEST
                 )

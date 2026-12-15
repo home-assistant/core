@@ -108,6 +108,19 @@ class Data:
         assert self._data is not None
         return self._data["users"]
 
+    @callback
+    def async_get_login(self, username: str) -> dict[str, str] | None:
+        """Return the stored login that a username is checked against."""
+        username = self.normalize_username(username)
+        found = None
+
+        # The last match, like validate_login.
+        for user in self.users:
+            if self.normalize_username(user["username"]) == username:
+                found = user
+
+        return found
+
     def validate_login(self, username: str, password: str) -> None:
         """Validate a username and password.
 
@@ -300,9 +313,17 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
+        login = self.data.async_get_login(username)
+        stored = None if login is None else dict(login)
+
         await self.hass.async_add_executor_job(
             self.data.validate_login, username, password
         )
+
+        # The login may have been removed, renamed or replaced while it was checked.
+        current = self.data.async_get_login(username)
+        if current is not login or current != stored:
+            raise InvalidAuth
 
     async def async_add_auth(self, username: str, password: str) -> None:
         """Call add_auth on data."""
@@ -381,11 +402,7 @@ class HassAuthProvider(AuthProvider):
         if self.data is None:
             return False
 
-        username = self.data.normalize_username(credentials.data["username"])
-        return any(
-            self.data.normalize_username(user["username"]) == username
-            for user in self.data.users
-        )
+        return self.data.async_get_login(credentials.data["username"]) is not None
 
     @override
     async def async_will_remove_credentials(self, credentials: Credentials) -> None:

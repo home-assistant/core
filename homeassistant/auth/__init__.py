@@ -363,13 +363,19 @@ class AuthManager:
         if linked_user is not None:
             raise ValueError("Credential is already linked to a user")
 
-        # The login may have been removed or renamed since it was checked.
         if (
             credentials.is_new
             and (provider := self._async_get_auth_provider(credentials)) is not None
-            and not provider.async_login_exists(credentials)
         ):
-            raise StaleCredentialsError
+            # The login may have been created again, with its own credentials.
+            if any(
+                stored.data == credentials.data
+                for stored in await provider.async_credentials()
+            ):
+                raise DuplicateCredentialsError
+            # The login may have been removed or renamed since it was checked.
+            if not provider.async_login_exists(credentials):
+                raise StaleCredentialsError
 
         await self._store.async_link_user(user, credentials)
 
