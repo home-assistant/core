@@ -2,7 +2,6 @@
 
 import asyncio
 import datetime as dt
-from functools import cache
 import logging
 import socket
 import ssl
@@ -10,7 +9,12 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
-from homeassistant.util.ssl import create_client_context, get_default_context
+from homeassistant.util.ssl import (
+    SSL_ALPN_HTTP11,
+    SSLCipherList,
+    client_context,
+    get_default_context,
+)
 
 from .const import TIMEOUT
 from .errors import (
@@ -23,25 +27,6 @@ from .errors import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-# Fallback for devices (printers, NAS, embedded web servers) that only offer
-# TLS 1.2 with static-RSA key exchange, which recent OpenSSL no longer enables
-# by default. Certificate verification stays fully enabled; only the cipher
-# list is widened, and only after a normal handshake has failed. This
-# integration reads nothing but the certificate's expiry date.
-_LEGACY_RSA_CIPHERS = "DEFAULT:AES256-GCM-SHA384:AES128-GCM-SHA256"
-
-
-@cache
-def _get_legacy_rsa_context() -> ssl.SSLContext:
-    """Return a client context that also allows static-RSA cipher suites.
-
-    Creating an SSL context loads CA certificates, which is blocking I/O, so
-    this must be called in the executor. The context is cached and reused.
-    """
-    context = create_client_context()
-    context.set_ciphers(_LEGACY_RSA_CIPHERS)
-    return context
 
 
 async def _async_fetch_cert(
@@ -79,12 +64,16 @@ async def async_get_cert(
         raise
     except ssl.SSLError as err:
         _LOGGER.debug(
-            "TLS handshake with %s:%s failed (%s), retrying with static-RSA ciphers",
+            "TLS handshake with %s:%s failed (%s), retrying with intermediate ciphers",
             host,
             port,
             err,
         )
-        context = await hass.async_add_executor_job(_get_legacy_rsa_context)
+        # Some devices (printers, NAS, embedded web servers) only offer TLS 1.2
+        # with static-RSA key exchange, which current OpenSSL does not enable
+        # by default. The intermediate profile includes those suites.
+        # Certificate verification stays enabled; only the cipher list differs.
+        context = client_context(SSLCipherList.INTERMEDIATE, SSL_ALPN_HTTP11)
         return await _async_fetch_cert(hass, host, port, context)
 
 
