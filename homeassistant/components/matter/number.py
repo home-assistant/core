@@ -39,6 +39,9 @@ from .models import MatterDiscoverySchema
 # data_model/1.4/clusters/Thermostat.xml vs. data_model/1.3/clusters/Thermostat.xml)
 THERMOSTAT_EXTENDED_CALIBRATION_REVISION = 7
 
+# Default of the Thermostat MinSetpointDeadBand attribute, in 0.1 °C
+DEFAULT_MIN_SETPOINT_DEAD_BAND = 25
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -199,6 +202,11 @@ class MatterThermostatSetpointNumberEntityDescription(
     # Used when min_attribute/max_attribute isn't reported
     abs_min_attribute: type[ClusterAttributeDescriptor]
     abs_max_attribute: type[ClusterAttributeDescriptor]
+    # With the AutoMode feature, the heating setpoint stays at least
+    # MinSetpointDeadBand below the cooling setpoint of the same pair
+    paired_setpoint_attribute: type[ClusterAttributeDescriptor]
+    # True when paired_setpoint_attribute is the cooling setpoint, above this one
+    paired_setpoint_above: bool
 
 
 class MatterThermostatSetpointNumber(MatterRangeNumber):
@@ -207,7 +215,8 @@ class MatterThermostatSetpointNumber(MatterRangeNumber):
     In the Matter Thermostat cluster, the Min/Max...SetpointLimit attributes
     are optional, defaulting to the Abs...SetpointLimit attributes, which are
     also optional and default to fixed values (native_min_value and
-    native_max_value).
+    native_max_value). With the AutoMode feature, the thermostat also rejects
+    a heating setpoint less than MinSetpointDeadBand below the cooling one.
     """
 
     entity_description: MatterThermostatSetpointNumberEntityDescription
@@ -243,6 +252,36 @@ class MatterThermostatSetpointNumber(MatterRangeNumber):
             is not None
         ):
             self._attr_native_max_value = description.format_max_value(abs_max)
+        self._apply_dead_band()
+
+    @callback
+    def _apply_dead_band(self) -> None:
+        """Keep the setpoint MinSetpointDeadBand away from the other of its pair."""
+        description = self.entity_description
+        feature_map = self.get_matter_attribute_value(
+            clusters.Thermostat.Attributes.FeatureMap
+        )
+        if not feature_map or not (
+            feature_map & clusters.Thermostat.Bitmaps.Feature.kAutoMode
+        ):
+            return
+        paired = self.get_matter_attribute_value(description.paired_setpoint_attribute)
+        if paired is None:
+            return
+        dead_band = self.get_matter_attribute_value(
+            clusters.Thermostat.Attributes.MinSetpointDeadBand
+        )
+        if dead_band is None:
+            dead_band = DEFAULT_MIN_SETPOINT_DEAD_BAND
+        min_value = self.native_min_value
+        max_value = self.native_max_value
+        # MinSetpointDeadBand is in 0.1 °C, the setpoints in 0.01 °C
+        if description.paired_setpoint_above:
+            limit = (paired - dead_band * 10) / 100
+            self._attr_native_max_value = max(min_value, min(max_value, limit))
+        else:
+            limit = (paired + dead_band * 10) / 100
+            self._attr_native_min_value = min(max_value, max(min_value, limit))
 
 
 class MatterStartUpColorTemperatureNumber(MatterRangeNumber):
@@ -477,6 +516,8 @@ DISCOVERY_SCHEMAS = [
             max_attribute=clusters.Thermostat.Attributes.MaxHeatSetpointLimit,
             abs_min_attribute=clusters.Thermostat.Attributes.AbsMinHeatSetpointLimit,
             abs_max_attribute=clusters.Thermostat.Attributes.AbsMaxHeatSetpointLimit,
+            paired_setpoint_attribute=clusters.Thermostat.Attributes.UnoccupiedCoolingSetpoint,
+            paired_setpoint_above=True,
             # Spec defaults for AbsMinHeatSetpointLimit and AbsMaxHeatSetpointLimit
             native_min_value=7.0,
             native_max_value=30.0,
@@ -491,6 +532,8 @@ DISCOVERY_SCHEMAS = [
             clusters.Thermostat.Attributes.MaxHeatSetpointLimit,
             clusters.Thermostat.Attributes.AbsMinHeatSetpointLimit,
             clusters.Thermostat.Attributes.AbsMaxHeatSetpointLimit,
+            clusters.Thermostat.Attributes.UnoccupiedCoolingSetpoint,
+            clusters.Thermostat.Attributes.MinSetpointDeadBand,
         ),
         featuremap_contains=(
             clusters.Thermostat.Bitmaps.Feature.kOccupancy
@@ -513,6 +556,8 @@ DISCOVERY_SCHEMAS = [
             max_attribute=clusters.Thermostat.Attributes.MaxCoolSetpointLimit,
             abs_min_attribute=clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit,
             abs_max_attribute=clusters.Thermostat.Attributes.AbsMaxCoolSetpointLimit,
+            paired_setpoint_attribute=clusters.Thermostat.Attributes.UnoccupiedHeatingSetpoint,
+            paired_setpoint_above=False,
             # Spec defaults for AbsMinCoolSetpointLimit and AbsMaxCoolSetpointLimit
             native_min_value=16.0,
             native_max_value=32.0,
@@ -526,6 +571,8 @@ DISCOVERY_SCHEMAS = [
             clusters.Thermostat.Attributes.MaxCoolSetpointLimit,
             clusters.Thermostat.Attributes.AbsMinCoolSetpointLimit,
             clusters.Thermostat.Attributes.AbsMaxCoolSetpointLimit,
+            clusters.Thermostat.Attributes.UnoccupiedHeatingSetpoint,
+            clusters.Thermostat.Attributes.MinSetpointDeadBand,
         ),
         featuremap_contains=(
             clusters.Thermostat.Bitmaps.Feature.kOccupancy

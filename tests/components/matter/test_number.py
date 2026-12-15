@@ -32,6 +32,9 @@ UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID = (
 UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID = (
     "number.mock_thermostat_unoccupied_cooling_setpoint"
 )
+# The mock thermostat's FeatureMap (423) without AutoMode (32), so the
+# MinSetpointDeadBand doesn't narrow the limits
+NO_AUTO_FEATURE_MAP = {"1/513/65532": 391}
 
 
 @pytest.fixture
@@ -539,42 +542,46 @@ async def test_thermostat_unoccupied_setpoint(
     ("attributes", "entity_id", "expected_min", "expected_max"),
     [
         pytest.param(
-            {"1/513/21": 1000, "1/513/22": 2500},
+            NO_AUTO_FEATURE_MAP | {"1/513/21": 1000, "1/513/22": 2500},
             UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID,
             10.0,
             25.0,
             id="heating_setpoint_limits",
         ),
         pytest.param(
-            {"1/513/21": None, "1/513/22": None, "1/513/3": 500, "1/513/4": 3500},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/21": None, "1/513/22": None, "1/513/3": 500, "1/513/4": 3500},
             UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID,
             5.0,
             35.0,
             id="heating_absolute_limits",
         ),
         pytest.param(
-            {"1/513/21": None, "1/513/22": None, "1/513/3": None, "1/513/4": None},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/21": None, "1/513/22": None, "1/513/3": None, "1/513/4": None},
             UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID,
             7.0,
             30.0,
             id="heating_spec_defaults",
         ),
         pytest.param(
-            {"1/513/23": 1800, "1/513/24": 3000},
+            NO_AUTO_FEATURE_MAP | {"1/513/23": 1800, "1/513/24": 3000},
             UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID,
             18.0,
             30.0,
             id="cooling_setpoint_limits",
         ),
         pytest.param(
-            {"1/513/23": None, "1/513/24": None, "1/513/5": 1500, "1/513/6": 3500},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/23": None, "1/513/24": None, "1/513/5": 1500, "1/513/6": 3500},
             UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID,
             15.0,
             35.0,
             id="cooling_absolute_limits",
         ),
         pytest.param(
-            {"1/513/23": None, "1/513/24": None, "1/513/5": None, "1/513/6": None},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/23": None, "1/513/24": None, "1/513/5": None, "1/513/6": None},
             UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID,
             16.0,
             32.0,
@@ -601,7 +608,8 @@ async def test_thermostat_unoccupied_setpoint_limits(
     ("attributes", "entity_id", "limit_ids", "abs_limit_ids", "expected"),
     [
         pytest.param(
-            {"1/513/21": 1000, "1/513/22": 2500, "1/513/3": 500, "1/513/4": 3500},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/21": 1000, "1/513/22": 2500, "1/513/3": 500, "1/513/4": 3500},
             UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID,
             (21, 22),
             (3, 4),
@@ -609,7 +617,8 @@ async def test_thermostat_unoccupied_setpoint_limits(
             id="heating",
         ),
         pytest.param(
-            {"1/513/23": 1800, "1/513/24": 3000, "1/513/5": 1500, "1/513/6": 3500},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/23": 1800, "1/513/24": 3000, "1/513/5": 1500, "1/513/6": 3500},
             UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID,
             (23, 24),
             (5, 6),
@@ -653,14 +662,16 @@ async def test_thermostat_unoccupied_setpoint_limits_removed(
     ("attributes", "entity_id", "expected_min", "expected_max"),
     [
         pytest.param(
-            {"1/513/21": None, "1/513/22": None, "1/513/3": None, "1/513/4": None},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/21": None, "1/513/22": None, "1/513/3": None, "1/513/4": None},
             UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID,
             44.6,
             86.0,
             id="heating",
         ),
         pytest.param(
-            {"1/513/23": None, "1/513/24": None, "1/513/5": None, "1/513/6": None},
+            NO_AUTO_FEATURE_MAP
+            | {"1/513/23": None, "1/513/24": None, "1/513/5": None, "1/513/6": None},
             UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID,
             60.8,
             89.6,
@@ -802,6 +813,77 @@ async def test_thermostat_unoccupied_setpoint_fahrenheit_step(
     state = hass.states.get(entity_id)
     assert state
     assert (float(state.state) - before) * direction > 0
+
+
+@pytest.mark.parametrize(
+    ("attributes", "heating", "cooling"),
+    [
+        pytest.param({}, (7.0, 23.5), (18.5, 32.0), id="fixture_dead_band"),
+        pytest.param({"1/513/25": 10}, (7.0, 25.0), (17.0, 32.0), id="dead_band_1C"),
+        pytest.param({"1/513/25": None}, (7.0, 23.5), (18.5, 32.0), id="default"),
+        pytest.param(
+            {"1/513/19": 3300, "1/513/20": 600},
+            (7.0, 30.0),
+            (16.0, 32.0),
+            id="outside_limits",
+        ),
+        pytest.param(
+            {"1/513/19": 900, "1/513/20": 3100},
+            (7.0, 7.0),
+            (32.0, 32.0),
+            id="within_dead_band_of_limits",
+        ),
+        pytest.param(NO_AUTO_FEATURE_MAP, (7.0, 30.0), (16.0, 32.0), id="no_auto"),
+    ],
+)
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+@pytest.mark.usefixtures("matter_node")
+async def test_thermostat_unoccupied_setpoint_dead_band(
+    hass: HomeAssistant,
+    heating: tuple[float, float],
+    cooling: tuple[float, float],
+) -> None:
+    """Test AutoMode keeps the unoccupied setpoints MinSetpointDeadBand apart."""
+    # The fixture's unoccupied cooling setpoint is 26 °C, heating 16 °C,
+    # MinSetpointDeadBand 2.5 °C, and the limits the spec defaults
+    for entity_id, expected in (
+        (UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID, heating),
+        (UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID, cooling),
+    ):
+        state = hass.states.get(entity_id)
+        assert state
+        assert (state.attributes["min"], state.attributes["max"]) == expected
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [{"1/513/21": None, "1/513/22": None, "1/513/23": None, "1/513/24": None}],
+)
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+async def test_thermostat_unoccupied_setpoint_dead_band_follows(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the dead band limits follow the other setpoint and the dead band."""
+    set_node_attribute(matter_node, 1, 513, 19, 2400)
+    set_node_attribute(matter_node, 1, 513, 20, 1900)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID)
+    assert state
+    assert state.attributes["max"] == 21.5
+    state = hass.states.get(UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID)
+    assert state
+    assert state.attributes["min"] == 21.5
+
+    set_node_attribute(matter_node, 1, 513, 25, 5)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID)
+    assert state
+    assert state.attributes["max"] == 23.5
+    state = hass.states.get(UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID)
+    assert state
+    assert state.attributes["min"] == 19.5
 
 
 # The fixture's FeatureMap is 423: Heating (1), Cooling (2) and Occupancy (4)
