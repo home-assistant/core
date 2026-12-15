@@ -10090,9 +10090,9 @@
     'labels': set({
     }),
     'manufacturer': 'Tuya',
-    'model': 'Thermostat',
+    'model': '复制-Thermostat',
     'model_id': 'sk7zm4kmk7fdegzu',
-    'name': 'Test thermostat',
+    'name': '复制-Thermostat',
     'name_by_user': None,
     'serial_number': None,
     'sw_version': None,

@@ -1,10 +1,20 @@
 {
-  "name": "Test thermostat",
-  "product_name": "Thermostat",
+  "name": "复制-Thermostat",
+  "product_name": "复制-Thermostat",
   "category": "wk",
   "product_id": "sk7zm4kmk7fdegzu",
   "online": true,
   "mqtt_connected": true,
+  "endpoint": "https://apigw.tuyacn.com",
+  "disabled_by": null,
+  "disabled_polling": false,
+  "sub": false,
+  "time_zone": "+08:00",
+  "active_time": "2026-12-11T01:31:07+00:00",
+  "create_time": "2026-12-11T01:31:07+00:00",
+  "update_time": "2026-12-11T01:31:07+00:00",
+  "set_up": true,
+  "support_local": true,
   "function": {
     "switch": {
       "type": "Boolean",
