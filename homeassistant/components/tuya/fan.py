@@ -53,21 +53,22 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up tuya fan dynamically through tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered tuya fan."""
         entities: list[TuyaFanEntity] = []
         for device_id in device_ids:
-            device = entry.runtime_data.devices[device_id]
+            device = listener.devices[device_id]
             if (description := FANS.get(device.category)) and (
                 definition := get_default_definition(device)
             ):
                 entities.append(TuyaFanEntity(device, manager, description, definition))
         async_add_entities(entities)
 
-    async_discover_device([*entry.runtime_data.devices])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)

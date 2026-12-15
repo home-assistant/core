@@ -553,14 +553,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya number dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya number."""
         entities: list[TuyaNumberEntity] = []
         for device_id in device_ids:
-            device = entry.runtime_data.devices[device_id]
+            device = listener.devices[device_id]
             if descriptions := NUMBERS.get(device.category):
                 parent_device_id = dr.async_get_device_id_by_identifier(
                     hass, (DOMAIN, device.id), config_entry_id=entry.entry_id
@@ -581,7 +582,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*entry.runtime_data.devices])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
