@@ -63,6 +63,39 @@ class DownloadFailedError(MarketplaceError):
         self.timed_out = timed_out
 
 
+class RepositoryManifestUnreadableError(MarketplaceError):
+    """For a hacs.json that could not be downloaded or is not a JSON object.
+
+    Not for a version without one, that hacs.json is known to be missing.
+    """
+
+    def __init__(
+        self,
+        repository: str,
+        version: str | None,
+        failure: DownloadFailedError | None = None,
+    ) -> None:
+        """Initialize the exception, without a failure the content is not valid."""
+        placeholders = {"repository": repository, "version": str(version)}
+        if failure is None:
+            translation_key = "version_repository_manifest_invalid"
+        elif failure.status is not None:
+            translation_key = "version_repository_manifest_status"
+            placeholders |= {"url": failure.url, "status": str(failure.status)}
+        elif failure.timed_out:
+            translation_key = "version_repository_manifest_timeout"
+            placeholders["url"] = failure.url
+        else:
+            translation_key = "version_repository_manifest_unreachable"
+            placeholders["url"] = failure.url
+
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders=placeholders,
+        )
+
+
 class ReplacesBuiltInNotConfirmedError(MarketplaceError):
     """For a first install over a built-in integration that was not confirmed."""
 
