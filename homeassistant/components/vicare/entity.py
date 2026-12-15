@@ -1,7 +1,7 @@
 """Entities for the ViCare integration."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from functools import partial
 import logging
 from typing import override
@@ -16,7 +16,6 @@ from PyViCare.PyViCareUtils import (
     PyViCareDeviceCommunicationError,
     PyViCareInternalServerError,
     PyViCareInvalidDataError,
-    PyViCareNotSupportedFeatureError,
     PyViCareRateLimitError,
 )
 from requests.exceptions import ConnectionError as RequestConnectionError
@@ -29,7 +28,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, VIESSMANN_DEVELOPER_PORTAL
 from .coordinator import ViCareCoordinator
 from .types import ViCareDevice
-from .utils import get_device_identifier
+from .utils import get_device_identifier, get_device_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,10 +73,7 @@ class ViCareEntity(Entity):
             )
         elif isinstance(component, PyViCareHeatingCircuit):
             circuit_identifiers = {(DOMAIN, f"{identifier}_circuit_{component.id}")}
-            circuit_name = None
-            with suppress(PyViCareNotSupportedFeatureError):
-                circuit_name = component.getName()
-            if circuit_name:  # named in the ViCare app
+            if circuit_name := get_device_name(component):  # named in the ViCare app
                 self._child_device_info = partial(
                     ChildDeviceInfo, identifiers=circuit_identifiers, name=circuit_name
                 )
