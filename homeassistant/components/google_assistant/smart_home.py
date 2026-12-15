@@ -39,7 +39,17 @@ from .const import (
 from .data_redaction import async_redact_msg
 from .error import SmartHomeError
 from .helpers import GoogleEntity, RequestData, async_get_entities
-from .trait import TemperatureSettingTrait
+from .trait import (
+    COMMAND_BRIGHTNESS_ABSOLUTE,
+    COMMAND_COLOR_ABSOLUTE,
+    COMMAND_LOCK_UNLOCK,
+    COMMAND_ON_OFF,
+    COMMAND_OPEN_CLOSE,
+    COMMAND_SET_FAN_SPEED,
+    COMMAND_THERMOSTAT_SET_MODE,
+    COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT,
+    TemperatureSettingTrait,
+)
 
 EXECUTE_LIMIT = 2  # Wait 2 seconds for execute to finish
 EXECUTE_STATE_TIMEOUT = 1  # Wait up to 1 second for the device to report back
@@ -204,11 +214,6 @@ async def async_devices_query_response(hass, config, payload_devices):
     return {"devices": devices}
 
 
-def _state_signature(state: State) -> tuple[str, dict[str, Any]]:
-    """Return the parts of a state that end up in an EXECUTE response."""
-    return (state.state, state.attributes)
-
-
 def _expected_state(
     command_payload: dict[str, Any], state: State
 ) -> list[tuple[str, Any]] | None:
@@ -216,28 +221,23 @@ def _expected_state(
 
     Returns a list of (kind, value) pairs; several commands for one entity are
     merged by kind (last command wins), so e.g. OnOff + Brightness both apply.
+    Returns None for a command without a state expectation, which is not
+    awaited.
     """
     command = command_payload.get("command")
     params = command_payload.get("params") or {}
 
-    if command == "action.devices.commands.GetCameraStream":
-        # Starting the stream reports its URL, not a new entity state.
-        return []
-
-    if command == "action.devices.commands.OnOff" and "on" in params:
+    if command == COMMAND_ON_OFF and "on" in params:
         return [("on_off", bool(params["on"]))]
 
-    if (
-        command == "action.devices.commands.BrightnessAbsolute"
-        and "brightness" in params
-    ):
+    if command == COMMAND_BRIGHTNESS_ABSOLUTE and "brightness" in params:
         brightness = int(params["brightness"])
         # Brightness 0 turns the light off and clears the brightness attribute.
         if brightness == 0:
             return [("on_off", False)]
         return [("brightness", brightness), ("on_off", True)]
 
-    if command == "action.devices.commands.ColorAbsolute":
+    if command == COMMAND_COLOR_ABSOLUTE:
         color = params.get("color") or {}
         expected: list[tuple[str, Any]] = []
         if "temperature" in color:
@@ -263,16 +263,13 @@ def _expected_state(
         expected.append(("on_off", True))
         return expected
 
-    if command == "action.devices.commands.LockUnlock" and "lock" in params:
+    if command == COMMAND_LOCK_UNLOCK and "lock" in params:
         return [("locked", bool(params["lock"]))]
 
-    if command == "action.devices.commands.OpenClose" and "openPercent" in params:
+    if command == COMMAND_OPEN_CLOSE and "openPercent" in params:
         return [("position", int(params["openPercent"]))]
 
-    if (
-        command == "action.devices.commands.ThermostatSetMode"
-        and "thermostatMode" in params
-    ):
+    if command == COMMAND_THERMOSTAT_SET_MODE and "thermostatMode" in params:
         mode = params["thermostatMode"]
         if mode == "on":
             return [("on_off", True)]
@@ -285,18 +282,17 @@ def _expected_state(
         return [("hvac_mode", hvac_mode)]
 
     if (
-        command == "action.devices.commands.ThermostatTemperatureSetpoint"
+        command == COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT
         and "thermostatTemperatureSetpoint" in params
     ):
         return [("setpoint", float(params["thermostatTemperatureSetpoint"]))]
 
-    if command == "action.devices.commands.SetFanSpeed":
+    if command == COMMAND_SET_FAN_SPEED:
         if state.domain == "climate" and (fan_mode := params.get("fanSpeed")):
             return [("fan_mode", fan_mode)]
         if state.domain == "fan" and (percentage := params.get("fanSpeedPercent")):
             return [("fan_percentage", int(percentage))]
-        # Ordered speed names need the entity's percentage step, so fall back to
-        # any state change.
+        # Ordered speed names are converted using the entity's percentage step.
 
     return None
 
@@ -311,11 +307,23 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
 
     if kind == "brightness":
         brightness = state.attributes.get("brightness")
-        return brightness is not None and round(brightness / 255 * 100) == value
+        # Z-Wave reports brightness through a 0-99 scale, so allow 1 % off.
+        return (
+            brightness is not None and abs(round(brightness / 255 * 100) - value) <= 1
+        )
 
     if kind == "color_temp":
         temp = state.attributes.get("color_temp_kelvin")
-        return temp is not None and abs(temp - value) <= 1
+        if not temp:
+            return False
+        # Mired-based devices round trip Kelvin through whole mireds.
+        return (
+            abs(
+                color_util.color_temperature_kelvin_to_mired(temp)
+                - color_util.color_temperature_kelvin_to_mired(value)
+            )
+            <= 1
+        )
 
     if kind == "color_hs":
         # hs_color is derived in non-color modes too, but only a color mode is
@@ -362,7 +370,12 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
         return state.attributes.get("fan_mode") == value
 
     if kind == "fan_percentage":
-        return state.attributes.get("percentage") == value
+        percentage = state.attributes.get("percentage")
+        if percentage is None:
+            return False
+        # Fans snap the requested speed to their percentage step.
+        step = state.attributes.get("percentage_step") or 1
+        return abs(percentage - value) <= step
 
     return False
 
@@ -391,31 +404,24 @@ def _merge_expectation(expected: dict[str, Any], result: list[tuple[str, Any]]) 
         expected[kind] = value
 
 
-def _expected_states(
-    state: State, executions: list[Any]
-) -> tuple[dict[str, Any], bool]:
+def _expected_states(state: State, executions: list[Any]) -> dict[str, Any]:
     """Merge expectations of all commands, last command wins per dimension."""
     expected: dict[str, Any] = {}
-    unmapped = False
     for execution in executions:
-        if (result := _expected_state(execution, state)) is None:
-            unmapped = True
-            continue
-        _merge_expectation(expected, result)
-    return expected, unmapped
+        if (result := _expected_state(execution, state)) is not None:
+            _merge_expectation(expected, result)
+    return expected
 
 
 async def _async_confirm_state(
     entity: GoogleEntity, executions: list[Any], deadline: float
 ) -> None:
-    """Wait for the entity to report the executed commands.
+    """Wait for the entity to report the expected state of the commands.
 
     Integrations that are not optimistic (Zigbee, Z-Wave, ...) only update the
     state machine when the device reports back, which happens after the service
     call returns. The EXECUTE response must contain the new state, so wait for
     the reports instead of serializing the state from before the commands.
-
-    Fixes https://github.com/home-assistant/core/issues/89521
     """
     hass = entity.hass
     timeout = min(EXECUTE_STATE_TIMEOUT, deadline - asyncio.get_running_loop().time())
@@ -423,19 +429,10 @@ async def _async_confirm_state(
     if current is None or timeout <= 0:
         return
 
-    # entity.state is the snapshot from before the commands ran.
-    before = entity.state
-    before_sig = _state_signature(before)
-    expected, unmapped = _expected_states(before, executions)
-    pending = {
-        kind: value
-        for kind, value in expected.items()
-        if not _state_matches(current, (kind, value))
-    }
-    if not pending and not unmapped:
-        return
-    if unmapped and not pending and _state_signature(current) != before_sig:
-        # A blocking service call already updated the state machine.
+    expected = _expected_states(entity.state, executions)
+    if not expected or all(
+        _state_matches(current, (kind, value)) for kind, value in expected.items()
+    ):
         return
 
     done = asyncio.Event()
@@ -449,8 +446,6 @@ async def _async_confirm_state(
         if not all(
             _state_matches(new_state, (kind, value)) for kind, value in expected.items()
         ):
-            return
-        if unmapped and _state_signature(new_state) == before_sig:
             return
         done.set()
 

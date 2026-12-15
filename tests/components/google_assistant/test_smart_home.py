@@ -830,7 +830,7 @@ async def test_execute_times_out(
 
 
 @pytest.fixture
-async def ceiling_light_off(hass: HomeAssistant, light_only) -> None:
+async def ceiling_light_off(hass: HomeAssistant, light_only: None) -> None:
     """Set up the demo lights with the ceiling light off."""
     await async_setup_component(hass, "homeassistant", {})
     await async_setup_component(hass, "light", {"light": {"platform": "demo"}})
@@ -842,9 +842,10 @@ async def ceiling_light_off(hass: HomeAssistant, light_only) -> None:
     await hass.async_block_till_done()
 
 
+@pytest.mark.usefixtures("ceiling_light_off")
 @pytest.mark.parametrize("should_report_state", [False, True])
 async def test_execute_waits_for_state_report(
-    hass: HomeAssistant, ceiling_light_off, should_report_state
+    hass: HomeAssistant, should_report_state: bool
 ) -> None:
     """EXECUTE returns the state reported after the command was executed."""
     orig_turn_on = DemoLight.async_turn_on
@@ -892,9 +893,10 @@ async def test_execute_waits_for_state_report(
     assert result["payload"]["commands"][0]["states"]["on"] is True
 
 
+@pytest.mark.usefixtures("ceiling_light_off")
 @pytest.mark.parametrize("should_report_state", [False, True])
 async def test_execute_survives_silent_device(
-    hass: HomeAssistant, ceiling_light_off, should_report_state
+    hass: HomeAssistant, should_report_state: bool
 ) -> None:
     """EXECUTE does not hang when the device never reports its new state."""
     with (
@@ -934,8 +936,98 @@ async def test_execute_survives_silent_device(
     assert result["payload"]["commands"][0]["states"]["on"] is False
 
 
+@pytest.mark.usefixtures("ceiling_light_off")
+@pytest.mark.parametrize(
+    ("execution", "reported_attributes", "state_path", "expected_state"),
+    [
+        pytest.param(
+            {
+                "command": "action.devices.commands.ColorAbsolute",
+                "params": {"color": {"temperature": 2700}},
+            },
+            {
+                "color_mode": "color_temp",
+                "color_temp_kelvin": 2702,
+                "brightness": 255,
+                "supported_color_modes": ["color_temp"],
+            },
+            ("color", "temperatureK"),
+            2702,
+            id="color_temperature_mired_rounding",
+        ),
+        pytest.param(
+            {
+                "command": "action.devices.commands.BrightnessAbsolute",
+                "params": {"brightness": 50},
+            },
+            {
+                "color_mode": "brightness",
+                "brightness": 129,
+                "supported_color_modes": ["brightness"],
+            },
+            ("brightness",),
+            51,
+            id="brightness_zwave_rounding",
+        ),
+    ],
+)
+async def test_execute_accepts_device_rounding(
+    hass: HomeAssistant,
+    execution: dict[str, Any],
+    reported_attributes: dict[str, Any],
+    state_path: tuple[str, ...],
+    expected_state: Any,
+) -> None:
+    """EXECUTE accepts a device that reports a rounded value."""
+
+    async def reported_turn_on(self, **kwargs) -> None:
+        """Report the rounded value after the service call has returned."""
+
+        async def _report() -> None:
+            await asyncio.sleep(0.05)
+            hass.states.async_set("light.ceiling_lights", "on", reported_attributes)
+
+        hass.async_create_task(_report())
+
+    started = asyncio.get_running_loop().time()
+    with (
+        patch.object(DemoLight, "async_turn_on", reported_turn_on),
+        patch.object(sh, "EXECUTE_STATE_TIMEOUT", 5),
+    ):
+        result = await sh.async_handle_message(
+            hass,
+            MockConfig(should_report_state=False),
+            None,
+            None,
+            {
+                "requestId": REQ_ID,
+                "inputs": [
+                    {
+                        "intent": "action.devices.EXECUTE",
+                        "payload": {
+                            "commands": [
+                                {
+                                    "devices": [{"id": "light.ceiling_lights"}],
+                                    "execution": [execution],
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+            const.SOURCE_CLOUD,
+        )
+
+    states: Any = result["payload"]["commands"][0]["states"]
+    for key in state_path:
+        states = states[key]
+    assert states == expected_state
+    assert asyncio.get_running_loop().time() - started < 1
+
+
+@pytest.mark.usefixtures("ceiling_light_off")
 async def test_execute_keeps_error_when_confirmation_hits_deadline(
-    hass: HomeAssistant, ceiling_light_off
+    hass: HomeAssistant,
 ) -> None:
     """A command error is reported when another entity's confirmation waits."""
     hass.states.async_set(
@@ -1022,7 +1114,7 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
                 "command": "action.devices.commands.GetCameraStream",
                 "params": {"StreamToChromecast": True},
             },
-            [],
+            None,
             id="camera_stream_changes_no_state",
         ),
         pytest.param(
@@ -1242,6 +1334,36 @@ def test_expected_state(
             id="color_temp_differs",
         ),
         pytest.param(
+            State("light.test", "on", {"color_temp_kelvin": 2702}),
+            ("color_temp", 2700),
+            True,
+            id="color_temp_mired_rounding",
+        ),
+        pytest.param(
+            State("light.test", "on", {"color_temp_kelvin": 6535}),
+            ("color_temp", 6500),
+            True,
+            id="color_temp_mired_rounding_at_the_top",
+        ),
+        pytest.param(
+            State("light.test", "on", {"color_temp_kelvin": 0}),
+            ("color_temp", 2700),
+            False,
+            id="color_temp_zero",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 129}),
+            ("brightness", 50),
+            True,
+            id="brightness_zwave_rounding",
+        ),
+        pytest.param(
+            State("light.test", "on", {"brightness": 135}),
+            ("brightness", 50),
+            False,
+            id="brightness_off_by_two",
+        ),
+        pytest.param(
             State("light.test", "on", {"color_mode": "hs", "hs_color": (30, 80)}),
             ("color_hs", (32, 82)),
             True,
@@ -1353,6 +1475,18 @@ def test_expected_state(
             id="fan_percentage_differs",
         ),
         pytest.param(
+            State("fan.test", "on", {"percentage": 70, "percentage_step": 10}),
+            ("fan_percentage", 66),
+            True,
+            id="fan_percentage_snaps_to_step",
+        ),
+        pytest.param(
+            State("fan.test", "on", {"percentage": None}),
+            ("fan_percentage", 66),
+            False,
+            id="fan_percentage_without_a_speed",
+        ),
+        pytest.param(
             State("light.test", "on"), ("not-a-dimension", 1), False, id="unknown_kind"
         ),
     ],
@@ -1379,7 +1513,7 @@ async def test_confirm_state_skips_used_up_deadline(
 
 
 @pytest.mark.parametrize(
-    ("state", "executions", "expected", "unmapped"),
+    ("state", "executions", "expected"),
     [
         pytest.param(
             State("climate.test", "heat"),
@@ -1394,7 +1528,6 @@ async def test_confirm_state_skips_used_up_deadline(
                 },
             ],
             {"on_off": False},
-            False,
             id="mode_then_off",
         ),
         pytest.param(
@@ -1407,7 +1540,6 @@ async def test_confirm_state_skips_used_up_deadline(
                 {"command": "action.devices.commands.OnOff", "params": {"on": False}},
             ],
             {"on_off": False},
-            False,
             id="brightness_then_off",
         ),
         pytest.param(
@@ -1427,7 +1559,6 @@ async def test_confirm_state_skips_used_up_deadline(
                 },
             ],
             {"brightness": 100, "color_temp": 2700, "on_off": True},
-            False,
             id="hsv_then_color_temperature",
         ),
         pytest.param(
@@ -1443,7 +1574,6 @@ async def test_confirm_state_skips_used_up_deadline(
                 },
             ],
             {"preset": "eco"},
-            False,
             id="mode_then_preset",
         ),
         pytest.param(
@@ -1459,7 +1589,6 @@ async def test_confirm_state_skips_used_up_deadline(
                 },
             ],
             {"hvac_mode": "cool"},
-            False,
             id="preset_then_mode",
         ),
         pytest.param(
@@ -1472,8 +1601,7 @@ async def test_confirm_state_skips_used_up_deadline(
                 {"command": "action.devices.commands.OnOff", "params": {"on": True}},
             ],
             {"on_off": True},
-            False,
-            id="camera_stream_is_mapped",
+            id="camera_stream_is_ignored",
         ),
         pytest.param(
             State("media_player.test", "off"),
@@ -1485,8 +1613,18 @@ async def test_confirm_state_skips_used_up_deadline(
                 },
             ],
             {"on_off": True},
-            True,
             id="mapped_and_unmapped",
+        ),
+        pytest.param(
+            State("camera.test", "idle"),
+            [
+                {
+                    "command": "action.devices.commands.GetCameraStream",
+                    "params": {"StreamToChromecast": True},
+                }
+            ],
+            {},
+            id="command_without_expectation_is_not_awaited",
         ),
     ],
 )
@@ -1494,10 +1632,9 @@ def test_expected_states_supersede_earlier_commands(
     state: State,
     executions: list[dict[str, Any]],
     expected: dict[str, Any],
-    unmapped: bool,
 ) -> None:
     """Test later commands drop the expectations they make unreachable."""
-    assert sh._expected_states(state, executions) == (expected, unmapped)
+    assert sh._expected_states(state, executions) == expected
 
 
 async def test_confirm_state_requires_every_dimension_on_each_report(
@@ -1571,8 +1708,9 @@ async def test_confirm_state_waits_for_pending_dimensions(
     await asyncio.wait_for(task, timeout=1)
 
 
+@pytest.mark.usefixtures("ceiling_light_off")
 async def test_execute_propagates_unexpected_error(
-    hass: HomeAssistant, ceiling_light_off
+    hass: HomeAssistant,
 ) -> None:
     """Test an unexpected error while executing is not reported as success."""
 
