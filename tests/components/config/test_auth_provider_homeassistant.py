@@ -241,16 +241,17 @@ async def test_create_auth_concurrent(
             result["id"]: result
             for result in (await client.receive_json(), await client.receive_json())
         }
-    # Either request can win, depending on which password is hashed first.
-    assert sorted(result["success"] for result in results.values()) == [False, True]
-    failed = next(result for result in results.values() if not result["success"])
-    assert failed["error"]["code"] == "credentials_exist"
-    assert len(user.credentials) == 1
-    (left_out,) = {"test-user2", "test-user3"} - {user.credentials[0].data["username"]}
+    # The first request takes the create lock before the second one arrives.
+    assert results[5]["success"], results[5]
+    assert not results[6]["success"], results[6]
+    assert results[6]["error"]["code"] == "credentials_exist"
+    assert [credential.data["username"] for credential in user.credentials] == [
+        "test-user2"
+    ]
     # The password that lost was never stored, so it couldn't log in meanwhile.
-    assert stored == [user.credentials[0].data["username"]]
+    assert stored == ["test-user2"]
     with pytest.raises(prov_ha.InvalidAuth):
-        await auth_provider.async_validate_login(left_out, "test-pass")
+        await auth_provider.async_validate_login("test-user3", "test-pass")
 
 
 async def test_create_auth_owner_not_owner(
