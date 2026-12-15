@@ -63,6 +63,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaikinConfigEntry) -> No
                 password=entry.data.get(CONF_PASSWORD),
                 ssl_context=client_context_no_verify(),
             )
+            # Optional diagnostic data (heat exchanger, fan, outdoor temperature
+            # while off), only polled if the adapter supports it
+            await device.enable_monitor_data()
         _LOGGER.debug("Connection to %s successful", host)
     except TimeoutError as err:
         _LOGGER.debug("Connection to %s timed out in %s seconds", host, TIMEOUT_SEC)
