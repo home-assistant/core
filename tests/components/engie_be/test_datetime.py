@@ -876,6 +876,7 @@ async def test_relations_poll_without_accounts_keeps_vehicles(
 
 async def test_restart_without_accounts_keeps_vehicle_devices(
     hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
@@ -883,6 +884,7 @@ async def test_restart_without_accounts_keeps_vehicle_devices(
 ) -> None:
     """Test a restart whose first relations response lists no accounts keeps the vehicles."""
     client = mock_engie_client.return_value
+    assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
@@ -897,6 +899,15 @@ async def test_restart_without_accounts_keeps_vehicle_devices(
 
     assert device_registry.async_get(device.id) is not None
     assert entity_registry.async_get(ENTITY_ID) is not None
+
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "The vehicles of your ENGIE account could not be checked. Try again once"
+        " ENGIE Belgium is reachable"
+    )
+    assert device_registry.async_get(device.id) is not None
 
 
 async def test_refresh_during_write_keeps_written_vehicle(

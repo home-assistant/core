@@ -433,7 +433,11 @@ async def async_remove_config_entry_device(
     runtime_data = entry.runtime_data
     if removed_vehicle_ids := vehicle_ids_from_identifiers(device_entry.identifiers):
         vehicles = runtime_data.vehicles
-        if not vehicles.last_update_success or vehicles.data is None:
+        if (
+            not vehicles.last_update_success
+            or vehicles.data is None
+            or not runtime_data.relations.customer_account_numbers
+        ):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="remove_device_vehicles_unknown",
