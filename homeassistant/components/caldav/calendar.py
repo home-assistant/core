@@ -345,13 +345,19 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
                 if event[key]:
                     component.add(key, event[key])
         if not same_times:
-            # Start and end are saved together as sent, so they stay in order
-            for key in (EVENT_START, EVENT_END):
-                value = event[key]
-                if isinstance(value, datetime):
-                    # A TZID time can't tell apart the two hours that repeat
-                    # when clocks go back, UTC can
-                    value = value.astimezone(UTC)
+            start, end = event[EVENT_START], event[EVENT_END]
+            if isinstance(start, datetime):
+                # A TZID time can't tell apart the two hours that repeat
+                # when clocks go back, UTC can
+                start, end = start.astimezone(UTC), end.astimezone(UTC)
+                # Times in order by their wall time can be out of order in
+                # UTC around a clock change
+                if end <= start:
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN, translation_key="end_before_start"
+                    )
+            # Start and end are saved together, so they stay in order
+            for key, value in ((EVENT_START, start), (EVENT_END, end)):
                 series.pop(key)
                 series.add(key, value)
             # DTEND replaces a DURATION

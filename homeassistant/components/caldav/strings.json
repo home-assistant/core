@@ -44,6 +44,9 @@
     }
   },
   "exceptions": {
+    "end_before_start": {
+      "message": "The event would end before it starts because of a clock change"
+    },
     "event_changed": {
       "message": "The event was changed on the CalDAV server in the meantime"
     },

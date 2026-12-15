@@ -2288,6 +2288,41 @@ async def test_update_event_in_repeated_hour(
     stored_event.client.put.assert_not_called()
 
 
+@pytest.mark.parametrize(("tz", "ics"), [(AMERICA_NEW_YORK, SINGLE_ICS)])
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        # The start is in the hour skipped when clocks go forward
+        ("2026-03-08T02:30:00", "2026-03-08T03:00:00"),
+        # In order by wall time, but the start is in the second repeated hour
+        ("2026-11-01T06:30:00+00:00", "2026-11-01T05:45:00+00:00"),
+    ],
+    ids=["skipped_hour", "repeated_hour"],
+)
+@pytest.mark.usefixtures("setup_config_entry")
+async def test_update_event_ends_before_start(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    stored_event: Event,
+    start: str,
+    end: str,
+) -> None:
+    """Test new times that are out of order in UTC are not saved."""
+    response = await _ws_call(
+        hass,
+        hass_ws_client,
+        type="calendar/event/update",
+        uid="single",
+        event={"summary": "Dentist", "dtstart": start, "dtend": end},
+    )
+
+    assert response["error"] == {
+        "code": "failed",
+        "message": "The event would end before it starts because of a clock change",
+    }
+    stored_event.client.put.assert_not_called()
+
+
 UPDATE = {
     "type": "calendar/event/update",
     "event": {
