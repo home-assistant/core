@@ -3039,6 +3039,31 @@ async def test_reconfigure_network_to_socket_suggests_socket(
     )
 
 
+@pytest.mark.usefixtures("mqtt_client_mock", "supervisor")
+async def test_reconfigure_network_to_socket_discovery_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    """Test no socket path is suggested when the app discovery is unavailable."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=ADD_ON_TCP_ENTRY_DATA,
+        version=mqtt.CONFIG_ENTRY_VERSION,
+        minor_version=mqtt.CONFIG_ENTRY_MINOR_VERSION,
+    )
+    config_entry.add_to_hass(hass)
+    addon_manager = MagicMock()
+    addon_manager.async_get_addon_discovery_info = AsyncMock(side_effect=AddonError)
+
+    with patch(
+        "homeassistant.components.mqtt.config_flow.get_addon_manager",
+        return_value=addon_manager,
+    ):
+        result = await async_start_reconfigure_broker_flow(hass, config_entry, "socket")
+
+    assert result["step_id"] == "socket"
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_SOCKET) is None
+
+
 @pytest.mark.parametrize(
     ("entry_data", "placeholders"),
     [
