@@ -3027,34 +3027,6 @@ async def test_set_week_day_schedule_service(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
-async def test_set_week_day_schedule_invalid_time(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test set_week_day_schedule raises when end time is not after start time."""
-    matter_client.send_device_command = AsyncMock(return_value=None)
-
-    with pytest.raises(ServiceValidationError, match="end time must be after"):
-        await hass.services.async_call(
-            DOMAIN,
-            "set_week_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.WEEK_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-                MatterServiceArgument.DAYS: ["monday"],
-                MatterServiceArgument.START_TIME: "17:00:00",
-                MatterServiceArgument.END_TIME: "08:00:00",
-            },
-            blocking=True,
-        )
-
-    matter_client.send_device_command.assert_not_called()
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
 async def test_set_week_day_schedule_rejects_seconds(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -3083,42 +3055,6 @@ async def test_set_week_day_schedule_rejects_seconds(
         )
 
     matter_client.send_device_command.assert_not_called()
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR}])
-async def test_schedule_services_on_lock_without_wdsch_feature(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test schedule entity services on lock without WDSCH feature raise error."""
-    with pytest.raises(ServiceValidationError, match="does not support"):
-        await hass.services.async_call(
-            DOMAIN,
-            "set_week_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.WEEK_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-                MatterServiceArgument.DAYS: ["monday"],
-                MatterServiceArgument.START_TIME: "08:00:00",
-                MatterServiceArgument.END_TIME: "17:00:00",
-            },
-            blocking=True,
-        )
-
-    with pytest.raises(ServiceValidationError, match="does not support"):
-        await hass.services.async_call(
-            DOMAIN,
-            "clear_week_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.WEEK_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-            },
-            blocking=True,
-        )
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -3233,75 +3169,6 @@ async def test_get_week_day_schedule_service(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
-async def test_get_week_day_schedule_not_found(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test get_week_day_schedule returns exists=False for an empty slot."""
-    matter_client.send_device_command = AsyncMock(
-        return_value={"weekDayIndex": 1, "userIndex": 2, "status": 139}  # kNotFound
-    )
-
-    result = await hass.services.async_call(
-        DOMAIN,
-        "get_week_day_schedule",
-        {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            MatterServiceArgument.WEEK_DAY_INDEX: 1,
-            MatterServiceArgument.USER_INDEX: 2,
-        },
-        blocking=True,
-        return_response=True,
-    )
-
-    assert result == {
-        "lock.mock_door_lock": {
-            "exists": False,
-            "days": [],
-            "start_time": None,
-            "end_time": None,
-        }
-    }
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
-@pytest.mark.parametrize(
-    ("status_code", "expected_match"),
-    [
-        pytest.param(1, "failure", id="kFailure"),
-        pytest.param(133, "invalid_field", id="kInvalidField"),
-    ],
-)
-async def test_get_week_day_schedule_status_failure(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-    status_code: int,
-    expected_match: str,
-) -> None:
-    """Test get_week_day_schedule raises on a non-success, non-not-found status."""
-    matter_client.send_device_command = AsyncMock(
-        return_value={"weekDayIndex": 1, "userIndex": 2, "status": status_code}
-    )
-
-    with pytest.raises(HomeAssistantError, match=expected_match):
-        await hass.services.async_call(
-            DOMAIN,
-            "get_week_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.WEEK_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-            },
-            blocking=True,
-            return_response=True,
-        )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
 async def test_clear_week_day_schedule_service(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -3327,42 +3194,6 @@ async def test_clear_week_day_schedule_service(
         command=clusters.DoorLock.Commands.ClearWeekDaySchedule(
             weekDayIndex=1,
             userIndex=2,
-        ),
-        timed_request_timeout_ms=10000,
-    )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_WDSCH}])
-async def test_clear_week_day_schedule_all_indices(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test clear_week_day_schedule with the clear-all-schedules sentinel index.
-
-    user_index is a plain index here: unlike ClearUser/ClearCredential, the
-    spec defines no "all users" sentinel for ClearWeekDaySchedule.
-    """
-    matter_client.send_device_command = AsyncMock(return_value=None)
-
-    await hass.services.async_call(
-        DOMAIN,
-        "clear_week_day_schedule",
-        {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            MatterServiceArgument.WEEK_DAY_INDEX: 254,
-            MatterServiceArgument.USER_INDEX: 300,
-        },
-        blocking=True,
-    )
-
-    assert matter_client.send_device_command.call_args == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.ClearWeekDaySchedule(
-            weekDayIndex=254,
-            userIndex=300,
         ),
         timed_request_timeout_ms=10000,
     )
@@ -3432,33 +3263,6 @@ async def test_set_year_day_schedule_service(
         ),
         timed_request_timeout_ms=10000,
     )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
-async def test_set_year_day_schedule_invalid_time(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test set_year_day_schedule raises when end time is not after start time."""
-    matter_client.send_device_command = AsyncMock(return_value=None)
-
-    with pytest.raises(ServiceValidationError, match="end time must be after"):
-        await hass.services.async_call(
-            DOMAIN,
-            "set_year_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.YEAR_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-                MatterServiceArgument.START_DATE_TIME: "2024-06-01 18:00:00",
-                MatterServiceArgument.END_DATE_TIME: "2024-01-01 08:00:00",
-            },
-            blocking=True,
-        )
-
-    matter_client.send_device_command.assert_not_called()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -3634,41 +3438,6 @@ async def test_set_year_day_schedule_same_second(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR}])
-async def test_year_day_schedule_services_on_lock_without_ydsch_feature(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test year day schedule entity services on lock without YDSCH feature."""
-    with pytest.raises(ServiceValidationError, match="does not support"):
-        await hass.services.async_call(
-            DOMAIN,
-            "set_year_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.YEAR_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
-                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
-            },
-            blocking=True,
-        )
-
-    with pytest.raises(ServiceValidationError, match="does not support"):
-        await hass.services.async_call(
-            DOMAIN,
-            "clear_year_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.YEAR_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-            },
-            blocking=True,
-        )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
 async def test_get_year_day_schedule_service(
     hass: HomeAssistant,
@@ -3709,65 +3478,6 @@ async def test_get_year_day_schedule_service(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
-async def test_get_year_day_schedule_not_found(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test get_year_day_schedule returns exists=False for an empty slot."""
-    matter_client.send_device_command = AsyncMock(
-        return_value={"yearDayIndex": 1, "userIndex": 2, "status": 139}  # kNotFound
-    )
-
-    result = await hass.services.async_call(
-        DOMAIN,
-        "get_year_day_schedule",
-        {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            MatterServiceArgument.YEAR_DAY_INDEX: 1,
-            MatterServiceArgument.USER_INDEX: 2,
-        },
-        blocking=True,
-        return_response=True,
-    )
-
-    assert result == {
-        "lock.mock_door_lock": {
-            "exists": False,
-            "start_date_time": None,
-            "end_date_time": None,
-        }
-    }
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
-async def test_get_year_day_schedule_status_failure(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test get_year_day_schedule raises on a non-success, non-not-found status."""
-    matter_client.send_device_command = AsyncMock(
-        return_value={"yearDayIndex": 1, "userIndex": 2, "status": 133}  # kInvalidField
-    )
-
-    with pytest.raises(HomeAssistantError, match="invalid_field"):
-        await hass.services.async_call(
-            DOMAIN,
-            "get_year_day_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.YEAR_DAY_INDEX: 1,
-                MatterServiceArgument.USER_INDEX: 2,
-            },
-            blocking=True,
-            return_response=True,
-        )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
 async def test_clear_year_day_schedule_service(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -3793,42 +3503,6 @@ async def test_clear_year_day_schedule_service(
         command=clusters.DoorLock.Commands.ClearYearDaySchedule(
             yearDayIndex=1,
             userIndex=2,
-        ),
-        timed_request_timeout_ms=10000,
-    )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_YDSCH}])
-async def test_clear_year_day_schedule_all_indices(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test clear_year_day_schedule with the clear-all-schedules sentinel index.
-
-    user_index is a plain index here: unlike ClearUser/ClearCredential, the
-    spec defines no "all users" sentinel for ClearYearDaySchedule.
-    """
-    matter_client.send_device_command = AsyncMock(return_value=None)
-
-    await hass.services.async_call(
-        DOMAIN,
-        "clear_year_day_schedule",
-        {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            MatterServiceArgument.YEAR_DAY_INDEX: 254,
-            MatterServiceArgument.USER_INDEX: 300,
-        },
-        blocking=True,
-    )
-
-    assert matter_client.send_device_command.call_args == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.ClearYearDaySchedule(
-            yearDayIndex=254,
-            userIndex=300,
         ),
         timed_request_timeout_ms=10000,
     )
@@ -3902,33 +3576,6 @@ async def test_set_holiday_schedule_service(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
-async def test_set_holiday_schedule_invalid_time(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test set_holiday_schedule raises when end time is not after start time."""
-    matter_client.send_device_command = AsyncMock(return_value=None)
-
-    with pytest.raises(ServiceValidationError, match="end time must be after"):
-        await hass.services.async_call(
-            DOMAIN,
-            "set_holiday_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.HOLIDAY_INDEX: 1,
-                MatterServiceArgument.START_DATE_TIME: "2024-06-01 18:00:00",
-                MatterServiceArgument.END_DATE_TIME: "2024-01-01 08:00:00",
-                MatterServiceArgument.OPERATING_MODE: "vacation",
-            },
-            blocking=True,
-        )
-
-    matter_client.send_device_command.assert_not_called()
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
 async def test_set_holiday_schedule_timezone_aware_datetimes(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -3984,40 +3631,6 @@ async def test_set_holiday_schedule_timezone_aware_datetimes(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": 0}])
-async def test_holiday_schedule_services_on_lock_without_hdsch_feature(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test holiday schedule entity services on lock without HDSCH feature."""
-    with pytest.raises(ServiceValidationError, match="does not support"):
-        await hass.services.async_call(
-            DOMAIN,
-            "set_holiday_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.HOLIDAY_INDEX: 1,
-                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
-                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
-                MatterServiceArgument.OPERATING_MODE: "vacation",
-            },
-            blocking=True,
-        )
-
-    with pytest.raises(ServiceValidationError, match="does not support"):
-        await hass.services.async_call(
-            DOMAIN,
-            "clear_holiday_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.HOLIDAY_INDEX: 1,
-            },
-            blocking=True,
-        )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
 async def test_get_holiday_schedule_service(
     hass: HomeAssistant,
@@ -4058,64 +3671,6 @@ async def test_get_holiday_schedule_service(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
-async def test_get_holiday_schedule_not_found(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test get_holiday_schedule returns exists=False for an empty slot."""
-    matter_client.send_device_command = AsyncMock(
-        return_value={"holidayIndex": 1, "status": 139}  # kNotFound
-    )
-
-    result = await hass.services.async_call(
-        DOMAIN,
-        "get_holiday_schedule",
-        {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            MatterServiceArgument.HOLIDAY_INDEX: 1,
-        },
-        blocking=True,
-        return_response=True,
-    )
-
-    assert result == {
-        "lock.mock_door_lock": {
-            "exists": False,
-            "start_date_time": None,
-            "end_date_time": None,
-            "operating_mode": None,
-        }
-    }
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
-async def test_get_holiday_schedule_status_failure(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test get_holiday_schedule raises on a non-success, non-not-found status."""
-    matter_client.send_device_command = AsyncMock(
-        return_value={"holidayIndex": 1, "status": 133}  # kInvalidField
-    )
-
-    with pytest.raises(HomeAssistantError, match="invalid_field"):
-        await hass.services.async_call(
-            DOMAIN,
-            "get_holiday_schedule",
-            {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                MatterServiceArgument.HOLIDAY_INDEX: 1,
-            },
-            blocking=True,
-            return_response=True,
-        )
-
-
-@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
 async def test_clear_holiday_schedule_service(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -4145,31 +3700,333 @@ async def test_clear_holiday_schedule_service(
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
-@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_HDSCH}])
-async def test_clear_holiday_schedule_all_indices(
+@pytest.mark.parametrize(
+    ("attributes", "service", "service_data"),
+    [
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_WDSCH},
+            "set_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "17:00:00",
+                MatterServiceArgument.END_TIME: "08:00:00",
+            },
+            id="week_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_YDSCH},
+            "set_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.START_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-01-01 08:00:00",
+            },
+            id="year_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_HDSCH},
+            "set_holiday_schedule",
+            {
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.OPERATING_MODE: "vacation",
+            },
+            id="holiday",
+        ),
+    ],
+)
+async def test_set_schedule_invalid_time(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
+    service: str,
+    service_data: dict[str, Any],
 ) -> None:
-    """Test clear_holiday_schedule with the clear-all sentinel index."""
+    """Test the set schedule actions raise when end time is not after start time."""
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    with pytest.raises(ServiceValidationError, match="end time must be after"):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    ("attributes", "service", "service_data"),
+    [
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR},
+            "set_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "08:00:00",
+                MatterServiceArgument.END_TIME: "17:00:00",
+            },
+            id="set_week_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR},
+            "clear_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            id="clear_week_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR},
+            "set_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+            },
+            id="set_year_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR},
+            "clear_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            id="clear_year_day",
+        ),
+        pytest.param(
+            {"1/257/65532": 0},
+            "set_holiday_schedule",
+            {
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.OPERATING_MODE: "vacation",
+            },
+            id="set_holiday",
+        ),
+        pytest.param(
+            {"1/257/65532": 0},
+            "clear_holiday_schedule",
+            {MatterServiceArgument.HOLIDAY_INDEX: 1},
+            id="clear_holiday",
+        ),
+    ],
+)
+async def test_schedule_services_on_lock_without_feature(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+    service_data: dict[str, Any],
+) -> None:
+    """Test the schedule actions raise on a lock without the matching feature."""
+    with pytest.raises(ServiceValidationError, match="does not support"):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    ("attributes", "service", "service_data", "expected"),
+    [
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_WDSCH},
+            "get_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            {"exists": False, "days": [], "start_time": None, "end_time": None},
+            id="week_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_YDSCH},
+            "get_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            {"exists": False, "start_date_time": None, "end_date_time": None},
+            id="year_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_HDSCH},
+            "get_holiday_schedule",
+            {MatterServiceArgument.HOLIDAY_INDEX: 1},
+            {
+                "exists": False,
+                "start_date_time": None,
+                "end_date_time": None,
+                "operating_mode": None,
+            },
+            id="holiday",
+        ),
+    ],
+)
+async def test_get_schedule_not_found(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+    service_data: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    """Test the get schedule actions return exists=False for an empty slot."""
+    matter_client.send_device_command = AsyncMock(
+        return_value={"status": 139}  # kNotFound
+    )
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
+        blocking=True,
+        return_response=True,
+    )
+
+    assert result == {"lock.mock_door_lock": expected}
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    ("attributes", "service", "service_data"),
+    [
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_WDSCH},
+            "get_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            id="week_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_YDSCH},
+            "get_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            id="year_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_HDSCH},
+            "get_holiday_schedule",
+            {MatterServiceArgument.HOLIDAY_INDEX: 1},
+            id="holiday",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("status_code", "expected_match"),
+    [
+        pytest.param(1, "failure", id="kFailure"),
+        pytest.param(133, "invalid_field", id="kInvalidField"),
+    ],
+)
+async def test_get_schedule_status_failure(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+    service_data: dict[str, Any],
+    status_code: int,
+    expected_match: str,
+) -> None:
+    """Test the get schedule actions raise on a non-success, non-not-found status."""
+    matter_client.send_device_command = AsyncMock(return_value={"status": status_code})
+
+    with pytest.raises(HomeAssistantError, match=expected_match):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
+            blocking=True,
+            return_response=True,
+        )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    ("attributes", "service", "service_data", "expected_command"),
+    [
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_WDSCH},
+            "clear_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 254,
+                MatterServiceArgument.USER_INDEX: 300,
+            },
+            clusters.DoorLock.Commands.ClearWeekDaySchedule(
+                weekDayIndex=254, userIndex=300
+            ),
+            id="week_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_USR_YDSCH},
+            "clear_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 254,
+                MatterServiceArgument.USER_INDEX: 300,
+            },
+            clusters.DoorLock.Commands.ClearYearDaySchedule(
+                yearDayIndex=254, userIndex=300
+            ),
+            id="year_day",
+        ),
+        pytest.param(
+            {"1/257/65532": _FEATURE_HDSCH},
+            "clear_holiday_schedule",
+            {MatterServiceArgument.HOLIDAY_INDEX: 254},
+            clusters.DoorLock.Commands.ClearHolidaySchedule(holidayIndex=254),
+            id="holiday",
+        ),
+    ],
+)
+async def test_clear_schedule_all_indices(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+    service_data: dict[str, Any],
+    expected_command: Any,
+) -> None:
+    """Test the clear schedule actions with the clear-all-schedules sentinel index.
+
+    user_index is a plain index here: unlike ClearUser/ClearCredential, the
+    spec defines no "all users" sentinel for the schedule clear commands.
+    """
     matter_client.send_device_command = AsyncMock(return_value=None)
 
     await hass.services.async_call(
         DOMAIN,
-        "clear_holiday_schedule",
-        {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            MatterServiceArgument.HOLIDAY_INDEX: 254,
-        },
+        service,
+        {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
         blocking=True,
     )
 
     assert matter_client.send_device_command.call_args == call(
         node_id=matter_node.node_id,
         endpoint_id=1,
-        command=clusters.DoorLock.Commands.ClearHolidaySchedule(
-            holidayIndex=254,
-        ),
+        command=expected_command,
         timed_request_timeout_ms=10000,
     )
 

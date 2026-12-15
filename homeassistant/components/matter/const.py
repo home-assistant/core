@@ -165,8 +165,6 @@ SERVICE_CREDENTIAL_TYPES = [
     CRED_TYPE_FACE,
 ]
 
-# --- Lock schedule (WDSCH/YDSCH/HDSCH) constants ---
-
 # Matter spec: pass to Clear*Schedule as the schedule index to clear all
 # schedules of that type for the given user. Distinct from CLEAR_ALL_INDEX,
 # which is the 16-bit sentinel used for user/credential indices.

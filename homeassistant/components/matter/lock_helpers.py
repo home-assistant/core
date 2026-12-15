@@ -830,9 +830,6 @@ def _credential_data_to_bytes(credential_type: str, credential_data: str) -> byt
     return credential_data.encode()
 
 
-# --- Schedule (WDSCH) validation and conversion helpers ---
-
-
 def _days_to_mask(days: list[str]) -> int:
     """Convert a list of weekday strings to a Matter DaysMaskBitmap value."""
     mask = 0
@@ -1117,9 +1114,6 @@ async def get_lock_credential_status(
     )
 
 
-# --- Schedule (WDSCH) business logic functions ---
-
-
 async def set_week_day_schedule(
     matter_client: MatterClient,
     node: MatterNode,
@@ -1232,9 +1226,6 @@ async def clear_week_day_schedule(
     )
 
 
-# --- Schedule (YDSCH) business logic functions ---
-
-
 async def set_year_day_schedule(
     matter_client: MatterClient,
     node: MatterNode,
@@ -1341,9 +1332,6 @@ async def clear_year_day_schedule(
         ),
         timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
     )
-
-
-# --- Schedule (HDSCH) business logic functions ---
 
 
 async def set_holiday_schedule(
