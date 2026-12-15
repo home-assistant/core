@@ -49,8 +49,6 @@ async def check_controller_model(
             hass, ModbusTcpParams(host=host, port=port), UNIT_ID
         ) as unit:
             await get_controller_model(unit)
-    # ModbusDeviceInUseError: another integration already holds this host and port
-    # with link settings that cannot be honoured on one connection.
     except StiebelEltronModbusError, ModbusDeviceInUseError:
         _LOGGER.debug("Cannot connect to Stiebel Eltron device", exc_info=True)
         return "cannot_connect"

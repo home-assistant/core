@@ -26,8 +26,6 @@ async def async_setup_entry(
         unit = async_get_unit(
             hass, entry, ModbusTcpParams(host=host, port=port), UNIT_ID
         )
-    # Another integration already holds this host and port with link settings
-    # that cannot be honoured on one connection.
     except ModbusDeviceInUseError as exception:
         raise ConfigEntryError(str(exception)) from exception
 
