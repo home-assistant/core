@@ -29,8 +29,8 @@ def _active_codes(field: str, value: IntFlag) -> list[str]:
     """
     named = 0
     for code in type(value):
-        named |= code
-    unnamed = value & ~named
+        named |= code.value
+    unnamed = value.value & ~named
     address = getattr(Balco260, field).address
     return [code.name for code in value if code.name is not None] + [
         f"{address + bit // 16} bit {bit % 16}"

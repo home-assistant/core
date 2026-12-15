@@ -62,16 +62,15 @@ async def test_diagnostics_locate_unnamed_bits(
     mock_modbus_unit: MockModbusUnit,
 ) -> None:
     """Test a bit BLUETTI's table leaves out is listed by its register."""
-    # 50023 bit 14 was read on a Balco 260 off the grid while the app showed
-    # E127. 50028 bit 12 is reserved in BLUETTI's table too.
-    mock_modbus_unit.holding.update({50023: 1 << 14, 50028: 1 << 12})
+    # Reserved in BLUETTI's table, 50025 above the highest named warning.
+    mock_modbus_unit.holding.update({50023: 1 << 9, 50025: 1, 50028: 1 << 12})
     await setup_integration(hass, mock_config_entry)
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
 
     assert diag["active_codes"] == {
         "d_inverter_fault": ["50028 bit 12"],
-        "d_inverter_warning": ["50023 bit 14"],
+        "d_inverter_warning": ["50023 bit 9", "50025 bit 0"],
     }
 
 
