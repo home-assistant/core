@@ -2974,6 +2974,18 @@ async def test_waiting_phrase_before_empty_reply(
     assert len(_event_data(run.events, PipelineEventType.TTS_END)) == 1
 
 
+@pytest.mark.parametrize(
+    ("chunks_after_failure", "answer", "streamed"),
+    [
+        pytest.param([], WAITING_ANSWER, False, id="answer_in_result"),
+        pytest.param(
+            ["x" * STREAM_RESPONSE_CHARS, "y"],
+            "x" * STREAM_RESPONSE_CHARS + "y",
+            True,
+            id="long_streamed_answer",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("init_components")
 async def test_waiting_phrase_failing_to_start_leaves_run_without_phrase(
     hass: HomeAssistant,
@@ -2981,6 +2993,9 @@ async def test_waiting_phrase_failing_to_start_leaves_run_without_phrase(
     caplog: pytest.LogCaptureFixture,
     mock_chat_session: chat_session.ChatSession,
     mock_tts_entity: MockTTSEntity,
+    chunks_after_failure: list[str],
+    answer: str,
+    streamed: bool,
 ) -> None:
     """Test the answer is spoken as usual when the phrase cannot start the stream."""
 
@@ -2989,15 +3004,17 @@ async def test_waiting_phrase_failing_to_start_leaves_run_without_phrase(
             "homeassistant.components.tts.get_engine_instance", return_value=None
         ):
             await _async_pass_waiting_phrase_delay(hass, freezer)
-        return WAITING_ANSWER
+        if chunks_after_failure:
+            await _stream_answer(chat_log, agent_id, chunks_after_failure)
+        return answer
 
     run = await _async_run_waiting_phrase_pipeline(
         hass, mock_chat_session, mock_tts_entity, _mock_agent_converse(hass, behavior)
     )
 
     assert "Could not speak waiting phrase" in caplog.text
-    assert not _started_streaming(run.events)
-    assert await _async_read_tts_stream(hass, run.events) == WAITING_ANSWER
+    assert _started_streaming(run.events) is streamed
+    assert await _async_read_tts_stream(hass, run.events) == answer
     assert len(_event_data(run.events, PipelineEventType.TTS_END)) == 1
 
 
