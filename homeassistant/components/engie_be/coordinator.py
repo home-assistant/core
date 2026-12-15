@@ -522,8 +522,7 @@ class EngieBeVehicleData:
     @property
     def smart_charging(self) -> bool:
         """Return whether the vehicle supports ENGIE Smart Charge."""
-        capabilities = self.vehicle.capabilities
-        return capabilities is not None and bool(capabilities.smart_charging)
+        return _supports_smart_charging(self.vehicle)
 
 
 def vehicle_ids_from_identifiers(identifiers: Iterable[tuple[str, str]]) -> set[int]:
@@ -542,6 +541,12 @@ def _active_session(
     if settings is None or settings.target_battery_level is None:
         return None
     return settings
+
+
+def _supports_smart_charging(vehicle: ElectricVehicle) -> bool:
+    """Return whether the vehicle supports ENGIE Smart Charge."""
+    capabilities = vehicle.capabilities
+    return capabilities is not None and bool(capabilities.smart_charging)
 
 
 class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleData]]):
@@ -622,10 +627,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                     if not vehicle.active:
                         continue
                     settings: ChargingSessionChargeSettings | None = None
-                    if (
-                        vehicle.capabilities is not None
-                        and vehicle.capabilities.smart_charging
-                    ):
+                    if _supports_smart_charging(vehicle):
                         try:
                             settings = await self._async_fetch_charge_settings(
                                 vehicle.id

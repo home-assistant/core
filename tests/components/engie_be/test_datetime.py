@@ -483,10 +483,10 @@ async def test_vehicle_device_kept_on_relations_poll(
     assert hass.states.get(ENTITY_ID) is not None
 
 
+@pytest.mark.usefixtures("mock_engie_client")
 async def test_vehicle_without_smart_charging_gets_no_entity(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
