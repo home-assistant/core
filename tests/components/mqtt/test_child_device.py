@@ -1500,7 +1500,13 @@ async def test_remove_child_device_names_its_device_discovery_topic(
 
 
 @pytest.mark.parametrize(
-    ("hass_config", "removed_identifier", "removed_name", "cleared_topics"),
+    (
+        "hass_config",
+        "parent_name_by_user",
+        "removed_identifier",
+        "removed_name",
+        "cleared_topics",
+    ),
     [
         pytest.param(
             {
@@ -1508,13 +1514,27 @@ async def test_remove_child_device_names_its_device_discovery_topic(
                     "switch": [{**YAML_SWITCH, "device": {"identifiers": ["parent"]}}]
                 }
             },
+            None,
             "parent",
             "Parent",
             [OTHER_DEVICE_TOPIC, DEVICE_TOPIC],
             id="yaml_on_parent_remove_parent",
         ),
         pytest.param(
+            {
+                DOMAIN: {
+                    "switch": [{**YAML_SWITCH, "device": {"identifiers": ["parent"]}}]
+                }
+            },
+            "My parent",
+            "parent",
+            "My parent",
+            [OTHER_DEVICE_TOPIC, DEVICE_TOPIC],
+            id="yaml_on_parent_remove_renamed_parent",
+        ),
+        pytest.param(
             {DOMAIN: {"switch": [{**YAML_SWITCH, "device": YAML_CHILD_DEVICE}]}},
+            None,
             "parent",
             "Parent",
             [OTHER_DEVICE_TOPIC, DEVICE_TOPIC],
@@ -1522,6 +1542,7 @@ async def test_remove_child_device_names_its_device_discovery_topic(
         ),
         pytest.param(
             {DOMAIN: {"switch": [{**YAML_SWITCH, "device": YAML_CHILD_DEVICE}]}},
+            None,
             "sub1",
             "Sub 1",
             [OTHER_DEVICE_TOPIC],
@@ -1535,6 +1556,7 @@ async def test_remove_device_with_yaml_entities_removes_discovery_only(
     mqtt_mock_entry: MqttMockHAClientGenerator,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    parent_name_by_user: str | None,
     removed_identifier: str,
     removed_name: str,
     cleared_topics: list[str],
@@ -1558,6 +1580,10 @@ async def test_remove_device_with_yaml_entities_removes_discovery_only(
     )
     async_fire_mqtt_message(hass, OTHER_DEVICE_TOPIC, _other_topic_payload())
     await hass.async_block_till_done()
+    parent = _get_device(hass, device_registry, "parent")
+    assert parent is not None
+    # The error names the device as the user renamed it
+    device_registry.async_update_device(parent.id, name_by_user=parent_name_by_user)
     device = _get_device(hass, device_registry, removed_identifier) or (
         _get_child_device(hass, device_registry, removed_identifier)
     )

@@ -331,7 +331,7 @@ def _async_get_known_device_components(
     return {discovery_hash for discovery_hash, p in known_components.items() if p}
 
 
-async def async_clear_removed_device_discovery_topic(
+async def async_clear_removed_device_discovery_topics(
     hass: HomeAssistant, config_entry_id: str, device_entry: dr.AnyDeviceEntry
 ) -> None:
     """Clear the device discovery topics of a device the user removes.
@@ -435,6 +435,7 @@ async def async_clear_removed_device_discovery_topic(
             or (entity_entry.domain, entity_entry.unique_id) in yaml_unique_ids
         )
     )
+    device_name = device_entry.name_by_user or device_entry.name or device_entry.id
     if isinstance(device_entry, dr.ChildDeviceEntry):
         if shared_topics := sorted(
             child_device_topics.keys() & topics_with_other_components
@@ -443,7 +444,7 @@ async def async_clear_removed_device_discovery_topic(
                 translation_domain=DOMAIN,
                 translation_key="child_device_removal_not_possible",
                 translation_placeholders={
-                    "device": device_entry.name or device_entry.id,
+                    "device": device_name,
                     "application": ", ".join(
                         sorted({child_device_topics[topic] for topic in shared_topics})
                     ),
@@ -466,7 +467,7 @@ async def async_clear_removed_device_discovery_topic(
             translation_domain=DOMAIN,
             translation_key="device_removal_not_possible",
             translation_placeholders={
-                "device": device_entry.name or device_entry.id,
+                "device": device_name,
                 "entities": ", ".join(configured_entity_ids),
             },
         )
