@@ -253,6 +253,9 @@
       "extract_air_fan_operating_hours": {
         "name": "Extract air fan operating hours"
       },
+      "extract_air_fan_output": {
+        "name": "Extract air fan output"
+      },
       "fan_level_operating_hours": {
         "name": "Fan level {level} operating hours"
       },
@@ -357,6 +360,9 @@
       },
       "supply_air_fan_operating_hours": {
         "name": "Supply air fan operating hours"
+      },
+      "supply_air_fan_output": {
+        "name": "Supply air fan output"
       },
       "supply_and_extract_airflow_balance": {
         "name": "Supply and extract airflow balance"
