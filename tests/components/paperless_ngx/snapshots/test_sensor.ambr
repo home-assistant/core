@@ -230,7 +230,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.paperless_ngx_next_archive_serial_number',
