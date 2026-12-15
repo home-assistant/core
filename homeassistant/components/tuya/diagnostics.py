@@ -58,12 +58,14 @@ def _async_get_diagnostics(
 
     if device:
         tuya_device_id = next(iter(device.identifiers))[1]
-        data |= _async_device_as_dict(hass, entry, manager.device_map[tuya_device_id])
+        data |= _async_device_as_dict(
+            hass, entry, entry.runtime_data.devices[tuya_device_id]
+        )
     else:
         data.update(
             devices=[
                 _async_device_as_dict(hass, entry, device)
-                for device in manager.device_map.values()
+                for device in entry.runtime_data.devices.values()
             ]
         )
 

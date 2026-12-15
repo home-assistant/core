@@ -103,7 +103,7 @@ async def async_setup_entry(
         """Discover and add a discovered Tuya buttons."""
         entities: list[TuyaButtonEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = entry.runtime_data.devices[device_id]
             if descriptions := BUTTONS.get(device.category):
                 entities.extend(
                     TuyaButtonEntity(device, manager, description, definition)
@@ -113,7 +113,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*entry.runtime_data.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
