@@ -1342,6 +1342,47 @@ async def test_unix_socket_available_fix_flow(
     assert dict(entry.data) == expected_data
 
 
+async def test_unix_socket_available_fix_flow_probe_without_client_id(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the socket probe does not use the client ID of the live connection."""
+    assert await async_setup_component(hass, "repairs", {})
+    entry_data = NETWORK_ENTRY_DATA | {"client_id": "my-client"}
+    entry = await _async_setup_entry(hass, mqtt_mock_entry, entry_data)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "unix_socket_available",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        data={"entry_id": entry.entry_id, "host": "core-mosquitto"},
+        translation_key="unix_socket_available",
+    )
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, "unix_socket_available")
+    with (
+        patch(
+            "homeassistant.components.mqtt.repairs.get_addon_manager",
+            return_value=_addon_manager(SOCKET_DISCOVERY, None),
+        ),
+        patch("pathlib.Path.is_socket", return_value=True),
+        patch(
+            "homeassistant.components.mqtt.client.try_connection",
+            return_value=True,
+        ) as mock_try_connection,
+    ):
+        data = await process_repair_fix_flow(client, data["flow_id"])
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert data["type"] == "create_entry"
+    assert "client_id" not in mock_try_connection.call_args.args[0]
+    assert entry.data["client_id"] == "my-client"
+
+
 async def test_unix_socket_available_issue_kept_without_discovery(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,

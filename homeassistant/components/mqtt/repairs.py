@@ -14,7 +14,13 @@ import probatio
 from homeassistant.components.hassio import AddonError
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
+from homeassistant.const import (
+    CONF_CLIENT_ID,
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_USERNAME,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
@@ -214,9 +220,10 @@ class MQTTUnixSocketAvailable(RepairsFlow):
             }
             from .client import try_connection  # noqa: PLC0415
 
+            probe_data = {k: v for k, v in socket_data.items() if k != CONF_CLIENT_ID}
             try:
                 can_connect = await self.hass.async_add_executor_job(
-                    try_connection, dict(socket_data)
+                    try_connection, probe_data
                 )
             except OSError:
                 can_connect = False
