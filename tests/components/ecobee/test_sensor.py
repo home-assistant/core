@@ -7,7 +7,7 @@ import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.ecobee.const import DOMAIN as ECOBEE_DOMAIN
+from homeassistant.components.ecobee.const import DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN, SensorDeviceClass
 from homeassistant.const import STATE_UNKNOWN, UnitOfDensity, UnitOfRatio
 from homeassistant.core import HomeAssistant
@@ -94,7 +94,7 @@ async def test_existing_voc_registry_entry_reused(
     """Test pre-existing VOC registry entries retain entity ID and customizations."""
     seeded = entity_registry.async_get_or_create(
         SENSOR_DOMAIN,
-        ECOBEE_DOMAIN,
+        DOMAIN,
         unique_id,
         suggested_object_id=custom_object_id,
         original_device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
