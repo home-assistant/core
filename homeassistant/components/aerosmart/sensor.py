@@ -700,6 +700,7 @@ class AerosmartHeatPumpStatusEnd(AerosmartEntity, SensorEntity):
     ) -> None:
         """Initialize the status end sensor."""
         super().__init__(coordinator, entity_description)
+        self._last_status = coordinator.device.heat_pump.wp_status
         self._reset_status_end_filter()
 
     @staticmethod
@@ -719,8 +720,17 @@ class AerosmartHeatPumpStatusEnd(AerosmartEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         """Calculate the end from the last successful poll and its countdown."""
         sampled_at = self.coordinator.last_update_success_time
-        seconds = self.coordinator.device.heat_pump.wp_status_restlaufzeit
+        heat_pump = self.coordinator.device.heat_pump
+        status = heat_pump.wp_status
+        if status != self._last_status:
+            self._last_status = status
+            self._reset_status_end_filter()
+        seconds = heat_pump.wp_status_restlaufzeit
         if sampled_at is None or seconds is None or not 0 < seconds <= 3600:
             self._reset_status_end_filter()
             return None
-        return self._get_status_end(sampled_at, seconds)
+        status_end = self._get_status_end(sampled_at, seconds)
+        if status_end <= sampled_at:
+            self._reset_status_end_filter()
+            status_end = self._get_status_end(sampled_at, seconds)
+        return status_end
