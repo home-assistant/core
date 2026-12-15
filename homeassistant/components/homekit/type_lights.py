@@ -613,24 +613,32 @@ class Light(HomeAccessory):
             params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
             description = command.description
         else:
+            # What the old accessory queued may hold colours this one lacks.
+            char_values = {
+                char: value
+                for char, value in command.char_values.items()
+                if char not in COLOR_ONLY_CHARS or char in self.chars
+            }
+            if not char_values:
+                return True
             if self._colour_write_would_switch_on_the_light(
-                command.char_values, curve=command.curve
+                char_values, curve=command.curve
             ):
                 # The light went off while the colour waited for its turn, and
                 # a colour on its own is never a request to turn it back on.
                 _LOGGER.debug(
                     "%s: dropping colour only write %s, the light is off",
                     self.entity_id,
-                    command.char_values,
+                    char_values,
                 )
                 if self.adaptive_lighting:
                     self.adaptive_lighting.discard_applied()
                 return True
-            params, events = self._async_light_params(command.char_values)
+            params, events = self._async_light_params(char_values)
             description = ", ".join(events)
             _LOGGER.debug(
                 "Calling light service with params: %s -> %s",
-                command.char_values,
+                char_values,
                 params,
             )
         return await self._async_call_light_service(

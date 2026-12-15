@@ -48,7 +48,9 @@ from homeassistant.components.homekit import STATUS_RUNNING, STATUS_STOPPED
 from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.adaptive_lighting import CHAR_TRANSITION_CONTROL
 from homeassistant.components.homekit.const import (
+    CHAR_BRIGHTNESS,
     CHAR_COLOR_TEMPERATURE,
+    CHAR_HUE,
     CONF_ADAPTIVE_LIGHTING,
     CONF_MIN_COLOR_TEMP_KELVIN,
     CONF_RGB_BELOW_KELVIN,
@@ -2466,6 +2468,89 @@ async def test_a_manual_temperature_kept_across_a_reload_is_held_to_the_new_rang
     assert landed[1].data[LightServiceArgument.COLOR_TEMP_KELVIN] == (
         color_temperature_mired_to_kelvin(370)
     )
+
+
+@pytest.mark.parametrize(
+    ("new_color_mode", "writes", "sent_after_the_reload"),
+    [
+        pytest.param(
+            ColorMode.COLOR_TEMP,
+            {CHAR_HUE: 120},
+            [],
+            id="hue for a light that lost colour",
+        ),
+        pytest.param(
+            ColorMode.COLOR_TEMP,
+            {CHAR_HUE: 120, CHAR_BRIGHTNESS: 30},
+            [{CommonServiceArgument.ENTITY_ID: "light.demo", "brightness_pct": 30}],
+            id="hue and brightness for a light that lost colour",
+        ),
+        pytest.param(
+            ColorMode.BRIGHTNESS,
+            {CHAR_COLOR_TEMPERATURE: 400},
+            [],
+            id="temperature for a light that only dims now",
+        ),
+    ],
+)
+async def test_what_the_replacement_cannot_show_is_left_out_of_the_queued_write(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    new_color_mode: ColorMode,
+    writes: dict[str, int],
+    sent_after_the_reload: list[dict[str, Any]],
+) -> None:
+    """A light that lost a capability still gets the rest of the request."""
+    attributes = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [
+            ColorMode.COLOR_TEMP,
+            ColorMode.RGB,
+        ],
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+    }
+    hass.states.async_set("light.demo", STATE_ON, attributes)
+    await hass.async_block_till_done()
+    old = Light(
+        hass, hk_driver, "Light", "light.demo", 1, {CONF_ADAPTIVE_LIGHTING: True}
+    )
+    hk_driver.add_accessory(old)
+    old.run()
+    await hass.async_block_till_done()
+    curve_gate = asyncio.Event()
+    next_gate = asyncio.Event()
+    next_gate.set()
+    landed = await _start_a_slow_curve_write(hass, old, [curve_gate, next_gate])
+    service = old.get_service(SERV_LIGHTBULB)
+    await hk_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: old.aid,
+                    HAP_REPR_IID: service.get_characteristic(name).to_HAP()[
+                        HAP_REPR_IID
+                    ],
+                    HAP_REPR_VALUE: value,
+                }
+                for name, value in writes.items()
+            ]
+        },
+        "mock_addr",
+    )
+    _fire_light_coalesce(hass)
+    await asyncio.sleep(0)
+
+    old.async_stop()
+    hass.states.async_set(
+        "light.demo",
+        STATE_ON,
+        attributes
+        | {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [new_color_mode]},
+    )
+    await _reload_light(hass, hk_driver, old)
+    curve_gate.set()
+    await hass.async_block_till_done()
+
+    assert [call.data for call in landed[1:]] == sent_after_the_reload
 
 
 async def _curve_tick(hass: HomeAssistant, acc: Light) -> None:
