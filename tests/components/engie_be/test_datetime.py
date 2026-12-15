@@ -42,6 +42,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
+    BAN,
     VEHICLE_ID,
     VEHICLE_WITHOUT_SESSION_ID,
     VEHICLE_WITHOUT_SMART_CHARGING_ID,
@@ -373,11 +374,16 @@ async def test_vehicles_error_makes_entity_unavailable(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a failing refresh makes the entity unavailable."""
+    """Test a failing refresh makes the entity unavailable but keeps the device."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, VEHICLE_DEVICE_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
 
     client.async_get_electric_vehicles.side_effect = EngieBeCommunicationError("boom")
     freezer.tick(VEHICLES_SCAN_INTERVAL)
@@ -385,6 +391,7 @@ async def test_vehicles_error_makes_entity_unavailable(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+    assert device_registry.async_get(device.id) is not None
 
 
 async def test_vehicles_auth_error_starts_reauth(
@@ -531,6 +538,9 @@ async def test_remove_vehicle_device(
 
     assert device_registry.async_get(device.id) is None
     assert hass.states.get(ENTITY_ID) is None
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
 
     client.async_get_electric_vehicles.return_value = build_vehicles()
     freezer.tick(VEHICLES_SCAN_INTERVAL)
@@ -627,7 +637,7 @@ async def test_disabled_entity_comes_back_after_device_removal(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the auto-removal of a disabled entity lets a later poll add it again."""
+    """Test the auto-removal of the device of a disabled entity lets a later poll add it again."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
     entity_registry.async_update_entity(
