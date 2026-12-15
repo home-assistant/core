@@ -110,6 +110,16 @@ class InverterSwitchEntity(SwitchEntity):
         """Get the current value from inverter."""
         try:
             value = await self._inverter.read_setting(self.entity_description.setting)
+        except RequestFailedException as err:
+            _LOGGER.debug(
+                "No response for inverter setting %s (streak of %d)",
+                self.entity_description.setting,
+                err.consecutive_failures_count,
+            )
+            # Isolated failures are normal over UDP, the coordinator ignores them too
+            if err.consecutive_failures_count >= 3:
+                self._attr_available = False
+            return
         except InverterError as err:
             _LOGGER.debug(
                 "Could not update inverter setting %s: %r",
@@ -143,8 +153,8 @@ class InverterSwitchEntity(SwitchEntity):
         except RequestRejectedException as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
-                translation_key="setting_rejected",
-                translation_placeholders={"value": str(value)},
+                translation_key="turn_on_rejected" if value else "turn_off_rejected",
+                translation_placeholders={"entity": self.entity_id},
             ) from err
         except InverterError as err:
             raise HomeAssistantError(

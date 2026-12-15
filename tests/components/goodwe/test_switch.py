@@ -199,46 +199,58 @@ async def test_switch_fast_charging(
 
 
 @pytest.mark.parametrize(
+    ("current_value", "service", "written_value", "expected_state"),
+    [
+        (0, SwitchService.TURN_ON, 1, STATE_OFF),
+        (1, SwitchService.TURN_OFF, 0, STATE_ON),
+    ],
+)
+@pytest.mark.parametrize(
     ("error", "expected_error", "translation_key"),
     [
-        (
+        pytest.param(
             InverterError("Failed to write setting"),
             HomeAssistantError,
             "write_failed",
+            id="inverter_error",
         ),
-        (
+        pytest.param(
             RequestRejectedException("ILLEGAL DATA VALUE"),
             ServiceValidationError,
-            "setting_rejected",
+            "{service}_rejected",
+            id="rejected",
         ),
     ],
-    ids=["inverter_error", "rejected"],
 )
 async def test_switch_fast_charging_write_error(
     hass: HomeAssistant,
     mock_inverter: MagicMock,
     mock_config_entry: MockConfigEntry,
+    current_value: int,
+    service: str,
+    written_value: int,
+    expected_state: str,
     error: Exception,
     expected_error: type[HomeAssistantError],
     translation_key: str,
 ) -> None:
     """Test the state is not updated when writing the setting fails."""
-    configure_settings(mock_inverter, {FAST_CHARGING: 0})
+    configure_settings(mock_inverter, {FAST_CHARGING: current_value})
     await setup_integration(hass, mock_config_entry)
     mock_inverter.write_setting.side_effect = error
 
     with pytest.raises(expected_error) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SwitchService.TURN_ON,
+            service,
             {TargetKey.ENTITY_ID: FAST_CHARGING_ENTITY_ID},
             blocking=True,
         )
 
     assert type(exc_info.value) is expected_error
-    assert exc_info.value.translation_key == translation_key
-    mock_inverter.write_setting.assert_called_once_with(FAST_CHARGING, 1)
-    assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == STATE_OFF
+    assert exc_info.value.translation_key == translation_key.format(service=service)
+    mock_inverter.write_setting.assert_called_once_with(FAST_CHARGING, written_value)
+    assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == expected_state
 
 
 async def test_fast_charging_polling(
@@ -272,6 +284,36 @@ async def test_fast_charging_polling(
     assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == STATE_UNAVAILABLE
 
     # Recovered
+    settings[FAST_CHARGING] = 1
+    await poll()
+    assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == STATE_ON
+
+
+async def test_fast_charging_polling_isolated_failures(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_inverter: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the switch only becomes unavailable after a streak of failed requests."""
+    settings: dict[str, Any] = {FAST_CHARGING: 1}
+    configure_settings(mock_inverter, settings)
+    await setup_integration(hass, mock_config_entry)
+
+    async def poll() -> None:
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    for failures in (1, 2):
+        settings[FAST_CHARGING] = RequestFailedException("No response", failures)
+        await poll()
+        assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == STATE_ON
+
+    settings[FAST_CHARGING] = RequestFailedException("No response", 3)
+    await poll()
+    assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == STATE_UNAVAILABLE
+
     settings[FAST_CHARGING] = 1
     await poll()
     assert hass.states.get(FAST_CHARGING_ENTITY_ID).state == STATE_ON

@@ -63,6 +63,12 @@
     "setting_rejected": {
       "message": "The inverter rejected the value {value}."
     },
+    "turn_off_rejected": {
+      "message": "The inverter rejected turning off {entity}."
+    },
+    "turn_on_rejected": {
+      "message": "The inverter rejected turning on {entity}."
+    },
     "write_failed": {
       "message": "Failed to write the setting to the inverter."
     }
