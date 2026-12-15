@@ -1,8 +1,9 @@
 """Test the Emby media player."""
 
-from unittest.mock import MagicMock
+from typing import Any
+from unittest.mock import MagicMock, create_autospec
 
-from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError
+from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -30,6 +31,7 @@ from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 from .conftest import TV_DEVICE_ID
+from .const import SERVER_INFO
 
 TV_ENTITY_ID = "media_player.emby_living_room_tv"
 YAML_CONFIG = {
@@ -39,6 +41,7 @@ YAML_CONFIG = {
         CONF_API_KEY: "test-api-key",
     }
 }
+FAILING_HOST = "192.168.1.11"
 
 COMMANDS = [
     pytest.param(MediaPlayerService.MEDIA_PLAY, {}, "media_play", (), id="play"),
@@ -252,4 +255,52 @@ async def test_yaml_import_failed(
     assert not hass.config_entries.async_entries(DOMAIN)
     assert issue_registry.async_get_issue(
         DOMAIN, "deprecated_yaml_import_issue_invalid_auth"
+    )
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        pytest.param(["192.168.1.10", FAILING_HOST], id="failure_last"),
+        pytest.param([FAILING_HOST, "192.168.1.10"], id="failure_first"),
+    ],
+)
+async def test_yaml_import_partially_failed(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    mock_emby_server_class: MagicMock,
+    hosts: list[str],
+) -> None:
+    """Test the YAML removal issue is not raised while a server failed to import."""
+
+    def create_server(host: str, *args: Any, **kwargs: Any) -> MagicMock:
+        server = create_autospec(EmbyServer, instance=True)
+        server.devices = {}
+        server.connected = True
+        if host == FAILING_HOST:
+            server.get_server_info.side_effect = EmbyAuthError("rejected")
+        else:
+            server.get_server_info.return_value = SERVER_INFO
+        return server
+
+    mock_emby_server_class.side_effect = create_server
+
+    assert await async_setup_component(
+        hass,
+        MEDIA_PLAYER_DOMAIN,
+        {
+            MEDIA_PLAYER_DOMAIN: [
+                {CONF_PLATFORM: DOMAIN, CONF_HOST: host, CONF_API_KEY: "key"}
+                for host in hosts
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_invalid_auth"
+    )
+    assert not issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )

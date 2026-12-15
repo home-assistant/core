@@ -86,6 +86,15 @@ async def async_setup_platform(
             translation_key=f"deprecated_yaml_import_issue_{reason}",
             translation_placeholders={"domain": DOMAIN, "integration_title": "Emby"},
         )
+        ir.async_delete_issue(hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}")
+        return
+
+    if any(
+        issue.active
+        and issue.domain == DOMAIN
+        and issue.issue_id.startswith("deprecated_yaml_import_issue_")
+        for issue in ir.async_get(hass).issues.values()
+    ):
         return
 
     ir.async_create_issue(
