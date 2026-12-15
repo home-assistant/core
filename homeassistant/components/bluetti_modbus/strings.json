@@ -242,6 +242,9 @@
       "e121": {
         "name": "E121: PV configuration error"
       },
+      "e127": {
+        "name": "E127: grid not connected"
+      },
       "e129": {
         "name": "E129: battery pack communication abnormality"
       },
