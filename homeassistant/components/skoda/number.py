@@ -19,33 +19,17 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import SkodaConfigEntry, SkodaUpdateCoordinator
-from .entity import SkodaEntity
+from .entity import SkodaEntity, SkodaEntityDescription
 
 PARALLEL_UPDATES = 1
 
 
 @dataclass(frozen=True, kw_only=True)
-class SkodaNumberEntityDescription(NumberEntityDescription):
+class SkodaNumberEntityDescription(SkodaEntityDescription, NumberEntityDescription):
     """Describes a Škoda number entity."""
 
     value_fn: Callable[[SkodaEntity], int | None]
     set_value_fn: Callable[[OpenAPIClient, str, int], Awaitable[Any]]
-    required_capabilities: frozenset[VehicleCapability]
-    required_operations: frozenset[VehicleOperationName]
-
-    def is_supported(
-        self,
-        capabilities: set[VehicleCapability],
-        operations: set[VehicleOperationName] | None,
-    ) -> bool:
-        """Return whether the vehicle supports this number entity.
-
-        The operations list can be temporarily unavailable, in which case only
-        the capabilities are checked so a transient error does not hide the entity.
-        """
-        if not self.required_capabilities <= capabilities:
-            return False
-        return operations is None or self.required_operations <= operations
 
 
 def _charge_limit_value(entity: SkodaEntity) -> int | None:
@@ -81,13 +65,11 @@ async def async_setup_entry(
     """Set up Škoda number entities from ConfigEntry runtime_data."""
     coordinator = entry.runtime_data.coordinator
     vehicle_response = coordinator.data.vehicle_response
-    capabilities = vehicle_response.supported_capabilities()
-    operations = vehicle_response.supported_operations()
 
     async_add_entities(
         SkodaNumber(coordinator, description)
         for description in NUMBER_TYPES
-        if description.is_supported(capabilities, operations)
+        if description.is_supported(vehicle_response)
     )
 
 

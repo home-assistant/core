@@ -2,19 +2,27 @@
 
 from http import HTTPStatus
 import logging
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 import aiohttp
+import evohomeasync2 as ec2
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.evohome.const import DOMAIN, EVOHOME_DATA
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.evohome.const import DOMAIN, EVOHOME_DATA, EvoService
+from homeassistant.components.water_heater import DOMAIN as WATER_HEATER_DOMAIN
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EVENT_STATE_CHANGED
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
-from .conftest import mock_make_request, mock_post_request, setup_evohome
+from .conftest import (
+    mock_evohome_api,
+    mock_make_request,
+    mock_post_request,
+    setup_evohome,
+)
 from .const import USERNAME
 
 _MSG_429 = (
@@ -215,6 +223,126 @@ async def test_client_request_failure_v2(
     assert caplog.record_tuples == CLIENT_REQUEST_TESTS[exception]
 
 
+async def _async_setup_evohome(
+    hass: HomeAssistant, config: dict[str, str | int], install: str
+) -> bool:
+    """Set up evohome from a mocked vendor's server, and return the result."""
+
+    with mock_evohome_api(install):
+        return await async_setup_component(hass, DOMAIN, {DOMAIN: config})
+
+
+async def test_location_idx_out_of_range(
+    hass: HomeAssistant,
+    config: dict[str, str | int],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test setup fails if location_idx is not one of the account's locations."""
+
+    config["location_idx"] = 1  # the default install has only one location
+
+    with caplog.at_level(logging.ERROR):
+        assert await _async_setup_evohome(hass, config, "default") is False
+
+    assert caplog.record_tuples == [
+        (
+            "homeassistant.components.evohome",
+            logging.ERROR,
+            "Config error: 'location_idx' = 1, but the valid range is 0-0. "
+            "Unable to continue. Fix any configuration errors and restart HA",
+        ),
+        LOG_SETUP_FAILED,
+    ]
+
+
+async def test_location_without_tcs(
+    hass: HomeAssistant,
+    config: dict[str, str | int],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test setup fails if the configured location has no TCS."""
+
+    with (
+        patch.object(ec2.Location, "tcs", new_callable=PropertyMock, return_value=None),
+        caplog.at_level(logging.ERROR),
+    ):
+        assert await _async_setup_evohome(hass, config, "default") is False
+
+    assert caplog.record_tuples == [
+        (
+            "homeassistant.components.evohome",
+            logging.ERROR,
+            "Config error: location 2738909 has no TCS",
+        ),
+        LOG_SETUP_FAILED,
+    ]
+
+
+async def test_location_first_refresh_failure(
+    hass: HomeAssistant,
+    config: dict[str, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a translated error of a failed first refresh is logged by its cause."""
+
+    with (
+        patch.object(
+            ec2.Location,
+            "get_status",
+            side_effect=ec2.ApiCallFailedError("API call failed"),
+        ),
+        caplog.at_level(logging.ERROR),
+    ):
+        assert await _async_setup_evohome(hass, config, "default") is False
+
+    assert caplog.record_tuples == [
+        (
+            "homeassistant.components.evohome",
+            logging.ERROR,
+            "Failed to fetch initial data: API call failed",
+        ),
+        LOG_SETUP_FAILED,
+    ]
+
+
+async def test_services_registered_if_setup_fails(
+    hass: HomeAssistant,
+    config: dict[str, str],
+) -> None:
+    """Test the actions are registered even if setup fails."""
+
+    with patch.object(
+        ec2.EvohomeClient, "setup", side_effect=ec2.ApiCallFailedError("API failed")
+    ):
+        assert await async_setup_component(hass, DOMAIN, {DOMAIN: config}) is False
+
+    assert set(hass.services.async_services_for_domain(DOMAIN)) == set(EvoService)
+
+
+@pytest.mark.parametrize("install", ["default"])
+async def test_first_state_has_attributes(
+    hass: HomeAssistant,
+    config: dict[str, str],
+    install: str,
+) -> None:
+    """Test each entity writes one state at startup, with its evohome attributes."""
+
+    events: list[Event[EventStateChangedData]] = []
+    hass.bus.async_listen(EVENT_STATE_CHANGED, events.append)
+
+    async for _ in setup_evohome(hass, config, install=install):
+        pass
+
+    states = hass.states.async_all((CLIMATE_DOMAIN, WATER_HEATER_DOMAIN))
+    assert states
+
+    for state in states:
+        writes = [e for e in events if e.data["entity_id"] == state.entity_id]
+        assert len(writes) == 1, state.entity_id
+        assert writes[0].data["new_state"] == state
+        assert state.attributes["status"], state.entity_id
+
+
 @pytest.mark.parametrize("install", ["default"])
 @pytest.mark.usefixtures("evohome")
 async def test_setup(hass: HomeAssistant, snapshot: SnapshotAssertion) -> None:
@@ -255,6 +383,7 @@ async def test_setup_non_default_location(
 _STALE_ISSUES = {  # issue_id: translation_key
     "deprecated_clear_zone_override_service": "deprecated_clear_zone_override_service",
     "deprecated_preset_reset": "deprecated_preset_reset",
+    "deprecated_refresh_system_service": "deprecated_refresh_system_service",
     "deprecated_reset_system_service": "deprecated_reset_system_service",
     "deprecated_set_system_mode_service": "deprecated_controller_service",
 }
