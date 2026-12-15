@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from http import HTTPStatus
 from itertools import pairwise
@@ -522,6 +522,23 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         )
         self.client = client
         self.relations = relations
+        self._write_generation = 0
+        self._departure_writes: dict[int, tuple[int, datetime | None]] = {}
+
+    @callback
+    def async_set_departure(self, vehicle_id: int, departure: datetime | None) -> bool:
+        """Store a departure time written to ENGIE; return False for an unknown vehicle."""
+        self._write_generation += 1
+        self._departure_writes[vehicle_id] = (self._write_generation, departure)
+        if self.data is None or vehicle_id not in self.data:
+            return False
+        self.async_set_updated_data(
+            {
+                **self.data,
+                vehicle_id: replace(self.data[vehicle_id], departure=departure),
+            }
+        )
+        return True
 
     async def _async_fetch_charge_settings(
         self, vehicle: ElectricVehicle
@@ -540,6 +557,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
     async def _async_update_data(self) -> dict[int, EngieBeVehicleData]:
         """Fetch the Smart Charge vehicles and the settings of their latest session."""
         data: dict[int, EngieBeVehicleData] = {}
+        started = self._write_generation
         with _raise_update_errors():
             for account_number in self.relations.customer_account_numbers:
                 vehicles = await self.client.async_get_electric_vehicles(account_number)
@@ -557,4 +575,11 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                         vehicle=vehicle,
                         departure=settings.departure_time_override,
                     )
+        # A write that finished while this refresh was reading is newer than
+        # what it read; a write from before the refresh started is already in it
+        for vehicle_id, (generation, departure) in list(self._departure_writes.items()):
+            if generation <= started:
+                del self._departure_writes[vehicle_id]
+            elif vehicle_id in data:
+                data[vehicle_id] = replace(data[vehicle_id], departure=departure)
         return data

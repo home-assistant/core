@@ -1,10 +1,12 @@
 """Test the ENGIE Belgium datetime platform."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from aioengiebelgium import (
     ChargingSessionChargeSettings,
+    ElectricVehiclesResponse,
     EngieBeAuthenticationError,
     EngieBeCommunicationError,
     EngieBeError,
@@ -509,3 +511,86 @@ async def test_remove_vehicle_device(
         (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
     )
     assert hass.states.get(ENTITY_ID) is not None
+
+
+async def test_refresh_during_write_keeps_new_departure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a refresh that read ENGIE before the write does not bring back the old departure."""
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    await setup_entry(hass, mock_config_entry)
+    old_state = hass.states.get(ENTITY_ID).state
+
+    release = asyncio.Event()
+    reading = asyncio.Event()
+
+    async def _slow_vehicles(_account_number: str) -> ElectricVehiclesResponse:
+        reading.set()
+        await release.wait()
+        return build_vehicles()
+
+    client.async_get_electric_vehicles.side_effect = _slow_vehicles
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await reading.wait()
+
+    client.async_update_latest_charging_session_charge_settings.return_value = (
+        build_charge_settings(new_departure)
+    )
+    await hass.services.async_call(
+        DATETIME_DOMAIN,
+        DateTimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
+        },
+        blocking=True,
+    )
+    release.set()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state.state == new_departure.isoformat() != old_state
+
+
+async def test_remove_vehicle_device_while_sessions_unknown(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a vehicle device is not removed while the last vehicles refresh failed."""
+    client = mock_engie_client.return_value
+    assert await async_setup_component(hass, "config", {})
+    await setup_entry(hass, mock_config_entry)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"vehicle_{VEHICLE_ID}"), mock_config_entry.entry_id
+    )
+    assert device is not None
+
+    # The session ends, then ENGIE becomes unreachable
+    client.async_get_latest_charging_session_charge_settings.side_effect = (
+        EngieBeCommunicationError("not found", status=404)
+    )
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    client.async_get_electric_vehicles.side_effect = EngieBeCommunicationError("boom")
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "The Smart Charge sessions of your vehicles could not be checked. Try again"
+        " once ENGIE Belgium is reachable"
+    )
+    assert device_registry.async_get(device.id) is not None

@@ -446,7 +446,13 @@ async def async_remove_config_entry_device(
     _raise_if_removal_not_allowed(entry)
     runtime_data = entry.runtime_data
     if vehicle_ids := _vehicle_ids(device_entry):
-        if not vehicle_ids.isdisjoint(runtime_data.vehicles.data or {}):
+        vehicles = runtime_data.vehicles
+        if not vehicles.last_update_success or vehicles.data is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="remove_device_vehicles_unknown",
+            )
+        if not vehicle_ids.isdisjoint(vehicles.data):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="remove_device_active_vehicle",

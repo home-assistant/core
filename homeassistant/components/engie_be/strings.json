@@ -401,6 +401,9 @@
     },
     "remove_device_not_loaded": {
       "message": "ENGIE Belgium is not loaded. Try again once the integration is running."
+    },
+    "remove_device_vehicles_unknown": {
+      "message": "The Smart Charge sessions of your vehicles could not be checked. Try again once ENGIE Belgium is reachable."
     }
   },
   "selector": {

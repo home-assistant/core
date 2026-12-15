@@ -1,7 +1,6 @@
 """Datetime platform for the ENGIE Belgium integration."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, override
@@ -15,7 +14,6 @@ from aioengiebelgium import (
 from homeassistant.components.datetime import DateTimeEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -90,11 +88,10 @@ class EngieBeDepartureTime(
         )
 
     @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Let a later session add the entity again once it left the registry."""
-        await super().async_will_remove_from_hass()
-        if er.async_get(self.hass).async_get(self.entity_id) is None:
-            self._forget_vehicle(self._vehicle_id)
+    async def async_removed_from_registry(self) -> None:
+        """Let a later session add the entity again."""
+        await super().async_removed_from_registry()
+        self._forget_vehicle(self._vehicle_id)
 
     @property
     @override
@@ -149,17 +146,8 @@ class EngieBeDepartureTime(
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
-        vehicles = self.coordinator.data
-        if vehicles is None or self._vehicle_id not in vehicles:
+        if not self.coordinator.async_set_departure(
+            self._vehicle_id, updated.departure_time_override
+        ):
             # A refresh removed the vehicle while the write was in flight
             await self.coordinator.async_request_refresh()
-            return
-        self.coordinator.async_set_updated_data(
-            {
-                **vehicles,
-                self._vehicle_id: replace(
-                    vehicles[self._vehicle_id],
-                    departure=updated.departure_time_override,
-                ),
-            }
-        )
