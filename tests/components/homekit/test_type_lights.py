@@ -8,6 +8,7 @@ from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VAL
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
+from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
     CHAR_CONFIGURED_NAME,
@@ -125,7 +126,9 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     assert events[-1].data[ATTR_VALUE] == "Set state to 0"
 
 
-async def test_multi_light(hass: HomeAssistant, hk_driver, events: list[Event]) -> None:
+async def test_multi_light(
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+) -> None:
     """Test a light group shows one lightbulb per member and none for itself."""
     entity_id = "light.bar"
     front_attrs = {
@@ -268,7 +271,7 @@ async def test_multi_light(hass: HomeAssistant, hk_driver, events: list[Event]) 
 
 
 async def test_multi_light_members_without_valid_names(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Test members whose names are only invalid characters still get a lightbulb."""
     attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
@@ -289,7 +292,7 @@ async def test_multi_light_members_without_valid_names(
 
 
 async def test_multi_light_member_recovers_with_new_capabilities(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Test a member unavailable at startup reloads once it reports its color modes."""
     attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
@@ -322,7 +325,7 @@ async def test_multi_light_member_recovers_with_new_capabilities(
 
 
 async def test_multi_light_member_changes_before_run(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Test a member that gets its state before the accessory runs reloads it."""
     hass.states.async_set("light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front"]})
@@ -343,7 +346,7 @@ async def test_multi_light_member_changes_before_run(
 
 
 async def test_multi_light_built_while_unavailable(
-    hass: HomeAssistant, hk_driver
+    hass: HomeAssistant, hk_driver: HomeDriver
 ) -> None:
     """Test a multi light built while unavailable reloads once it comes back."""
     hass.states.async_set("light.bar", STATE_UNAVAILABLE)
@@ -363,7 +366,9 @@ async def test_multi_light_built_while_unavailable(
         mock_reload.assert_called_once()
 
 
-async def test_multi_light_repeated_member(hass: HomeAssistant, hk_driver) -> None:
+async def test_multi_light_repeated_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
     """Test a member listed twice in a light group gets one lightbulb."""
     attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
     hass.states.async_set("light.front", STATE_ON, attrs)
