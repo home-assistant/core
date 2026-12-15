@@ -204,6 +204,7 @@ def _async_build_entities_filter(
     )
 
 
+@callback
 def _async_groups(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
     """Return the switch and light groups among the entities."""
     return [
@@ -215,7 +216,6 @@ def _async_groups(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
     ]
 
 
-@callback
 def _async_entities_in_domain(entities: list[str], domain: str) -> list[str]:
     return [
         entity_id for entity_id in entities if split_entity_id(entity_id)[0] == domain
