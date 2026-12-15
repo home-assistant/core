@@ -38,6 +38,25 @@ from openai.types.responses.response_function_web_search import ActionSearch
 from openai.types.responses.response_output_item import ImageGenerationCall
 from openai.types.responses.response_reasoning_item import Summary
 
+from homeassistant.components.openai_conversation.const import DOMAIN
+from homeassistant.config_entries import SOURCE_USER, ConfigFlowResult
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+
+
+async def async_start_flow(
+    hass: HomeAssistant, method: Literal["api_key", "chatgpt"]
+) -> ConfigFlowResult:
+    """Choose how to authenticate a new OpenAI account."""
+    menu = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == ["api_key", "chatgpt"]
+    return await hass.config_entries.flow.async_configure(
+        menu["flow_id"], {"next_step_id": method}
+    )
+
 
 def create_message_item(
     id: str, text: str | list[str], output_index: int

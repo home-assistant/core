@@ -18,14 +18,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.json import json_dumps
 from homeassistant.util.json import json_loads
 
-from .chatgpt import uses_chatgpt
 from .const import (
     CONF_CHAT_MODEL,
     CONF_IMAGE_MODEL,
-    RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_DECISION_MODEL,
     RECOMMENDED_IMAGE_MODEL,
-    UNSUPPORTED_IMAGE_MODELS,
 )
 from .entity import OpenAIBaseLLMEntity
 
@@ -59,6 +56,16 @@ async def async_setup_entry(
         )
 
 
+def _assistant_response(
+    chat_log: conversation.ChatLog,
+) -> conversation.AssistantContent:
+    """Return the last assistant message after a successful task."""
+    content = chat_log.content[-1]
+    if not isinstance(content, conversation.AssistantContent):
+        raise HomeAssistantError("Last content in chat log is not an AssistantContent")
+    return content
+
+
 class OpenAITaskEntity(
     ai_task.AITaskEntity,
     OpenAIBaseLLMEntity,
@@ -72,10 +79,7 @@ class OpenAITaskEntity(
             ai_task.AITaskEntityFeature.GENERATE_DATA
             | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
         )
-        model = self.subentry.data.get(CONF_CHAT_MODEL, RECOMMENDED_CHAT_MODEL)
-        if not uses_chatgpt(entry) and not model.startswith(
-            tuple(UNSUPPORTED_IMAGE_MODELS)
-        ):
+        if self._model.supports_images:
             self._attr_supported_features |= ai_task.AITaskEntityFeature.GENERATE_IMAGE
 
     @override
@@ -89,12 +93,7 @@ class OpenAITaskEntity(
             chat_log, task.name, task.structure, max_iterations=1000
         )
 
-        if not isinstance(chat_log.content[-1], conversation.AssistantContent):
-            raise HomeAssistantError(
-                "Last content in chat log is not an AssistantContent"
-            )
-
-        text = chat_log.content[-1].content or ""
+        text = _assistant_response(chat_log).content or ""
 
         if not task.structure:
             return ai_task.GenDataTaskResult(
@@ -126,20 +125,18 @@ class OpenAITaskEntity(
         """Handle a generate image task."""
         await self._async_handle_chat_log(chat_log, task.name, force_image=True)
 
-        if not isinstance(chat_log.content[-1], conversation.AssistantContent):
-            raise HomeAssistantError(
-                "Last content in chat log is not an AssistantContent"
-            )
+        _assistant_response(chat_log)
 
         image_call: ImageGenerationCall | None = None
         for content in reversed(chat_log.content):
             if not isinstance(content, conversation.AssistantContent):
                 break
-            if isinstance(content.native, ImageGenerationCall):
-                if image_call is None or image_call.result is None:
-                    image_call = content.native
-                else:  # Remove image data from chat log to save memory
-                    content.native.result = None
+            if not isinstance(content.native, ImageGenerationCall):
+                continue
+            if image_call is None or image_call.result is None:
+                image_call = content.native
+            else:  # Release older images from the conversation history.
+                content.native.result = None
 
         if image_call is None or image_call.result is None:
             raise HomeAssistantError("No image returned")

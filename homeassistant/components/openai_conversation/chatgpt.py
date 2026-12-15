@@ -43,6 +43,26 @@ def uses_chatgpt(entry: OpenAIConfigEntry) -> bool:
     return entry.data.get(CONF_AUTH_METHOD) == AUTH_METHOD_CHATGPT
 
 
+def is_auth_error(err: openai.OpenAIError | ChatGPTPlanAuthError) -> bool:
+    """Distinguish invalid credentials from temporary failures and plan limits."""
+    return isinstance(err, (openai.AuthenticationError, ChatGPTPlanAuthFatalError)) or (
+        isinstance(err, openai.APIError)
+        and err.code == "subscription_sharing_invalid_user"
+    )
+
+
+def _has_plan_access(credentials: ChatGPTCredentials) -> bool:
+    """Check the grant before storing or using it."""
+    return PLAN_SCOPE in credentials.scopes and all(
+        isinstance(value, str) and value
+        for value in (
+            credentials.access_token,
+            credentials.refresh_token,
+            credentials.id_token,
+        )
+    )
+
+
 async def async_authorization_request(
     hass: HomeAssistant, entry: OpenAIConfigEntry | None
 ) -> AuthorizationRequest:
@@ -84,10 +104,10 @@ def _check_identity(
         raise ChatGPTPlanAuthFatalError
 
 
-async def async_sign_in(
-    hass: HomeAssistant, request: AuthorizationRequest, callback_url: str
-) -> ChatGPTCredentials:
-    """Complete PKCE sign-in from the browser's loopback redirect."""
+def _parse_callback(
+    request: AuthorizationRequest, callback_url: str
+) -> tuple[str, str]:
+    """Require a single code and client ID bound to this authorization."""
     try:
         url = urlsplit(callback_url.strip())
         params = parse_qs(url.query, keep_blank_values=True)
@@ -107,23 +127,25 @@ async def async_sign_in(
     ):
         raise ChatGPTPlanAuthFatalError
 
+    return params["code"][0], client_id
+
+
+async def async_sign_in(
+    hass: HomeAssistant, request: AuthorizationRequest, callback_url: str
+) -> ChatGPTCredentials:
+    """Complete PKCE sign-in from the browser's loopback redirect."""
+    code, client_id = _parse_callback(request, callback_url)
     client = get_async_client(hass)
     try:
         credentials = await async_exchange_code(
             client,
-            params["code"][0],
+            code,
             request=request,
             callback_client_id=client_id,
-            callback_state=params["state"][0],
         )
     except (KeyError, TypeError, ValueError) as err:
         raise ChatGPTPlanAuthError from err
-    if (
-        PLAN_SCOPE not in credentials.scopes
-        or not credentials.access_token
-        or not credentials.refresh_token
-        or not credentials.id_token
-    ):
+    if not _has_plan_access(credentials):
         raise ChatGPTPlanAuthFatalError
     try:
         response = await client.get(f"{ISSUER}/.well-known/jwks.json", timeout=10)
@@ -137,8 +159,7 @@ async def async_sign_in(
     return credentials
 
 
-@callback
-def async_chatgpt_client(
+async def async_chatgpt_client(
     hass: HomeAssistant,
     credentials: ChatGPTCredentials,
     entry: OpenAIConfigEntry | None = None,
@@ -150,9 +171,10 @@ def async_chatgpt_client(
     @callback
     def save(updated: ChatGPTCredentials) -> None:
         nonlocal previous
-        if entry is not None and entry.data is previous:
-            hass.config_entries.async_update_entry(entry, data=updated.as_entry_data())
-            previous = entry.data
+        if entry is None or entry.data is not previous or not _has_plan_access(updated):
+            return
+        hass.config_entries.async_update_entry(entry, data=updated.as_entry_data())
+        previous = entry.data
 
     auth = ChatGPTAuth(credentials, client=client, on_update=save)
 
@@ -161,13 +183,15 @@ def async_chatgpt_client(
             token = await auth.async_get_access_token()
         except (KeyError, TypeError, ValueError) as err:
             raise ChatGPTPlanAuthError from err
-        if not token or PLAN_SCOPE not in auth.credentials.scopes:
+        if not _has_plan_access(auth.credentials):
             raise ChatGPTPlanAuthFatalError
         return token
 
-    return openai.AsyncOpenAI(
+    sdk = openai.AsyncOpenAI(
         api_key=access_token, http_client=client, base_url=RESOURCE, max_retries=0
-    ), auth
+    )
+    await hass.async_add_executor_job(sdk.platform_headers)
+    return sdk, auth
 
 
 async def async_chatgpt_models(client: openai.AsyncOpenAI) -> list[SelectOptionDict]:
@@ -180,17 +204,21 @@ async def async_chatgpt_models(client: openai.AsyncOpenAI) -> list[SelectOptionD
     models = data.get("models") if isinstance(data, dict) else None
     if not isinstance(models, list):
         raise ChatGPTPlanAuthError
-    options = [
-        SelectOptionDict(
-            value=model["slug"], label=model.get("display_name") or model["slug"]
+    options: dict[str, SelectOptionDict] = {}
+    for model in models:
+        if not isinstance(model, dict) or model.get("visibility") != "list":
+            continue
+        slug = model.get("slug")
+        if (
+            not isinstance(slug, str)
+            or not slug
+            or slug in UNSUPPORTED_MODELS
+            or slug in options
+        ):
+            continue
+        options[slug] = SelectOptionDict(
+            value=slug, label=model.get("display_name") or slug
         )
-        for model in models
-        if isinstance(model, dict)
-        and model.get("visibility") == "list"
-        and isinstance(model.get("slug"), str)
-        and model["slug"]
-        and model["slug"] not in UNSUPPORTED_MODELS
-    ]
     if not options:
         raise ChatGPTPlanAuthError
-    return options
+    return list(options.values())

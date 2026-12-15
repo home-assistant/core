@@ -2,11 +2,7 @@
 
 from types import MappingProxyType
 
-from chatgpt_plan_auth import (
-    ChatGPTCredentials,
-    ChatGPTPlanAuthError,
-    ChatGPTPlanAuthFatalError,
-)
+from chatgpt_plan_auth import ChatGPTCredentials, ChatGPTPlanAuthError
 import openai
 
 # The client imports its responses and audio resources lazily on first use,
@@ -26,7 +22,12 @@ from homeassistant.helpers import (
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType, Undefined
 
-from .chatgpt import async_chatgpt_client, async_chatgpt_models, uses_chatgpt
+from .chatgpt import (
+    async_chatgpt_client,
+    async_chatgpt_models,
+    is_auth_error,
+    uses_chatgpt,
+)
 from .const import (
     CONF_CHAT_MODEL,
     CONF_REASONING_SUMMARY,
@@ -57,31 +58,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def async_api_key_client(hass: HomeAssistant, api_key: str) -> openai.AsyncOpenAI:
+    """Build and verify the API client used by setup and the config flow."""
+    client = openai.AsyncOpenAI(api_key=api_key, http_client=get_async_client(hass))
+    await hass.async_add_executor_job(client.platform_headers)
+    await client.models.list(timeout=10.0)
+    return client
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> None:
     """Set up OpenAI Conversation from a config entry."""
-    if uses_chatgpt(entry):
-        client, auth = async_chatgpt_client(
-            hass, ChatGPTCredentials.from_entry_data(entry.data), entry
-        )
-    else:
-        auth = None
-        client = openai.AsyncOpenAI(
-            api_key=entry.data[CONF_API_KEY],
-            http_client=get_async_client(hass),
-        )
-
-    # Cache current platform data which gets added to each request
-    # (caching done by library)
-    _ = await hass.async_add_executor_job(client.platform_headers)
-
+    auth = None
     try:
         if uses_chatgpt(entry):
+            client, auth = await async_chatgpt_client(
+                hass, ChatGPTCredentials.from_entry_data(entry.data), entry
+            )
             await async_chatgpt_models(client)
         else:
-            await client.models.list(timeout=10.0)
-    except (openai.AuthenticationError, ChatGPTPlanAuthFatalError) as err:
-        raise ConfigEntryAuthFailed from err
+            client = await async_api_key_client(hass, entry.data[CONF_API_KEY])
     except (openai.OpenAIError, ChatGPTPlanAuthError) as err:
+        if is_auth_error(err):
+            raise ConfigEntryAuthFailed from err
         raise ConfigEntryNotReady from err
 
     entry.runtime_data = client
