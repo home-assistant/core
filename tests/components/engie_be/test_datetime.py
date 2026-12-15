@@ -664,3 +664,55 @@ async def test_relations_poll_without_accounts_keeps_vehicles(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state != STATE_UNAVAILABLE
+
+
+async def test_refresh_during_write_keeps_written_vehicle(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a refresh that missed the session during a write keeps the vehicle."""
+    client = mock_engie_client.return_value
+    new_departure = NOW + timedelta(days=3)
+    await setup_entry(hass, mock_config_entry)
+
+    release = asyncio.Event()
+    reading = asyncio.Event()
+
+    async def _slow_vehicles(_account_number: str) -> ElectricVehiclesResponse:
+        reading.set()
+        await release.wait()
+        return build_vehicles()
+
+    write_done = False
+
+    def _settings(vehicle_id: int) -> ChargingSessionChargeSettings:
+        # The refresh reads after the write and gets a transient 404
+        if vehicle_id == VEHICLE_ID and write_done:
+            raise EngieBeCommunicationError("not found", status=404)
+        return build_charge_settings_for_vehicle(vehicle_id)
+
+    client.async_get_electric_vehicles.side_effect = _slow_vehicles
+    client.async_get_latest_charging_session_charge_settings.side_effect = _settings
+    freezer.tick(VEHICLES_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await reading.wait()
+
+    client.async_update_latest_charging_session_charge_settings.return_value = (
+        build_charge_settings(new_departure)
+    )
+    await hass.services.async_call(
+        DATETIME_DOMAIN,
+        DateTimeService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            DateTimeServiceArgument.DATETIME: new_departure.isoformat(),
+        },
+        blocking=True,
+    )
+    write_done = True
+    release.set()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID).state == new_departure.isoformat()

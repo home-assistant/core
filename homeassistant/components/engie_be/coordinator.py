@@ -535,21 +535,17 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         self.client = client
         self.relations = relations
         self._write_generation = 0
-        self._departure_writes: dict[int, tuple[int, datetime | None]] = {}
+        self._departure_writes: dict[int, tuple[int, EngieBeVehicleData]] = {}
 
     @callback
     def async_set_departure(self, vehicle_id: int, departure: datetime | None) -> bool:
         """Store a departure time written to ENGIE; return False for an unknown vehicle."""
-        self._write_generation += 1
-        self._departure_writes[vehicle_id] = (self._write_generation, departure)
         if self.data is None or vehicle_id not in self.data:
             return False
-        self.async_set_updated_data(
-            {
-                **self.data,
-                vehicle_id: replace(self.data[vehicle_id], departure=departure),
-            }
-        )
+        written = replace(self.data[vehicle_id], departure=departure)
+        self._write_generation += 1
+        self._departure_writes[vehicle_id] = (self._write_generation, written)
+        self.async_set_updated_data({**self.data, vehicle_id: written})
         return True
 
     async def _async_fetch_charge_settings(
@@ -588,10 +584,15 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
                         departure=settings.departure_time_override,
                     )
         # A write that finished while this refresh was reading is newer than
-        # what it read; a write from before the refresh started is already in it
-        for vehicle_id, (generation, departure) in list(self._departure_writes.items()):
+        # what it read, and proves the session exists even if the refresh
+        # missed it; a write from before the refresh started is already in it
+        for vehicle_id, (generation, written) in list(self._departure_writes.items()):
             if generation <= started:
                 del self._departure_writes[vehicle_id]
             elif vehicle_id in data:
-                data[vehicle_id] = replace(data[vehicle_id], departure=departure)
+                data[vehicle_id] = replace(
+                    data[vehicle_id], departure=written.departure
+                )
+            else:
+                data[vehicle_id] = written
         return data
