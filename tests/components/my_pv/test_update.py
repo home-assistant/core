@@ -18,17 +18,16 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.my_pv.coordinator import UPDATE_INTERVAL
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
+    UpdateEntityStateAttribute,
+    UpdateService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
@@ -103,16 +102,16 @@ async def test_update_install(
 
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
         blocking=True,
     )
     mock_my_pv_client.update_firmware.assert_awaited_once_with()
 
     state = hass.states.get("update.my_pv_ac_elwa_2_firmware")
     assert state.state == STATE_ON
-    assert not state.attributes.get(ATTR_IN_PROGRESS)
-    assert state.attributes.get(ATTR_UPDATE_PERCENTAGE) is None
+    assert not state.attributes.get(UpdateEntityStateAttribute.IN_PROGRESS)
+    assert state.attributes.get(UpdateEntityStateAttribute.UPDATE_PERCENTAGE) is None
 
     mock_my_pv_client.firmware_update_progress = 0
 
@@ -122,8 +121,8 @@ async def test_update_install(
 
     state = hass.states.get("update.my_pv_ac_elwa_2_firmware")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_IN_PROGRESS)
-    assert state.attributes.get(ATTR_UPDATE_PERCENTAGE) == 0
+    assert state.attributes.get(UpdateEntityStateAttribute.IN_PROGRESS)
+    assert state.attributes.get(UpdateEntityStateAttribute.UPDATE_PERCENTAGE) == 0
 
     mock_my_pv_client.firmware_update_progress = 50
 
@@ -133,8 +132,8 @@ async def test_update_install(
 
     state = hass.states.get("update.my_pv_ac_elwa_2_firmware")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_IN_PROGRESS)
-    assert state.attributes.get(ATTR_UPDATE_PERCENTAGE) == 50
+    assert state.attributes.get(UpdateEntityStateAttribute.IN_PROGRESS)
+    assert state.attributes.get(UpdateEntityStateAttribute.UPDATE_PERCENTAGE) == 50
 
     mock_my_pv_client.firmware_version = "e0002201"
     mock_my_pv_client.firmware_update_available = False
@@ -146,8 +145,8 @@ async def test_update_install(
 
     state = hass.states.get("update.my_pv_ac_elwa_2_firmware")
     assert state.state == STATE_OFF
-    assert not state.attributes.get(ATTR_IN_PROGRESS)
-    assert state.attributes.get(ATTR_UPDATE_PERCENTAGE) is None
+    assert not state.attributes.get(UpdateEntityStateAttribute.IN_PROGRESS)
+    assert state.attributes.get(UpdateEntityStateAttribute.UPDATE_PERCENTAGE) is None
 
 
 async def test_update_in_progress_on_setup(
@@ -162,15 +161,15 @@ async def test_update_in_progress_on_setup(
 
     state = hass.states.get("update.my_pv_ac_elwa_2_firmware")
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_IN_PROGRESS)
-    assert state.attributes.get(ATTR_UPDATE_PERCENTAGE) == 40
+    assert state.attributes.get(UpdateEntityStateAttribute.IN_PROGRESS)
+    assert state.attributes.get(UpdateEntityStateAttribute.UPDATE_PERCENTAGE) == 40
 
     # A second install is rejected while the update is in progress
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
             blocking=True,
         )
     mock_my_pv_client.update_firmware.assert_not_awaited()
@@ -188,8 +187,8 @@ async def test_update_install_firmware_returns_false(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
             blocking=True,
         )
     mock_my_pv_client.update_firmware.assert_awaited_once_with()
@@ -198,8 +197,8 @@ async def test_update_install_firmware_returns_false(
     mock_my_pv_client.update_firmware.return_value = True
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
         blocking=True,
     )
     mock_my_pv_client.update_firmware.assert_awaited_once_with()
@@ -227,8 +226,8 @@ async def test_update_install_firmware_raises_error(
     with pytest.raises(expected_ha_error):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
             blocking=True,
         )
     mock_my_pv_client.update_firmware.assert_awaited_once_with()
@@ -237,8 +236,8 @@ async def test_update_install_firmware_raises_error(
     mock_my_pv_client.update_firmware.side_effect = None
     await hass.services.async_call(
         UPDATE_DOMAIN,
-        SERVICE_INSTALL,
-        {ATTR_ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
+        UpdateService.INSTALL,
+        {TargetKey.ENTITY_ID: "update.my_pv_ac_elwa_2_firmware"},
         blocking=True,
     )
     mock_my_pv_client.update_firmware.assert_awaited_once_with()

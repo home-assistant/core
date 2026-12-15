@@ -41,18 +41,18 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.components.select import (
-    ATTR_OPTION,
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_RESTORED,
-    SERVICE_SELECT_OPTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -320,7 +320,7 @@ async def test_filter_programs(
     entity = entity_registry.async_get("select.dishwasher_selected_program")
     assert entity
     assert entity.capabilities
-    assert entity.capabilities[ATTR_OPTIONS] == [
+    assert entity.capabilities[SelectEntityCapabilityAttribute.OPTIONS] == [
         "dishcare_dishwasher_program_eco_50",
         "dishcare_dishwasher_program_auto_1",
     ]
@@ -328,7 +328,7 @@ async def test_filter_programs(
     entity = entity_registry.async_get("select.dishwasher_active_program")
     assert entity
     assert entity.capabilities
-    assert entity.capabilities[ATTR_OPTIONS] == [
+    assert entity.capabilities[SelectEntityCapabilityAttribute.OPTIONS] == [
         "dishcare_dishwasher_program_quick_45",
         "dishcare_dishwasher_program_auto_1",
     ]
@@ -388,8 +388,11 @@ async def test_select_program_functionality(
     assert hass.states.is_state(entity_id, expected_initial_state)
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: program_to_set},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            SelectServiceArgument.OPTION: program_to_set,
+        },
     )
     await hass.async_block_till_done()
     getattr(client, mock_method).assert_awaited_once_with(
@@ -476,8 +479,11 @@ async def test_select_exception_handling(
     with pytest.raises(HomeAssistantError, match=exception_match):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: program_to_set},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: program_to_set,
+            },
             blocking=True,
         )
     assert getattr(client_with_exception, mock_attr).call_count == 2
@@ -515,7 +521,7 @@ async def test_programs_updated_on_connect(
 
     state = hass.states.get("select.washer_active_program")
     assert state
-    programs = state.attributes[ATTR_OPTIONS]
+    programs = state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
 
     await client.add_events(
         [
@@ -530,8 +536,10 @@ async def test_programs_updated_on_connect(
 
     state = hass.states.get("select.washer_active_program")
     assert state
-    assert state.attributes[ATTR_OPTIONS] != programs
-    assert len(state.attributes[ATTR_OPTIONS]) > len(programs)
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] != programs
+    assert len(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) > len(
+        programs
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.HOOD], indirect=True)
@@ -585,12 +593,18 @@ async def test_select_functionality(
 
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert set(entity_state.attributes[ATTR_OPTIONS]) == expected_options
+    assert (
+        set(entity_state.attributes[SelectEntityCapabilityAttribute.OPTIONS])
+        == expected_options
+    )
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: value_to_set},
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            SelectServiceArgument.OPTION: value_to_set,
+        },
     )
     await hass.async_block_till_done()
 
@@ -664,7 +678,10 @@ async def test_fetch_allowed_values(
 
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert set(entity_state.attributes[ATTR_OPTIONS]) == expected_options
+    assert (
+        set(entity_state.attributes[SelectEntityCapabilityAttribute.OPTIONS])
+        == expected_options
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.HOOD], indirect=True)
@@ -734,7 +751,10 @@ async def test_fetch_allowed_values_after_rate_limit_error(
 
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert set(entity_state.attributes[ATTR_OPTIONS]) == expected_options
+    assert (
+        set(entity_state.attributes[SelectEntityCapabilityAttribute.OPTIONS])
+        == expected_options
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.HOOD], indirect=True)
@@ -793,7 +813,10 @@ async def test_default_values_after_fetch_allowed_values_error(
 
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert set(entity_state.attributes[ATTR_OPTIONS]) == expected_options
+    assert (
+        set(entity_state.attributes[SelectEntityCapabilityAttribute.OPTIONS])
+        == expected_options
+    )
 
 
 @pytest.mark.parametrize(
@@ -842,8 +865,11 @@ async def test_select_entity_error(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
-            {ATTR_ENTITY_ID: entity_id, ATTR_OPTION: value_to_set},
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                SelectServiceArgument.OPTION: value_to_set,
+            },
             blocking=True,
         )
     assert getattr(client_with_exception, mock_attr).call_count == 2
@@ -965,14 +991,17 @@ async def test_options_functionality(
     assert config_entry.state is ConfigEntryState.LOADED
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert set(entity_state.attributes[ATTR_OPTIONS]) == expected_options
+    assert (
+        set(entity_state.attributes[SelectEntityCapabilityAttribute.OPTIONS])
+        == expected_options
+    )
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_OPTION: "laundry_care_washer_enum_type_temperature_ul_warm",
+            TargetKey.ENTITY_ID: entity_id,
+            SelectServiceArgument.OPTION: "laundry_care_washer_enum_type_temperature_ul_warm",
         },
     )
     await hass.async_block_till_done()
@@ -1154,7 +1183,7 @@ async def test_restore_option_entity(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert not state.attributes.get(ATTR_RESTORED)
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)
 
 
 async def test_favorite_001_program_not_exposed_as_option(
@@ -1183,7 +1212,7 @@ async def test_favorite_001_program_not_exposed_as_option(
 
     entity_state = hass.states.get("select.dishwasher_selected_program")
     assert entity_state
-    assert entity_state.attributes[ATTR_OPTIONS] == []
+    assert entity_state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == []
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)

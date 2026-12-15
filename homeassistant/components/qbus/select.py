@@ -2,9 +2,9 @@
 
 from typing import override
 
-from qbusmqttapi.const import KEY_PROPERTIES_VALUE
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import QbusMqttStepperState, StateType
+from qbusmqttapi.state import StateType
+from qbusmqttapi.state.stepper import QbusMqttStepperState, StepperStateProperty
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
@@ -55,7 +55,9 @@ class QbusStepper(QbusEntity, SelectEntity):
 
         self._attr_name = mqtt_output.name.title()
 
-        value_settings: dict = mqtt_output.properties.get(KEY_PROPERTIES_VALUE, {})
+        value_settings: dict = mqtt_output.properties.get(
+            StepperStateProperty.VALUE, {}
+        )
         value_list: list[dict] = value_settings.get("valueList", [])
 
         self._name_to_value: dict[str, int] = {

@@ -13,7 +13,6 @@ from nmap import PortScanner, PortScannerError
 
 from homeassistant.components.device_tracker import (
     CONF_CONSIDER_HOME,
-    CONF_SCAN_INTERVAL,
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -33,6 +32,7 @@ from .const import (
     CONF_HOME_INTERVAL,
     CONF_HOSTS_EXCLUDE,
     CONF_HOSTS_LIST,
+    CONF_INTERVAL_SECONDS,
     CONF_MAC_EXCLUDE,
     CONF_OPTIONS,
     DOMAIN,
@@ -196,7 +196,7 @@ class NmapDeviceScanner:
         """Set up the tracker."""
         config = self._entry.options
         self._scan_interval = timedelta(
-            seconds=config.get(CONF_SCAN_INTERVAL, TRACKER_SCAN_INTERVAL)
+            seconds=config.get(CONF_INTERVAL_SECONDS, TRACKER_SCAN_INTERVAL)
         )
         self._hosts = config.get(CONF_HOSTS_LIST, [])
         self._exclude = config.get(CONF_HOSTS_EXCLUDE, [])
