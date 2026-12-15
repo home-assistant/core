@@ -330,8 +330,10 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         raise_on_entry_error: bool = False,
     ) -> None:
         """Refresh in a task of its own, which cancelling the caller doesn't stop."""
-        # A running refresh can have outlived its cancelled caller
-        if self._refresh_task is None or self._refresh_task.done():
+        try:
+            # A refresh that outlived its cancelled caller predates this request
+            if self._refresh_task and not self._refresh_task.done():
+                await shield(self._refresh_task)
             self._refresh_task = self._config_entry.async_create_background_task(
                 self.hass,
                 super()._async_refresh(
@@ -339,7 +341,6 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                 ),
                 f"home_connect-refresh-{self.name}",
             )
-        try:
             await shield(self._refresh_task)
         except CancelledError:
             # Shutting down cancels the refresh, not its caller
@@ -663,12 +664,15 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         previous_retry_interval = self.update_interval
         self.update_interval = None
         self._disconnected_by_event = False
+        ha_id = self.data.info.ha_id
         while True:
             try:
                 try:
+                    # No new lookup after a disconnected event
                     connected = (
-                        await self.client.get_specific_appliance(self.data.info.ha_id)
-                    ).connected
+                        not self._disconnected_by_event
+                        and (await self.client.get_specific_appliance(ha_id)).connected
+                    )
                 except TooManyRequestsError:
                     # A rate limit says nothing about the connection
                     raise
@@ -676,7 +680,8 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     if self._set_connected(False):
                         self.async_update_listeners()
                     raise
-                self._set_connected(connected)
+                # A disconnected event supersedes an answer requested before it
+                self._set_connected(connected and not self._disconnected_by_event)
 
                 try:
                     await self.get_appliance_data()
@@ -686,12 +691,24 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                         self.async_update_listeners()
                     raise
             except TooManyRequestsError as err:
+                if self._disconnected_by_event:
+                    # End as disconnected without waiting
+                    continue
                 delay = err.retry_after or API_DEFAULT_RETRY_AFTER
                 _LOGGER.warning(
                     "Rate limit exceeded, retrying in %s seconds: %s",
                     delay,
                     err,
                 )
+                if previous_retry_interval:
+                    # Postpone the pending retry instead of holding the refresh lock
+                    self.update_interval = previous_retry_interval
+                    raise UpdateFailed(
+                        translation_domain=DOMAIN,
+                        translation_key="fetch_api_error",
+                        translation_placeholders=get_dict_from_home_connect_error(err),
+                        retry_after=delay,
+                    ) from err
                 await asyncio_sleep(delay)
             except UnauthorizedError as error:
                 # Reauth flow need to be started explicitly as
