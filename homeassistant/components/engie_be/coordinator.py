@@ -83,11 +83,14 @@ def _raise_update_errors() -> Iterator[None]:
 
 
 @contextmanager
-def _raise_action_errors() -> Iterator[None]:
+def _raise_action_errors(
+    hass: HomeAssistant, config_entry: EngieBeConfigEntry
+) -> Iterator[None]:
     """Turn client errors of a user action into the matching Home Assistant errors."""
     try:
         yield
     except EngieBeAuthenticationError as err:
+        config_entry.async_start_reauth(hass)
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         ) from err
@@ -576,7 +579,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         self, vehicle_id: int, departure: datetime
     ) -> None:
         """Set the departure time of the latest session, keeping its current settings."""
-        with _raise_action_errors():
+        with _raise_action_errors(self.hass, self.config_entry):
             settings = await self._async_fetch_charge_settings(vehicle_id)
         if (session := _active_session(settings)) is None:
             raise HomeAssistantError(
@@ -585,7 +588,7 @@ class EngieBeVehiclesCoordinator(DataUpdateCoordinator[dict[int, EngieBeVehicleD
         if TYPE_CHECKING:
             assert session.target_battery_level is not None
         client = self.client
-        with _raise_action_errors():
+        with _raise_action_errors(self.hass, self.config_entry):
             updated = await client.async_update_latest_charging_session_charge_settings(
                 vehicle_id,
                 departure_time_override=departure,

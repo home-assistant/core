@@ -321,6 +321,37 @@ async def test_set_value_error(
     assert hass.states.get(ENTITY_ID) == before
 
 
+@pytest.mark.parametrize(
+    "failing_call",
+    [
+        pytest.param(
+            "async_get_latest_charging_session_charge_settings", id="settings-read"
+        ),
+        pytest.param(
+            "async_update_latest_charging_session_charge_settings", id="settings-write"
+        ),
+    ],
+)
+async def test_set_value_auth_error_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    failing_call: str,
+) -> None:
+    """Test an expired login during a departure-time write starts reauth."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    getattr(client, failing_call).side_effect = EngieBeAuthenticationError("denied")
+
+    with pytest.raises(
+        HomeAssistantError, match="Authentication with ENGIE Belgium failed"
+    ):
+        await _async_set_departure(hass, NOW + timedelta(days=1))
+
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in flows] == ["reauth"]
+
+
 async def test_unavailable_without_session(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
