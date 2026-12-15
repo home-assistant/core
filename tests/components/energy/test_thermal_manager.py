@@ -2,14 +2,14 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from copy import deepcopy
 from datetime import timedelta
 import json
 from pathlib import Path
 import shutil
 import threading
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -196,6 +196,167 @@ async def test_prune_orphan_on_load(
         OUTPUT, "retained", THERMAL_INPUT
     )
     assert linked["heating"]["status"] == "available"
+
+
+def _fail_at_replace(target: Path, *, after: bool) -> AbstractContextManager[Any]:
+    """Inject a write failure on either side of the atomic replacement."""
+
+    def write(path: str, *args: Any, **kwargs: Any) -> None:
+        if path != str(target) or after:
+            write_utf8_file_atomic(path, *args, **kwargs)
+        if path == str(target):
+            raise WriteError("Injected write failure")
+
+    return patch("homeassistant.helpers.storage.write_utf8_file_atomic", new=write)
+
+
+@asynccontextmanager
+async def _reload_heat_storage(tmp_path: Path) -> AsyncIterator[data.EnergyManager]:
+    """Cold-start from the active files without flushing the original instance."""
+    snapshot = tmp_path / "restart"
+    shutil.copytree(tmp_path / ".storage", snapshot / ".storage")
+    async with async_test_home_assistant(config_dir=str(snapshot)) as hass:
+        try:
+            manager = data.EnergyManager(hass)
+            await manager.async_initialize()
+            yield manager
+        finally:
+            await hass.async_stop(force=True)
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+@pytest.mark.parametrize("thermal_input", [THERMAL_INPUT, None], ids=["link", "unlink"])
+async def test_failed_heat_removal_followed_by_thermal_edit(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+    after: bool,
+    thermal_input: data.ThermalInput | None,
+) -> None:
+    """An acknowledged link must survive reload even if removal hit disk first."""
+    _, manager = disk_linked_manager
+    native = tmp_path / ".storage" / data.STORAGE_KEY
+    old = (await manager.async_get_thermal_systems())[OUTPUT]
+    with _fail_at_replace(native, after=after), pytest.raises(WriteError):
+        await manager.async_update(
+            cast(data.EnergyPreferencesUpdate, {"energy_sources": []})
+        )
+
+    linked = await manager.async_mutate_thermal_system(
+        OUTPUT, old["revision"], thermal_input
+    )
+    assert linked["revision"] != old["revision"]
+    async with _reload_heat_storage(tmp_path) as restarted:
+        assert await restarted.async_get_thermal_systems() == {OUTPUT: linked}
+
+
+async def test_unlink_does_not_flush_unrelated_pending_preferences(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+) -> None:
+    """An already durable Heat output can be unlinked without a native write."""
+    _, manager = disk_linked_manager
+    native = tmp_path / ".storage" / data.STORAGE_KEY
+    original = native.read_bytes()
+    old = (await manager.async_get_thermal_systems())[OUTPUT]
+    await manager.async_update(
+        cast(
+            data.EnergyPreferencesUpdate,
+            {"device_consumption_water": [{"stat_consumption": OUTPUT}]},
+        )
+    )
+    with _fail_at_replace(native, after=False):
+        updated = await manager.async_mutate_thermal_system(
+            OUTPUT, old["revision"], None
+        )
+
+    assert native.read_bytes() == original
+    async with _reload_heat_storage(tmp_path) as restarted:
+        assert await restarted.async_get_thermal_systems() == {OUTPUT: updated}
+
+
+async def test_native_first_thermal_failure_after_replace_retires_old_revision(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+) -> None:
+    """A durable removal stays removed and retires the revision before re-add."""
+    _, manager = disk_linked_manager
+    thermal = tmp_path / ".storage" / data.THERMAL_STORAGE_KEY
+    assert manager.data is not None
+    sources = manager.data["energy_sources"]
+    old = (await manager.async_get_thermal_systems())[OUTPUT]
+    with (
+        _fail_at_replace(thermal, after=True),
+        pytest.raises(data.ThermalSystemError) as err,
+    ):
+        await manager.async_update(
+            cast(data.EnergyPreferencesUpdate, {"energy_sources": []})
+        )
+    assert err.value.code == "partial_save"
+    assert await manager.async_get_thermal_systems() == {}
+    async with _reload_heat_storage(tmp_path) as restarted:
+        assert await restarted.async_get_thermal_systems() == {}
+
+    await manager.async_update(
+        cast(data.EnergyPreferencesUpdate, {"energy_sources": sources})
+    )
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(
+            OUTPUT, old["revision"], THERMAL_INPUT
+        )
+    assert err.value.code == "conflict"
+
+
+async def test_failed_thermal_write_before_replace_allows_retry(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+) -> None:
+    """An unchanged file allows a retry with the old revision."""
+    _, manager = disk_linked_manager
+    thermal = tmp_path / ".storage" / data.THERMAL_STORAGE_KEY
+    old = (await manager.async_get_thermal_systems())[OUTPUT]
+    with _fail_at_replace(thermal, after=False), pytest.raises(WriteError):
+        await manager.async_mutate_thermal_system(OUTPUT, old["revision"], None)
+
+    assert await manager.async_get_thermal_systems() == {OUTPUT: old}
+    updated = await manager.async_mutate_thermal_system(OUTPUT, old["revision"], None)
+    async with _reload_heat_storage(tmp_path) as restarted:
+        assert await restarted.async_get_thermal_systems() == {OUTPUT: updated}
+
+
+async def test_failed_thermal_write_after_replace_blocks_stale_mutations(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+) -> None:
+    """A possibly committed write is not treated as an unchanged attachment."""
+    _, manager = disk_linked_manager
+    thermal = tmp_path / ".storage" / data.THERMAL_STORAGE_KEY
+    old = (await manager.async_get_thermal_systems())[OUTPUT]
+    with (
+        _fail_at_replace(thermal, after=True),
+        pytest.raises(data.ThermalSystemError, match="Restart Home Assistant") as err,
+    ):
+        await manager.async_mutate_thermal_system(OUTPUT, old["revision"], None)
+    assert err.value.code == "partial_save"
+
+    with pytest.raises(data.ThermalSystemError) as err:
+        await manager.async_mutate_thermal_system(
+            OUTPUT, old["revision"], THERMAL_INPUT
+        )
+    assert err.value.code == "storage_unavailable"
+    water = [{"stat_consumption": OUTPUT}]
+    await manager.async_update(
+        cast(data.EnergyPreferencesUpdate, {"device_consumption_water": water})
+    )
+    assert manager.data is not None
+    assert manager.data["device_consumption_water"] == water
+
+    async with _reload_heat_storage(tmp_path) as restarted:
+        updated = (await restarted.async_get_thermal_systems())[OUTPUT]
+        assert updated.keys() == {"revision"}
+        assert updated["revision"] != old["revision"]
+        with pytest.raises(data.ThermalSystemError) as err:
+            await restarted.async_mutate_thermal_system(OUTPUT, old["revision"], None)
+        assert err.value.code == "conflict"
 
 
 @pytest.mark.parametrize("error", [WriteError, SerializationError, RuntimeError])

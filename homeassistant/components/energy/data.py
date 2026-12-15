@@ -1139,6 +1139,8 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
     @override
     async def _async_write_data(self, data: dict) -> None:
         """Record the snapshot only after the writer succeeds."""
+        # A writer can replace the file before reporting a sync failure.
+        self.persisted = None
         await super()._async_write_data(data)
         self.persisted = data["data"]
 
@@ -1282,6 +1284,20 @@ class _ThermalSystemsStore(storage.Store[dict[str, ThermalSystem]]):
     async def async_save(self, data: dict[str, ThermalSystem]) -> None:
         """Finish a commit admitted before STOP without deferring its write."""
         await self.async_save_immediately(data)
+
+    def file_stamp(self) -> tuple[int, int, int, int, int] | None:
+        """Identify the active file without parsing it or using Store's cache."""
+        try:
+            stat = os.stat(self.path, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        return (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+        )
 
     @override
     async def _async_migrate_func(
@@ -1897,6 +1913,43 @@ class EnergyManager:
                 )
             raise
 
+    async def _async_thermal_file_stamp(self) -> tuple[int, int, int, int, int] | None:
+        """Verify we can observe the sidecar before changing it."""
+        try:
+            return await self._hass.async_add_executor_job(
+                self._thermal_store.file_stamp
+            )
+        except OSError as err:
+            self._thermal_storage_available = False
+            raise ThermalSystemError(
+                "storage_unavailable",
+                "Unable to read thermal system storage. "
+                "Restart Home Assistant before editing Heat links.",
+            ) from err
+
+    async def _async_check_failed_thermal_write(
+        self, stamp: tuple[int, int, int, int, int] | None, err: Exception
+    ) -> None:
+        """Reject further revisions unless the active file remained unchanged."""
+        try:
+            unchanged = stamp == await self._hass.async_add_executor_job(
+                self._thermal_store.file_stamp
+            )
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            self._thermal_storage_available = False
+            _LOGGER.warning(
+                "Thermal system storage may have changed after a failed write; "
+                "restart Home Assistant before editing Heat links: %s",
+                err,
+            )
+            raise ThermalSystemError(
+                "partial_save",
+                "Thermal system storage may have changed. "
+                "Restart Home Assistant before editing Heat links.",
+            ) from err
+
     async def _async_commit_thermal_systems(
         self,
         systems: dict[str, ThermalSystem],
@@ -1966,6 +2019,14 @@ class EnergyManager:
                         self._thermal_store.async_save_recovery(systems)
                     )
                 else:
+                    # A preserved first save can roll back. Native-first cleanup
+                    # already publishes the accepted native state and retries.
+                    check_thermal_write = preserved is None and not native_first
+                    thermal_stamp = (
+                        await self._async_thermal_file_stamp()
+                        if check_thermal_write
+                        else None
+                    )
                     try:
                         await self._thermal_store.async_save(systems)
                     except (
@@ -1978,6 +2039,10 @@ class EnergyManager:
                             # Native preferences were not attempted yet.
                             await self._async_restore_thermal_snapshot(preserved)
                             retry_pending_preferences()
+                            if check_thermal_write:
+                                await self._async_check_failed_thermal_write(
+                                    thermal_stamp, err
+                                )
                             raise
                         # Native membership is already durable. Keep removed
                         # links hidden and retry retirement before any re-add.
@@ -2242,9 +2307,16 @@ class EnergyManager:
                     "status": status,
                 }
 
-            # A restart before the delayed native save can orphan a newly added link.
+            # An unlink only needs the native output to exist on disk, not any
+            # newer unrelated edits. A link needs the current meter settings too.
+            persisted = self._store.persisted
+            needs_native_flush = (
+                thermal_input is not None
+                or persisted is None
+                or output not in self._heat_outputs(persisted)
+            )
             await self._async_save_thermal_systems(
-                {output: system}, flush_preferences=data if thermal_input else None
+                {output: system}, flush_preferences=data if needs_native_flush else None
             )
         return result
 
