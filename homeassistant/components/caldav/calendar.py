@@ -339,12 +339,19 @@ class WebDavCalendarEntity(CoordinatorEntity[CalDavUpdateCoordinator], CalendarE
             for key in (EVENT_SUMMARY, EVENT_DESCRIPTION, EVENT_LOCATION)
             if key in event and event[key] != shown.get(key, "")
         ]
-        # A change to a whole recurring event also applies to its overrides
-        for component in components if recurring else [series]:
-            for key in changed:
-                component.pop(key)
-                if event[key]:
-                    component.add(key, event[key])
+        for key in changed:
+            old = series.get(key, "")
+            # A change to a whole recurring event also applies to its
+            # overrides, except where one has a value of its own
+            for component in components if recurring else [series]:
+                if (
+                    component is series
+                    or component is shown
+                    or component.get(key, "") == old
+                ):
+                    component.pop(key)
+                    if event[key]:
+                        component.add(key, event[key])
         if not same_times:
             start, end = event[EVENT_START], event[EVENT_END]
             if isinstance(start, datetime):
