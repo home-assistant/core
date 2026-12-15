@@ -29,7 +29,7 @@ class TuyaSirenEntityDescription(TuyaEntityDescription, SirenEntityDescription):
     """Describes a Tuya siren entity."""
 
 
-SIRENS: dict[DeviceCategory, tuple[TuyaSirenEntityDescription, ...]] = {
+SIRENS: dict[str, tuple[TuyaSirenEntityDescription, ...]] = {
     DeviceCategory.CO2BJ: (
         TuyaSirenEntityDescription(
             key=DPCode.ALARM_SWITCH,

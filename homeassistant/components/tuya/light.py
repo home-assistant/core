@@ -42,7 +42,7 @@ class TuyaLightEntityDescription(TuyaEntityDescription, LightEntityDescription):
     fallback_color_data_mode: FallbackColorDataMode = FallbackColorDataMode.V1
 
 
-LIGHTS: dict[DeviceCategory, tuple[TuyaLightEntityDescription, ...]] = {
+LIGHTS: dict[str, tuple[TuyaLightEntityDescription, ...]] = {
     DeviceCategory.BZYD: (
         TuyaLightEntityDescription(
             key=DPCode.SWITCH_LED,

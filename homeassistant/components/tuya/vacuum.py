@@ -42,7 +42,7 @@ class TuyaVacuumEntityDescription(TuyaEntityDescription, StateVacuumEntityDescri
     """Describes a Tuya vacuum entity."""
 
 
-VACUUMS: dict[DeviceCategory, TuyaVacuumEntityDescription] = {
+VACUUMS: dict[str, TuyaVacuumEntityDescription] = {
     DeviceCategory.SD: TuyaVacuumEntityDescription(key=""),
 }
 
