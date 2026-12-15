@@ -1602,7 +1602,8 @@ async def test_remove_device_with_yaml_entities_removes_discovery_only(
     assert response["error"]["message"] == (
         f"Device {removed_name} could not be removed, because it also has MQTT "
         f"entities {yaml_entity_id} from configuration.yaml or from an MQTT device "
-        "configured in the UI. Only its components from MQTT discovery are removed"
+        "configured in the UI. Only its components from MQTT device discovery are "
+        "removed"
     )
     assert mqtt_mock.async_publish.mock_calls == [
         call(topic, None, 0, True, message_expiry_interval=None)

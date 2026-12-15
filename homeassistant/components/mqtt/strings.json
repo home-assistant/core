@@ -1115,7 +1115,7 @@
       "message": "Parsing template `{command_template}` for entity `{entity_id}` failed with error: {error}."
     },
     "device_removal_not_possible": {
-      "message": "Device {device} could not be removed, because it also has MQTT entities {entities} from configuration.yaml or from an MQTT device configured in the UI. Only its components from MQTT discovery are removed."
+      "message": "Device {device} could not be removed, because it also has MQTT entities {entities} from configuration.yaml or from an MQTT device configured in the UI. Only its components from MQTT device discovery are removed."
     },
     "invalid_platform_config_message": {
       "message": "Reloading YAML config for manually configured MQTT `{domain}` item failed. Message: {message}"
