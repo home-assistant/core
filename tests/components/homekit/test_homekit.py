@@ -30,12 +30,19 @@ from homeassistant.components.homekit import (
     TYPE_AIR_PURIFIER,
     HomeKit,
 )
-from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
+from homeassistant.components.homekit.accessories import (
+    HomeBridge,
+    HomeDriver,
+    get_accessory,
+)
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
     BRIDGE_SERIAL_NUMBER,
     CHAR_CONFIGURED_NAME,
     CONF_ADVERTISE_IP,
+    CONF_ENTITY_CONFIG,
+    CONF_FILTER,
+    CONF_LOW_BATTERY_THRESHOLD,
     DEFAULT_PORT,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
@@ -1928,6 +1935,78 @@ async def test_homekit_too_many_accessories(
         await homekit.async_start()
         await hass.async_block_till_done()
         assert "would exceed" in caplog.text
+
+
+@pytest.mark.usefixtures("mock_async_zeroconf", "hk_driver")
+async def test_homekit_does_not_store_linked_sensors(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the sensors linked to an entity are not added to the entry options."""
+    config_entry = MockConfigEntry(domain="test", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        model="Powerwall 2",
+        manufacturer="Tesla",
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    battery_sensor = entity_registry.async_get_or_create(
+        "sensor",
+        "powerwall",
+        "battery",
+        device_id=device_entry.id,
+        original_device_class=SensorDeviceClass.BATTERY,
+    )
+    light = entity_registry.async_get_or_create(
+        "light", "powerwall", "demo", device_id=device_entry.id
+    )
+    hass.states.async_set(
+        battery_sensor.entity_id,
+        30,
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.BATTERY},
+    )
+    hass.states.async_set(light.entity_id, STATE_ON)
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            CONF_FILTER: {CONF_INCLUDE_ENTITIES: [light.entity_id]},
+            CONF_ENTITY_CONFIG: {light.entity_id: {CONF_LOW_BATTERY_THRESHOLD: 15}},
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(f"{PATH_HOMEKIT}.get_accessory", wraps=get_accessory) as mock_get_acc:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    mock_get_acc.assert_called_once_with(
+        hass,
+        ANY,
+        ANY,
+        ANY,
+        {
+            "manufacturer": "Tesla",
+            "model": "Powerwall 2",
+            "platform": "test",
+            "low_battery_threshold": 15,
+            "linked_battery_sensor": battery_sensor.entity_id,
+        },
+    )
+    assert entry.options[CONF_ENTITY_CONFIG] == {
+        light.entity_id: {CONF_LOW_BATTERY_THRESHOLD: 15}
+    }
+
+    with (
+        patch("pyhap.accessory_driver.AccessoryDriver.async_start"),
+        patch(f"{PATH_HOMEKIT}.HomeKit.async_stop"),
+        patch(f"{PATH_HOMEKIT}.async_port_is_available"),
+    ):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
 
 
 @pytest.mark.usefixtures("mock_async_zeroconf")
