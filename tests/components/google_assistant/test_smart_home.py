@@ -1273,8 +1273,26 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
                 "command": "action.devices.commands.SetFanSpeed",
                 "params": {"fanSpeedPercent": 66},
             },
-            [("fan_percentage", 66)],
+            [("fan_percentage", 66), ("on_off", True)],
             id="fan_percentage",
+        ),
+        pytest.param(
+            State("fan.test", "on", {"percentage": 33}),
+            {
+                "command": "action.devices.commands.SetFanSpeed",
+                "params": {"fanSpeedPercent": 0},
+            },
+            [("on_off", False)],
+            id="fan_percentage_zero_turns_off",
+        ),
+        pytest.param(
+            State("fan.test", "on", {"percentage": 33, "percentage_step": 33.33}),
+            {
+                "command": "action.devices.commands.SetFanSpeed",
+                "params": {"fanSpeed": "2/3"},
+            },
+            [("fan_percentage", 66), ("on_off", True)],
+            id="ordered_fan_speed",
         ),
         pytest.param(
             State("fan.test", "on", {"percentage": 33}),
@@ -1284,6 +1302,24 @@ async def test_execute_keeps_error_when_confirmation_hits_deadline(
             },
             None,
             id="ordered_fan_speed_is_unmapped",
+        ),
+        pytest.param(
+            State("fan.test", "on", {"percentage": 33, "percentage_step": 33.33}),
+            {
+                "command": "action.devices.commands.SetFanSpeed",
+                "params": {"fanSpeed": "4/3"},
+            },
+            None,
+            id="unknown_ordered_fan_speed_is_unmapped",
+        ),
+        pytest.param(
+            State("fan.test", "on", {"percentage": 33}),
+            {
+                "command": "action.devices.commands.SetFanSpeed",
+                "params": {},
+            },
+            None,
+            id="fan_speed_without_a_value_is_unmapped",
         ),
     ],
 )
@@ -1295,17 +1331,22 @@ def test_expected_state(
 
 
 @pytest.mark.parametrize(
-    ("state", "expected", "matches"),
+    ("state", "expected", "strict", "tolerant"),
     [
         pytest.param(
-            State("light.test", "on"), ("on_off", True), True, id="on_off_matches"
+            State("light.test", "on"), ("on_off", True), True, True, id="on_off_matches"
         ),
         pytest.param(
-            State("light.test", "off"), ("on_off", True), False, id="on_off_differs"
+            State("light.test", "off"),
+            ("on_off", True),
+            False,
+            False,
+            id="on_off_differs",
         ),
         pytest.param(
             State("climate.test", "heat"),
             ("on_off", True),
+            True,
             True,
             id="on_off_reports_a_powered_state",
         ),
@@ -1313,11 +1354,13 @@ def test_expected_state(
             State("light.test", "on", {"brightness": 128}),
             ("brightness", 50),
             True,
+            True,
             id="brightness_matches",
         ),
         pytest.param(
             State("light.test", "on", {"brightness": 128}),
             ("brightness", 80),
+            False,
             False,
             id="brightness_differs",
         ),
@@ -1325,11 +1368,13 @@ def test_expected_state(
             State("light.test", "on", {"color_temp_kelvin": 2700}),
             ("color_temp", 2700),
             True,
+            True,
             id="color_temp_matches",
         ),
         pytest.param(
             State("light.test", "on", {"color_temp_kelvin": 2700}),
             ("color_temp", 3000),
+            False,
             False,
             id="color_temp_differs",
         ),
@@ -1337,11 +1382,13 @@ def test_expected_state(
             State("light.test", "on", {"color_temp_kelvin": 2702}),
             ("color_temp", 2700),
             True,
+            True,
             id="color_temp_mired_rounding",
         ),
         pytest.param(
             State("light.test", "on", {"color_temp_kelvin": 6535}),
             ("color_temp", 6500),
+            True,
             True,
             id="color_temp_mired_rounding_at_the_top",
         ),
@@ -1349,11 +1396,13 @@ def test_expected_state(
             State("light.test", "on", {"color_temp_kelvin": 0}),
             ("color_temp", 2700),
             False,
+            False,
             id="color_temp_zero",
         ),
         pytest.param(
             State("light.test", "on", {"brightness": 129}),
             ("brightness", 50),
+            False,
             True,
             id="brightness_zwave_rounding",
         ),
@@ -1361,17 +1410,20 @@ def test_expected_state(
             State("light.test", "on", {"brightness": 135}),
             ("brightness", 50),
             False,
+            False,
             id="brightness_off_by_two",
         ),
         pytest.param(
             State("light.test", "on", {"color_mode": "hs", "hs_color": (30, 80)}),
             ("color_hs", (32, 82)),
             True,
+            True,
             id="hs_matches",
         ),
         pytest.param(
             State("light.test", "on", {"color_mode": "hs"}),
             ("color_hs", (30, 80)),
+            False,
             False,
             id="hs_without_a_color",
         ),
@@ -1383,14 +1435,20 @@ def test_expected_state(
             ),
             ("color_hs", (30, 80)),
             False,
+            False,
             id="hs_is_ignored_in_color_temp_mode",
         ),
         pytest.param(
-            State("lock.test", "locked"), ("locked", True), True, id="locked_matches"
+            State("lock.test", "locked"),
+            ("locked", True),
+            True,
+            True,
+            id="locked_matches",
         ),
         pytest.param(
             State("lock.test", "unlocked"),
             ("locked", True),
+            False,
             False,
             id="locked_differs",
         ),
@@ -1398,27 +1456,40 @@ def test_expected_state(
             State("cover.test", "open", {"current_position": 60}),
             ("position", 60),
             True,
+            True,
             id="position_matches",
         ),
         pytest.param(
             State("cover.test", "open", {"current_position": 60}),
             ("position", 70),
             False,
+            False,
             id="position_differs",
         ),
         pytest.param(
-            State("cover.test", "closing"), ("position", 0), False, id="still_closing"
+            State("cover.test", "closing"),
+            ("position", 0),
+            False,
+            False,
+            id="still_closing",
         ),
-        pytest.param(State("cover.test", "closed"), ("position", 0), True, id="closed"),
         pytest.param(
-            State("cover.test", "opening"), ("position", 100), True, id="opening"
+            State("cover.test", "closed"), ("position", 0), True, True, id="closed"
         ),
         pytest.param(
-            State("cover.test", "open"), ("position", 40), False, id="no_position"
+            State("cover.test", "opening"), ("position", 100), True, True, id="opening"
+        ),
+        pytest.param(
+            State("cover.test", "open"),
+            ("position", 40),
+            False,
+            False,
+            id="no_position",
         ),
         pytest.param(
             State("climate.test", "heat_cool"),
             ("hvac_mode", "heat_cool"),
+            True,
             True,
             id="hvac_mode_matches",
         ),
@@ -1426,11 +1497,13 @@ def test_expected_state(
             State("climate.test", "heat", {"preset_mode": "away"}),
             ("preset", "eco"),
             False,
+            False,
             id="preset_differs",
         ),
         pytest.param(
             State("climate.test", "heat"),
             ("setpoint", 21.5),
+            False,
             False,
             id="setpoint_without_a_target",
         ),
@@ -1438,11 +1511,13 @@ def test_expected_state(
             State("climate.test", "heat", {"temperature": 21.5}),
             ("setpoint", 21.5),
             True,
+            True,
             id="setpoint_matches",
         ),
         pytest.param(
             State("climate.test", "heat", {"temperature": 20.0}),
             ("setpoint", 21.5),
+            False,
             False,
             id="setpoint_differs",
         ),
@@ -1454,11 +1529,13 @@ def test_expected_state(
             ),
             ("setpoint", 21.5),
             True,
+            True,
             id="setpoint_in_fahrenheit",
         ),
         pytest.param(
             State("climate.test", "heat", {"fan_mode": "high"}),
             ("fan_mode", "high"),
+            True,
             True,
             id="fan_mode_matches",
         ),
@@ -1466,17 +1543,20 @@ def test_expected_state(
             State("fan.test", "on", {"percentage": 66}),
             ("fan_percentage", 66),
             True,
+            True,
             id="fan_percentage_matches",
         ),
         pytest.param(
             State("fan.test", "on", {"percentage": 33}),
             ("fan_percentage", 66),
             False,
+            False,
             id="fan_percentage_differs",
         ),
         pytest.param(
             State("fan.test", "on", {"percentage": 70, "percentage_step": 10}),
             ("fan_percentage", 66),
+            False,
             True,
             id="fan_percentage_snaps_to_step",
         ),
@@ -1484,16 +1564,27 @@ def test_expected_state(
             State("fan.test", "on", {"percentage": None}),
             ("fan_percentage", 66),
             False,
+            False,
             id="fan_percentage_without_a_speed",
         ),
         pytest.param(
-            State("light.test", "on"), ("not-a-dimension", 1), False, id="unknown_kind"
+            State("light.test", "on"),
+            ("not-a-dimension", 1),
+            False,
+            False,
+            id="unknown_kind",
         ),
     ],
 )
-def test_state_matches(state: State, expected: tuple[str, Any], matches: bool) -> None:
+def test_state_matches(
+    state: State,
+    expected: tuple[str, Any],
+    strict: bool,
+    tolerant: bool,
+) -> None:
     """Test whether a state reflects an expected attribute value."""
-    assert sh._state_matches(state, expected) is matches
+    assert sh._state_matches(state, expected, tolerant=False) is strict
+    assert sh._state_matches(state, expected, tolerant=True) is tolerant
 
 
 async def test_confirm_state_skips_used_up_deadline(
@@ -1604,6 +1695,18 @@ async def test_confirm_state_skips_used_up_deadline(
             id="camera_stream_is_ignored",
         ),
         pytest.param(
+            State("fan.test", "off"),
+            [
+                {"command": "action.devices.commands.OnOff", "params": {"on": False}},
+                {
+                    "command": "action.devices.commands.SetFanSpeed",
+                    "params": {"fanSpeedPercent": 60},
+                },
+            ],
+            {"fan_percentage": 60, "on_off": True},
+            id="off_then_fan_speed",
+        ),
+        pytest.param(
             State("media_player.test", "off"),
             [
                 {"command": "action.devices.commands.OnOff", "params": {"on": True}},
@@ -1706,6 +1809,59 @@ async def test_confirm_state_waits_for_pending_dimensions(
 
     hass.states.async_set("media_player.test", "on", {"volume_level": 0.6})
     await asyncio.wait_for(task, timeout=1)
+
+
+async def test_confirm_state_does_not_treat_tolerance_as_no_op(
+    hass: HomeAssistant,
+) -> None:
+    """Test a value within the rounding tolerance still waits for a report."""
+    hass.states.async_set("fan.test", "on", {"percentage": 50, "percentage_step": 10})
+    state = hass.states.get("fan.test")
+    assert state is not None
+    entity = sh.GoogleEntity(hass, MockConfig(), state)
+
+    task = hass.async_create_task(
+        sh._async_confirm_state(
+            entity,
+            [
+                {
+                    "command": "action.devices.commands.SetFanSpeed",
+                    "params": {"fanSpeedPercent": 60},
+                }
+            ],
+            asyncio.get_running_loop().time() + 1,
+        )
+    )
+    await asyncio.sleep(0)
+    assert not task.done()
+
+    hass.states.async_set("fan.test", "on", {"percentage": 60, "percentage_step": 10})
+    await asyncio.wait_for(task, timeout=1)
+
+
+async def test_confirm_state_accepts_an_already_reported_rounded_value(
+    hass: HomeAssistant,
+) -> None:
+    """Test a snapped value reported during the service call is accepted."""
+    hass.states.async_set("fan.test", "on", {"percentage": 50, "percentage_step": 10})
+    baseline = hass.states.get("fan.test")
+    assert baseline is not None
+    entity = sh.GoogleEntity(hass, MockConfig(), baseline)
+
+    hass.states.async_set("fan.test", "on", {"percentage": 60, "percentage_step": 10})
+    await asyncio.wait_for(
+        sh._async_confirm_state(
+            entity,
+            [
+                {
+                    "command": "action.devices.commands.SetFanSpeed",
+                    "params": {"fanSpeedPercent": 60},
+                }
+            ],
+            asyncio.get_running_loop().time() + 1,
+        ),
+        timeout=0.5,
+    )
 
 
 @pytest.mark.usefixtures("ceiling_light_off")

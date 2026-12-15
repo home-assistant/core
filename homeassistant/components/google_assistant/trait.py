@@ -142,7 +142,7 @@ from homeassistant.const import (
     TargetKey,
     UnitOfTemperature,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.network import get_url
@@ -2003,6 +2003,16 @@ def _get_fan_speed(speed_name: str) -> dict[str, Any]:
     }
 
 
+def ordered_fan_speeds(state: State) -> list[str]:
+    """Return the ordered speed names of a fan entity."""
+    speed_count = round(
+        100 / (state.attributes.get(FanEntityStateAttribute.PERCENTAGE_STEP) or 1.0)
+    )
+    if speed_count > FAN_SPEED_MAX_SPEED_COUNT:
+        return []
+    return [f"{speed}/{speed_count}" for speed in range(1, speed_count + 1)]
+
+
 @register_trait
 class FanSpeedTrait(_Trait):
     """Trait to control speed of Fan.
@@ -2016,20 +2026,9 @@ class FanSpeedTrait(_Trait):
     def __init__(self, hass: HomeAssistant, state, config) -> None:
         """Initialize a trait for a state."""
         super().__init__(hass, state, config)
-        if state.domain == FAN_DOMAIN:
-            speed_count = round(
-                100
-                / (
-                    self.state.attributes.get(FanEntityStateAttribute.PERCENTAGE_STEP)
-                    or 1.0
-                )
-            )
-            if speed_count <= FAN_SPEED_MAX_SPEED_COUNT:
-                self._ordered_speed = [
-                    f"{speed}/{speed_count}" for speed in range(1, speed_count + 1)
-                ]
-            else:
-                self._ordered_speed = []
+        self._ordered_speed = (
+            ordered_fan_speeds(state) if state.domain == FAN_DOMAIN else []
+        )
 
     @staticmethod
     @override

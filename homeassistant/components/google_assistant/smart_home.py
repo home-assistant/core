@@ -26,6 +26,7 @@ from homeassistant.helpers import instance_id
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import color as color_util
 from homeassistant.util.decorator import Registry
+from homeassistant.util.percentage import ordered_list_item_to_percentage
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
@@ -49,6 +50,7 @@ from .trait import (
     COMMAND_THERMOSTAT_SET_MODE,
     COMMAND_THERMOSTAT_TEMPERATURE_SETPOINT,
     TemperatureSettingTrait,
+    ordered_fan_speeds,
 )
 
 EXECUTE_LIMIT = 2  # Wait 2 seconds for execute to finish
@@ -290,15 +292,30 @@ def _expected_state(
     if command == COMMAND_SET_FAN_SPEED:
         if state.domain == "climate" and (fan_mode := params.get("fanSpeed")):
             return [("fan_mode", fan_mode)]
-        if state.domain == "fan" and (percentage := params.get("fanSpeedPercent")):
-            return [("fan_percentage", int(percentage))]
-        # Ordered speed names are converted using the entity's percentage step.
+        if state.domain == "fan":
+            if (fan_speed := params.get("fanSpeed")) is not None:
+                ordered_speeds = ordered_fan_speeds(state)
+                if fan_speed not in ordered_speeds:
+                    return None
+                percentage = ordered_list_item_to_percentage(ordered_speeds, fan_speed)
+            elif (percent := params.get("fanSpeedPercent")) is not None:
+                percentage = int(percent)
+            else:
+                return None
+            if percentage == 0:
+                return [("on_off", False)]
+            return [("fan_percentage", percentage), ("on_off", True)]
 
     return None
 
 
-def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
-    """Return True if the state already reflects the expected dimension."""
+def _state_matches(state: State, expected: tuple[str, Any], *, tolerant: bool) -> bool:
+    """Return True if the state reflects the expected dimension.
+
+    tolerant allows for the rounding devices apply to reported values. It is
+    used for reports that follow the commands, never to decide that a command
+    is already satisfied.
+    """
     kind, value = expected
 
     if kind == "on_off":
@@ -307,23 +324,22 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
 
     if kind == "brightness":
         brightness = state.attributes.get("brightness")
-        # Z-Wave reports brightness through a 0-99 scale, so allow 1 % off.
-        return (
-            brightness is not None and abs(round(brightness / 255 * 100) - value) <= 1
-        )
+        if brightness is None:
+            return False
+        reported = round(brightness / 255 * 100)
+        # Z-Wave reports brightness through a 0-99 scale, so allow 1 %.
+        return abs(reported - value) <= 1 if tolerant else reported == value
 
     if kind == "color_temp":
         temp = state.attributes.get("color_temp_kelvin")
         if not temp:
             return False
         # Mired-based devices round trip Kelvin through whole mireds.
-        return (
-            abs(
-                color_util.color_temperature_kelvin_to_mired(temp)
-                - color_util.color_temperature_kelvin_to_mired(value)
-            )
-            <= 1
+        difference = abs(
+            color_util.color_temperature_kelvin_to_mired(temp)
+            - color_util.color_temperature_kelvin_to_mired(value)
         )
+        return difference <= 1 if tolerant else difference == 0
 
     if kind == "color_hs":
         # hs_color is derived in non-color modes too, but only a color mode is
@@ -364,7 +380,7 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
         converted = TemperatureConverter.convert(value, UnitOfTemperature.CELSIUS, unit)
         if unit == UnitOfTemperature.FAHRENHEIT:
             converted = round(converted)
-        return abs(target - converted) <= 0.1
+        return abs(target - converted) <= 0.1 if tolerant else target == converted
 
     if kind == "fan_mode":
         return state.attributes.get("fan_mode") == value
@@ -373,6 +389,8 @@ def _state_matches(state: State, expected: tuple[str, Any]) -> bool:
         percentage = state.attributes.get("percentage")
         if percentage is None:
             return False
+        if not tolerant:
+            return percentage == value
         # Fans snap the requested speed to their percentage step.
         step = state.attributes.get("percentage_step") or 1
         return abs(percentage - value) <= step
@@ -429,9 +447,17 @@ async def _async_confirm_state(
     if current is None or timeout <= 0:
         return
 
-    expected = _expected_states(entity.state, executions)
-    if not expected or all(
-        _state_matches(current, (kind, value)) for kind, value in expected.items()
+    before = entity.state
+    expected = _expected_states(before, executions)
+    if not expected:
+        return
+    # Tolerance only applies once the integration or device reported a change;
+    # before that the command must not be treated as a no-op because the
+    # current value happens to be within the rounding tolerance.
+    reported = (current.state, current.attributes) != (before.state, before.attributes)
+    if all(
+        _state_matches(current, (kind, value), tolerant=reported)
+        for kind, value in expected.items()
     ):
         return
 
@@ -444,7 +470,8 @@ async def _async_confirm_state(
         # Every expected dimension, not just the initially pending ones: a
         # report can move an already matching dimension away again.
         if not all(
-            _state_matches(new_state, (kind, value)) for kind, value in expected.items()
+            _state_matches(new_state, (kind, value), tolerant=True)
+            for kind, value in expected.items()
         ):
             return
         done.set()
