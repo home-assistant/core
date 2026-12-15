@@ -15,7 +15,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from yarl import URL
 
 from homeassistant.auth import AuthManagerFlowManager
-from homeassistant.auth.const import LOGIN_FLOW_EVICTION_INTERVAL, LOGIN_FLOW_EXPIRATION
+from homeassistant.auth.const import LOGIN_FLOW_EXPIRATION
 from homeassistant.auth.models import AuthFlowResult
 from homeassistant.auth.providers.insecure_example import ExampleLoginFlow
 from homeassistant.components.auth import indieauth
@@ -1091,7 +1091,7 @@ async def test_login_flow_limit(
     aiohttp_client: ClientSessionGenerator,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the oldest login flow is aborted when the limit is reached."""
+    """Test new login flows are refused until a flow expires at the limit."""
     client = await async_setup_auth(hass, aiohttp_client)
     payload = {
         "client_id": CLIENT_ID,
@@ -1100,16 +1100,11 @@ async def test_login_flow_limit(
     }
 
     flow_ids = []
-    for _ in range(4):
+    for _ in range(3):
         resp = await client.post("/auth/login_flow", json=payload)
         assert resp.status == HTTPStatus.OK
         flow_ids.append((await resp.json())["flow_id"])
 
-    assert [
-        flow["flow_id"] for flow in hass.auth.login_flow.async_progress()
-    ] == flow_ids[1:]
-
-    # Only one flow is evicted per interval.
     with patch(
         "homeassistant.components.http.ban.process_wrong_login"
     ) as mock_process_wrong_login:
@@ -1120,15 +1115,7 @@ async def test_login_flow_limit(
     mock_process_wrong_login.assert_not_called()
     assert [
         flow["flow_id"] for flow in hass.auth.login_flow.async_progress()
-    ] == flow_ids[1:]
-
-    freezer.tick(LOGIN_FLOW_EVICTION_INTERVAL)
-    resp = await client.post("/auth/login_flow", json=payload)
-    assert resp.status == HTTPStatus.OK
-    flow_ids.append((await resp.json())["flow_id"])
-    assert [
-        flow["flow_id"] for flow in hass.auth.login_flow.async_progress()
-    ] == flow_ids[2:]
+    ] == flow_ids
 
     # Expired flows are aborted when the next flow is created.
     freezer.tick(LOGIN_FLOW_EXPIRATION + timedelta(seconds=1))

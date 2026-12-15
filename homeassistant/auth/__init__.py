@@ -32,16 +32,14 @@ from . import auth_store, jwt_wrapper, models
 from .const import (
     ACCESS_TOKEN_EXPIRATION,
     GROUP_ID_ADMIN,
-    LOGIN_FLOW_EVICTION_INTERVAL,
     LOGIN_FLOW_EXPIRATION,
     MAX_LOGIN_FLOWS,
     MAX_LOGIN_FLOWS_PER_SOURCE,
-    MFA_SESSION_EXPIRATION,
     REFRESH_TOKEN_EXPIRATION,
 )
 from .mfa_modules import MultiFactorAuthModule, auth_mfa_module_from_config
 from .models import AuthFlowContext, AuthFlowResult
-from .providers import AuthProvider, LoginFlow, MfaLoginFlow, auth_provider_from_config
+from .providers import AuthProvider, LoginFlow, auth_provider_from_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -148,24 +146,9 @@ def _async_login_flow_source(
 
 
 @callback
-def _async_login_flow_evictable(flow: FlowHandler[Any, Any, Any]) -> bool:
-    """Return if a login flow may be evicted to make room for a new one.
-
-    Flows waiting for MFA passed a password check, so a flood can't create them.
-    """
-    return not isinstance(flow, MfaLoginFlow) or flow.user is None
-
-
-@callback
 def _async_login_flow_expired(flow: LoginFlow[Any], now: float) -> bool:
     """Return if a login flow is too old to continue."""
-    # A flow waiting for MFA can't finish after the shorter MFA window.
-    expiration = (
-        MFA_SESSION_EXPIRATION
-        if isinstance(flow, MfaLoginFlow) and flow.user is not None
-        else LOGIN_FLOW_EXPIRATION
-    )
-    return now - flow.created_at > expiration.total_seconds()
+    return now - flow.created_at > LOGIN_FLOW_EXPIRATION.total_seconds()
 
 
 class AuthManagerFlowManager(
@@ -179,7 +162,6 @@ class AuthManagerFlowManager(
         """Init auth manager flows."""
         super().__init__(hass)
         self.auth_manager = auth_manager
-        self._next_eviction = 0.0
 
     @override
     async def async_create_flow(
@@ -211,35 +193,11 @@ class AuthManagerFlowManager(
         if len(source_flows) >= MAX_LOGIN_FLOWS_PER_SOURCE:
             # A source at its limit only pushes out its own oldest flow, so a
             # flood from one place can't take away anybody else's login.
-            evictable = next(filter(_async_login_flow_evictable, source_flows), None)
-            if evictable is None:
-                raise TooManyRequestsError
-            self.async_abort(evictable.flow_id)
+            self.async_abort(source_flows[0].flow_id)
         elif len(self._progress) >= MAX_LOGIN_FLOWS:
-            # Only a flood from many sources gets here. Evicting at most one
-            # flow per interval, from the source with the most, lets new logins
-            # in without pushing out the ones in progress.
-            flows_by_source: dict[
-                IPv4Address | IPv6Network | None, list[FlowHandler[Any, Any, Any]]
-            ] = {}
-            for flow in self._progress.values():
-                flows_by_source.setdefault(
-                    _async_login_flow_source(flow.context), []
-                ).append(flow)
-            # Flows waiting for MFA count toward their source but stay.
-            evictable = next(
-                (
-                    flow
-                    for flows in sorted(flows_by_source.values(), key=len, reverse=True)
-                    for flow in flows
-                    if _async_login_flow_evictable(flow)
-                ),
-                None,
-            )
-            if evictable is None or now < self._next_eviction:
-                raise TooManyRequestsError
-            self._next_eviction = now + LOGIN_FLOW_EVICTION_INTERVAL.total_seconds()
-            self.async_abort(evictable.flow_id)
+            # Evicting here would let a flood from many sources push out the
+            # logins of everybody else.
+            raise TooManyRequestsError
         return await auth_provider.async_login_flow(context)
 
     @override
