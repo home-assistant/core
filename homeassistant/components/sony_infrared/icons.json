@@ -1,0 +1,39 @@
+{
+  "entity": {
+    "button": {
+      "down": {
+        "default": "mdi:menu-down"
+      },
+      "eject": {
+        "default": "mdi:eject"
+      },
+      "fast_forward": {
+        "default": "mdi:fast-forward"
+      },
+      "home": {
+        "default": "mdi:home"
+      },
+      "left": {
+        "default": "mdi:menu-left"
+      },
+      "ok": {
+        "default": "mdi:select"
+      },
+      "power": {
+        "default": "mdi:power"
+      },
+      "rewind": {
+        "default": "mdi:rewind"
+      },
+      "right": {
+        "default": "mdi:menu-right"
+      },
+      "subtitle": {
+        "default": "mdi:subtitles"
+      },
+      "up": {
+        "default": "mdi:menu-up"
+      }
+    }
+  }
+}

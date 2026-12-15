@@ -27,7 +27,7 @@ class TuyaSelectEntityDescription(TuyaEntityDescription, SelectEntityDescription
     """Describes a Tuya select entity."""
 
 
-SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
+SELECTS: dict[str, tuple[TuyaSelectEntityDescription, ...]] = {
     DeviceCategory.BH: (
         TuyaSelectEntityDescription(
             key=DPCode.TEMP_SETTING_QUICK_C,
@@ -82,7 +82,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -126,6 +126,13 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.ALARM_VOLUME,
             translation_key="volume",
+            entity_category=EntityCategory.CONFIG,
+        ),
+    ),
+    DeviceCategory.DLQ: (
+        TuyaSelectEntityDescription(
+            key=DPCode.RELAY_STATUS,
+            translation_key="power_on_behavior",
             entity_category=EntityCategory.CONFIG,
         ),
     ),
@@ -227,7 +234,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -258,7 +265,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -375,7 +382,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -387,7 +394,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
             entity_category=EntityCategory.CONFIG,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
         ),
         TuyaSelectEntityDescription(
             key=DPCode.LIGHT_MODE,
@@ -437,7 +444,7 @@ SELECTS: dict[DeviceCategory, tuple[TuyaSelectEntityDescription, ...]] = {
     DeviceCategory.ZNJDQ: (
         TuyaSelectEntityDescription(
             key=DPCode.RELAY_STATUS,
-            translation_key="relay_status",
+            translation_key="power_on_behavior",
             entity_category=EntityCategory.CONFIG,
         ),
         TuyaSelectEntityDescription(
@@ -455,14 +462,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya select dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya select."""
         entities: list[TuyaSelectEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := SELECTS.get(device.category):
                 entities.extend(
                     TuyaSelectEntity(device, manager, description, definition)
@@ -472,7 +480,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)

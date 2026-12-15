@@ -6,19 +6,18 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyoverkiz.enums import OverkizState
+from pyoverkiz.models import Setup
 import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -29,6 +28,8 @@ from .helpers import (
     async_deliver_events,
     device_state_changed_event,
     device_unavailable_event,
+    oven_local_control_event,
+    oven_remote_control_event,
 )
 
 ON_OFF = FixtureDevice(
@@ -58,11 +59,17 @@ DOMESTIC_HOT_WATER_TANK = FixtureDevice(
     "io://1234-5678-1202/6019143#7",
     "switch.somfy_tahoma_switch_hot_water_tank",
 )
+OVEN = FixtureDevice(
+    "setup/cloud_sauter_sop6615lb.json",
+    "ogp://1234-5678-9123/16000211",
+    "switch.oven",
+)
 
 
 SNAPSHOT_FIXTURES = [
     ON_OFF,
     MYFOX_CAMERA,
+    OVEN,
 ]
 
 
@@ -95,48 +102,58 @@ async def test_switch_entities_snapshot(
 @pytest.mark.parametrize(
     ("device", "service", "expected_command", "expected_parameters"),
     [
-        pytest.param(ON_OFF, SERVICE_TURN_ON, "on", None, id="on_off_turn_on"),
-        pytest.param(ON_OFF, SERVICE_TURN_OFF, "off", None, id="on_off_turn_off"),
+        pytest.param(ON_OFF, SwitchService.TURN_ON, "on", None, id="on_off_turn_on"),
+        pytest.param(ON_OFF, SwitchService.TURN_OFF, "off", None, id="on_off_turn_off"),
         pytest.param(
-            SWIMMING_POOL, SERVICE_TURN_ON, "on", None, id="swimming_pool_turn_on"
+            SWIMMING_POOL, SwitchService.TURN_ON, "on", None, id="swimming_pool_turn_on"
         ),
         pytest.param(
-            SWIMMING_POOL, SERVICE_TURN_OFF, "off", None, id="swimming_pool_turn_off"
+            SWIMMING_POOL,
+            SwitchService.TURN_OFF,
+            "off",
+            None,
+            id="swimming_pool_turn_off",
         ),
         pytest.param(
             RTD_OUTDOOR_SIREN,
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "on",
             None,
             id="rtd_outdoor_siren_turn_on",
         ),
         pytest.param(
             RTD_OUTDOOR_SIREN,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "off",
             None,
             id="rtd_outdoor_siren_turn_off",
         ),
         pytest.param(
-            MYFOX_CAMERA, SERVICE_TURN_ON, "open", None, id="myfox_camera_turn_on"
+            MYFOX_CAMERA, SwitchService.TURN_ON, "open", None, id="myfox_camera_turn_on"
         ),
         pytest.param(
-            MYFOX_CAMERA, SERVICE_TURN_OFF, "close", None, id="myfox_camera_turn_off"
+            MYFOX_CAMERA,
+            SwitchService.TURN_OFF,
+            "close",
+            None,
+            id="myfox_camera_turn_off",
         ),
         pytest.param(
             DOMESTIC_HOT_WATER_TANK,
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "setForceHeating",
             ["on"],
             id="domestic_hot_water_tank_turn_on",
         ),
         pytest.param(
             DOMESTIC_HOT_WATER_TANK,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "setForceHeating",
             ["off"],
             id="domestic_hot_water_tank_turn_off",
         ),
+        pytest.param(OVEN, SwitchService.TURN_ON, "start", None, id="oven_turn_on"),
+        pytest.param(OVEN, SwitchService.TURN_OFF, "stop", None, id="oven_turn_off"),
     ],
 )
 async def test_switch_service_call(
@@ -154,7 +171,7 @@ async def test_switch_service_call(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: device.entity_id},
+        {TargetKey.ENTITY_ID: device.entity_id},
         blocking=True,
     )
 
@@ -223,3 +240,77 @@ async def test_switch_unavailability(
     )
 
     assert hass.states.get(ON_OFF.entity_id).state == STATE_UNAVAILABLE
+
+
+async def test_oven_switch_follows_cooking(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the oven switch reflects whether the oven is cooking."""
+    await setup_overkiz_integration(fixture=OVEN.fixture)
+
+    assert hass.states.get(OVEN.entity_id).state == STATE_OFF
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                device_url=OVEN.device_url,
+                device_states=[
+                    {
+                        "name": OverkizState.CORE_STARTED_STOPPED.value,
+                        "type": 3,
+                        "value": "started",
+                    },
+                ],
+            )
+        ],
+    )
+
+    assert hass.states.get(OVEN.entity_id).state == STATE_ON
+
+
+def _block_local_control(setup: Setup) -> None:
+    """Simulate an oven that has not been switched to its Wi-Fi mode."""
+    state = setup.devices[0].states[OverkizState.OGP_UNAVAILABLE_FEATURES]
+    state.value = [
+        {"feature": "*", "commands": ["*"], "states": ["*"], "cause": "localControl"}
+    ]
+
+
+async def test_oven_switch_unavailable_during_local_control(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test a blanket localControl block makes the oven switch unavailable."""
+    await setup_overkiz_integration(fixture=OVEN.fixture, mutate=_block_local_control)
+
+    assert hass.states.get(OVEN.entity_id).state == STATE_UNAVAILABLE
+
+
+async def test_oven_switch_local_control_transition(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the oven switch follows localControl blocks delivered after setup."""
+    await setup_overkiz_integration(fixture=OVEN.fixture)
+
+    assert hass.states.get(OVEN.entity_id).state != STATE_UNAVAILABLE
+
+    await async_deliver_events(
+        hass, freezer, mock_client, [oven_local_control_event(OVEN.device_url)]
+    )
+
+    assert hass.states.get(OVEN.entity_id).state == STATE_UNAVAILABLE
+
+    await async_deliver_events(
+        hass, freezer, mock_client, [oven_remote_control_event(OVEN.device_url)]
+    )
+
+    assert hass.states.get(OVEN.entity_id).state != STATE_UNAVAILABLE

@@ -10,23 +10,20 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant import setup
 from homeassistant.components import select
 from homeassistant.components.select import (
-    ATTR_OPTION as SELECT_ATTR_OPTION,
-    ATTR_OPTIONS as SELECT_ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION as SELECT_SERVICE_SELECT_OPTION,
     SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.components.template import DOMAIN
 from homeassistant.components.template.const import CONF_PICTURE
 from homeassistant.components.template.select import DEFAULT_NAME
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
-    CONF_ENTITY_ID,
     CONF_ICON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -211,8 +208,8 @@ async def test_template_select(hass: HomeAssistant, calls: list[ServiceCall]) ->
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SELECT_SERVICE_SELECT_OPTION,
-        {CONF_ENTITY_ID: TEST_SELECT.entity_id, SELECT_ATTR_OPTION: "c"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, SelectServiceArgument.OPTION: "c"},
         blocking=True,
     )
 
@@ -236,7 +233,7 @@ def _verify(
     state = hass.states.get(entity_name)
     attributes = state.attributes
     assert state.state == str(expected_current_option)
-    assert attributes.get(SELECT_ATTR_OPTIONS) == expected_options
+    assert attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == expected_options
 
 
 @pytest.mark.parametrize("count", [1])
@@ -255,7 +252,7 @@ def _verify(
                     "mdi:check{% endif %}"
                 ),
             },
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:check",
         ),
         (
@@ -266,7 +263,7 @@ def _verify(
                     "check.jpg{% endif %}"
                 ),
             },
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "check.jpg",
         ),
     ],
@@ -356,8 +353,8 @@ async def test_empty_action_config(hass: HomeAssistant) -> None:
     """Test configuration with empty script."""
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "a"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "a"},
         blocking=True,
     )
 
@@ -394,8 +391,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
         blocking=True,
     )
 
@@ -404,8 +401,8 @@ async def test_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "yes"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "yes"},
         blocking=True,
     )
 
@@ -440,8 +437,8 @@ async def test_not_optimistic(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         select.DOMAIN,
-        select.SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: TEST_SELECT.entity_id, "option": "test"},
         blocking=True,
     )
 

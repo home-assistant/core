@@ -1,7 +1,8 @@
 """Fixtures for the Velbus tests."""
 
+import asyncio
 from collections.abc import Generator
-from unittest.mock import AsyncMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -14,8 +15,17 @@ from velbusaio.channels import (
     SensorNumber,
     Temperature,
 )
+from velbusaio.config import ConfigParameter
 from velbusaio.module import Module
-from velbusaio.properties import LightValue, SelectedProgram
+from velbusaio.properties import (
+    BusErrorTx,
+    LightValue,
+    PSUCurrent,
+    PSULoad,
+    PSUPower,
+    PSUVoltage,
+    SelectedProgram,
+)
 
 from homeassistant.components.velbus import VelbusConfigEntry
 from homeassistant.components.velbus.const import DOMAIN
@@ -23,6 +33,70 @@ from homeassistant.const import CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
 
 from .const import PORT_TCP
+
+
+def _mock_force_inhibit_flag(channel: AsyncMock, flag: str) -> None:
+    """Set a force/inhibit status flag on a spec'd channel mock."""
+    try:
+        getattr(channel, flag).return_value = False
+    except AttributeError:
+        setattr(channel, flag, MagicMock(return_value=False))
+
+
+def _mock_force_inhibit_params(
+    channel: AsyncMock,
+    *,
+    forced_on_key: str = "forced_on",
+    forced_off_key: str = "forced_off",
+) -> None:
+    """Attach inhibit / forced ConfigParameter mocks for switch platform tests."""
+    for flag in ("is_inhibit", "is_forced_on", "is_forced_off"):
+        _mock_force_inhibit_flag(channel, flag)
+    for setter in ("set_inhibit", "set_forced_on", "set_forced_off"):
+        if not hasattr(channel, setter):
+            setattr(channel, setter, AsyncMock())
+    try:
+        get_config_parameters = channel.get_config_parameters
+    except AttributeError:
+        get_config_parameters = MagicMock()
+        channel.get_config_parameters = get_config_parameters
+
+    async def _get_inhibit() -> bool:
+        return channel.is_inhibit()
+
+    async def _get_forced_on() -> bool:
+        return channel.is_forced_on()
+
+    async def _get_forced_off() -> bool:
+        return channel.is_forced_off()
+
+    channel_num = channel.get_channel_number.return_value
+    get_config_parameters.return_value = [
+        ConfigParameter(
+            key="inhibit",
+            label="Inhibit",
+            kind="bool",
+            getter=_get_inhibit,
+            setter=channel.set_inhibit,
+            channel=channel_num,
+        ),
+        ConfigParameter(
+            key=forced_on_key,
+            label="Forced on",
+            kind="bool",
+            getter=_get_forced_on,
+            setter=channel.set_forced_on,
+            channel=channel_num,
+        ),
+        ConfigParameter(
+            key=forced_off_key,
+            label="Forced off",
+            kind="bool",
+            getter=_get_forced_off,
+            setter=channel.set_forced_off,
+            channel=channel_num,
+        ),
+    ]
 
 
 @pytest.fixture(name="controller")
@@ -36,6 +110,11 @@ def mock_controller(
     mock_watercounter: AsyncMock,
     mock_sensornumber: AsyncMock,
     mock_lightsensor: AsyncMock,
+    mock_bus_error: AsyncMock,
+    mock_psu_power: AsyncMock,
+    mock_psu_voltage: AsyncMock,
+    mock_psu_current: AsyncMock,
+    mock_psu_load: AsyncMock,
     mock_dimmer: AsyncMock,
     mock_module_no_subdevices: AsyncMock,
     mock_module_subdevices: AsyncMock,
@@ -63,6 +142,11 @@ def mock_controller(
             mock_temperature,
             mock_sensornumber,
             mock_lightsensor,
+            mock_bus_error,
+            mock_psu_power,
+            mock_psu_voltage,
+            mock_psu_current,
+            mock_psu_load,
         ]
         cont.get_all_light.return_value = [mock_dimmer]
         cont.get_all_led.return_value = [mock_button]
@@ -75,6 +159,66 @@ def mock_controller(
             99: mock_module_subdevices,
         }
         cont.get_module.return_value = mock_module_subdevices
+        cont._module_found_callbacks = []
+        cont._scan_complete_callbacks = []
+        cont._connect_callbacks = []
+
+        def add_module_found_callback(callback) -> None:
+            cont._module_found_callbacks.append(callback)
+
+        def remove_module_found_callback(callback) -> None:
+            cont._module_found_callbacks.remove(callback)
+
+        def add_scan_complete_callback(callback) -> None:
+            cont._scan_complete_callbacks.append(callback)
+
+        def remove_scan_complete_callback(callback) -> None:
+            cont._scan_complete_callbacks.remove(callback)
+
+        def add_connect_callback(callback) -> None:
+            cont._connect_callbacks.append(callback)
+
+        def remove_connect_callback(callback) -> None:
+            cont._connect_callbacks.remove(callback)
+
+        cont.add_module_found_callback = MagicMock(
+            side_effect=add_module_found_callback
+        )
+        cont.remove_module_found_callback = MagicMock(
+            side_effect=remove_module_found_callback
+        )
+        cont.add_scan_complete_callback = MagicMock(
+            side_effect=add_scan_complete_callback
+        )
+        cont.remove_scan_complete_callback = MagicMock(
+            side_effect=remove_scan_complete_callback
+        )
+        cont.add_connect_callback = MagicMock(side_effect=add_connect_callback)
+        cont.remove_connect_callback = MagicMock(side_effect=remove_connect_callback)
+
+        def _active_module_addresses() -> set[int]:
+            addresses = set(cont.get_modules().keys())
+            for getter in (
+                cont.get_all_binary_sensor,
+                cont.get_all_button,
+                cont.get_all_switch,
+                cont.get_all_climate,
+                cont.get_all_select,
+                cont.get_all_sensor,
+                cont.get_all_light,
+                cont.get_all_led,
+                cont.get_all_cover,
+            ):
+                for channel in getter.return_value:
+                    addresses.add(channel.get_module_address())
+            return addresses
+
+        async def start() -> None:
+            await asyncio.sleep(0)
+            for callback in cont._scan_complete_callbacks:
+                await callback(_active_module_addresses())
+
+        cont.start = AsyncMock(side_effect=start)
         yield controller
 
 
@@ -155,6 +299,7 @@ def mock_temperature() -> AsyncMock:
     channel.get_climate_preset.return_value = 1
     channel.get_climate_mode.return_value = "day"
     channel.get_cool_mode.return_value = "heat"
+    channel.get_sensor_types.return_value = ["temperature"]
     return channel
 
 
@@ -173,6 +318,7 @@ def mock_relay() -> AsyncMock:
     channel.get_module_type.return_value = 2
     channel.is_sub_device.return_value = True
     channel.is_on.return_value = True
+    _mock_force_inhibit_params(channel)
     return channel
 
 
@@ -190,7 +336,7 @@ def mock_select() -> AsyncMock:
     channel.get_full_name.return_value = "Kitchen"
     channel.get_module_sw_version.return_value = "1.1.1"
     channel.get_module_serial.return_value = "qwerty1234567"
-    channel.is_sub_device.return_value = True
+    channel.is_sub_device.return_value = False
     channel.get_options.return_value = ["none", "summer", "winter", "holiday"]
     channel.get_selected_program.return_value = "winter"
     return channel
@@ -220,6 +366,7 @@ def mock_buttoncounter() -> AsyncMock:
     channel.get_counter_state.return_value = 100
     type(channel).energy = PropertyMock(return_value=100.0)
     channel.get_counter_unit.return_value = "kWh"
+    channel.get_sensor_types.return_value = ["power", "energy"]
     return channel
 
 
@@ -249,6 +396,7 @@ def mock_gascounter() -> AsyncMock:
     # A gas counter does not expose energy (kWh); energy is only valid for kWh.
     type(channel).energy = PropertyMock(return_value=None)
     channel.get_counter_unit.return_value = "m³/h"
+    channel.get_sensor_types.return_value = ["flow", "gas"]
     return channel
 
 
@@ -277,6 +425,7 @@ def mock_watercounter() -> AsyncMock:
     channel.get_counter_total.return_value = 5678.0
     type(channel).energy = PropertyMock(return_value=None)
     channel.get_counter_unit.return_value = "L/h"
+    channel.get_sensor_types.return_value = ["flow", "water"]
     return channel
 
 
@@ -298,7 +447,85 @@ def mock_sensornumber() -> AsyncMock:
     channel.is_temperature.return_value = False
     channel.get_unit.return_value = "m"
     channel.get_state.return_value = 10
+    channel.get_sensor_types.return_value = ["measurement"]
     return channel
+
+
+def _mock_psu_property(
+    spec: type,
+    *,
+    name: str,
+    property_key: str,
+    sensor_types: list[str],
+    state: float,
+    module_address: int = 77,
+) -> AsyncMock:
+    """Build a PSU module property mock used by sensor platform tests."""
+    channel = AsyncMock(spec=spec)
+    channel.get_categories.return_value = ["sensor"]
+    channel.get_name.return_value = name
+    channel.get_property_key.return_value = property_key
+    channel.get_module_address.return_value = module_address
+    channel.get_channel_number.return_value = 0
+    channel.get_module_type_name.return_value = "VMBPSU"
+    channel.get_module_type.return_value = 11
+    channel.get_full_name.return_value = "Power supply"
+    channel.get_module_sw_version.return_value = "1.0.0"
+    channel.get_module_serial.return_value = "psu123456789"
+    channel.is_sub_device.return_value = False
+    channel.is_counter_channel.return_value = False
+    channel.is_temperature.return_value = False
+    channel.get_state.return_value = state
+    channel.get_sensor_types.return_value = sensor_types
+    return channel
+
+
+@pytest.fixture
+def mock_psu_power() -> AsyncMock:
+    """Mock a PSU power property (non-counter power reading)."""
+    return _mock_psu_property(
+        PSUPower,
+        name="PSUPower",
+        property_key="PSUPower",
+        sensor_types=["power"],
+        state=1200.0,
+    )
+
+
+@pytest.fixture
+def mock_psu_voltage() -> AsyncMock:
+    """Mock a PSU voltage property."""
+    return _mock_psu_property(
+        PSUVoltage,
+        name="PSUVoltage",
+        property_key="PSUVoltage",
+        sensor_types=["voltage"],
+        state=230.0,
+    )
+
+
+@pytest.fixture
+def mock_psu_current() -> AsyncMock:
+    """Mock a PSU current property."""
+    return _mock_psu_property(
+        PSUCurrent,
+        name="PSUCurrent",
+        property_key="PSUCurrent",
+        sensor_types=["current"],
+        state=5.2,
+    )
+
+
+@pytest.fixture
+def mock_psu_load() -> AsyncMock:
+    """Mock a PSU load property."""
+    return _mock_psu_property(
+        PSULoad,
+        name="PSULoad",
+        property_key="PSULoad",
+        sensor_types=["load"],
+        state=42.0,
+    )
 
 
 @pytest.fixture
@@ -307,7 +534,7 @@ def mock_lightsensor() -> AsyncMock:
     channel = AsyncMock(spec=LightValue)
     channel.get_categories.return_value = ["sensor"]
     channel.get_name.return_value = "LightSensor"
-    channel.get_property_key.return_value = "LightValue"
+    channel.get_property_key.return_value = "light_value"
     channel.get_module_address.return_value = 2
     # Properties always report channel number 0 (Property.get_channel_number)
     channel.get_channel_number.return_value = 0
@@ -319,8 +546,29 @@ def mock_lightsensor() -> AsyncMock:
     channel.is_sub_device.return_value = False
     channel.is_counter_channel.return_value = False
     channel.is_temperature.return_value = False
-    channel.get_unit.return_value = "illuminance"
+    channel.get_unit.return_value = "lx"
     channel.get_state.return_value = 250
+    channel.get_sensor_types.return_value = ["illuminance"]
+    return channel
+
+
+@pytest.fixture
+def mock_bus_error() -> AsyncMock:
+    """Mock a Velbus bus error counter property."""
+    channel = AsyncMock(spec=BusErrorTx)
+    channel.get_categories.return_value = ["sensor"]
+    channel.get_name.return_value = "Bus error transmit"
+    channel.get_property_key.return_value = "BusErrorTx"
+    channel.get_module_address.return_value = 2
+    channel.get_channel_number.return_value = 0
+    channel.get_module_type_name.return_value = "VMB7IN"
+    channel.get_module_type.return_value = 8
+    channel.get_full_name.return_value = "Input"
+    channel.get_module_sw_version.return_value = "1.0.0"
+    channel.get_module_serial.return_value = "a1b2c3d4e5f6"
+    channel.is_sub_device.return_value = False
+    channel.get_state.return_value = 12.0
+    channel.get_sensor_types.return_value = ["bus_error"]
     return channel
 
 
@@ -340,6 +588,7 @@ def mock_dimmer() -> AsyncMock:
     channel.is_sub_device.return_value = True
     channel.is_on.return_value = False
     channel.get_dimmer_state.return_value = 33
+    _mock_force_inhibit_params(channel)
     return channel
 
 
@@ -363,6 +612,9 @@ def mock_cover() -> AsyncMock:
     channel.is_open.return_value = True
     channel.is_opening.return_value = False
     channel.is_closing.return_value = False
+    _mock_force_inhibit_params(
+        channel, forced_on_key="forced_up", forced_off_key="forced_down"
+    )
     return channel
 
 
@@ -386,6 +638,9 @@ def mock_cover_no_position() -> AsyncMock:
     channel.is_open.return_value = True
     channel.is_opening.return_value = True
     channel.is_closing.return_value = True
+    _mock_force_inhibit_params(
+        channel, forced_on_key="forced_up", forced_off_key="forced_down"
+    )
     return channel
 
 

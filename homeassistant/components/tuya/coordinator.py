@@ -39,6 +39,7 @@ class DeviceListener(SharingDeviceListener):
     """Device Update Listener."""
 
     manager: Manager
+    devices: dict[str, CustomerDevice]
 
     def __init__(
         self,
@@ -48,6 +49,7 @@ class DeviceListener(SharingDeviceListener):
         """Init DeviceListener."""
         self.hass = hass
         self._entry = entry
+        self.devices = {}
 
     def initialize(self) -> None:
         """Initialize device listener.
@@ -81,9 +83,10 @@ class DeviceListener(SharingDeviceListener):
         # Get all devices from Tuya, makes blocking web calls
         try:
             manager.update_device_cache()
-        except requests.exceptions.ConnectionError as exc:
-            msg = "Unable to connect to Tuya"
-            raise ConfigEntryNotReady(msg) from exc
+        except requests.RequestException as exc:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from exc
         except Exception as exc:
             # While in general, we should avoid catching broad exceptions,
             # we have no other way of detecting this case.
@@ -148,6 +151,7 @@ class DeviceListener(SharingDeviceListener):
     ) -> None:
         """Register device with Home Assistant."""
         TUYA_QUIRKS_REGISTRY.initialise_device_quirk(device)
+        self.devices[device.id] = device
 
         device_registry.async_get_or_create_from_info(
             config_entry_id=self._entry.entry_id,
@@ -162,6 +166,7 @@ class DeviceListener(SharingDeviceListener):
     @callback
     def async_remove_device(self, device_id: str) -> None:
         """Remove device from Home Assistant."""
+        self.devices.pop(device_id, None)
         device_registry = dr.async_get(self.hass)
         device_entry = device_registry.async_get_device_by_identifier(
             (DOMAIN, device_id), self._entry.entry_id

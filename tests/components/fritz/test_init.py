@@ -1,11 +1,15 @@
 """Tests for Fritz!Tools."""
 
+from copy import deepcopy
+from datetime import timedelta
 import re
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from xml.etree.ElementTree import ParseError
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from requests.exceptions import ReadTimeout
 
 from homeassistant import core
 from homeassistant.components.device_tracker import (
@@ -13,16 +17,17 @@ from homeassistant.components.device_tracker import (
     DEFAULT_CONSIDER_HOME,
 )
 from homeassistant.components.fritz.const import (
+    DEFAULT_SSL,
     DOMAIN,
     FRITZ_AUTH_EXCEPTIONS,
-    FRITZ_EXCEPTIONS,
+    FRITZ_SETUP_EXCEPTIONS,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF
+from homeassistant.const import CONF_SSL, TargetKey
 from homeassistant.core import HomeAssistant
 
-from .const import MOCK_USER_DATA
+from .const import MOCK_FB_SERVICES, MOCK_USER_DATA
 
 
 async def test_setup(
@@ -42,6 +47,21 @@ async def test_setup(
 
     await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_setup_missing_ssl_option(hass: HomeAssistant) -> None:
+    """Test a missing ssl option is added to older config entries on setup."""
+    entry_data = deepcopy(MOCK_USER_DATA)
+    entry_data.pop(CONF_SSL)
+    entry = MockConfigEntry(domain=DOMAIN, data=entry_data)
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_SSL] is DEFAULT_SSL
 
 
 async def test_options_reload(
@@ -98,10 +118,10 @@ async def test_setup_auth_fail(hass: HomeAssistant, error) -> None:
 
 @pytest.mark.parametrize(
     "error",
-    FRITZ_EXCEPTIONS,
+    [*FRITZ_SETUP_EXCEPTIONS, ReadTimeout],
 )
 async def test_setup_fail(hass: HomeAssistant, error) -> None:
-    """Test starting a flow by user with an already configured device."""
+    """Test setup is retried when connecting to the device fails."""
 
     entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
     entry.add_to_hass(hass)
@@ -116,6 +136,63 @@ async def test_setup_fail(hass: HomeAssistant, error) -> None:
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert entry.state.recoverable is True
     assert entry.error_reason_translation_key == "error_connecting"
+
+
+@pytest.mark.usefixtures("fc_class_mock", "fh_class_mock", "fs_class_mock")
+async def test_setup_retry_after_timeout_loading_descriptions(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test setup is retried and recovers when loading the descriptions times out."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.fritz.coordinator.FritzConnectionCached",
+        side_effect=ReadTimeout("Read timed out. (read timeout=60.0)"),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "error_connecting"
+
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.usefixtures("fh_class_mock", "fs_class_mock")
+async def test_setup_retry_after_timeout_upnp_check(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, fc_class_mock: MagicMock
+) -> None:
+    """Test a timeout in the UPnP service call is retried and recovers."""
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    fc_class_mock().override_services(
+        {
+            **MOCK_FB_SERVICES,
+            "X_AVM-DE_UPnP1": {
+                "GetInfo": ReadTimeout("Read timed out. (read timeout=60.0)")
+            },
+        }
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == "error_connecting"
+
+    fc_class_mock().override_services(MOCK_FB_SERVICES)
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
 
 
 async def test_setup_fail_parse_error(hass: HomeAssistant, fc_class_mock) -> None:
@@ -189,8 +266,8 @@ async def test_execute_action_while_shutdown(
     hass.set_state(core.CoreState.stopping)
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.mock_title_wi_fi_guest"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.mock_title_wi_fi_guest"},
         blocking=True,
     )
 
