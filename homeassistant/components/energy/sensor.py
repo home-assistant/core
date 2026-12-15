@@ -45,7 +45,7 @@ from .data import (
     FixedCostType,
     RateConfig,
     async_get_manager,
-    legacy_source_type,
+    source_id_prefix,
 )
 from .helpers import generate_power_sensor_entity_id, generate_power_sensor_unique_id
 from .resources import ENERGY_RESOURCES, SourceAdapter, UnitClassSpec
@@ -216,7 +216,7 @@ class SensorManager:
         rate_config = energy_source.get("rate_config")
         if rate_spec and rate_config and self._needs_power_sensor(rate_config):
             self._create_or_keep_rate_sensor(
-                legacy_source_type(energy_source),
+                source_id_prefix(energy_source),
                 rate_spec,
                 rate_config,
                 to_add,

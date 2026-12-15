@@ -1,5 +1,6 @@
 """LLM tools for the energy integration."""
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast, override
 import uuid
 
@@ -21,12 +22,12 @@ from homeassistant.util.json import JsonObjectType, json_loads_object
 
 from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
-    LEGACY_SOURCE_TYPES,
     EnergyManager,
     EnergyPreferences,
     EnergyPreferencesUpdate,
     FixedCostType,
     async_get_manager,
+    source_id_prefix,
 )
 from .resources import (
     DEVICE_CONSUMPTION_SCHEMA,
@@ -39,10 +40,6 @@ from .resources import (
 )
 from .validate import async_validate
 
-_SOURCE_KEYS = {
-    resource_type: f"{legacy_type}_sources"
-    for legacy_type, resource_type in LEGACY_SOURCE_TYPES.items()
-}
 _METER_RESOURCES = tuple(
     resource
     for resource in ENERGY_RESOURCES.values()
@@ -224,13 +221,29 @@ _PARAMETERS = probatio.Schema(
 )
 
 
+def _source_key(source: Mapping[str, Any]) -> str:
+    """Return the key of the list of a source in the tool parameters."""
+    return f"{source_id_prefix(source)}_sources"
+
+
+def _source_keys() -> dict[tuple[str, str], str]:
+    """Return the key of the list of each resource and source type."""
+    return {
+        (resource.key, source_type): _source_key(
+            {"resource": resource.key, "type": source_type}
+        )
+        for resource in ENERGY_RESOURCES.values()
+        for source_type in resource.source_schemas()
+    }
+
+
 def _split_by_type(
     preferences: EnergyPreferences, values: list[Any]
 ) -> dict[str, list[Any]]:
     """Return the values of the energy sources, in the same order, per source type."""
-    split: dict[str, list[Any]] = {key: [] for key in _SOURCE_KEYS.values()}
+    split: dict[str, list[Any]] = {key: [] for key in _source_keys().values()}
     for source, value in zip(preferences["sources"], values, strict=True):
-        split[_SOURCE_KEYS[source["resource"], source["type"]]].append(value)
+        split.setdefault(_source_key(source), []).append(value)
     return split
 
 
@@ -338,11 +351,12 @@ class UpdatePreferencesTool(Tool):
         update: dict[str, Any] = {}
         if "devices" in args:
             update["devices"] = args["devices"]
-        if any(key in args for key in _SOURCE_KEYS.values()):
+        source_keys = _source_keys()
+        if any(key in args for key in source_keys.values()):
             lists = {**_format_preferences(current), **args}
             sources = [
                 {"resource": resource, "type": source_type, **item}
-                for (resource, source_type), key in _SOURCE_KEYS.items()
+                for (resource, source_type), key in source_keys.items()
                 for item in lists[key]
             ]
             try:

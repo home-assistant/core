@@ -16,13 +16,12 @@ from homeassistant.const import (
 from homeassistant.util.unit_conversion import BaseUnitConverter
 from homeassistant.util.unit_system import METRIC_SYSTEM, UnitSystem
 
-from .const import BATTERY_DIRECTIONS
+from .const import BATTERY_DIRECTIONS, LEGACY_SOURCE_TYPES
 from .data import (
     BATTERY_SOURCE_SCHEMA,
     GRID_SOURCE_SCHEMA,
     HOME_SOURCE_SCHEMA,
     LEGACY_DEVICE_CONSUMPTION_SCHEMA,
-    LEGACY_SOURCE_TYPES,
     SOLAR_SOURCE_SCHEMA,
     BatterySourceType,
     DeviceConsumption,

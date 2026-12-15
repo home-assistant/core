@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from homeassistant.components.energy import DOMAIN, data, sensor, validate
-from homeassistant.components.energy.data import LEGACY_SOURCE_TYPES
+from homeassistant.components.energy.const import LEGACY_SOURCE_TYPES
 from homeassistant.components.energy.resources import (
     ENERGY_RESOURCES,
     EnergyResource,
@@ -409,7 +409,14 @@ async def test_unknown_resource_skipped(
                     "resource": "unknown_future_resource",
                     "type": "meter",
                     "stat_energy_from": "sensor.future",
-                }
+                    "rate_config": {"stat_rate_inverted": "sensor.future_rate"},
+                },
+                {
+                    "resource": "water",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.water",
+                    "rate_config": {"stat_rate_inverted": "sensor.water_flow"},
+                },
             ],
             "devices": [
                 {
@@ -423,6 +430,9 @@ async def test_unknown_resource_skipped(
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    validation = await validate.async_validate(hass)
-    assert validation.as_dict()["sources"] == [[]]
-    assert validation.as_dict()["devices"] == [[]]
+    # The sources after the unknown one still get their sensors
+    assert hass.states.get("sensor.water_flow_inverted") is not None
+
+    validation = (await validate.async_validate(hass)).as_dict()
+    assert validation["sources"][0] == []
+    assert validation["devices"] == [[]]

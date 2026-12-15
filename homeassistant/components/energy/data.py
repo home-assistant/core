@@ -22,6 +22,9 @@ from .const import (
     BATTERY_DIRECTIONS,
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
+    LEGACY_DEVICE_CONSUMPTION_KEYS,
+    LEGACY_FIXED_COST_TYPES,
+    LEGACY_SOURCE_TYPES,
 )
 from .helpers import power_transform_sensors
 
@@ -259,16 +262,6 @@ type SourceType = (
     | MeterSourceType
 )
 
-# The source types before storage version 2, as their resource and type
-LEGACY_SOURCE_TYPES: Final[dict[str, tuple[str, str]]] = {
-    "grid": ("electricity", "meter"),
-    "solar": ("electricity", "production"),
-    "battery": ("electricity", "storage"),
-    "home": ("electricity", "home"),
-    "gas": ("gas", "meter"),
-    "water": ("water", "meter"),
-    "heat": ("heat", "meter"),
-}
 _SOURCE_TO_LEGACY_TYPE: Final = {
     resource_type: legacy_type
     for legacy_type, resource_type in LEGACY_SOURCE_TYPES.items()
@@ -280,9 +273,12 @@ def is_source(source: SourceType, resource: str, source_type: str) -> bool:
     return source["resource"] == resource and source["type"] == source_type
 
 
-def legacy_source_type(source: Mapping[str, Any]) -> str:
-    """Return the source type before storage version 2, as used in unique IDs."""
-    return _SOURCE_TO_LEGACY_TYPE[(source["resource"], source["type"])]
+def source_id_prefix(source: Mapping[str, Any]) -> str:
+    """Return the prefix of the IDs of a source, its type before storage version 2."""
+    resource, source_type = source["resource"], source["type"]
+    if (legacy_type := _SOURCE_TO_LEGACY_TYPE.get((resource, source_type))) is not None:
+        return legacy_type
+    return resource if source_type == "meter" else f"{resource}_{source_type}"
 
 
 def source_from_legacy(source: dict[str, Any]) -> dict[str, Any]:
@@ -294,12 +290,15 @@ def source_from_legacy(source: dict[str, Any]) -> dict[str, Any]:
     return migrated
 
 
-def source_to_legacy(source: SourceType) -> dict[str, Any]:
-    """Return a source in the format of before storage version 2."""
+def source_to_legacy(source: SourceType) -> dict[str, Any] | None:
+    """Return a source in the format of before storage version 2, if it has one."""
+    legacy_type = _SOURCE_TO_LEGACY_TYPE.get((source["resource"], source["type"]))
+    if legacy_type is None:
+        return None
     legacy: dict[str, Any] = {
         key: value for key, value in source.items() if key != "resource"
     }
-    legacy["type"] = legacy_source_type(source)
+    legacy["type"] = legacy_type
     if "rate_config" in legacy:
         legacy["power_config"] = legacy.pop("rate_config")
     return legacy
@@ -980,17 +979,6 @@ def _is_legacy_grid_format(source: dict[str, Any]) -> bool:
     return source.get("type") == "grid" and "flow_from" in source
 
 
-# The preference keys of the devices of each resource, before storage version 2
-LEGACY_DEVICE_CONSUMPTION_KEYS: Final = {
-    "device_consumption": "electricity",
-    "device_consumption_gas": "gas",
-    "device_consumption_water": "water",
-    "device_consumption_heat": "heat",
-}
-# The fixed cost types that are not a resource key, before storage version 2
-LEGACY_FIXED_COST_TYPES: Final = {"grid": "electricity"}
-
-
 class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
     """Energy preferences store with migration support."""
 
@@ -1179,7 +1167,7 @@ class EnergyManager:
         stat_rate = (
             config["stat_rate"]
             if "stat_rate" in config
-            else self._power_sensor_entity_id(legacy_source_type(source), config)
+            else self._power_sensor_entity_id(source_id_prefix(source), config)
         )
         return cast(SourceType, {**source, "stat_rate": stat_rate})
 

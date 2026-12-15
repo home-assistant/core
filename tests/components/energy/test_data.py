@@ -16,6 +16,8 @@ from homeassistant.components.energy.data import (
     STORAGE_VERSION,
     WATER_SOURCE_SCHEMA,
     EnergyManager,
+    source_id_prefix,
+    source_to_legacy,
 )
 from homeassistant.components.energy.resources import (
     ENERGY_SOURCE_SCHEMA,
@@ -2223,3 +2225,28 @@ async def test_fixed_costs_schema_invalid(
     """Test invalid fixed costs are rejected."""
     with pytest.raises(probatio.Invalid, match=message):
         FIXED_COSTS_SCHEMA(fixed_costs)
+
+
+@pytest.mark.parametrize(
+    ("resource", "source_type", "prefix"),
+    [
+        ("electricity", "meter", "grid"),
+        ("electricity", "storage", "battery"),
+        ("gas", "meter", "gas"),
+        ("pellets", "meter", "pellets"),
+        ("water", "storage", "water_storage"),
+    ],
+)
+def test_source_id_prefix(resource: str, source_type: str, prefix: str) -> None:
+    """Test the ID prefix of a source keeps the type before storage version 2."""
+    assert source_id_prefix({"resource": resource, "type": source_type}) == prefix
+
+
+def test_source_to_legacy_without_legacy_type() -> None:
+    """Test a source of a resource and type that had no deprecated format."""
+    assert (
+        source_to_legacy(
+            {"resource": "pellets", "type": "meter", "stat_energy_from": "sensor.p"}
+        )
+        is None
+    )

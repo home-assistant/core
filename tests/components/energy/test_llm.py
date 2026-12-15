@@ -2,13 +2,14 @@
 
 import json
 from typing import Any
+from unittest.mock import patch
 import uuid
 
 import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
 
-from homeassistant.components.energy import DOMAIN, data, resources
+from homeassistant.components.energy import DOMAIN, data, llm as energy_llm, resources
 from homeassistant.components.energy.data import async_get_manager
 from homeassistant.components.energy.llm import async_get_tools
 from homeassistant.components.recorder import Recorder
@@ -521,3 +522,32 @@ async def test_update_preferences_invalid_args(
     """Test that invalid arguments are rejected."""
     with pytest.raises(probatio.Invalid):
         await api.async_call_tool(llm.ToolInput(UPDATE_TOOL, tool_args))
+
+
+async def test_get_preferences_custom_resource(
+    hass: HomeAssistant, api: llm.APIInstance
+) -> None:
+    """Test a resource of the registry gets a list of its own."""
+    pellets = {
+        "stat_energy_from": "sensor.pellets",
+        "stat_cost": None,
+        "entity_energy_price": None,
+        "number_energy_price": None,
+    }
+    manager = await async_get_manager(hass)
+    await manager.async_update(
+        {"sources": [{"resource": "pellets", "type": "meter", **pellets}]}
+    )
+
+    pellets_resource = resources.EnergyResource(
+        key="pellets",
+        usage_unit_classes=resources.ENERGY_RESOURCES["water"].usage_unit_classes,
+    )
+    with patch.dict(resources.ENERGY_RESOURCES, {"pellets": pellets_resource}):
+        result = await api.async_call_tool(llm.ToolInput(GET_TOOL, {}))
+        # The update tool rebuilds the sources from these lists
+        assert energy_llm._source_keys()["pellets", "meter"] == "pellets_sources"
+
+    assert result == llm.ToolResult(
+        data={**EMPTY_PREFERENCES, "pellets_sources": [pellets]}
+    )
