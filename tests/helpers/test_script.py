@@ -7343,6 +7343,51 @@ async def test_condition_enabled_template_cached_script(
         assert len(events) == expected_events
 
 
+@pytest.mark.parametrize("branch", ["if", "choose-next", "choose-default"])
+async def test_condition_enabled_template_error_fallback(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, branch: str
+) -> None:
+    """An enabled-template error follows existing conditional fallback handling."""
+    condition = {
+        "condition": "state",
+        "entity_id": "light.test",
+        "state": "on",
+        "enabled": "{{ 1 / divisor }}",
+    }
+    fallback = [{"event": "fallback_event"}]
+    selected = [{"event": "selected_event"}]
+    action: dict[str, Any]
+    if branch == "if":
+        action = {"if": [condition], "then": selected, "else": fallback}
+    else:
+        action = {"choose": [{"conditions": [condition], "sequence": selected}]}
+        if branch == "choose-next":
+            action["choose"].append(
+                {
+                    "conditions": [
+                        {"condition": "template", "value_template": "{{ true }}"}
+                    ],
+                    "sequence": fallback,
+                }
+            )
+        else:
+            action["default"] = fallback
+
+    events = async_capture_events(hass, "fallback_event")
+    selected_events = async_capture_events(hass, "selected_event")
+    hass.states.async_set("light.test", "on")
+    script_obj = script.Script(
+        hass, cv.SCRIPT_SCHEMA([action]), "Test Name", "test_domain"
+    )
+
+    await script_obj.async_run(run_variables={"divisor": 0}, context=Context())
+    await hass.async_block_till_done()
+
+    assert len(events) == 1
+    assert not selected_events
+    assert "Error rendering condition enabled template" in caplog.text
+
+
 async def test_enabled_template_error(hass: HomeAssistant) -> None:
     """Test that a script aborts when an action enabled template fails to render."""
     event = "test_event"
