@@ -14,8 +14,7 @@ description: >
   applies the repository's `ha-quality-scale-verify` skill to each selected
   rule and posts each violation as an inline review comment on the offending
   changed line, or a short comment when no rule is violated. Pull requests
-  above the size limit, or arriving after the workflow's daily AI-credit budget
-  is used up, are not reviewed; a comment states that.
+  above the size limit are not reviewed; a comment states that.
 intent: >
   Pull requests that break a quality scale rule their integration claims to
   satisfy receive an inline review comment naming the rule on the offending
@@ -41,7 +40,10 @@ permissions:
   actions: read
   pull-requests: read
   copilot-requests: write
-max-daily-ai-credits: 40000
+# gh-aw never reuses the daily guardrail's scan for workflow_run runs, so each run
+# rescans the whole day and exhausts the GitHub API quota. Cap each run instead.
+max-daily-ai-credits: -1
+max-ai-credits: 1000
 tools:
   github:
     mode: gh-proxy
@@ -77,8 +79,6 @@ safe-outputs:
     hide-older-comments: true
   needs:
     - prepare
-  # The credit_budget_notice job comments on the pull request when the credit budget skips a run.
-  report-failure-as-issue: ["!daily_ai_credits_exceeded"]
 jobs:
   prepare:
     # Resolves the pull request from `workflow_run.head_sha` (or the dispatch
@@ -192,34 +192,6 @@ jobs:
           path: deterministic
           if-no-files-found: error
           retention-days: 7
-  # The activation job evaluates the daily AI-credit budget but may not write,
-  # and the conclusion job does not accept custom steps, so this job posts the
-  # notice when the budget is exceeded and the agent is skipped. gh-aw makes the
-  # agent job wait for every custom job, so the condition is on the step: a
-  # skipped job would skip the agent.
-  credit_budget_notice:
-    needs: [activation, prepare]
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    steps:
-      - name: Comment that the review was skipped by the daily AI-credit budget
-        if: needs.activation.outputs.daily_ai_credits_exceeded == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
-        run: |
-          set -euo pipefail
-          MARKER='<!-- quality-scale-reviewer-credit-budget -->'
-          if gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate --jq '.[].body' \
-              | grep -F "${MARKER}" >/dev/null; then
-            echo "Comment already posted on PR #${PR_NUMBER}"
-            exit 0
-          fi
-          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${MARKER}
-          ## Quality scale review
-
-          ⏭️ The automated Integration Quality Scale review was skipped: the workflow's daily AI-credit budget is used up."
 # One run per pull request: a newer push cancels the review of an older one as
 # soon as its trigger run is requested. The pull request number is not known
 # here for forks, its head repository and branch identify it. Completions of
