@@ -6,7 +6,7 @@ import contextlib
 from ipaddress import ip_address
 import logging
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohasupervisor import SupervisorError
 from awesomeversion import AwesomeVersion
@@ -694,7 +694,7 @@ class ControllerEvents:
         await self.async_check_pre_provisioned_device(node)
 
         # Status and ping entities can register the device before discovery.
-        registration_start = dt_util.utcnow() if not node.ready else None
+        registration_start = dt_util.utcnow()
 
         if node.is_controller_node:
             # Create a controller status sensor for each device
@@ -747,11 +747,7 @@ class ControllerEvents:
         # some visual feedback that something is (in the process of) being added
         device = await self.async_register_node_in_dev_reg(node)
         # Restored registry devices retain their original creation time and area choice.
-        if (
-            registration_start is not None
-            and device.created_at >= registration_start
-            and device.area_id is None
-        ):
+        if device.created_at >= registration_start and device.area_id is None:
             self._set_area_state(device.id, "pending")
 
     @callback
@@ -978,7 +974,8 @@ class ControllerEvents:
             if device.area_id is None and node.location:
                 area = ar.async_get(self.hass).async_get_or_create(node.location)
                 updated = self.dev_reg.async_update_device(device.id, area_id=area.id)
-                assert updated is not None
+                if TYPE_CHECKING:
+                    assert updated is not None
                 device = updated
 
         async_dispatcher_send(self.hass, EVENT_DEVICE_ADDED_TO_REGISTRY, device)

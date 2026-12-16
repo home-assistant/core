@@ -2041,18 +2041,98 @@ async def test_suggested_area(
 
 
 @pytest.mark.parametrize(
-    ("scenario", "edit", "expected_area"),
+    ("scenario", "pending_keys", "edits", "initial_area", "expected_area", "entity_id"),
     [
-        pytest.param("early", None, "front_yard", id="location-at-add"),
-        pytest.param("late", None, "front_yard", id="location-at-ready"),
-        pytest.param("late", "assign", "kitchen", id="manual-area"),
-        pytest.param("late", "clear", None, id="cleared-area"),
-        pytest.param("late", "rename", "front_yard", id="renamed"),
-        pytest.param("reload", None, "front_yard", id="reload-during-interview"),
-        pytest.param("reload", "assign", "kitchen", id="reload-assigned"),
-        pytest.param("reload", "clear", None, id="reload-cleared"),
-        pytest.param("restore", None, None, id="restore-cleared"),
-        pytest.param("re-add", "clear", None, id="clear-exclude-before-ready"),
+        pytest.param(
+            "new",
+            {"location": "Front Yard"},
+            (),
+            "front_yard",
+            "front_yard",
+            "switch.front_yard_christmas_lights",
+            id="location-at-add",
+        ),
+        pytest.param(
+            "new",
+            {},
+            (),
+            None,
+            "front_yard",
+            "switch.front_yard_christmas_lights",
+            id="location-at-ready",
+        ),
+        pytest.param(
+            "new",
+            {},
+            ({"area_id": "kitchen"},),
+            None,
+            "kitchen",
+            "switch.kitchen_christmas_lights",
+            id="manual-area",
+        ),
+        pytest.param(
+            "new",
+            {},
+            ({"area_id": "kitchen"}, {"area_id": None}),
+            None,
+            None,
+            "switch.christmas_lights",
+            id="cleared-area",
+        ),
+        pytest.param(
+            "new",
+            {},
+            ({"name_by_user": "Garden Lights"},),
+            None,
+            "front_yard",
+            "switch.front_yard_garden_lights",
+            id="renamed",
+        ),
+        pytest.param(
+            "reload",
+            {},
+            (),
+            None,
+            "front_yard",
+            "switch.front_yard_christmas_lights",
+            id="reload-during-interview",
+        ),
+        pytest.param(
+            "reload",
+            {},
+            ({"area_id": "kitchen"},),
+            None,
+            "kitchen",
+            "switch.kitchen_christmas_lights",
+            id="reload-assigned",
+        ),
+        pytest.param(
+            "reload",
+            {},
+            ({"area_id": "kitchen"}, {"area_id": None}),
+            None,
+            None,
+            "switch.christmas_lights",
+            id="reload-cleared",
+        ),
+        pytest.param(
+            "restore",
+            {},
+            (),
+            None,
+            None,
+            "switch.front_yard_christmas_lights",
+            id="restore-cleared",
+        ),
+        pytest.param(
+            "re-add",
+            {},
+            ({"area_id": "kitchen"}, {"area_id": None}),
+            None,
+            None,
+            "switch.christmas_lights",
+            id="clear-exclude-before-ready",
+        ),
     ],
 )
 async def test_suggested_area_on_reinclusion(
@@ -2062,8 +2142,11 @@ async def test_suggested_area_on_reinclusion(
     client: MagicMock,
     hank_binary_switch_state: NodeDataType,
     scenario: str,
-    edit: str | None,
+    pending_keys: dict[str, Any],
+    edits: tuple[dict[str, Any], ...],
+    initial_area: str | None,
     expected_area: str | None,
+    entity_id: str,
 ) -> None:
     """Re-include a switch whose location may arrive only after the interview."""
     driver = client.driver
@@ -2104,13 +2187,12 @@ async def test_suggested_area_on_reinclusion(
         node_id = state["nodeId"]
     else:
         node_id = state["nodeId"] + 1
-    location_at_add = scenario == "early"
     state["nodeId"] = state["endpoints"][0]["nodeId"] = node_id
-    pending = deepcopy(state)
+    pending = deepcopy(dict(state))
     pending["ready"] = False
     pending["values"] = []
-    if not location_at_add:
-        del pending["location"]
+    del pending["location"]
+    pending.update(pending_keys)
     driver.receive_event(
         Event(
             "node added",
@@ -2128,16 +2210,12 @@ async def test_suggested_area_on_reinclusion(
         get_device_id(driver, node), entry.entry_id
     )
     assert device
-    assert device.area_id == ("front_yard" if location_at_add else None)
+    assert device.area_id == initial_area
     if scenario == "restore":
         assert device.id == original.id
-    if edit == "rename":
-        device_registry.async_update_device(device.id, name_by_user="Garden Lights")
-    elif edit:
-        kitchen = area_registry.async_create("Kitchen")
-        device_registry.async_update_device(device.id, area_id=kitchen.id)
-        if edit == "clear":
-            device_registry.async_update_device(device.id, area_id=None)
+    area_registry.async_create("Kitchen")
+    for edit in edits:
+        device_registry.async_update_device(device.id, **edit)
 
     if scenario == "re-add":
         await hass.async_block_till_done()
@@ -2194,22 +2272,41 @@ async def test_suggested_area_on_reinclusion(
     assert node.location == "Front Yard"
     updated = device_registry.async_get(device.id)
     assert updated
-    assert updated.area_id == expected_area, hass.states.async_entity_ids("switch")
+    assert updated.area_id == expected_area
     assert "inclusion_areas" not in entry.data
-    if scenario == "restore":
-        return  # Restored entities may keep their previous entity IDs.
-    prefix = f"{expected_area}_" if expected_area else ""
-    name = "garden_lights" if edit == "rename" else "christmas_lights"
-    assert hass.states.get(f"switch.{prefix}{name}")
+    assert hass.states.get(entity_id)
 
 
 @pytest.mark.parametrize(
-    ("initial_area", "clear", "expected_area"),
+    ("initial_area", "area_edits", "area_state", "expected_area", "entity_id"),
     [
-        pytest.param(False, False, "front_yard", id="unassigned"),
-        pytest.param(True, False, "kitchen", id="assigned"),
-        pytest.param(True, True, None, id="cleared-before-inclusion"),
-        pytest.param(False, True, None, id="assigned-then-cleared-before-inclusion"),
+        pytest.param(
+            None,
+            (),
+            None,
+            "front_yard",
+            "switch.front_yard_porch_light",
+            id="unassigned",
+        ),
+        pytest.param(
+            "kitchen", (), None, "kitchen", "switch.kitchen_porch_light", id="assigned"
+        ),
+        pytest.param(
+            "kitchen",
+            (None,),
+            "cleared",
+            None,
+            "switch.porch_light",
+            id="cleared-before-inclusion",
+        ),
+        pytest.param(
+            None,
+            ("kitchen", None),
+            "cleared",
+            None,
+            "switch.porch_light",
+            id="assigned-then-cleared-before-inclusion",
+        ),
     ],
 )
 async def test_smart_start_late_area(
@@ -2219,28 +2316,25 @@ async def test_smart_start_late_area(
     client: MagicMock,
     integration: MockConfigEntry,
     hank_binary_switch_state: NodeDataType,
-    initial_area: bool,
-    clear: bool,
+    initial_area: str | None,
+    area_edits: tuple[str | None, ...],
+    area_state: str | None,
     expected_area: str | None,
+    entity_id: str,
 ) -> None:
     """Use the interview location only if the placeholder area was never set."""
     device = device_registry.async_get_or_create(
         config_entry_id=integration.entry_id,
         identifiers={(DOMAIN, "provision_test")},
     )
+    area_registry.async_create("Kitchen")
     device_registry.async_update_device(
-        device.id,
-        name_by_user="Porch Light",
-        area_id=area_registry.async_create("Kitchen").id if initial_area else None,
+        device.id, name_by_user="Porch Light", area_id=initial_area
     )
-    if clear:
-        if not initial_area:
-            device_registry.async_update_device(
-                device.id, area_id=area_registry.async_create("Kitchen").id
-            )
-        device_registry.async_update_device(device.id, area_id=None)
-        await hass.async_block_till_done()
-        assert integration.data["inclusion_areas"][device.id] == "cleared"
+    for area_id in area_edits:
+        device_registry.async_update_device(device.id, area_id=area_id)
+    await hass.async_block_till_done()
+    assert integration.data.get("inclusion_areas", {}).get(device.id) == area_state
 
     provisioning = ProvisioningEntry.from_dict(
         {
@@ -2258,8 +2352,7 @@ async def test_smart_start_late_area(
         await hass.async_block_till_done()
     assert integration.state is ConfigEntryState.LOADED
     assert device_registry.async_get(device.id)
-    if clear:
-        assert integration.data["inclusion_areas"][device.id] == "cleared"
+    assert integration.data.get("inclusion_areas", {}).get(device.id) == area_state
 
     state = deepcopy(hank_binary_switch_state)
     pending = deepcopy(state)
@@ -2298,8 +2391,7 @@ async def test_smart_start_late_area(
     updated = device_registry.async_get(device.id)
     assert updated
     assert updated.area_id == expected_area
-    prefix = f"{expected_area}_" if expected_area else ""
-    assert hass.states.get(f"switch.{prefix}porch_light")
+    assert hass.states.get(entity_id)
     assert "inclusion_areas" not in integration.data
 
 
