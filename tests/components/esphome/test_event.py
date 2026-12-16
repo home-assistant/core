@@ -13,11 +13,10 @@ from aioesphomeapi import (
 import pytest
 
 from homeassistant.components.event import (
-    ATTR_EVENT_TYPE,
-    ATTR_EVENT_TYPES,
-    ATTR_PRESS_COUNT,
     ButtonEventType,
     EventDeviceClass,
+    EventEntityCapabilityAttribute,
+    EventEntityStateAttribute,
 )
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
@@ -92,7 +91,10 @@ async def test_event_entity_values_per_event_type(
             name="dimmer",
             event_types=[ButtonEventType.MULTI_PRESS, "rotate_left"],
             variables=[
-                EventVariable(name=ATTR_PRESS_COUNT, type=EventVariableType.INT),
+                EventVariable(
+                    name=EventEntityStateAttribute.PRESS_COUNT,
+                    type=EventVariableType.INT,
+                ),
                 EventVariable(name="steps", type=EventVariableType.INT),
             ],
         )
@@ -111,8 +113,11 @@ async def test_event_entity_values_per_event_type(
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_dimmer")
-    assert state.attributes[ATTR_EVENT_TYPE] == ButtonEventType.MULTI_PRESS
-    assert state.attributes[ATTR_PRESS_COUNT] == 2
+    assert (
+        state.attributes[EventEntityStateAttribute.EVENT_TYPE]
+        == ButtonEventType.MULTI_PRESS
+    )
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 2
     assert "steps" not in state.attributes
 
     # three steps to the left, index 1 is steps
@@ -125,9 +130,9 @@ async def test_event_entity_values_per_event_type(
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_dimmer")
-    assert state.attributes[ATTR_EVENT_TYPE] == "rotate_left"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "rotate_left"
     assert state.attributes["steps"] == 3
-    assert ATTR_PRESS_COUNT not in state.attributes
+    assert EventEntityStateAttribute.PRESS_COUNT not in state.attributes
 
 
 async def test_event_entity_several_values(
@@ -167,7 +172,7 @@ async def test_event_entity_several_values(
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_tap_dial")
-    assert state.attributes[ATTR_EVENT_TYPE] == "clock_wise"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "clock_wise"
     assert state.attributes["steps"] == 3
     assert state.attributes["duration"] == 250
     assert state.attributes["action"] == "start"
@@ -272,8 +277,8 @@ async def test_event_entity_skips_unknown_values(
     state = hass.states.get("event.test_dial")
     assert state.attributes["steps"] == 3
     assert set(state.attributes) == {
-        ATTR_EVENT_TYPE,
-        ATTR_EVENT_TYPES,
+        EventEntityStateAttribute.EVENT_TYPE,
+        EventEntityCapabilityAttribute.EVENT_TYPES,
         ATTR_FRIENDLY_NAME,
         "steps",
     }
@@ -295,10 +300,10 @@ async def test_event_entity_without_variables(
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_doorbell")
-    assert state.attributes[ATTR_EVENT_TYPE] == "ring"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "ring"
     assert set(state.attributes) == {
-        ATTR_EVENT_TYPE,
-        ATTR_EVENT_TYPES,
+        EventEntityStateAttribute.EVENT_TYPE,
+        EventEntityCapabilityAttribute.EVENT_TYPES,
         ATTR_FRIENDLY_NAME,
     }
 
@@ -307,9 +312,9 @@ async def test_event_entity_without_variables(
     "name",
     [
         # automations for rotate_left must not fire on a press
-        pytest.param(ATTR_EVENT_TYPE, id="event_type"),
+        pytest.param(EventEntityStateAttribute.EVENT_TYPE, id="event_type"),
         # the list must stay the one the device announced
-        pytest.param(ATTR_EVENT_TYPES, id="event_types"),
+        pytest.param(EventEntityCapabilityAttribute.EVENT_TYPES, id="event_types"),
     ],
 )
 async def test_event_entity_skips_reserved_variable_names(
@@ -327,7 +332,10 @@ async def test_event_entity_skips_reserved_variable_names(
             event_types=[ButtonEventType.MULTI_PRESS, "rotate_left"],
             variables=[
                 EventVariable(name=name, type=EventVariableType.STRING),
-                EventVariable(name=ATTR_PRESS_COUNT, type=EventVariableType.INT),
+                EventVariable(
+                    name=EventEntityStateAttribute.PRESS_COUNT,
+                    type=EventVariableType.INT,
+                ),
             ],
         )
     ]
@@ -348,13 +356,16 @@ async def test_event_entity_skips_reserved_variable_names(
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_dimmer")
-    assert state.attributes[ATTR_EVENT_TYPE] == ButtonEventType.MULTI_PRESS
-    assert state.attributes[ATTR_EVENT_TYPES] == [
+    assert (
+        state.attributes[EventEntityStateAttribute.EVENT_TYPE]
+        == ButtonEventType.MULTI_PRESS
+    )
+    assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
         ButtonEventType.MULTI_PRESS,
         "rotate_left",
     ]
     # the other values still arrive
-    assert state.attributes[ATTR_PRESS_COUNT] == 2
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 2
 
 
 @pytest.mark.parametrize(
@@ -399,5 +410,5 @@ async def test_event_entity_skips_entity_attribute_variable_names(
     )
     await hass.async_block_till_done()
     state = hass.states.get("event.test_bell")
-    assert state.attributes[ATTR_EVENT_TYPE] == "ring"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "ring"
     assert name not in state.attributes
