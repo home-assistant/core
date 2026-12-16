@@ -27,7 +27,6 @@ from .const import (
     CONF_INFRARED_EMITTER_ENTITY_ID,
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DOMAIN,
-    ECONO_ALLOWED_MODES,
     LIB_MODE_TO_HA,
     SLEEP_BLOCKED_HVAC_MODES,
 )
@@ -86,23 +85,6 @@ _COMMON_SWITCH_DESCRIPTIONS: tuple[GreeAcSwitchEntityDescription, ...] = (
     ),
 )
 
-_YAP1F_SWITCH_DESCRIPTIONS: tuple[GreeAcSwitchEntityDescription, ...] = (
-    GreeAcSwitchEntityDescription(
-        key="ifeel",
-        translation_key="ifeel",
-        value_fn=lambda state: state.ifeel,
-        set_value_fn=lambda _state, value: {"ifeel": value},
-    ),
-    GreeAcSwitchEntityDescription(
-        key="econo",
-        translation_key="econo",
-        value_fn=lambda state: state.econo,
-        set_value_fn=lambda _state, value: {"econo": value},
-        available_fn=lambda state: state.power and state.mode in ECONO_ALLOWED_MODES,
-        unavailable_key="econo_not_available",
-    ),
-)
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -110,9 +92,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Gree AC switches from a config entry."""
-    descriptions = list(_COMMON_SWITCH_DESCRIPTIONS)
-    if entry.runtime_data.is_yap1f:
-        descriptions.extend(_YAP1F_SWITCH_DESCRIPTIONS)
+    descriptions = _COMMON_SWITCH_DESCRIPTIONS
 
     emitter_entity_id = entry.data[CONF_INFRARED_EMITTER_ENTITY_ID]
     if receiver_entity_id := entry.data.get(CONF_INFRARED_RECEIVER_ENTITY_ID):
@@ -160,7 +140,6 @@ class GreeAcSwitch(GreeIrEmitterEntity, SwitchEntity, RestoreEntity):
         self.async_on_remove(
             self._runtime_data.register_listener(self._sync_from_runtime_data)
         )
-        self.async_on_remove(self._runtime_data.register_sender(self))
 
         last_state = await self.async_get_last_state()
         if last_state is not None and last_state.state not in (

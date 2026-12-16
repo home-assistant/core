@@ -1,7 +1,6 @@
 """Climate platform for Gree IR integration — Gree AC."""
 
 from dataclasses import dataclass, replace
-from datetime import timedelta
 from typing import Any, Self, override
 
 from infrared_protocols.commands.gree_ac import (
@@ -9,10 +8,10 @@ from infrared_protocols.commands.gree_ac import (
     MAX_TEMP_F,
     MIN_TEMP,
     MIN_TEMP_F,
-    YAP1F_SWING_H_POSITIONS,
-    YAP1F_SWING_POSITIONS,
     GreeAcFanSpeed,
     GreeAcFreshAir,
+    GreeYap1fHorizontalSwing,
+    GreeYap1fVerticalSwing,
 )
 
 from homeassistant.components.climate import (
@@ -36,7 +35,6 @@ from homeassistant.components.infrared import (
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from . import GreeAcState, GreeIrConfigEntry
 from .const import (
@@ -44,7 +42,6 @@ from .const import (
     CONF_INFRARED_EMITTER_ENTITY_ID,
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DEFAULT_HVAC_MODES,
-    ECONO_ALLOWED_MODES,
     HA_MODE_TO_LIB,
     LIB_MODE_TO_HA,
     SLEEP_BLOCKED_HVAC_MODES,
@@ -61,8 +58,18 @@ _HA_FAN_TO_LIB: dict[str, GreeAcFanSpeed] = {
 }
 _LIB_FAN_TO_HA: dict[GreeAcFanSpeed, str] = {v: k for k, v in _HA_FAN_TO_LIB.items()}
 
-_ACTIVE_SWING_V_POSITIONS = (1, 7, 9, 11)
-_ACTIVE_SWING_H_POSITIONS = (1, 13)
+_ACTIVE_SWING_V_POSITIONS = (
+    GreeYap1fVerticalSwing.FULL_SWING,
+    GreeYap1fVerticalSwing.LOW_SWING,
+    GreeYap1fVerticalSwing.MIDDLE_SWING,
+    GreeYap1fVerticalSwing.HIGH_SWING,
+)
+_ACTIVE_SWING_H_POSITIONS = (
+    GreeYap1fHorizontalSwing.FULL_SWING,
+    GreeYap1fHorizontalSwing.SWING_13,
+)
+_VALID_V_SWING_VALUES = tuple(int(v) for v in GreeYap1fVerticalSwing)
+_VALID_H_SWING_VALUES = tuple(int(v) for v in GreeYap1fHorizontalSwing)
 
 
 def _hvac_mode_changes(state: GreeAcState, hvac_mode: HVACMode) -> dict[str, Any]:
@@ -80,8 +87,6 @@ def _hvac_mode_changes(state: GreeAcState, hvac_mode: HVACMode) -> dict[str, Any
         or hvac_mode in SLEEP_BLOCKED_HVAC_MODES
     ):
         changes["sleep"] = False
-    if state.econo and lib_mode not in ECONO_ALLOWED_MODES:
-        changes["econo"] = False
     return changes
 
 
@@ -93,17 +98,10 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
     sleep: bool = False
     anion: bool = False
     fresh_air: int = int(GreeAcFreshAir.OFF)
-    timer_hours: float | None = None
-    timer_deadline: str | None = None
-    timer_device_deadline: str | None = None
-    timer_expiry_power: bool | None = None
     is_fahrenheit: bool = False
     received_fahrenheit_temperature: int | None = None
-    econo: bool = False
-    display_temp: int = 2
-    ifeel: bool = False
     swing_v_position: int | None = None
-    swing_h_position: int = 0
+    swing_h_position: int = int(GreeYap1fHorizontalSwing.STOP)
 
     @classmethod
     @override
@@ -119,17 +117,12 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
         sleep = restored.get("sleep", False)
         anion = restored.get("anion", False)
         fresh_air = restored.get("fresh_air", int(GreeAcFreshAir.OFF))
-        timer_hours = restored.get("timer_hours")
-        timer_deadline = restored.get("timer_deadline")
-        timer_device_deadline = restored.get("timer_device_deadline")
-        timer_expiry_power = restored.get("timer_expiry_power")
         is_fahrenheit = restored.get("is_fahrenheit", False)
         received_f = restored.get("received_fahrenheit_temperature")
-        econo = restored.get("econo", False)
-        display_temp = restored.get("display_temp", 2)
         swing_v_position = restored.get("swing_v_position")
-        swing_h_position = restored.get("swing_h_position", 0)
-        ifeel = restored.get("ifeel", False)
+        swing_h_position = restored.get(
+            "swing_h_position", int(GreeYap1fHorizontalSwing.STOP)
+        )
 
         if not (
             isinstance(sleep, bool)
@@ -137,20 +130,6 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
             and isinstance(fresh_air, int)
             and not isinstance(fresh_air, bool)
             and fresh_air in tuple(int(v) for v in GreeAcFreshAir)
-            and (
-                timer_hours is None
-                or (
-                    isinstance(timer_hours, (int, float))
-                    and not isinstance(timer_hours, bool)
-                    and 0.5 <= timer_hours <= 24
-                    and (timer_hours * 2) % 1 == 0
-                )
-            )
-            and (timer_deadline is None or isinstance(timer_deadline, str))
-            and (
-                timer_device_deadline is None or isinstance(timer_device_deadline, str)
-            )
-            and (timer_expiry_power is None or isinstance(timer_expiry_power, bool))
             and isinstance(is_fahrenheit, bool)
             and (
                 received_f is None
@@ -160,22 +139,17 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
                     and received_f in range(MIN_TEMP_F, MAX_TEMP_F + 1)
                 )
             )
-            and isinstance(econo, bool)
-            and isinstance(display_temp, int)
-            and not isinstance(display_temp, bool)
-            and display_temp in range(4)
-            and isinstance(ifeel, bool)
             and (
                 swing_v_position is None
                 or (
                     isinstance(swing_v_position, int)
                     and not isinstance(swing_v_position, bool)
-                    and swing_v_position in YAP1F_SWING_POSITIONS
+                    and swing_v_position in _VALID_V_SWING_VALUES
                 )
             )
             and isinstance(swing_h_position, int)
             and not isinstance(swing_h_position, bool)
-            and swing_h_position in YAP1F_SWING_H_POSITIONS
+            and swing_h_position in _VALID_H_SWING_VALUES
         ):
             return None
 
@@ -185,15 +159,8 @@ class _GreeAcExtraStoredData(ClimateExtraStoredData):
             sleep=sleep,
             anion=anion,
             fresh_air=fresh_air,
-            timer_hours=float(timer_hours) if timer_hours is not None else None,
-            timer_deadline=timer_deadline,
-            timer_device_deadline=timer_device_deadline,
-            timer_expiry_power=timer_expiry_power,
             is_fahrenheit=is_fahrenheit,
             received_fahrenheit_temperature=received_f,
-            econo=econo,
-            display_temp=display_temp,
-            ifeel=ifeel,
             swing_v_position=swing_v_position,
             swing_h_position=swing_h_position,
         )
@@ -274,7 +241,6 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
         self.async_on_remove(
             self._runtime_data.register_listener(self._sync_from_runtime_data)
         )
-        self.async_on_remove(self._runtime_data.register_sender(self))
 
         last_state = await self.async_get_last_state()
         swing_v = self._runtime_data.ac_state.swing_v
@@ -351,32 +317,6 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
         )
 
         if restored_extra is not None:
-            timer_hours = restored_extra.timer_hours
-            deadline = (
-                (
-                    dt_util.as_utc(parsed)
-                    if (parsed := dt_util.parse_datetime(restored_extra.timer_deadline))
-                    is not None
-                    else None
-                )
-                if restored_extra.timer_deadline is not None
-                else (
-                    dt_util.utcnow() + timedelta(hours=timer_hours)
-                    if timer_hours is not None
-                    else None
-                )
-            )
-            device_deadline = (
-                dt_util.as_utc(parsed)
-                if restored_extra.timer_device_deadline is not None
-                and (
-                    parsed := dt_util.parse_datetime(
-                        restored_extra.timer_device_deadline
-                    )
-                )
-                is not None
-                else deadline
-            )
             state = replace(
                 state,
                 sleep=(
@@ -386,7 +326,6 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
                 ),
                 anion=restored_extra.anion,
                 fresh_air=GreeAcFreshAir(restored_extra.fresh_air),
-                timer_hours=timer_hours,
                 is_fahrenheit=(
                     restored_extra.is_fahrenheit
                     if self._runtime_data.is_yap1f
@@ -397,41 +336,22 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
                     if self._runtime_data.is_yap1f
                     else None
                 ),
-                econo=(
-                    restored_extra.econo
-                    if self._runtime_data.is_yap1f and state.mode in ECONO_ALLOWED_MODES
-                    else False
-                ),
-                display_temp=(
-                    restored_extra.display_temp if self._runtime_data.is_yap1f else 2
-                ),
-                ifeel=(restored_extra.ifeel if self._runtime_data.is_yap1f else False),
                 swing_v_position=(
-                    restored_extra.swing_v_position
+                    GreeYap1fVerticalSwing(restored_extra.swing_v_position)
                     if self._runtime_data.is_yap1f
+                    and restored_extra.swing_v_position is not None
                     else None
                 ),
                 swing_h_position=(
-                    restored_extra.swing_h_position
+                    GreeYap1fHorizontalSwing(restored_extra.swing_h_position)
                     if self._runtime_data.is_yap1f
-                    else 0
+                    else GreeYap1fHorizontalSwing.STOP
                 ),
             )
-            self._runtime_data.timer_deadline = deadline
-            self._runtime_data.timer_device_deadline = device_deadline
-            self._runtime_data.timer_expiry_power = restored_extra.timer_expiry_power
-            self._runtime_data.timer_restored = True
         elif self._attr_hvac_mode in SLEEP_BLOCKED_HVAC_MODES:
             state = replace(state, sleep=False)
 
         self._runtime_data.ac_state = state
-        if (
-            self._runtime_data.timer_device_deadline is not None
-            or self._runtime_data.timer_deadline is not None
-        ):
-            if not self._runtime_data.reconcile_overdue_timer_locked():
-                self._runtime_data.schedule_timer_expiry()
-        self._runtime_data.update_ifeel_live()
         self._sync_from_runtime_data()
         self._runtime_data.notify_listeners()
 
@@ -446,25 +366,14 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
             sleep=state.sleep,
             anion=state.anion,
             fresh_air=int(state.fresh_air),
-            timer_hours=state.timer_hours,
-            timer_deadline=(
-                self._runtime_data.timer_deadline.isoformat()
-                if self._runtime_data.timer_deadline is not None
-                else None
-            ),
-            timer_device_deadline=(
-                self._runtime_data.timer_device_deadline.isoformat()
-                if self._runtime_data.timer_device_deadline is not None
-                else None
-            ),
-            timer_expiry_power=self._runtime_data.timer_expiry_power,
             is_fahrenheit=state.is_fahrenheit,
             received_fahrenheit_temperature=state.received_fahrenheit_temperature,
-            econo=state.econo,
-            display_temp=state.display_temp,
-            ifeel=state.ifeel,
-            swing_v_position=state.swing_v_position,
-            swing_h_position=state.swing_h_position,
+            swing_v_position=(
+                int(state.swing_v_position)
+                if state.swing_v_position is not None
+                else None
+            ),
+            swing_h_position=int(state.swing_h_position),
         )
 
     @override
@@ -549,11 +458,11 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
             result: dict[str, Any] = {"swing_h": swing_h}
             if self._runtime_data.is_yap1f:
                 if swing_h and state.swing_h_position not in _ACTIVE_SWING_H_POSITIONS:
-                    result["swing_h_position"] = 1
+                    result["swing_h_position"] = GreeYap1fHorizontalSwing.FULL_SWING
                 elif (
                     not swing_h and state.swing_h_position in _ACTIVE_SWING_H_POSITIONS
                 ):
-                    result["swing_h_position"] = 0
+                    result["swing_h_position"] = GreeYap1fHorizontalSwing.STOP
             return result
 
         if self._attr_hvac_mode not in (None, HVACMode.OFF):

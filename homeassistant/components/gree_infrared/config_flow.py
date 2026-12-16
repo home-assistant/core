@@ -6,12 +6,9 @@ import probatio
 
 from homeassistant.components.climate import HVACMode
 from homeassistant.components.infrared import InfraredConsumerConfigFlow
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import CONF_MODEL, Platform
+from homeassistant.const import CONF_MODEL
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
-    EntitySelector,
-    EntitySelectorConfig,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -19,7 +16,6 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_HVAC_MODES,
-    CONF_IFEEL_SENSOR_ENTITY_ID,
     CONF_INFRARED_EMITTER_ENTITY_ID,
     CONF_INFRARED_RECEIVER_ENTITY_ID,
     DEFAULT_HVAC_MODES,
@@ -35,11 +31,6 @@ _HVAC_MODE_OPTIONS = [
     HVACMode.FAN_ONLY,
     HVACMode.AUTO,
 ]
-_IFEEL_SENSOR_SELECTOR = EntitySelector(
-    EntitySelectorConfig(
-        domain=Platform.SENSOR, device_class=SensorDeviceClass.TEMPERATURE
-    )
-)
 
 
 class GreeIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
@@ -63,7 +54,6 @@ class GreeIrConfigFlow(InfraredConsumerConfigFlow, domain=DOMAIN):
                         mode=SelectSelectorMode.DROPDOWN,
                     )
                 ),
-                probatio.Optional(CONF_IFEEL_SENSOR_ENTITY_ID): _IFEEL_SENSOR_SELECTOR,
                 probatio.Required(
                     CONF_HVAC_MODES, default=DEFAULT_HVAC_MODES
                 ): probatio.All(

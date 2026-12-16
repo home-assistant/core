@@ -4,7 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, Self, override
 
-from infrared_protocols.commands.gree_ac import YAP1F_SWING_POSITIONS, GreeAcFreshAir
+from infrared_protocols.commands.gree_ac import (
+    GreeAcFreshAir,
+    GreeYap1fHorizontalSwing,
+    GreeYap1fVerticalSwing,
+)
 
 from homeassistant.components.infrared import (
     InfraredReceivedSignal,
@@ -32,39 +36,50 @@ _OPTION_TO_FRESH_AIR: dict[str, GreeAcFreshAir] = {
 }
 
 VANE_AUTO = "auto"
-VANE_OPTIONS = [VANE_AUTO, *(str(p) for p in YAP1F_SWING_POSITIONS)]
-_ACTIVE_SWING_V_POSITIONS = (1, 7, 9, 11)
+VANE_OPTIONS = [VANE_AUTO, *(str(int(p)) for p in GreeYap1fVerticalSwing)]
+_ACTIVE_SWING_V_POSITIONS = (
+    GreeYap1fVerticalSwing.FULL_SWING,
+    GreeYap1fVerticalSwing.LOW_SWING,
+    GreeYap1fVerticalSwing.MIDDLE_SWING,
+    GreeYap1fVerticalSwing.HIGH_SWING,
+)
 
-_HORIZONTAL_CODE_TO_OPTION: dict[int, str] = {
-    0: "off",
-    1: "auto",
-    2: "max_left",
-    3: "left",
-    4: "middle",
-    5: "right",
-    6: "max_right",
-    12: "wide_fixed",
-    13: "wide_auto",
+_HORIZONTAL_CODE_TO_OPTION: dict[GreeYap1fHorizontalSwing, str] = {
+    GreeYap1fHorizontalSwing.STOP: "off",
+    GreeYap1fHorizontalSwing.FULL_SWING: "auto",
+    GreeYap1fHorizontalSwing.MAX_LEFT: "max_left",
+    GreeYap1fHorizontalSwing.LEFT: "left",
+    GreeYap1fHorizontalSwing.MIDDLE: "middle",
+    GreeYap1fHorizontalSwing.RIGHT: "right",
+    GreeYap1fHorizontalSwing.MAX_RIGHT: "max_right",
+    GreeYap1fHorizontalSwing.POSITION_12: "wide_fixed",
+    GreeYap1fHorizontalSwing.SWING_13: "wide_auto",
 }
-_OPTION_TO_HORIZONTAL_CODE: dict[str, int] = {
+_OPTION_TO_HORIZONTAL_CODE: dict[str, GreeYap1fHorizontalSwing] = {
     v: k for k, v in _HORIZONTAL_CODE_TO_OPTION.items()
 }
 HORIZONTAL_POSITION_OPTIONS = list(_OPTION_TO_HORIZONTAL_CODE)
-_ACTIVE_SWING_H_POSITIONS = (1, 13)
+_ACTIVE_SWING_H_POSITIONS = (
+    GreeYap1fHorizontalSwing.FULL_SWING,
+    GreeYap1fHorizontalSwing.SWING_13,
+)
 
-DISPLAY_TEMP_OPTIONS = ["off", "setpoint", "indoor", "outdoor"]
 SCALE_OPTIONS = ["celsius", "fahrenheit"]
 
 
 def _set_swing_v_position(option: str) -> dict[str, Any]:
     if option == VANE_AUTO:
         return {"swing_v_position": None}
-    pos = int(option)
+    pos = GreeYap1fVerticalSwing(int(option))
     return {"swing_v_position": pos, "swing_v": pos in _ACTIVE_SWING_V_POSITIONS}
 
 
 def _restore_swing_v_position(option: str) -> dict[str, Any]:
-    return {"swing_v_position": None if option == VANE_AUTO else int(option)}
+    return {
+        "swing_v_position": (
+            None if option == VANE_AUTO else GreeYap1fVerticalSwing(int(option))
+        )
+    }
 
 
 def _set_swing_h_position(option: str) -> dict[str, Any]:
@@ -124,7 +139,9 @@ _YAP1F_SELECT_DESCRIPTIONS: tuple[GreeAcSelectEntityDescription, ...] = (
         translation_key="swing_v_position",
         options=VANE_OPTIONS,
         value_fn=lambda state: (
-            VANE_AUTO if state.swing_v_position is None else str(state.swing_v_position)
+            VANE_AUTO
+            if state.swing_v_position is None
+            else str(int(state.swing_v_position))
         ),
         set_value_fn=_set_swing_v_position,
         restore_value_fn=_restore_swing_v_position,
@@ -138,16 +155,6 @@ _YAP1F_SELECT_DESCRIPTIONS: tuple[GreeAcSelectEntityDescription, ...] = (
         set_value_fn=_set_swing_h_position,
         restore_value_fn=_restore_swing_h_position,
         swing_field="swing_h",
-    ),
-    GreeAcSelectEntityDescription(
-        key="display_temp",
-        translation_key="display_temp",
-        entity_category=EntityCategory.CONFIG,
-        options=DISPLAY_TEMP_OPTIONS,
-        value_fn=lambda state: DISPLAY_TEMP_OPTIONS[state.display_temp],
-        set_value_fn=lambda option: {
-            "display_temp": DISPLAY_TEMP_OPTIONS.index(option)
-        },
     ),
     GreeAcSelectEntityDescription(
         key="fahrenheit",
@@ -229,7 +236,6 @@ class GreeAcSelect(GreeIrEmitterEntity, SelectEntity, RestoreEntity):
         self.async_on_remove(
             self._runtime_data.register_listener(self._sync_from_runtime_data)
         )
-        self.async_on_remove(self._runtime_data.register_sender(self))
 
         last_state = await self.async_get_last_state()
         if (
