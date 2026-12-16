@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DEFAULT_NAME, DOMAIN
 from .coordinator import (
+    PortainerConfigEntry,
     PortainerContainerData,
     PortainerCoordinator,
     PortainerCoordinatorData,
@@ -22,6 +23,18 @@ from .coordinator import (
     PortainerVolumeData,
 )
 from .util import sanitize_container_name
+
+
+def server_device_info(entry: PortainerConfigEntry) -> DeviceInfo:
+    """Return the device info of the Portainer server itself."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        configuration_url=URL(entry.data[CONF_URL]),
+        manufacturer=DEFAULT_NAME,
+        model="Server",
+        name=entry.title,
+        entry_type=DeviceEntryType.SERVICE,
+    )
 
 
 class PortainerCoordinatorEntity(CoordinatorEntity[PortainerCoordinator]):
@@ -72,14 +85,7 @@ class PortainerServerEntity(CoordinatorEntity[PortainerSystemVersionCoordinator]
         super().__init__(coordinator)
         self.entity_description = entity_description
         entry = coordinator.config_entry
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            configuration_url=URL(entry.data[CONF_URL]),
-            manufacturer=DEFAULT_NAME,
-            model="Server",
-            name=entry.title,
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = server_device_info(entry)
         self._attr_unique_id = f"{entry.entry_id}_{entity_description.key}"
 
     @property

@@ -38,8 +38,10 @@ from .coordinator import (
 )
 from .entity import (
     PortainerContainerEntity,
+    PortainerCoordinatorEntity,
     PortainerEndpointEntity,
     PortainerStackEntity,
+    server_device_info,
 )
 from .util import async_add_entities_by_subentry, is_portainer_container
 
@@ -124,6 +126,12 @@ class PortainerStackButtonDescription(ButtonEntityDescription):
 
     press_action: Callable[[Portainer, int, int], Coroutine[Any, Any, Stack]]
 
+
+CHECK_IMAGE_UPDATES_BUTTON = ButtonEntityDescription(
+    key="check_image_updates",
+    translation_key="check_image_updates",
+    entity_category=EntityCategory.CONFIG,
+)
 
 ENDPOINT_BUTTONS: tuple[PortainerEndpointButtonDescription, ...] = (
     PortainerEndpointButtonDescription(
@@ -266,6 +274,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up Portainer buttons."""
     coordinator = entry.runtime_data
+    async_add_entities(
+        [PortainerCheckImageUpdatesButton(coordinator, CHECK_IMAGE_UPDATES_BUTTON)]
+    )
 
     def _async_add_new_endpoints(endpoints: list[PortainerCoordinatorData]) -> None:
         """Add new endpoint binary sensors."""
@@ -377,6 +388,29 @@ class PortainerBaseButton(ButtonEntity):
         """Trigger the Portainer button press service."""
         await self.coordinator.async_call_portainer(self._async_press_call())
         await self.coordinator.async_request_refresh()
+
+
+class PortainerCheckImageUpdatesButton(PortainerCoordinatorEntity, PortainerBaseButton):
+    """Defines the button that checks all containers for image updates now."""
+
+    def __init__(
+        self,
+        coordinator: PortainerCoordinator,
+        entity_description: ButtonEntityDescription,
+    ) -> None:
+        """Initialize the check for image updates button."""
+        super().__init__(coordinator)
+        self.entity_description = entity_description
+        entry = coordinator.config_entry
+        self._attr_device_info = server_device_info(entry)
+        self._attr_unique_id = f"{entry.entry_id}_{entity_description.key}"
+
+    @override
+    async def _async_press_call(self) -> None:
+        """Check all containers for image updates."""
+        if TYPE_CHECKING:
+            assert self.coordinator.watcher is not None
+        await self.coordinator.watcher.check_now()
 
 
 class PortainerEndpointButton(PortainerEndpointEntity, PortainerBaseButton):
