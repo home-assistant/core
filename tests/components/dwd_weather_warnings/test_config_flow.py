@@ -1,5 +1,6 @@
 """Tests for Deutscher Wetterdienst (DWD) Weather Warnings config flow."""
 
+import asyncio
 from typing import Final
 from unittest.mock import MagicMock
 
@@ -170,6 +171,34 @@ async def test_config_flow_already_configured(
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_config_flow_concurrent_duplicate(
+    hass: HomeAssistant, mock_dwdwfsapi: MagicMock
+) -> None:
+    """Test concurrent duplicate config flows create one entry."""
+    first_result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    second_result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    results = await asyncio.gather(
+        hass.config_entries.flow.async_configure(
+            first_result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
+        ),
+        hass.config_entries.flow.async_configure(
+            second_result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
+        ),
+    )
+
+    await hass.async_block_till_done()
+    assert sorted((result["type"], result.get("reason")) for result in results) == [
+        (FlowResultType.ABORT, "already_configured"),
+        (FlowResultType.CREATE_ENTRY, None),
+    ]
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
 async def test_config_flow_already_configured_by_alias(

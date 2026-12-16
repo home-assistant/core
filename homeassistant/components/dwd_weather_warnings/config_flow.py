@@ -1,5 +1,6 @@
 """Config flow for the dwd_weather_warnings integration."""
 
+import asyncio
 from typing import Any, override
 
 from dwdwfsapi import DwdWeatherWarningsAPI
@@ -14,6 +15,7 @@ from .exceptions import CoordinatesNotFoundError, EntityNotFoundError
 from .util import get_position_data
 
 EXCLUSIVE_OPTIONS = (CONF_REGION_IDENTIFIER, CONF_REGION_DEVICE_TRACKER)
+CONFIG_FLOW_LOCK = asyncio.Lock()
 
 
 class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -45,22 +47,30 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "invalid_identifier"
 
                 if not errors:
-                    # Set the unique ID for this config entry.
-                    await self.async_set_unique_id(identifier)
-                    self._abort_if_unique_id_configured()
+                    async with CONFIG_FLOW_LOCK:
+                        await self.async_set_unique_id(identifier)
+                        self._abort_if_unique_id_configured()
 
-                    for entry in self._async_current_entries():
-                        existing_identifier = entry.data.get(CONF_REGION_IDENTIFIER)
-                        if existing_identifier is None:
-                            continue
+                        for entry in self._async_current_entries():
+                            existing_identifier = entry.data.get(CONF_REGION_IDENTIFIER)
+                            if existing_identifier is None:
+                                continue
 
-                        existing_api = await self.hass.async_add_executor_job(
-                            DwdWeatherWarningsAPI, existing_identifier
+                            existing_api = await self.hass.async_add_executor_job(
+                                DwdWeatherWarningsAPI,
+                                existing_identifier,
+                            )
+
+                            if (
+                                existing_api
+                                and existing_api.warncell_id == api.warncell_id
+                            ):
+                                return self.async_abort(reason="already_configured")
+
+                        return self.async_create_entry(
+                            title=identifier,
+                            data=user_input,
                         )
-                        if existing_api and existing_api.warncell_id == api.warncell_id:
-                            return self.async_abort(reason="already_configured")
-
-                    return self.async_create_entry(title=identifier, data=user_input)
             else:  # CONF_REGION_DEVICE_TRACKER
                 device_tracker = user_input[CONF_REGION_DEVICE_TRACKER]
                 registry = er.async_get(self.hass)
