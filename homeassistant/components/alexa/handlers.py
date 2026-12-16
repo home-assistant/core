@@ -64,6 +64,7 @@ from homeassistant.components.input_number import (
 from homeassistant.components.light import (
     LightEntityCapabilityAttribute,
     LightEntityStateAttribute,
+    LightService,
     LightServiceArgument,
 )
 from homeassistant.components.lock import LockService
@@ -86,6 +87,8 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
+from homeassistant.components.scene import SceneService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
 from homeassistant.components.timer import DOMAIN as TIMER_DOMAIN, TimerService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
@@ -391,7 +394,7 @@ async def async_api_set_brightness(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.BRIGHTNESS_PCT: brightness,
@@ -419,7 +422,7 @@ async def async_api_adjust_brightness(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.BRIGHTNESS_STEP_PCT: brightness_delta,
@@ -450,7 +453,7 @@ async def async_api_set_color(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {TargetKey.ENTITY_ID: entity.entity_id, LightServiceArgument.RGB_COLOR: rgb},
         blocking=False,
         context=context,
@@ -474,7 +477,7 @@ async def async_api_set_color_temperature(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.COLOR_TEMP_KELVIN: kelvin,
@@ -505,7 +508,7 @@ async def async_api_decrease_color_temp(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.COLOR_TEMP_KELVIN: value,
@@ -536,7 +539,7 @@ async def async_api_increase_color_temp(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.COLOR_TEMP_KELVIN: value,
@@ -559,11 +562,13 @@ async def async_api_activate(
     entity = directive.entity
     domain = entity.domain
 
-    service = SERVICE_TURN_ON
+    service: str = SceneService.TURN_ON
     if domain == BUTTON_DOMAIN:
         service = ButtonService.PRESS
     elif domain == INPUT_BUTTON_DOMAIN:
         service = InputButtonService.PRESS
+    elif domain == SCRIPT_DOMAIN:
+        service = ScriptService.TURN_ON
 
     await _async_call_service(
         hass,
@@ -600,7 +605,7 @@ async def async_api_deactivate(
         hass,
         directive,
         domain,
-        SERVICE_TURN_OFF,
+        ScriptService.TURN_OFF,
         {TargetKey.ENTITY_ID: entity.entity_id},
         blocking=False,
         context=context,
