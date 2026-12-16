@@ -667,11 +667,10 @@ async def test_laundry_wash_scenario(
     ("model", "program_id", "expected"),
     [
         pytest.param("TXI680WP", 2, "cottons", id="normal"),
-        pytest.param("TXI680WP", 20, "large_pillows", id="pillows"),
+        pytest.param("TXI680WP", 20, "large_pillows", id="txi680wp-pillows"),
+        pytest.param("TCR790WP", 20, "large_pillows", id="tcr790wp-pillows"),
         pytest.param("TXI680WP", 6, "warm_air", id="time-dry"),
         pytest.param("TXI680WP", 60, "dry_fresh", id="dry-fresh"),
-        pytest.param("TCJ690WP", 20, "cottons", id="other-dryer-cottons"),
-        pytest.param("TCJ690WP", 60, "warm_air", id="other-dryer-warm-air"),
     ],
 )
 async def test_dryer_program(
@@ -682,7 +681,7 @@ async def test_dryer_program(
     program_id: int,
     expected: str,
 ) -> None:
-    """Test dryer programs whose IDs have different meanings across models."""
+    """Test that Pillows and DryFresh are distinct from Cottons and Warm air."""
     dryer = mock_miele_client.get_devices.return_value["DummyDryer"]
     dryer["ident"]["deviceIdentLabel"]["techType"] = model
     dryer["state"]["ProgramID"]["value_raw"] = program_id
