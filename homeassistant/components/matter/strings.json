@@ -300,6 +300,9 @@
       "detection_threshold": {
         "name": "Detection threshold"
       },
+      "evse_user_max_charge_current": {
+        "name": "User max charge current"
+      },
       "hold_time": {
         "name": "Hold time"
       },

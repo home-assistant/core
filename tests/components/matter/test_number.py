@@ -931,3 +931,44 @@ async def test_aqara_led_strip_t2(
     state = hass.states.get("number.aqara_led_strip_t2_music_sync_sensitivity")
     assert state
     assert state.state == "80"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_user_max_charge_current(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the EVSE user maximum charge current number entity."""
+    entity_id = "number.evse_user_max_charge_current"
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "32.0"
+
+    # the range follows MinimumChargeCurrent and CircuitCapacity
+    set_node_attribute(matter_node, 1, 153, 6, 6000)
+    set_node_attribute(matter_node, 1, 153, 5, 16000)
+    set_node_attribute(matter_node, 1, 153, 9, 16000)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "16.0"
+    assert state.attributes["min"] == 6.0
+    assert state.attributes["max"] == 16.0
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id, "value": 10.5},
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=clusters.EnergyEvse.Attributes.UserMaximumChargeCurrent,
+        ),
+        value=10500,
+    )

@@ -19,6 +19,7 @@ from homeassistant.components.number import (
 from homeassistant.const import (
     EntityCategory,
     Platform,
+    UnitOfElectricCurrent,
     UnitOfLength,
     UnitOfRatio,
     UnitOfTemperature,
@@ -829,5 +830,31 @@ DISCOVERY_SCHEMAS = [
             custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncSensitivity,
         ),
         vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="EnergyEvseUserMaximumChargeCurrent",
+            translation_key="evse_user_max_charge_current",
+            device_class=NumberDeviceClass.CURRENT,
+            entity_category=EntityCategory.CONFIG,
+            native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            native_step=0.1,
+            device_to_ha=lambda x: None if x is None else x / 1000,
+            ha_to_device=lambda x: round(x * 1000),
+            format_min_value=lambda x: x / 1000,
+            format_max_value=lambda x: x / 1000,
+            # the EVSE limits the value between these (spec 9.3.8.10)
+            min_attribute=clusters.EnergyEvse.Attributes.MinimumChargeCurrent,
+            max_attribute=clusters.EnergyEvse.Attributes.CircuitCapacity,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            clusters.EnergyEvse.Attributes.UserMaximumChargeCurrent,
+            clusters.EnergyEvse.Attributes.MinimumChargeCurrent,
+            clusters.EnergyEvse.Attributes.CircuitCapacity,
+        ),
+        # the current sensors of the EVSE use the same attributes
+        allow_multi=True,
     ),
 ]
