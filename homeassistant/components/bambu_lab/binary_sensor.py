@@ -115,6 +115,4 @@ class BambuLabAmsDryingBinarySensor(BambuLabAmsEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return whether the AMS dries its filament."""
-        if (ams := self._ams) is None or ams.drying_remaining_minutes is None:
-            return None
-        return ams.drying_remaining_minutes > 0
+        return None if (ams := self._ams) is None else ams.drying
