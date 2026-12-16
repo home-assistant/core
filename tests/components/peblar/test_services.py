@@ -1,6 +1,7 @@
 """Tests for the Peblar integration services."""
 
 import asyncio
+from datetime import UTC, time
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -752,11 +753,20 @@ async def test_charging_schedule_is_refused(
     "day_data",
     [
         [{"start_time": "00:00:30", "current_limit": 6}],
+        [{"start_time": "00:00:00:00", "current_limit": 6}],
+        [{"start_time": time(0, 0, tzinfo=UTC), "current_limit": 6}],
         [{"start_time": "00:00", "current_limit": -1}],
         [{"start_time": "00:00", "current_limit": 33}],
         [{"start_time": "00:00", "current_limit": 6.5}],
     ],
-    ids=["seconds", "negative limit", "above maximum", "fractional limit"],
+    ids=[
+        "seconds",
+        "extra time segment",
+        "time zone",
+        "negative limit",
+        "above maximum",
+        "fractional limit",
+    ],
 )
 async def test_set_charging_schedule_rejects_invalid_slots(
     hass: HomeAssistant,

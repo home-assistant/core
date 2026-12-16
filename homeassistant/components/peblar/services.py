@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import time
 from enum import StrEnum
+import re
 from typing import Any
 
 from peblar import (
@@ -110,9 +111,16 @@ AUTHORIZE_SCHEMA = probatio.All(
 )
 
 
+START_TIME_PATTERN = re.compile(r"[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?")
+
+
 def _start_time(value: Any) -> time:
     """Validate a schedule slot start time, to the minute."""
+    if isinstance(value, str) and not START_TIME_PATTERN.fullmatch(value):
+        raise probatio.Invalid("Start time must be in HH:MM format")
     parsed = cv.time(value)
+    if parsed.tzinfo is not None:
+        raise probatio.Invalid("Start time must not include a time zone")
     if parsed.second or parsed.microsecond:
         raise probatio.Invalid("Start time must not include seconds")
     return parsed
