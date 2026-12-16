@@ -5,6 +5,7 @@ from typing import Any, TypedDict
 
 from chip.clusters import Objects as clusters
 from chip.clusters.Objects import Cluster, ClusterAttributeDescriptor
+from chip.clusters.Types import NullValue
 from matter_server.client.models.device_types import DeviceType
 from matter_server.client.models.node import MatterEndpoint
 
@@ -85,7 +86,10 @@ class SemanticTag:
             return False
         for semantic_tag in tag_list:
             if (
-                getattr(semantic_tag, "namespaceID", None) != self.namespace_id
+                # a tag with a manufacturer code belongs to a namespace of that
+                # manufacturer, not to the standard namespace with the same id
+                getattr(semantic_tag, "mfgCode", None) not in (None, NullValue)
+                or getattr(semantic_tag, "namespaceID", None) != self.namespace_id
                 or getattr(semantic_tag, "tag", None) != self.tag
             ):
                 continue

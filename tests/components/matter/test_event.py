@@ -408,3 +408,39 @@ async def test_scroll_wheel_rotary_endpoints(
     state = hass.states.get(entity_id)
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press"
     assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 3
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {
+            # the "rotary" tag of endpoint 1, but in a namespace of the manufacturer
+            "1/29/4": [
+                {"0": None, "1": 8, "2": 6, "3": "1"},
+                {"0": None, "1": 67, "2": 3},
+                {"0": 4476, "1": 67, "2": 8, "3": "rotary"},
+            ]
+        }
+    ],
+)
+@pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
+async def test_manufacturer_specific_rotary_tag(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+) -> None:
+    """Test a manufacturer-specific tag is not taken for the standard rotary tag."""
+    entries = {
+        entry.unique_id.split("-MatterNodeDevice-", 1)[1]: entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry,
+            hass.config_entries.async_entries("matter")[0].entry_id,
+        )
+        if entry.domain == "event"
+    }
+    assert entries["1-GenericSwitchButton-59-1"].disabled_by is None
+    legacy = entries["1-GenericSwitch-59-1"]
+    assert legacy.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert legacy.translation_key == "button_deprecated"
+    # the other rotary endpoints keep their standard tag
+    assert "2-GenericSwitchButton-59-1" not in entries
