@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.file import WriteError
 
 from .const import (
     CONNECTION_ERRORS,
@@ -166,7 +167,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                             for group_key, slots in self._location_slots.items()
                         }
                     )
-                except OSError as err:
+                except (OSError, WriteError) as err:
                     _LOGGER.warning(
                         "Failed to persist OpenRGB slot assignments: %s", err
                     )

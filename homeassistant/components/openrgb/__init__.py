@@ -6,8 +6,10 @@ from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import AnyDeviceEntry
+from homeassistant.util.file import WriteError
 
 from .const import DOMAIN, UID_SEPARATOR
 from .coordinator import (
@@ -225,8 +227,13 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) ->
         v2_map, initial_slots = _build_v3_key_map(v2_keys)
         if initial_slots:
             slot_store = create_slot_store(hass, entry.entry_id)
-            existing_slots = await slot_store.async_load() or {}
-            await slot_store.async_save(existing_slots | initial_slots)
+            try:
+                existing_slots = await slot_store.async_load() or {}
+                await slot_store.async_save(existing_slots | initial_slots)
+            except (OSError, WriteError) as err:
+                raise ConfigEntryNotReady(
+                    f"Failed to save OpenRGB slot assignments during migration: {err}"
+                ) from err
         await _async_apply_key_migrations(hass, entry, v2_map)
         hass.config_entries.async_update_entry(entry, version=3)
 

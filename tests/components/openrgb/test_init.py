@@ -23,6 +23,7 @@ from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
+from homeassistant.util.file import WriteError
 
 
 async def test_entry_setup_unload(
@@ -1292,7 +1293,7 @@ async def test_slot_save_retries_after_failure(
         nonlocal fail_once
         if self.key == storage_key and fail_once:
             fail_once = False
-            raise OSError("disk full")
+            raise WriteError("disk full")
         await original_async_save(self, *args, **kwargs)
 
     mock_config_entry.add_to_hass(hass)
@@ -1310,3 +1311,28 @@ async def test_slot_save_retries_after_failure(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert storage_key in hass_storage
+
+
+@pytest.mark.usefixtures("mock_openrgb_client")
+async def test_migrate_v2_to_v3_retries_on_slot_save_failure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a transient slot-save failure puts migration in SETUP_RETRY."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_key = _key(mock_config_entry, "none", "HID: /dev/hidraw14")
+    legacy_entity = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_key, config_entry=mock_config_entry
+    )
+
+    with patch.object(Store, "async_save", side_effect=WriteError("disk full")):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.version == 2
+    untouched = entity_registry.async_get(legacy_entity.entity_id)
+    assert untouched and untouched.unique_id == legacy_key
