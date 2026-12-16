@@ -87,7 +87,7 @@
     "stt": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-        "entry_not_loaded": "The main integration entry is not loaded. Please ensure the integration is loaded before reconfiguring.",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
@@ -117,7 +117,7 @@
     "tts": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-        "entry_not_loaded": "[%key:component::litellm::config_subentries::stt::abort::entry_not_loaded%]",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },

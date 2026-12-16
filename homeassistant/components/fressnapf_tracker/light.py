@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, Any, override
 from fressnapftracker import FressnapfTrackerError
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
@@ -64,7 +64,7 @@ class FressnapfTrackerLight(FressnapfTrackerEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the device."""
         self.raise_if_not_activatable()
-        brightness = kwargs.get(ATTR_BRIGHTNESS, 255)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
         brightness = int((brightness / 255) * 100)
         try:
             await self.coordinator.client.set_led_brightness(brightness)

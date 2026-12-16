@@ -2,15 +2,22 @@
 
 from unittest.mock import patch
 
-from homematicip.base.enums import ValveState, WindowState
+from homematicip.base.enums import UserRole, ValveState, WindowState
 import pytest
 from pytest_homeassistant.common import (
+    MockConfigEntry,
     async_load_json_object_fixture,
     snapshot_platform,
 )
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homematicip_cloud import DOMAIN
+from homeassistant.components.homematicip_cloud.const import (
+    HMIPC_AUTHTOKEN,
+    HMIPC_CLIENT_ID,
+    HMIPC_HAPID,
+    HMIPC_NAME,
+)
 from homeassistant.components.homematicip_cloud.entity import (
     ATTR_CONFIG_PENDING,
     ATTR_DEVICE_OVERHEATED,
@@ -35,16 +42,15 @@ from homeassistant.components.homematicip_cloud.sensor import (
     ATTR_WIND_DIRECTION_VARIATION,
 )
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     LIGHT_LUX,
     PERCENTAGE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfLength,
     UnitOfPower,
@@ -57,7 +63,12 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .helper import HomeFactory, async_manipulate_test_data, get_and_check_entity_basics
+from .helper import (
+    AUTH_TOKEN,
+    HomeFactory,
+    async_manipulate_test_data,
+    get_and_check_entity_basics,
+)
 
 
 async def test_hmip_accesspoint_status(
@@ -76,7 +87,7 @@ async def test_hmip_accesspoint_status(
     )
     assert hmip_device
     assert ha_state.state == "8.0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
     assert ha_state.attributes["icon"] == "mdi:access-point-network"
 
 
@@ -96,7 +107,7 @@ async def test_hmip_heating_thermostat(
     )
 
     assert ha_state.state == "0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
     await async_manipulate_test_data(hass, hmip_device, "valvePosition", 0.37)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "37"
@@ -184,7 +195,10 @@ async def test_hmip_temperature_sensor2(
     )
 
     assert ha_state.state == "20.0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     await async_manipulate_test_data(hass, hmip_device, "valveActualTemperature", 23.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "23.5"
@@ -211,7 +225,10 @@ async def test_hmip_temperature_sensor3(
     )
 
     assert ha_state.state == "23.3"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     await async_manipulate_test_data(hass, hmip_device, "actualTemperature", 23.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "23.5"
@@ -240,7 +257,7 @@ async def test_hmip_thermostat_evo_heating(
     assert ha_state.state == "33"
     await async_manipulate_test_data(hass, hmip_device, "valvePosition", 0.4)
     ha_state = hass.states.get(entity_id)
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
     assert ha_state.state == "40"
 
 
@@ -260,7 +277,10 @@ async def test_hmip_thermostat_evo_temperature(
     )
 
     assert ha_state.state == "18.7"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     await async_manipulate_test_data(hass, hmip_device, "valveActualTemperature", 23.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "23.5"
@@ -286,7 +306,10 @@ async def test_hmip_power_sensor(
     )
 
     assert ha_state.state == "0.0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfPower.WATT
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfPower.WATT
+    )
     await async_manipulate_test_data(hass, hmip_device, "currentPowerConsumption", 23.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "23.5"
@@ -357,7 +380,7 @@ async def test_hmip_illuminance_sensor1(
     )
 
     assert ha_state.state == "4890.0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == LIGHT_LUX
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == LIGHT_LUX
     await async_manipulate_test_data(hass, hmip_device, "illumination", 231)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "231"
@@ -379,7 +402,7 @@ async def test_hmip_illuminance_sensor2(
     )
 
     assert ha_state.state == "807.3"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == LIGHT_LUX
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == LIGHT_LUX
     await async_manipulate_test_data(hass, hmip_device, "averageIllumination", 231)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "231"
@@ -455,9 +478,13 @@ async def test_hmip_windspeed_sensor(
 
     assert ha_state.state == "2.6"
     assert (
-        ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfSpeed.KILOMETERS_PER_HOUR
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfSpeed.KILOMETERS_PER_HOUR
     )
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
     await async_manipulate_test_data(hass, hmip_device, "windSpeed", 9.4)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "9.4"
@@ -506,8 +533,14 @@ async def test_hmip_today_rain_sensor(
     )
 
     assert ha_state.state == "3.9"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfLength.MILLIMETERS
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfLength.MILLIMETERS
+    )
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
     await async_manipulate_test_data(hass, hmip_device, "todayRainCounter", 14.2)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "14.2"
@@ -532,7 +565,10 @@ async def test_hmip_temperature_external_sensor_channel_1(
 
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "25.4"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     await async_manipulate_test_data(hass, hmip_device, "temperatureExternalOne", 23.5)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "23.5"
@@ -557,7 +593,10 @@ async def test_hmip_temperature_external_sensor_channel_2(
 
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "22.4"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     await async_manipulate_test_data(hass, hmip_device, "temperatureExternalTwo", 23.4)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "23.4"
@@ -582,7 +621,10 @@ async def test_hmip_temperature_external_sensor_delta(
 
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "0.4"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
     await async_manipulate_test_data(
         hass, hmip_device, "temperatureExternalDelta", -0.5
     )
@@ -631,7 +673,7 @@ async def test_hmip_floor_terminal_block_mechanic_channel_1_valve_position(
     hmip_device = mock_hap.hmip_device_by_entity_id.get(entity_id)
 
     assert ha_state.state == "48"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
     await async_manipulate_test_data(hass, hmip_device, "valvePosition", 0.36)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == "36"
@@ -1121,10 +1163,13 @@ async def test_hmip_water_valve_current_water_flow(
 
     assert ha_state.state == "12.0"
     assert (
-        ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT]
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfVolumeFlowRate.LITERS_PER_MINUTE
     )
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_hmip_water_supply_stop_water_flow(
@@ -1168,8 +1213,14 @@ async def test_hmip_water_valve_water_volume(
     )
 
     assert ha_state.state == "455.0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfVolume.LITERS
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL_INCREASING
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfVolume.LITERS
+    )
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
 
 
 async def test_hmip_water_valve_water_volume_since_open(
@@ -1188,8 +1239,14 @@ async def test_hmip_water_valve_water_volume_since_open(
     )
 
     assert ha_state.state == "67.0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfVolume.LITERS
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL_INCREASING
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfVolume.LITERS
+    )
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
 
 
 async def test_hmip_smoke_detector_dirt_level(
@@ -1223,8 +1280,11 @@ async def test_hmip_smoke_detector_dirt_level(
     )
 
     assert ha_state.state == "15.0"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     await async_manipulate_test_data(hass, hmip_device, "dirtLevel", 0.25)
     ha_state = hass.states.get(entity_id)
@@ -1261,7 +1321,10 @@ async def test_hmip_smoke_detector_alarm_counter(
     )
 
     assert ha_state.state == "2"
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL_INCREASING
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
 
     await async_manipulate_test_data(hass, hmip_device, "smokeAlarmCounter", 3)
     ha_state = hass.states.get(entity_id)
@@ -1298,7 +1361,10 @@ async def test_hmip_smoke_detector_test_counter(
     )
 
     assert ha_state.state == "5"
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.TOTAL_INCREASING
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
 
 
 async def test_hmip_soil_moisture_sensor(
@@ -1318,8 +1384,11 @@ async def test_hmip_soil_moisture_sensor(
     )
 
     assert ha_state.state == "56"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == PERCENTAGE
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == PERCENTAGE
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     await async_manipulate_test_data(hass, hmip_device, "soilMoisture", 75, channel=1)
     ha_state = hass.states.get(entity_id)
@@ -1343,8 +1412,14 @@ async def test_hmip_soil_temperature_sensor(
     )
 
     assert ha_state.state == "21.5"
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     await async_manipulate_test_data(
         hass, hmip_device, "soilTemperature", 18.3, channel=1
@@ -1385,9 +1460,18 @@ async def test_hmip_ultrasonic_distance_sensor(
     )
 
     assert ha_state.state == value
-    assert ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfLength.CENTIMETERS
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert ha_state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.DISTANCE
+    assert (
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfLength.CENTIMETERS
+    )
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert (
+        ha_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.DISTANCE
+    )
 
     await async_manipulate_test_data(hass, hmip_device, attribute, new_value)
     ha_state = hass.states.get(entity_id)
@@ -1434,9 +1518,13 @@ async def test_hmip_carbon_dioxide_sensor(
     )
 
     assert (
-        ha_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfRatio.PARTS_PER_MILLION
+        ha_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfRatio.PARTS_PER_MILLION
     )
-    assert ha_state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        ha_state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     await async_manipulate_test_data(
         hass,
@@ -1447,6 +1535,52 @@ async def test_hmip_carbon_dioxide_sensor(
         channel_real_index=channel,
     )
     assert hass.states.get(entity_id).state == "812.0"
+
+
+async def test_hmip_client_role_sensor(
+    hass: HomeAssistant,
+    mock_connection,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the role of the own client, shown on the access point of the entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="3014F711A000000BAD0CAAAA",
+        data={
+            HMIPC_HAPID: "3014F711A000000BAD0CAAAA",
+            HMIPC_AUTHTOKEN: AUTH_TOKEN,
+            HMIPC_NAME: "",
+            HMIPC_CLIENT_ID: "00000000-0000-0000-0000-000000000000",
+        },
+    )
+    with patch(
+        "homeassistant.components.homematicip_cloud.hap.PLATFORMS", [Platform.SENSOR]
+    ):
+        mock_hap = await HomeFactory(hass, mock_connection, entry).async_get_mock_hap(
+            test_devices=["AP1", "HOME_CONTROL_ACCESS_POINT"], test_groups=[]
+        )
+
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+    client = mock_hap.home.search_client_by_id("00000000-0000-0000-0000-000000000000")
+    client.userRole = UserRole.USER
+    client.fire_update_event()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.ap1_client_role").state == "user"
+
+
+async def test_hmip_client_role_sensor_without_client_id(
+    hass: HomeAssistant, default_mock_hap_factory: HomeFactory
+) -> None:
+    """Entries set up before the client ID was stored get no role sensor."""
+    await default_mock_hap_factory.async_get_mock_hap(test_devices=["AP1"])
+
+    assert not [
+        state.entity_id
+        for state in hass.states.async_all("sensor")
+        if state.entity_id.endswith("_client_role")
+    ]
 
 
 async def test_hmip_sensor_unknown_device_type(

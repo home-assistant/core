@@ -166,6 +166,26 @@
       "title": "Global options"
     }
   },
+  "device": {
+    "bottom": {
+      "name": "Bottom"
+    },
+    "channel": {
+      "name": "Channel {index}"
+    },
+    "left": {
+      "name": "Left"
+    },
+    "right": {
+      "name": "Right"
+    },
+    "top": {
+      "name": "Top"
+    },
+    "valve": {
+      "name": "Valve {index}"
+    }
+  },
   "device_automation": {
     "action_type": {
       "issue_all_led_effect": "Issue effect for all LEDs",
@@ -430,26 +450,8 @@
       "reset_summation_delivered": {
         "name": "Reset summation delivered"
       },
-      "reset_summation_delivered_left": {
-        "name": "Reset left summation delivered"
-      },
-      "reset_summation_delivered_right": {
-        "name": "Reset right summation delivered"
-      },
       "reset_total_energy": {
         "name": "Reset total energy"
-      },
-      "reset_total_energy_bottom": {
-        "name": "Reset bottom total energy"
-      },
-      "reset_total_energy_left": {
-        "name": "Reset left total energy"
-      },
-      "reset_total_energy_right": {
-        "name": "Reset right total energy"
-      },
-      "reset_total_energy_top": {
-        "name": "Reset top total energy"
       },
       "restart_device": {
         "name": "Restart device"
@@ -487,14 +489,98 @@
       }
     },
     "event": {
+      "aux_config_button": {
+        "name": "Aux config button"
+      },
+      "aux_down_button": {
+        "name": "Aux down button"
+      },
+      "aux_up_button": {
+        "name": "Aux up button"
+      },
+      "both_buttons": {
+        "name": "Both buttons"
+      },
+      "button": {
+        "name": "[%key:component::event::entity_component::button::name%]"
+      },
       "button_numbered": {
         "name": "Button {number}"
+      },
+      "button_numbered_off": {
+        "name": "Off button {number}"
+      },
+      "button_numbered_on": {
+        "name": "On button {number}"
+      },
+      "center_button": {
+        "name": "Center button"
+      },
+      "close_button": {
+        "name": "Close button"
+      },
+      "config_button": {
+        "name": "Config button"
+      },
+      "dim_down_button": {
+        "name": "Dim down button"
+      },
+      "dim_up_button": {
+        "name": "Dim up button"
+      },
+      "down_button": {
+        "name": "Down button"
+      },
+      "hue_button": {
+        "name": "Hue button"
+      },
+      "left_button": {
+        "name": "Left button"
+      },
+      "minus_button": {
+        "name": "Minus button"
+      },
+      "next_button": {
+        "name": "Next button"
+      },
+      "off_button": {
+        "name": "Off button"
+      },
+      "on_button": {
+        "name": "On button"
+      },
+      "open_button": {
+        "name": "Open button"
+      },
+      "play_pause_button": {
+        "name": "Play/pause button"
+      },
+      "plus_button": {
+        "name": "Plus button"
+      },
+      "previous_button": {
+        "name": "Previous button"
+      },
+      "right_button": {
+        "name": "Right button"
       },
       "rocker_bottom": {
         "name": "Rocker {rocker} bottom"
       },
       "rocker_top": {
         "name": "Rocker {rocker} top"
+      },
+      "toggle_button": {
+        "name": "Toggle button"
+      },
+      "up_button": {
+        "name": "Up button"
+      },
+      "volume_down_button": {
+        "name": "Volume down button"
+      },
+      "volume_up_button": {
+        "name": "Volume up button"
       }
     },
     "fan": {
@@ -508,9 +594,6 @@
             }
           }
         }
-      },
-      "fan_group": {
-        "name": "Fan group"
       }
     },
     "light": {
@@ -523,9 +606,6 @@
             }
           }
         }
-      },
-      "light_group": {
-        "name": "Light group"
       }
     },
     "lock": {
@@ -636,32 +716,8 @@
       "countdown_to_turn_off": {
         "name": "Countdown to turn off"
       },
-      "countdown_to_turn_off_bottom": {
-        "name": "Countdown to turn off bottom"
-      },
-      "countdown_to_turn_off_left": {
-        "name": "Countdown to turn off left"
-      },
-      "countdown_to_turn_off_right": {
-        "name": "Countdown to turn off right"
-      },
-      "countdown_to_turn_off_top": {
-        "name": "Countdown to turn off top"
-      },
       "countdown_to_turn_on": {
         "name": "Countdown to turn on"
-      },
-      "countdown_to_turn_on_bottom": {
-        "name": "Countdown to turn on bottom"
-      },
-      "countdown_to_turn_on_left": {
-        "name": "Countdown to turn on left"
-      },
-      "countdown_to_turn_on_right": {
-        "name": "Countdown to turn on right"
-      },
-      "countdown_to_turn_on_top": {
-        "name": "Countdown to turn on top"
       },
       "deadzone_temperature": {
         "name": "Deadzone temperature"
@@ -788,6 +844,9 @@
       },
       "inactive_power_threshold": {
         "name": "Inactive power threshold"
+      },
+      "indicator_luminance_level": {
+        "name": "Indicator luminance level"
       },
       "installation_height": {
         "name": "Height from sensor to tank bottom"
@@ -1029,9 +1088,6 @@
       "presence_sensor_sensitivity": {
         "name": "Presence sensor sensitivity"
       },
-      "presence_timeout": {
-        "name": "Fade time"
-      },
       "proportional_gain": {
         "name": "Proportional gain (Kp)"
       },
@@ -1203,20 +1259,8 @@
       "turn_off_delay": {
         "name": "Turn off delay"
       },
-      "turn_off_delay_left": {
-        "name": "Turn off delay left"
-      },
-      "turn_off_delay_right": {
-        "name": "Turn off delay right"
-      },
       "turn_on_delay": {
         "name": "Turn on delay"
-      },
-      "turn_on_delay_left": {
-        "name": "Turn on delay left"
-      },
-      "turn_on_delay_right": {
-        "name": "Turn on delay right"
       },
       "turnaround_guard_time": {
         "name": "Turnaround guard time"
@@ -1232,12 +1276,6 @@
       },
       "valve_countdown": {
         "name": "Irrigation time"
-      },
-      "valve_countdown_1": {
-        "name": "Irrigation time 1"
-      },
-      "valve_countdown_2": {
-        "name": "Irrigation time 2"
       },
       "valve_duration": {
         "name": "Irrigation duration"
@@ -1406,6 +1444,9 @@
       "increased_non_neutral_output": {
         "name": "Increased non-neutral output"
       },
+      "indicator_mode": {
+        "name": "Indicator mode"
+      },
       "input_mode": {
         "name": "Input mode"
       },
@@ -1432,6 +1473,9 @@
       },
       "liquid_state": {
         "name": "Liquid state"
+      },
+      "local_control_mode": {
+        "name": "Local control mode"
       },
       "local_temperature_source": {
         "name": "Local temperature source"
@@ -1535,12 +1579,6 @@
       "status_indication": {
         "name": "Status indication"
       },
-      "switch_action_l1": {
-        "name": "Switch action L1"
-      },
-      "switch_action_l2": {
-        "name": "Switch action L2"
-      },
       "switch_actions": {
         "name": "Switch actions"
       },
@@ -1558,12 +1596,6 @@
       },
       "switch_type_id": {
         "name": "{id} switch type"
-      },
-      "switch_type_l1": {
-        "name": "Switch type L1"
-      },
-      "switch_type_l2": {
-        "name": "Switch type L2"
       },
       "temperature_display_mode": {
         "name": "Temperature display mode"
@@ -1585,9 +1617,6 @@
       },
       "weather_delay": {
         "name": "Weather delay"
-      },
-      "window_covering_mode": {
-        "name": "Curtain mode"
       },
       "window_covering_type": {
         "name": "Window covering type"
@@ -1763,20 +1792,17 @@
           "preheating": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::preheating%]"
         }
       },
+      "illumination": {
+        "name": "Illumination"
+      },
       "instantaneous_demand": {
         "name": "Instantaneous demand"
       },
       "internal_temp_monitor": {
         "name": "Internal temperature"
       },
-      "irriation_duration_2": {
-        "name": "Irrigation duration 2"
-      },
       "irrigation_duration": {
         "name": "Last irrigation duration"
-      },
-      "irrigation_duration_1": {
-        "name": "Irrigation duration 1"
       },
       "irrigation_end_time": {
         "name": "Irrigation end time"
@@ -2071,12 +2097,6 @@
       "valve_status": {
         "name": "Valve status"
       },
-      "valve_status_1": {
-        "name": "Status 1"
-      },
-      "valve_status_2": {
-        "name": "Status 2"
-      },
       "voc_index": {
         "name": "VOC index"
       },
@@ -2139,9 +2159,6 @@
       "detach_relay": {
         "name": "Detach relay"
       },
-      "detach_relay_id": {
-        "name": "Detach relay {id}"
-      },
       "detached": {
         "name": "Detached mode"
       },
@@ -2196,9 +2213,6 @@
       "factory_reset": {
         "name": "Factory reset"
       },
-      "find_switch": {
-        "name": "Distance switch"
-      },
       "firmware_progress_led": {
         "name": "Firmware progress LED"
       },
@@ -2249,6 +2263,9 @@
       },
       "linkage_alarm": {
         "name": "Linkage alarm"
+      },
+      "local_control": {
+        "name": "Local control"
       },
       "local_control_id": {
         "name": "{id} local control"

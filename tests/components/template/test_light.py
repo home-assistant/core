@@ -17,40 +17,32 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant import config as hass_config
 from homeassistant.components import light, template
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     ColorMode,
     LightEntityCapabilityAttribute,
     LightEntityFeature,
     LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.components.template.config import async_validate_config
 from homeassistant.components.template.const import (
     LIGHT_DEPRECATED_OPTIONS,
+    LIGHT_REQUIRED_ACTIONS_OPTIONS,
     WEATHER_DEPRECATED_OPTIONS,
     DeprecatedTemplateOptions,
     TemplateService,
 )
 from homeassistant.components.template.light import (
     DEFAULT_NAME,
+    DEPRECATED_HELPER_MISSING_ACTIONS_ISSUE_ID,
     DEPRECATED_TEMPERATURE_ISSUE_ID,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -64,6 +56,7 @@ from .conftest import (
     TemplatePlatformSetup,
     assert_action,
     assert_attributes_template,
+    assert_deprecated_missing_actions_issue,
     assert_extra_template_attributes,
     assert_invalid_config_entry_actions_do_not_create_entities,
     assert_invalid_yaml_actions_do_not_create_entities,
@@ -224,7 +217,7 @@ async def _call_and_assert_action(
     await hass.services.async_call(
         light.DOMAIN,
         service,
-        {**(service_data or {}), ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        {**(service_data or {}), TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
     assert_action(
@@ -546,7 +539,7 @@ async def test_on_action(hass: HomeAssistant, calls: list[ServiceCall]) -> None:
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_ON)
+    await _call_and_assert_action(hass, calls, LightService.TURN_ON)
 
     assert state.state == STATE_OFF
     assert state.attributes["color_mode"] is None
@@ -590,7 +583,11 @@ async def test_on_action_with_transition(
     assert state.attributes["supported_features"] == LightEntityFeature.TRANSITION
 
     await _call_and_assert_action(
-        hass, calls, SERVICE_TURN_ON, {ATTR_TRANSITION: 5}, {ATTR_TRANSITION: 5}
+        hass,
+        calls,
+        LightService.TURN_ON,
+        {LightServiceArgument.TRANSITION: 5},
+        {"transition": 5},
     )
 
     assert state.state == STATE_OFF
@@ -617,7 +614,7 @@ async def test_on_action_optimistic(
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_ON)
+    await _call_and_assert_action(hass, calls, LightService.TURN_ON)
 
     state = hass.states.get(TEST_LIGHT.entity_id)
     assert state.state == STATE_ON
@@ -628,9 +625,9 @@ async def test_on_action_optimistic(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: 100},
-        {ATTR_BRIGHTNESS: 100},
+        LightService.TURN_ON,
+        {LightServiceArgument.BRIGHTNESS: 100},
+        {"brightness": 100},
         "set_level",
     )
 
@@ -659,7 +656,7 @@ async def test_off_action(hass: HomeAssistant, calls: list[ServiceCall]) -> None
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_OFF)
+    await _call_and_assert_action(hass, calls, LightService.TURN_OFF)
 
     assert state.state == STATE_ON
     assert state.attributes["color_mode"] == ColorMode.BRIGHTNESS
@@ -702,7 +699,11 @@ async def test_off_action_with_transition(
     assert state.attributes["supported_features"] == LightEntityFeature.TRANSITION
 
     await _call_and_assert_action(
-        hass, calls, SERVICE_TURN_OFF, {ATTR_TRANSITION: 2}, {ATTR_TRANSITION: 2}
+        hass,
+        calls,
+        LightService.TURN_OFF,
+        {LightServiceArgument.TRANSITION: 2},
+        {"transition": 2},
     )
 
     assert state.state == STATE_ON
@@ -728,7 +729,7 @@ async def test_off_action_optimistic(
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
     assert state.attributes["supported_features"] == 0
 
-    await _call_and_assert_action(hass, calls, SERVICE_TURN_OFF)
+    await _call_and_assert_action(hass, calls, LightService.TURN_OFF)
 
     state = hass.states.get(TEST_LIGHT.entity_id)
     assert state.state == STATE_OFF
@@ -760,9 +761,9 @@ async def test_level_action_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_BRIGHTNESS: brightness},
-        {ATTR_BRIGHTNESS: brightness, ATTR_BRIGHTNESS_PCT: brightness_pct},
+        LightService.TURN_ON,
+        {LightServiceArgument.BRIGHTNESS: brightness},
+        {"brightness": brightness, "brightness_pct": brightness_pct},
         "set_level",
     )
 
@@ -1229,9 +1230,9 @@ async def test_temperature_action_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_COLOR_TEMP_KELVIN: 2898},
-        {ATTR_COLOR_TEMP_KELVIN: 2898},
+        LightService.TURN_ON,
+        {LightServiceArgument.COLOR_TEMP_KELVIN: 2898},
+        {"color_temp_kelvin": 2898},
         "set_temperature",
     )
 
@@ -1319,6 +1320,7 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     (
         "extra_config",
+        "service_argument",
         "attribute",
         "attribute_value",
         "expected_action",
@@ -1328,7 +1330,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
     [
         (
             ON_OFF_HS_ACTIONS,
-            ATTR_HS_COLOR,
+            LightServiceArgument.HS_COLOR,
+            LightEntityStateAttribute.HS_COLOR,
             (40, 50),
             "set_hs",
             {"h": 40, "s": 50},
@@ -1336,7 +1339,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_RGB_ACTIONS,
-            ATTR_RGB_COLOR,
+            LightServiceArgument.RGB_COLOR,
+            LightEntityStateAttribute.RGB_COLOR,
             (160, 78, 192),
             "set_rgb",
             {"r": 160, "g": 78, "b": 192},
@@ -1344,7 +1348,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_RGBW_ACTIONS,
-            ATTR_RGBW_COLOR,
+            LightServiceArgument.RGBW_COLOR,
+            LightEntityStateAttribute.RGBW_COLOR,
             (160, 78, 192, 25),
             "set_rgbw",
             {"r": 160, "g": 78, "b": 192, "w": 25},
@@ -1352,7 +1357,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_RGBWW_ACTIONS,
-            ATTR_RGBWW_COLOR,
+            LightServiceArgument.RGBWW_COLOR,
+            LightEntityStateAttribute.RGBWW_COLOR,
             (160, 78, 192, 25, 50),
             "set_rgbww",
             {"r": 160, "g": 78, "b": 192, "cw": 25, "ww": 50},
@@ -1360,7 +1366,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
         ),
         (
             ON_OFF_XY_ACTIONS,
-            ATTR_XY_COLOR,
+            LightServiceArgument.XY_COLOR,
+            LightEntityStateAttribute.XY_COLOR,
             (0.2, 0.5),
             "set_xy",
             {"x": 0.2, "y": 0.5},
@@ -1372,7 +1379,8 @@ async def test_entity_picture_template(hass: HomeAssistant) -> None:
 async def test_color_actions_no_template(
     hass: HomeAssistant,
     calls: list[ServiceCall],
-    attribute: str,
+    service_argument: LightServiceArgument,
+    attribute: LightEntityStateAttribute,
     attribute_value: tuple[int | float, ...],
     expected_action: str,
     expected_data: dict[str, int | float],
@@ -1385,8 +1393,8 @@ async def test_color_actions_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {attribute: attribute_value},
+        LightService.TURN_ON,
+        {service_argument: attribute_value},
         expected_data,
         expected_action,
     )
@@ -1646,8 +1654,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_HS_COLOR: (40, 50)},
+        LightService.TURN_ON,
+        {LightServiceArgument.HS_COLOR: (40, 50)},
         {"h": 40, "s": 50},
         "set_hs",
     )
@@ -1662,9 +1670,9 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_COLOR_TEMP_KELVIN: 8130},
-        {ATTR_COLOR_TEMP_KELVIN: 8130, "color_temp": 123},
+        LightService.TURN_ON,
+        {LightServiceArgument.COLOR_TEMP_KELVIN: 8130},
+        {"color_temp_kelvin": 8130, "color_temp": 123},
         "set_temperature",
     )
 
@@ -1678,8 +1686,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_RGB_COLOR: (160, 78, 192)},
+        LightService.TURN_ON,
+        {LightServiceArgument.RGB_COLOR: (160, 78, 192)},
         {"r": 160, "g": 78, "b": 192},
         "set_rgb",
     )
@@ -1694,8 +1702,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_RGBW_COLOR: (160, 78, 192, 25)},
+        LightService.TURN_ON,
+        {LightServiceArgument.RGBW_COLOR: (160, 78, 192, 25)},
         {"r": 160, "g": 78, "b": 192, "w": 25},
         "set_rgbw",
     )
@@ -1710,8 +1718,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_RGBWW_COLOR: (160, 78, 192, 25, 55)},
+        LightService.TURN_ON,
+        {LightServiceArgument.RGBWW_COLOR: (160, 78, 192, 25, 55)},
         {"r": 160, "g": 78, "b": 192, "cw": 25, "ww": 55},
         "set_rgbww",
     )
@@ -1726,8 +1734,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_HS_COLOR: (10, 20)},
+        LightService.TURN_ON,
+        {LightServiceArgument.HS_COLOR: (10, 20)},
         {"h": 10, "s": 20},
         "set_hs",
     )
@@ -1742,9 +1750,9 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_COLOR_TEMP_KELVIN: 4273},
-        {ATTR_COLOR_TEMP_KELVIN: 4273, "color_temp": 234},
+        LightService.TURN_ON,
+        {LightServiceArgument.COLOR_TEMP_KELVIN: 4273},
+        {"color_temp_kelvin": 4273, "color_temp": 234},
         "set_temperature",
     )
 
@@ -1758,8 +1766,8 @@ async def test_all_colors_mode_no_template(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_XY_COLOR: (0.2, 0.5)},
+        LightService.TURN_ON,
+        {LightServiceArgument.XY_COLOR: (0.2, 0.5)},
         {"x": 0.2, "y": 0.5},
         "set_xy",
     )
@@ -1797,9 +1805,9 @@ async def test_effect_action(
     await _call_and_assert_action(
         hass,
         calls,
-        SERVICE_TURN_ON,
-        {ATTR_EFFECT: effect},
-        {ATTR_EFFECT: effect},
+        LightService.TURN_ON,
+        {LightServiceArgument.EFFECT: effect},
+        {"effect": effect},
         "set_effect",
     )
 
@@ -2425,8 +2433,8 @@ async def test_empty_color_mode_action_config(
 
     await hass.services.async_call(
         light.DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
 
@@ -2435,8 +2443,8 @@ async def test_empty_color_mode_action_config(
 
     await hass.services.async_call(
         light.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: TEST_LIGHT.entity_id},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: TEST_LIGHT.entity_id},
         blocking=True,
     )
 
@@ -3216,9 +3224,258 @@ async def test_optimistic_effect(
     assert state.state == STATE_UNKNOWN
 
     await _call_and_assert_action(
-        hass, calls, SERVICE_TURN_ON, {"effect": mode}, {"effect": mode}, "set_effect"
+        hass,
+        calls,
+        LightService.TURN_ON,
+        {"effect": mode},
+        {"effect": mode},
+        "set_effect",
     )
 
     state = hass.states.get(TEST_LIGHT.entity_id)
     assert state is not None
     assert state.attributes.get("effect") == expected
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("extra_config", "options"),
+    [
+        pytest.param({"hs": "{{ (40, 50) }}"}, "- `hs` requires `set_hs`", id="hs"),
+        pytest.param(
+            {"level": "{{ 100 }}"}, "- `level` requires `set_level`", id="level"
+        ),
+        pytest.param(
+            {"rgb": "{{ (160, 78, 192) }}"}, "- `rgb` requires `set_rgb`", id="rgb"
+        ),
+        pytest.param(
+            {"rgbw": "{{ (160, 78, 192, 25) }}"},
+            "- `rgbw` requires `set_rgbw`",
+            id="rgbw",
+        ),
+        pytest.param(
+            {"rgbww": "{{ (160, 78, 192, 25, 50) }}"},
+            "- `rgbww` requires `set_rgbww`",
+            id="rgbww",
+        ),
+        pytest.param(
+            {"temperature": "{{ 250 }}"},
+            "- `temperature` requires `set_temperature`",
+            id="temperature",
+        ),
+        pytest.param(
+            {"temperature_kelvin": "{{ 3000 }}"},
+            "- `temperature_kelvin` requires `set_temperature`",
+            id="temperature_kelvin",
+        ),
+        pytest.param({"xy": "{{ (0.2, 0.5) }}"}, "- `xy` requires `set_xy`", id="xy"),
+    ],
+)
+async def test_deprecated_missing_actions_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    style: ConfigurationStyle,
+    extra_config: ConfigType,
+    options: str,
+) -> None:
+    """Test a repair is created for an option without its action."""
+    await setup_entity(
+        hass, TEST_LIGHT, style, 1, ON_OFF_ACTIONS, extra_config=extra_config
+    )
+    assert_deprecated_missing_actions_issue(
+        issue_registry, LIGHT_REQUIRED_ACTIONS_OPTIONS, TEST_LIGHT, options
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    ("config", "extra_config"),
+    [
+        pytest.param(ON_OFF_HS_ACTIONS, {"hs": "{{ (40, 50) }}"}, id="hs"),
+        pytest.param(ON_OFF_SET_LEVEL_ACTIONS, {"level": "{{ 100 }}"}, id="level"),
+        pytest.param(ON_OFF_RGB_ACTIONS, {"rgb": "{{ (160, 78, 192) }}"}, id="rgb"),
+        pytest.param(
+            ON_OFF_RGBW_ACTIONS, {"rgbw": "{{ (160, 78, 192, 25) }}"}, id="rgbw"
+        ),
+        pytest.param(
+            ON_OFF_RGBWW_ACTIONS,
+            {"rgbww": "{{ (160, 78, 192, 25, 50) }}"},
+            id="rgbww",
+        ),
+        pytest.param(
+            ON_OFF_COLOR_TEMP_ACTIONS, {"temperature": "{{ 250 }}"}, id="temperature"
+        ),
+        pytest.param(
+            ON_OFF_COLOR_TEMP_ACTIONS,
+            {"temperature_kelvin": "{{ 3000 }}"},
+            id="temperature_kelvin",
+        ),
+        pytest.param(ON_OFF_XY_ACTIONS, {"xy": "{{ (0.2, 0.5) }}"}, id="xy"),
+        pytest.param(ON_OFF_SET_LEVEL_ACTIONS, {}, id="level_action_only"),
+    ],
+)
+async def test_no_deprecated_missing_actions_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    style: ConfigurationStyle,
+    config: ConfigType,
+    extra_config: ConfigType,
+) -> None:
+    """Test no repair is created when options have their action."""
+    await setup_entity(hass, TEST_LIGHT, style, 1, config, extra_config=extra_config)
+    assert (
+        get_issues_with_prefix(
+            issue_registry, LIGHT_REQUIRED_ACTIONS_OPTIONS.translation_key
+        )
+        == []
+    )
+
+
+MISSING_ACTIONS_YAML = """\
+template:
+  - light:
+      - name: Test
+        turn_on: []
+        turn_off: []
+        level: "{{ 100 }}"
+        hs: "{{ (40, 50) }}"
+        set_hs: []
+"""
+
+
+async def test_deprecated_missing_actions_issue_file_and_line(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, tmp_path: Path
+) -> None:
+    """Test the repair lists file and line, and is removed after a fix."""
+    hass.config.config_dir = str(tmp_path)
+    yaml_path = tmp_path / "configuration.yaml"
+    await _async_setup_yaml(hass, yaml_path, MISSING_ACTIONS_YAML)
+
+    issues = get_issues_with_prefix(
+        issue_registry, LIGHT_REQUIRED_ACTIONS_OPTIONS.translation_key
+    )
+    assert len(issues) == 1
+    assert issues[0].translation_placeholders == {
+        "identifier": "name: Test",
+        "options": "- `configuration.yaml:6`: `level` requires `set_level`",
+    }
+
+    await _async_reload_yaml(
+        hass, yaml_path, MISSING_ACTIONS_YAML + "        set_level: []\n"
+    )
+
+    assert (
+        get_issues_with_prefix(
+            issue_registry, LIGHT_REQUIRED_ACTIONS_OPTIONS.translation_key
+        )
+        == []
+    )
+
+
+async def test_deprecated_missing_actions_issue_blueprint(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test all instances of a light blueprint share one repair."""
+    assert await async_setup_component(
+        hass,
+        template.DOMAIN,
+        {
+            template.DOMAIN: [
+                {
+                    "use_blueprint": {
+                        "path": "test_light_with_missing_actions.yaml",
+                        "input": {"sensor": sensor},
+                    },
+                    "name": name,
+                }
+                for sensor, name in (
+                    ("sensor.first", "First"),
+                    ("sensor.second", "Second"),
+                )
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    issues = get_issues_with_prefix(
+        issue_registry, LIGHT_REQUIRED_ACTIONS_OPTIONS.translation_key
+    )
+    assert len(issues) == 1
+    assert (
+        issues[0].translation_key
+        == LIGHT_REQUIRED_ACTIONS_OPTIONS.blueprint_translation_key
+    )
+    assert issues[0].translation_placeholders == {
+        "blueprint": "test_light_with_missing_actions.yaml",
+        "options": (
+            "- `blueprints/template/test_light_with_missing_actions.yaml:18`: "
+            "`level` requires `set_level`"
+        ),
+    }
+
+
+async def test_deprecated_missing_actions_config_entry_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a repair issue is tied to a helper with options without actions."""
+    config_entry = await _async_setup_light_config_entry(
+        hass,
+        {
+            "level": "{{ 100 }}",
+            "hs": "{{ (40, 50) }}",
+            "temperature_kelvin": "{{ 3000 }}",
+        },
+    )
+    issue_id = f"{DEPRECATED_HELPER_MISSING_ACTIONS_ISSUE_ID}_{config_entry.entry_id}"
+    issue = issue_registry.async_get_issue(template.DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.breaks_in_ha_version == "2027.6.0"
+    assert issue.config_entry_id == config_entry.entry_id
+    assert issue.severity == ir.IssueSeverity.WARNING
+    assert issue.translation_key == DEPRECATED_HELPER_MISSING_ACTIONS_ISSUE_ID
+    assert issue.translation_placeholders == {
+        "name": "My template",
+        "breaks_in_ha_version": "2027.6.0",
+        "options": "- `level` requires `set_level`\n- `hs` requires `set_hs`",
+    }
+
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={**config_entry.options, "set_hs": [], "set_level": []},
+    )
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(template.DOMAIN, issue_id) is None
+
+
+async def test_deprecated_missing_actions_config_entry_removed(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test the repair issue is removed with the helper."""
+    config_entry = await _async_setup_light_config_entry(hass, {"level": "{{ 100 }}"})
+    issue_id = f"{DEPRECATED_HELPER_MISSING_ACTIONS_ISSUE_ID}_{config_entry.entry_id}"
+    assert issue_registry.async_get_issue(template.DOMAIN, issue_id) is not None
+
+    assert await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(template.DOMAIN, issue_id) is None
+
+
+async def test_no_deprecated_missing_actions_config_entry_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test no repair issue is created for a helper with all actions."""
+    config_entry = await _async_setup_light_config_entry(
+        hass, {"level": "{{ 100 }}", "set_level": []}
+    )
+    assert (
+        issue_registry.async_get_issue(
+            template.DOMAIN,
+            f"{DEPRECATED_HELPER_MISSING_ACTIONS_ISSUE_ID}_{config_entry.entry_id}",
+        )
+        is None
+    )

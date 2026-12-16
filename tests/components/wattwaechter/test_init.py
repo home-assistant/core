@@ -1,7 +1,5 @@
 """Tests for the WattWächter integration setup."""
 
-from __future__ import annotations
-
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock

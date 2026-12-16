@@ -13,10 +13,13 @@ from boschshcpy import (
     SHCMotionDetector2,
     SHCOutdoorSiren,
     SHCShutterContact,
+    SHCShutterContact2Plus,
+    SHCShutterControl,
     SHCSmokeDetectionSystem,
     SHCTwinguard,
     ShutterContactService,
     SurveillanceAlarmService,
+    VibrationSensorService,
 )
 from boschshcpy.device import SHCDevice
 
@@ -170,6 +173,26 @@ MOTION_DETECTOR2_DESCRIPTIONS: tuple[
     ),
 )
 
+SHUTTER_CONTACT2_PLUS_DESCRIPTION: SHCBinarySensorEntityDescription[
+    SHCShutterContact2Plus
+] = SHCBinarySensorEntityDescription(
+    key="vibration",
+    device_class=BinarySensorDeviceClass.VIBRATION,
+    is_on_fn=lambda device: (
+        device.vibrationsensor is VibrationSensorService.State.VIBRATION_DETECTED
+    ),
+)
+
+SHUTTER_CONTROL_DESCRIPTION: SHCBinarySensorEntityDescription[SHCShutterControl] = (
+    SHCBinarySensorEntityDescription(
+        key="shutter_calibration_required",
+        translation_key="shutter_calibration_required",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        is_on_fn=lambda device: not device.calibrated,
+    )
+)
+
 SHUTTER_CONTACT_DESCRIPTION = SHCShutterContactSensorEntityDescription(
     key="shutter_contact",
     is_on_fn=lambda device: device.state is ShutterContactService.State.OPEN,
@@ -219,6 +242,33 @@ async def async_setup_entry(
             *session.device_helper.universal_switches,
             *session.device_helper.wallthermostats,
             *session.device_helper.water_leakage_detectors,
+        )
+    )
+
+    entities.extend(
+        SHCBinarySensor(
+            hass=hass,
+            device=device,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+            entity_description=SHUTTER_CONTACT2_PLUS_DESCRIPTION,
+        )
+        for device in session.device_helper.shutter_contacts2
+        if isinstance(device, SHCShutterContact2Plus)
+    )
+
+    entities.extend(
+        SHCBinarySensor(
+            hass=hass,
+            device=device,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+            entity_description=SHUTTER_CONTROL_DESCRIPTION,
+        )
+        for device in (
+            *session.device_helper.shutter_controls,
+            *session.device_helper.micromodule_shutter_controls,
+            *session.device_helper.micromodule_blinds,
         )
     )
 

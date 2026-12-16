@@ -13,10 +13,6 @@ from pyforeca import (
 )
 
 from homeassistant.components.weather import (
-    ATTR_WEATHER_PRECIPITATION_UNIT,
-    ATTR_WEATHER_TEMPERATURE_UNIT,
-    ATTR_WEATHER_VISIBILITY_UNIT,
-    UNIT_CONVERSIONS,
     Forecast,
     SingleCoordinatorWeatherEntity,
     WeatherEntityFeature,
@@ -33,6 +29,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonValueType
+from homeassistant.util.unit_conversion import DistanceConverter, TemperatureConverter
 
 from .const import DOMAIN, POLLUTANTS, symbol_to_condition
 from .coordinator import ForecaConfigEntry, ForecaUpdateCoordinator
@@ -301,6 +298,7 @@ class ForecaWeather(
             "snow_accumulation": self._snow(hour.snow_accum),
             "snow_depth": self._snow(hour.snow_depth),
             "solar_radiation": hour.solar_radiation,
+            "symbol": hour.symbol,
             "thunderstorm_probability": hour.thunder_prob,
             "visibility": self._visibility(hour.visibility),
         }
@@ -322,6 +320,7 @@ class ForecaWeather(
             "solar_radiation_sum": day.solar_radiation_sum,
             "sunrise": _from_epoch(day.sunrise_epoch),
             "sunset": _from_epoch(day.sunset_epoch),
+            "symbol": day.symbol,
             "confidence": _CONFIDENCE.get(day.confidence or ""),
             "temperature_ensemble": _percentiles(
                 day.max_temp_ensemble, self._temperature
@@ -367,7 +366,7 @@ class ForecaWeather(
         if value is None:
             return None
         return round(
-            UNIT_CONVERSIONS[ATTR_WEATHER_TEMPERATURE_UNIT](
+            TemperatureConverter.convert(
                 value, UnitOfTemperature.CELSIUS, self._temperature_unit
             ),
             _ROUNDING_PRECISION,
@@ -378,7 +377,7 @@ class ForecaWeather(
         if value is None:
             return None
         return round(
-            UNIT_CONVERSIONS[ATTR_WEATHER_VISIBILITY_UNIT](
+            DistanceConverter.convert(
                 value, UnitOfLength.METERS, self._visibility_unit
             ),
             _ROUNDING_PRECISION,
@@ -389,7 +388,7 @@ class ForecaWeather(
         if value is None:
             return None
         return round(
-            UNIT_CONVERSIONS[ATTR_WEATHER_PRECIPITATION_UNIT](
+            DistanceConverter.convert(
                 value, UnitOfPrecipitationDepth.MILLIMETERS, self._precipitation_unit
             ),
             _ROUNDING_PRECISION,
@@ -400,7 +399,7 @@ class ForecaWeather(
         if value is None:
             return None
         return round(
-            UNIT_CONVERSIONS[ATTR_WEATHER_PRECIPITATION_UNIT](
+            DistanceConverter.convert(
                 value, UnitOfPrecipitationDepth.CENTIMETERS, self._precipitation_unit
             ),
             _ROUNDING_PRECISION,
@@ -477,9 +476,7 @@ class ForecaWeather(
         """
         if rate is None:
             return None
-        return UNIT_CONVERSIONS[ATTR_WEATHER_PRECIPITATION_UNIT](
-            rate, unit, self._precipitation_unit
-        )
+        return DistanceConverter.convert(rate, unit, self._precipitation_unit)
 
     async def async_get_air_quality_forecast(self, type: str) -> ServiceResponse:
         """Return the hourly or daily air quality forecast."""

@@ -14,14 +14,9 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -75,9 +70,9 @@ async def test_switch_platform(
 @pytest.mark.parametrize(
     ("service", "value"),
     [
-        (SERVICE_TOGGLE, False),
-        (SERVICE_TURN_OFF, False),
-        (SERVICE_TURN_ON, True),
+        (SwitchService.TOGGLE, False),
+        (SwitchService.TURN_OFF, False),
+        (SwitchService.TURN_ON, True),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "ble_device")
@@ -106,7 +101,7 @@ async def test_turn_on_off_toggle(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        service_data={ATTR_ENTITY_ID: entity_id},
+        service_data={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert len(mock_pynecil.write.mock_calls) == 1
@@ -116,10 +111,10 @@ async def test_turn_on_off_toggle(
 @pytest.mark.parametrize(
     ("service", "value", "temp_unit"),
     [
-        (SERVICE_TOGGLE, False, TempUnit.CELSIUS),
-        (SERVICE_TURN_OFF, False, TempUnit.CELSIUS),
-        (SERVICE_TURN_ON, 250, TempUnit.CELSIUS),
-        (SERVICE_TURN_ON, 480, TempUnit.FAHRENHEIT),
+        (SwitchService.TOGGLE, False, TempUnit.CELSIUS),
+        (SwitchService.TURN_OFF, False, TempUnit.CELSIUS),
+        (SwitchService.TURN_ON, 250, TempUnit.CELSIUS),
+        (SwitchService.TURN_ON, 480, TempUnit.FAHRENHEIT),
     ],
 )
 @pytest.mark.usefixtures("ble_device")
@@ -147,7 +142,7 @@ async def test_turn_on_off_toggle_boost(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        service_data={ATTR_ENTITY_ID: "switch.pinecil_boost"},
+        service_data={TargetKey.ENTITY_ID: "switch.pinecil_boost"},
         blocking=True,
     )
     assert len(mock_pynecil.write.mock_calls) == 1
@@ -156,7 +151,7 @@ async def test_turn_on_off_toggle_boost(
 
 @pytest.mark.parametrize(
     "service",
-    [SERVICE_TOGGLE, SERVICE_TURN_OFF, SERVICE_TURN_ON],
+    [SwitchService.TOGGLE, SwitchService.TURN_OFF, SwitchService.TURN_ON],
 )
 @pytest.mark.usefixtures(
     "entity_registry_enabled_by_default", "ble_device", "mock_pynecil"
@@ -184,6 +179,6 @@ async def test_turn_on_off_toggle_exception(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            service_data={ATTR_ENTITY_ID: "switch.pinecil_animation_loop"},
+            service_data={TargetKey.ENTITY_ID: "switch.pinecil_animation_loop"},
             blocking=True,
         )

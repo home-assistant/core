@@ -27,6 +27,7 @@ from boschshcpy import (
     SHCInformation,
     SHCIntrusionSystem,
     SHCLightControl,
+    SHCLightSwitch,
     SHCLightSwitchBSM,
     SHCMicromoduleBlinds,
     SHCMicromoduleDimmer,
@@ -100,6 +101,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_HOSTNAME: "hostname",
         },
         unique_id="test-mac",
+        version=2,
     )
 
 
@@ -284,6 +286,10 @@ def outdoor_siren_device(
     acoustic_alarm_on: bool = False,
     visual_alarm_on: bool = False,
     tamper_activated: bool = False,
+    alarm_duration: float = 3.0,
+    flash_duration: float = 15.0,
+    alarm_delay: float = 0.0,
+    flash_delay: float = 0.0,
 ) -> SHCOutdoorSiren:
     """Build a minimal device double for the outdoor_sirens bucket."""
     device = create_autospec(SHCOutdoorSiren, instance=True, spec_set=True)
@@ -301,6 +307,10 @@ def outdoor_siren_device(
     siren_service.acoustic_alarm_on = acoustic_alarm_on
     siren_service.visual_alarm_on = visual_alarm_on
     siren_service.tamper_activated = tamper_activated
+    siren_service.alarm_duration = alarm_duration
+    siren_service.flash_duration = flash_duration
+    siren_service.alarm_delay = alarm_delay
+    siren_service.flash_delay = flash_delay
     device.siren = siren_service
     device.supports_power_supply = power_supply is not None
     device.power_supply = power_supply
@@ -313,6 +323,7 @@ def shutter_control_device(
     device_model: str = "BBL",
     level: float = 1.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
 ) -> SHCShutterControl:
     """Build a minimal device double for the shutter_controls/micromodule_shutter_controls buckets."""
     device = create_autospec(SHCShutterControl, instance=True, spec_set=True)
@@ -327,6 +338,7 @@ def shutter_control_device(
     device.status = "AVAILABLE"
     device.level = level
     device.operation_state = operation_state
+    device.calibrated = calibrated
     return device
 
 
@@ -336,6 +348,7 @@ def micromodule_blinds_device(
     level: float = 1.0,
     current_angle: float = 0.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
 ) -> SHCMicromoduleBlinds:
     """Build a minimal device double for the micromodule_blinds bucket."""
     device = create_autospec(SHCMicromoduleBlinds, instance=True, spec_set=True)
@@ -351,6 +364,7 @@ def micromodule_blinds_device(
     device.level = level
     device.current_angle = current_angle
     device.operation_state = operation_state
+    device.calibrated = calibrated
     return device
 
 
@@ -734,6 +748,32 @@ def light_control_device(
     return device
 
 
+def light_attached_device(
+    device_id: str = "hdm:ZigBee:lightcontrol1#2",
+    name: str = "Light channel",
+    serial: str = "serial-lightcontrol1",
+    child_lock: bool = False,
+) -> SHCLightSwitch:
+    """Build a minimal device double for the micromodule_light_attached bucket.
+
+    Channels of one Light Control II module share the module serial; the
+    channel number is the ``#<n>`` suffix of the device ID.
+    """
+    device = create_autospec(SHCLightSwitch, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = serial
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_LIGHT_ATTACHED"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.child_lock = child_lock
+    device.device_service_ids = {"ChildProtection"}
+    return device
+
+
 def light_switch_bsm_device(
     device_id: str = "hdm:ZigBee:lightswitch1",
     name: str = "Light switch",
@@ -837,6 +877,9 @@ def shutter_contact2_plus_device(
     bypass: BypassService.State = BypassService.State.BYPASS_INACTIVE,
     bypass_infinite: bool = False,
     vibration_enabled: bool = False,
+    vibrationsensor: VibrationSensorService.State = (
+        VibrationSensorService.State.NO_VIBRATION
+    ),
     sensitivity: VibrationSensorService.SensitivityState = (
         VibrationSensorService.SensitivityState.MEDIUM
     ),
@@ -854,6 +897,7 @@ def shutter_contact2_plus_device(
     device.status = "AVAILABLE"
     device.bypass = bypass
     device.bypass_infinite = bypass_infinite
+    device.vibrationsensor = vibrationsensor
     device.enabled = vibration_enabled
     device.sensitivity = sensitivity
     return device
@@ -1023,6 +1067,8 @@ def motion_detector2_device(
     occupied: bool = False,
     was_tampered: bool = False,
     temperature: float = 21.5,
+    supports_walk_test: bool = False,
+    supports_detection_test: bool = False,
 ) -> SHCMotionDetector2:
     """Build a minimal device double for the motion_detectors2 bucket."""
     device = create_autospec(SHCMotionDetector2, instance=True, spec_set=True)
@@ -1035,6 +1081,8 @@ def motion_detector2_device(
     device.device_services = [FakeLatestMotionService()]
     device.deleted = False
     device.status = "AVAILABLE"
+    device.supports_walk_test = supports_walk_test
+    device.supports_detection_test = supports_detection_test
     device.pet_immunity_enabled = pet_immunity_enabled
     device.tamper_protection_enabled = tamper_protection_enabled
     device.supports_smart_sensitivity = supports_smart_sensitivity

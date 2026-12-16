@@ -1,10 +1,12 @@
 """Support to interface with the Emby API."""
 
+from collections.abc import Awaitable, Callable, Coroutine
+from functools import wraps
 import logging
-from typing import override
+from typing import Any, Concatenate, override
 
 import probatio
-from pyemby import EmbyServer
+from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 
 from homeassistant.components.media_player import (
     PLATFORM_SCHEMA as MEDIA_PLAYER_PLATFORM_SCHEMA,
@@ -18,16 +20,20 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PORT,
     CONF_SSL,
+    DEVICE_DEFAULT_NAME,
     EVENT_HOMEASSISTANT_START,
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
 _LOGGER = logging.getLogger(__name__)
+
+DOMAIN = "emby"
 
 MEDIA_TYPE_TRAILER = "trailer"
 
@@ -73,44 +79,22 @@ async def async_setup_platform(
 
     _LOGGER.debug("Setting up Emby server at: %s:%s", host, port)
 
-    emby = EmbyServer(host, key, port, ssl, hass.loop)
+    emby = EmbyServer(host, key, port, ssl)
 
-    active_emby_devices: dict[str, EmbyDevice] = {}
-    inactive_emby_devices: dict[str, EmbyDevice] = {}
+    emby_devices: set[str] = set()
 
     @callback
     def device_update_callback(data):
         """Handle devices which are added to Emby."""
         new_devices = []
-        active_devices = []
-        for dev_id, dev in emby.devices.items():
-            active_devices.append(dev_id)
-            if (
-                dev_id not in active_emby_devices
-                and dev_id not in inactive_emby_devices
-            ):
-                new = EmbyDevice(emby, dev_id)
-                active_emby_devices[dev_id] = new
-                new_devices.append(new)
-
-            elif dev_id in inactive_emby_devices and dev.state != "Off":
-                add = inactive_emby_devices.pop(dev_id)
-                active_emby_devices[dev_id] = add
-                _LOGGER.debug("Showing %s, item: %s", dev_id, add)
-                add.set_available(True)
+        for dev_id in emby.devices:
+            if dev_id not in emby_devices:
+                emby_devices.add(dev_id)
+                new_devices.append(EmbyDevice(emby, dev_id))
 
         if new_devices:
             _LOGGER.debug("Adding new devices: %s", new_devices)
             async_add_entities(new_devices, True)
-
-    @callback
-    def device_removal_callback(data):
-        """Handle the removal of devices from Emby."""
-        if data in active_emby_devices:
-            rem = active_emby_devices.pop(data)
-            inactive_emby_devices[data] = rem
-            _LOGGER.debug("Inactive %s, item: %s", data, rem)
-            rem.set_available(False)
 
     @callback
     def start_emby(event):
@@ -122,10 +106,34 @@ async def async_setup_platform(
         await emby.stop()
 
     emby.add_new_devices_callback(device_update_callback)
-    emby.add_stale_devices_callback(device_removal_callback)
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_START, start_emby)
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_emby)
+
+
+def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
+    func: Callable[Concatenate[_EmbyDeviceT, _P], Awaitable[None]],
+) -> Callable[Concatenate[_EmbyDeviceT, _P], Coroutine[Any, Any, None]]:
+    """Raise HomeAssistantError when an Emby command fails."""
+
+    @wraps(func)
+    async def wrapper(self: _EmbyDeviceT, *args: _P.args, **kwargs: _P.kwargs) -> None:
+        try:
+            await func(self, *args, **kwargs)
+        except EmbyAuthError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from err
+        except EmbyConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="cannot_connect"
+            ) from err
+        except EmbyError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="command_failed"
+            ) from err
+
+    return wrapper
 
 
 class EmbyDevice(MediaPlayerEntity):
@@ -147,8 +155,17 @@ class EmbyDevice(MediaPlayerEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Register callback."""
+        """Register callbacks."""
         self.emby.add_update_callback(self.async_update_callback, self.device_id)
+        self.emby.add_connection_callback(self.async_connection_callback)
+        self.async_on_remove(
+            lambda: self.emby.remove_connection_callback(self.async_connection_callback)
+        )
+
+    @callback
+    def async_connection_callback(self, connected: bool) -> None:
+        """Handle the server connection being made or lost."""
+        self.async_write_ha_state()
 
     @callback
     def async_update_callback(self, msg):
@@ -165,9 +182,11 @@ class EmbyDevice(MediaPlayerEntity):
 
         self.async_write_ha_state()
 
-    def set_available(self, value: bool) -> None:
-        """Set available property."""
-        self._attr_available = value
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the server connection is live and the session is active."""
+        return self.emby.connected and self.device.is_active
 
     @property
     def supports_remote_control(self):
@@ -176,9 +195,11 @@ class EmbyDevice(MediaPlayerEntity):
 
     @property
     @override
-    def name(self):
+    def name(self) -> str:
         """Return the name of the device."""
-        return f"Emby {self.device.name}"
+        if device_name := self.device.name:
+            return f"Emby {device_name}"
+        return DEVICE_DEFAULT_NAME
 
     @property
     @override
@@ -307,31 +328,37 @@ class EmbyDevice(MediaPlayerEntity):
         return MediaPlayerEntityFeature(0)
 
     @override
+    @emby_command
     async def async_media_play(self) -> None:
         """Play media."""
         await self.device.media_play()
 
     @override
+    @emby_command
     async def async_media_pause(self) -> None:
         """Pause the media player."""
         await self.device.media_pause()
 
     @override
+    @emby_command
     async def async_media_stop(self) -> None:
         """Stop the media player."""
         await self.device.media_stop()
 
     @override
+    @emby_command
     async def async_media_next_track(self) -> None:
         """Send next track command."""
         await self.device.media_next()
 
     @override
+    @emby_command
     async def async_media_previous_track(self) -> None:
         """Send next track command."""
         await self.device.media_previous()
 
     @override
+    @emby_command
     async def async_media_seek(self, position: float) -> None:
         """Send seek command."""
         await self.device.media_seek(position)

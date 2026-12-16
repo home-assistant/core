@@ -64,9 +64,8 @@ STEP_NIBEGW_DATA_SCHEMA = probatio.Schema(
 )
 
 
-STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
+STEP_MODBUS_CONNECTION_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONF_MODEL): probatio.In(list(Model.__members__)),
         probatio.Required(CONF_MODBUS_URL): selector.TextSelector(),
         probatio.Required(CONF_MODBUS_UNIT, default=0): probatio.All(
             selector.NumberSelector(
@@ -78,6 +77,10 @@ STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
         ),
     }
 )
+
+STEP_MODBUS_DATA_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_MODEL): probatio.In(list(Model.__members__))}
+).extend(STEP_MODBUS_CONNECTION_SCHEMA.schema)
 
 
 STEP_MODBUS_PLACEHOLDERS = {
@@ -205,6 +208,13 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
                 description_placeholders=STEP_MODBUS_PLACEHOLDERS,
             )
 
+        self._async_abort_entries_match(
+            {
+                CONF_MODBUS_URL: user_input[CONF_MODBUS_URL],
+                CONF_MODBUS_UNIT: user_input[CONF_MODBUS_UNIT],
+            }
+        )
+
         errors = {}
 
         try:
@@ -216,6 +226,13 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
             LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
+            # Another flow may have added the same pump while this one connected
+            self._async_abort_entries_match(
+                {
+                    CONF_MODBUS_URL: user_input[CONF_MODBUS_URL],
+                    CONF_MODBUS_UNIT: user_input[CONF_MODBUS_UNIT],
+                }
+            )
             return self.async_create_entry(title=title, data=data)
 
         return self.async_show_form(
@@ -234,6 +251,8 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
                 step_id="nibegw", data_schema=STEP_NIBEGW_DATA_SCHEMA
             )
 
+        self._async_abort_entries_match({CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]})
+
         errors = {}
 
         try:
@@ -245,10 +264,60 @@ class NibeHeatPumpConfigFlow(ConfigFlow, domain=DOMAIN):
             LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
+            # Another flow may have added the same pump while this one connected
+            self._async_abort_entries_match(
+                {CONF_IP_ADDRESS: user_input[CONF_IP_ADDRESS]}
+            )
             return self.async_create_entry(title=title, data=data)
 
         return self.async_show_form(
             step_id="nibegw", data_schema=STEP_NIBEGW_DATA_SCHEMA, errors=errors
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the connection."""
+        entry = self._get_reconfigure_entry()
+        if entry.data[CONF_CONNECTION_TYPE] == CONF_CONNECTION_TYPE_MODBUS:
+            return await self.async_step_reconfigure_modbus()
+        return self.async_abort(reason="reconfigure_nibegw_unsupported")
+
+    async def async_step_reconfigure_modbus(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the Modbus connection to the pump."""
+        entry = self._get_reconfigure_entry()
+        errors = {}
+        if user_input is not None:
+            connection = {
+                CONF_MODBUS_URL: user_input[CONF_MODBUS_URL],
+                CONF_MODBUS_UNIT: user_input[CONF_MODBUS_UNIT],
+            }
+            self._async_abort_entries_match(connection)
+
+            try:
+                await validate_modbus_input(self.hass, {**entry.data, **connection})
+            except FieldError as exception:
+                LOGGER.debug("Validation error %s", exception)
+                errors[exception.field] = exception.error
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("Unexpected exception")
+                errors["base"] = "unknown"
+
+            if not errors:
+                self._async_abort_entries_match(connection)
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=connection
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure_modbus",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_MODBUS_CONNECTION_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+            description_placeholders=STEP_MODBUS_PLACEHOLDERS,
         )
 
     @staticmethod
