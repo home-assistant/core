@@ -443,6 +443,7 @@ async def test_reauth_successful_psk(
         domain=DOMAIN,
         title="BRAVIA TV-Model",
         unique_id="very_unique_string",
+        minor_version=2,
         data={
             CONF_HOST: "bravia-host",
             CONF_MAC: "AA:BB:CC:DD:EE:FF",
@@ -638,6 +639,7 @@ def reconfigure_entry(hass: HomeAssistant) -> MockConfigEntry:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="very_unique_string",
+        minor_version=2,
         data={
             CONF_HOST: "bravia-host",
             CONF_PIN: "1234",
@@ -677,6 +679,7 @@ async def test_reconfigure(
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="very_unique_string",
+        minor_version=2,
         data={
             CONF_HOST: "bravia-host",
             CONF_PIN: "1234",
