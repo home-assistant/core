@@ -275,10 +275,9 @@ class ViCareErrorHistoryBinarySensor(ViCareCoordinatorEntity, BinarySensorEntity
     @property
     @override
     def available(self) -> bool:
-        """Return whether the event history can still be read."""
-        return (
-            super().available
-            and self._vicare_device_id in self.coordinator.error_history_device_ids
+        """Return whether the event history is read and recent enough."""
+        return super().available and self.coordinator.error_history_available(
+            self._vicare_device_id
         )
 
     @override

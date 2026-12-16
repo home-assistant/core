@@ -20,10 +20,7 @@ from PyViCare.PyViCareUtils import (
 import requests
 
 from homeassistant.components.vicare.const import DEFAULT_CACHE_DURATION, DOMAIN
-from homeassistant.components.vicare.coordinator import (
-    ERROR_HISTORY_EVERY,
-    feature_interval,
-)
+from homeassistant.components.vicare.coordinator import ERROR_HISTORY_EVERY
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     CONF_CLIENT_ID,
@@ -956,14 +953,10 @@ async def test_setup_runs_pyvicare_init_and_fetches_once_per_gateway(
     client.loadViaGateway.assert_called_with(True)
     # Setup re-inits once to apply the gateway-based cache duration.
     assert setup_calls == ["gateway", "init", "gateway", "init"]
-    # Long enough for a gateway that also reads the error history.
-    assert client.setCacheDuration.call_args_list[0] == call(
-        feature_interval(1, error_history=True)
-    )
-    assert (
-        call(feature_interval(2, error_history=True))
-        in client.setCacheDuration.call_args_list
-    )
+    # Long enough for a gateway that also reads the error history: its 66 s
+    # interval per gateway, and the 92 s its history fetch may take.
+    assert client.setCacheDuration.call_args_list[0] == call(158)
+    assert call(224) in client.setCacheDuration.call_args_list
 
     # One refresh per gateway, and the two devices behind gwA share that one
     # service, so the second device is served without a fetch of its own.
@@ -1009,14 +1002,8 @@ async def test_offline_gateway_does_not_stretch_the_cache(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     # Two reachable gateways out of three, so the cache matches the coordinator
     # interval instead of being stretched to 3 x 60s.
-    assert (
-        call(feature_interval(2, error_history=True))
-        in client.setCacheDuration.call_args_list
-    )
-    assert (
-        call(feature_interval(3, error_history=True))
-        not in client.setCacheDuration.call_args_list
-    )
+    assert call(224) in client.setCacheDuration.call_args_list
+    assert call(290) not in client.setCacheDuration.call_args_list
     # Probed once, not again after the cache adjustment.
     assert client.services["gwC"].fetch_all_features.call_count == 1
 
@@ -1249,30 +1236,6 @@ async def test_error_history_every_tenth_refresh(
     assert mock_vicare_error_events.fetch_events.call_count == 2
 
 
-async def test_error_history_before_the_features(
-    hass: HomeAssistant,
-    mock_vicare_error_events: MockViCareService,
-    mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test a refresh reads the history before it empties and refills the cache.
-
-    The cache then lasts until the next refresh, however long the history took.
-    """
-    calls = Mock()
-    calls.attach_mock(mock_vicare_error_events.fetch_events, "fetch_events")
-    calls.attach_mock(mock_vicare_error_events.clear_cache, "clear_cache")
-    calls.attach_mock(mock_vicare_error_events.fetch_all_features, "fetch_all_features")
-
-    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
-
-    assert [name for name, _, _ in calls.mock_calls][-3:] == [
-        "fetch_events",
-        "clear_cache",
-        "fetch_all_features",
-    ]
-
-
 async def test_no_error_history_with_errors_raw(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1373,6 +1336,35 @@ async def test_error_history_no_longer_supported(
     assert hass.states.get(SENSOR_ID).state != STATE_UNAVAILABLE
     coordinator = mock_config_entry.runtime_data.devices[0].coordinator
     assert coordinator.update_interval == timedelta(seconds=60)
+
+
+async def test_error_history_too_old(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the problem becomes unavailable once the history fails too long.
+
+    Fetches that keep failing must not leave an old state standing.
+    """
+    mock_vicare_error_events.fetch_events.side_effect = PyViCareInternalServerError(
+        {"statusCode": 500, "message": "boom", "viErrorId": "1"}
+    )
+    # Two fetches missed, the third due with the next refresh.
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY * 3 - 1)
+    assert hass.states.get("binary_sensor.model0_problem").state == "off"
+
+    # Three missed, 33 minutes after the last read.
+    await async_poll(hass, freezer, mock_config_entry, 2)
+    assert hass.states.get("binary_sensor.model0_problem").state == STATE_UNAVAILABLE
+    assert hass.states.get(SENSOR_ID).state != STATE_UNAVAILABLE
+
+    mock_vicare_error_events.fetch_events.side_effect = (
+        mock_vicare_error_events._fetch_events
+    )
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
+    assert hass.states.get("binary_sensor.model0_problem").state == "off"
 
 
 @pytest.mark.parametrize(

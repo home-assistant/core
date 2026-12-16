@@ -1,7 +1,7 @@
 """DataUpdateCoordinator for the ViCare integration."""
 
 from collections.abc import Callable, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import override
 
@@ -27,6 +27,7 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_CACHE_DURATION, DOMAIN
 from .types import ViCareConfigEntry
@@ -43,6 +44,11 @@ BACKOFF_STEPS = (300, 600, 900)  # 5min, 10min, 15min
 ERROR_HISTORY_EVERY = 10
 # Newest error events of the gateway per fetch.
 ERROR_HISTORY_LIMIT = 100
+# Longest a history fetch can take: a token renewal (30 s) and up to two
+# requests (31 s each), as PyViCare retries once after renewing the token.
+ERROR_HISTORY_FETCH_SECONDS = 92
+# History fetches that may fail in a row before the read errors are too old.
+ERROR_HISTORY_MAX_MISSED = 3
 
 
 def feature_interval(gateway_count: int, error_history: bool = False) -> int:
@@ -107,6 +113,8 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
         self._error_history_device_ids: frozenset[str] | None = None
         # The newest page of the history, None until it was read.
         self._error_events: list[ViCareEvent] | None = None
+        # When the history was last read, or the gateway started reading it.
+        self._error_history_read_at: datetime | None = None
         self._refreshes_until_error_history = 0
 
     @callback
@@ -123,6 +131,23 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
     def error_history_device_ids(self) -> frozenset[str]:
         """Return the devices whose errors come from the event history."""
         return self._error_history_device_ids or frozenset()
+
+    def error_history_available(self, device_id: str) -> bool:
+        """Return whether the device's errors are read and recent enough.
+
+        Fetches that keep failing must not leave an old state standing.
+        """
+        if (
+            device_id not in self.error_history_device_ids
+            or self._error_history_read_at is None
+        ):
+            return False
+        max_age = timedelta(
+            seconds=feature_interval(self._gateway_count, error_history=True)
+            * ERROR_HISTORY_EVERY
+            * ERROR_HISTORY_MAX_MISSED
+        )
+        return dt_util.utcnow() - self._error_history_read_at <= max_age
 
     def active_errors(self, device_id: str) -> list[ViCareEvent] | None:
         """Return the raises of the device's errors that stand.
@@ -145,10 +170,6 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
 
     def _refresh(self) -> None:
         """Force a fresh fetch from the Viessmann API."""
-        # Read the history before the features, so the time it takes does not
-        # eat into the feature cache, which must last until the next refresh.
-        if self._error_history_device_ids is not None:
-            self._refresh_error_history()
         try:
             self._device.service.clear_cache()
             self._device.service.fetch_all_features(self._accessor)
@@ -204,13 +225,13 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
         else:
             self._consecutive_offline_failures = 0
             if self._error_history_device_ids is None:
-                # Known only once the features are loaded.
                 self._error_history_device_ids = frozenset(
                     device.accessor.device_id
                     for device in self._devices
                     if reads_error_history(device)
                 )
-                self._refresh_error_history()
+                self._error_history_read_at = dt_util.utcnow()
+            self._refresh_error_history()
             # Only after a successful fetch: the cache was emptied above, and a
             # reader must not be the one to refill it from the event loop.
             # Iterate a copy, entities deregister from the event loop thread.
@@ -267,3 +288,4 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
             )
             return
         self._error_events = page.events
+        self._error_history_read_at = dt_util.utcnow()

@@ -54,7 +54,11 @@ from .const import (
     VICARE_TOKEN_FILENAME,
     VIESSMANN_DEVELOPER_PORTAL,
 )
-from .coordinator import ViCareCoordinator, feature_interval
+from .coordinator import (
+    ERROR_HISTORY_FETCH_SECONDS,
+    ViCareCoordinator,
+    feature_interval,
+)
 from .services import async_setup_services
 from .types import ViCareConfigEntry, ViCareData, ViCareDevice
 from .utils import get_device_identifier, get_device_name, get_device_serial, get_rooms
@@ -298,9 +302,14 @@ def _cache_duration(gateway_count: int) -> int:
     """Return how long PyViCare keeps the features.
 
     Which gateways read the error history is not known yet, so it covers their
-    longer interval.
+    longer interval and the history fetch that delays their next refresh. A
+    cache longer than the interval costs nothing: the coordinator empties it
+    before each fetch.
     """
-    return feature_interval(gateway_count, error_history=True)
+    return (
+        feature_interval(gateway_count, error_history=True)
+        + ERROR_HISTORY_FETCH_SECONDS
+    )
 
 
 def _setup_vicare_api(auth: ConfigEntryAuth) -> ViCareData:
