@@ -80,14 +80,13 @@ async def test_sensor_update(
     await hass.async_block_till_done()
     state = hass.states.get("sensor.home_temperature")
     assert state.state == "21.08"
+    last_reported = state.last_reported
 
     mock_rtsp_event(
         **AIR_QUALITY_METADATA | {"operation": "Changed", "data_value": "21.084998"}
     )
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.home_temperature").last_reported == (
-        state.last_reported
-    )
+    assert hass.states.get("sensor.home_temperature").last_reported == last_reported
 
     mock_rtsp_event(
         **AIR_QUALITY_METADATA | {"operation": "Changed", "data_value": "22.5"}
