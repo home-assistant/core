@@ -1,0 +1,106 @@
+"""Test the duotecno climate platform."""
+
+from unittest.mock import MagicMock
+
+from duotecno.unit import SensUnit
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    HVACAction,
+    HVACMode,
+)
+from homeassistant.const import ATTR_TEMPERATURE, TargetKey
+from homeassistant.core import HomeAssistant
+
+from .conftest import mock_unit, setup_units
+
+ENTITY_ID = "climate.ground_floor_living"
+
+
+def _thermostat(
+    state: int, control_on: bool = True, working_mode: int = 0
+) -> MagicMock:
+    return mock_unit(
+        SensUnit,
+        1,
+        "Living",
+        get_cur_temp=20.5,
+        get_target_temp=21.0,
+        get_state=state,
+        get_working_mode=working_mode,
+        is_control_on=control_on,
+        get_preset=0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("control_on", "state", "working_mode", "mode", "action", "modes"),
+    [
+        (True, 0, 0, HVACMode.HEAT, HVACAction.IDLE, [HVACMode.OFF, HVACMode.HEAT]),
+        (True, 1, 1, HVACMode.HEAT, HVACAction.HEATING, [HVACMode.OFF, HVACMode.HEAT]),
+        (
+            True,
+            2,
+            2,
+            HVACMode.COOL,
+            HVACAction.COOLING,
+            [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL],
+        ),
+        (
+            True,
+            0,
+            2,
+            HVACMode.COOL,
+            HVACAction.IDLE,
+            [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL],
+        ),
+        (False, 0, 0, HVACMode.OFF, HVACAction.OFF, [HVACMode.OFF, HVACMode.HEAT]),
+    ],
+)
+async def test_modes(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    control_on: bool,
+    state: int,
+    working_mode: int,
+    mode: HVACMode,
+    action: HVACAction,
+    modes: list[HVACMode],
+) -> None:
+    """Test an idle thermostat is not off, and cooling shows once seen."""
+    await setup_units(
+        hass,
+        mock_config_entry,
+        mock_get_units,
+        _thermostat(state, control_on, working_mode),
+    )
+
+    climate = hass.states.get(ENTITY_ID)
+    assert climate is not None
+    assert climate.state == mode
+    assert climate.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == action
+    assert climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == modes
+
+
+async def test_set_temperature(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setting the target temperature."""
+    thermostat = _thermostat(0)
+    await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TEMPERATURE: 22.5},
+        blocking=True,
+    )
+    thermostat.set_temp.assert_awaited_once_with(22.5)
