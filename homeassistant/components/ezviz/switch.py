@@ -6,7 +6,11 @@ import logging
 from threading import Lock
 from typing import Any, override
 
-from pyezvizapi import HcNetSdkLanEndpoint, HcNetSdkPurePythonClient
+from pyezvizapi import (
+    HcNetSdkLanEndpoint,
+    HcNetSdkPurePythonClient,
+    ezviz_lan_services_switch_succeeded,
+)
 from pyezvizapi.constants import DeviceSwitchType, SupportExt
 from pyezvizapi.exceptions import HTTPError, PyEzvizError
 
@@ -301,12 +305,16 @@ class EzvizLocalRtspSwitch(EzvizBaseEntity, SwitchEntity):
             result = client.services_switch_set(
                 current_payload=current.raw, rtsp=int(enabled)
             )
+            # result.succeeded only means that the camera sent a reply
+            accepted = result.succeeded and ezviz_lan_services_switch_succeeded(
+                result.output
+            )
         except (OSError, PyEzvizError) as err:
             raise HomeAssistantError(
                 f"Failed to change local RTSP of {self._camera_name}"
             ) from err
 
-        if not result.succeeded:
+        if not accepted:
             raise HomeAssistantError(
                 f"Camera {self._camera_name} rejected the local RTSP change"
             )

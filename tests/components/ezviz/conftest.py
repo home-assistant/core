@@ -1,6 +1,7 @@
 """Define pytest.fixtures available for all tests."""
 
 from collections.abc import Generator
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -116,6 +117,13 @@ def lan_services_state(services: dict[str, int]) -> SimpleNamespace:
     )
 
 
+def lan_write_response(status_code: int) -> SimpleNamespace:
+    """Return the camera's reply to a servicesSwitch write (1 means accepted)."""
+    return SimpleNamespace(
+        succeeded=True, output=json.dumps({"statusCode": status_code}).encode()
+    )
+
+
 @pytest.fixture(autouse=True)
 def mock_lan_client() -> Generator[MagicMock]:
     """Mock the camera's local command-port client so no test reaches the LAN."""
@@ -124,5 +132,5 @@ def mock_lan_client() -> Generator[MagicMock]:
     ) as client_cls:
         client = client_cls.return_value
         client.services_switch_state.return_value = lan_services_state(LAN_SERVICES)
-        client.services_switch_set.return_value = SimpleNamespace(succeeded=True)
+        client.services_switch_set.return_value = lan_write_response(1)
         yield client

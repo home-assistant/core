@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -15,18 +16,16 @@ from homeassistant.components.ezviz.const import (
     DEFAULT_TIMEOUT,
     DOMAIN,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_PASSWORD,
     CONF_TIMEOUT,
     CONF_TYPE,
     CONF_USERNAME,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -34,7 +33,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
 
 from . import setup_integration
-from .conftest import LAN_SERVICES as SERVICES, lan_services_state as _state
+from .conftest import (
+    LAN_SERVICES as SERVICES,
+    lan_services_state as _state,
+    lan_write_response,
+)
 from .test_init import _mock_camera_data
 
 SERIAL = "C123456789"
@@ -102,8 +105,8 @@ async def test_local_rtsp_state(
 @pytest.mark.parametrize(
     ("service", "initial", "expected_value", "expected_state"),
     [
-        (SERVICE_TURN_ON, 0, 1, STATE_ON),
-        (SERVICE_TURN_OFF, 1, 0, STATE_OFF),
+        (SwitchService.TURN_ON, 0, 1, STATE_ON),
+        (SwitchService.TURN_OFF, 1, 0, STATE_OFF),
     ],
 )
 async def test_local_rtsp_set(
@@ -126,13 +129,13 @@ async def test_local_rtsp_set(
         mock_lan_client.services_switch_state.return_value = _state(
             {**SERVICES, "rtsp": rtsp}
         )
-        return SimpleNamespace(succeeded=True)
+        return lan_write_response(1)
 
     mock_lan_client.services_switch_set.side_effect = _apply
     await _setup(hass, mock_config_entry, mock_ezviz_client, camera_entry)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     mock_lan_client.services_switch_set.assert_called_once_with(
@@ -167,7 +170,10 @@ async def test_local_rtsp_read_failure_after_write(
         OSError("restarting"),
     ]
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
@@ -177,27 +183,42 @@ async def test_local_rtsp_read_failure_after_write(
     assert hass.states.get(ENTITY_ID).state == expected_state
 
 
+@pytest.mark.parametrize(
+    "write",
+    [
+        pytest.param({"return_value": lan_write_response(4)}, id="rejected"),
+        pytest.param(
+            {"return_value": SimpleNamespace(succeeded=False, output=b"")},
+            id="empty_reply",
+        ),
+        pytest.param(
+            {"return_value": SimpleNamespace(succeeded=True, output=b"not json")},
+            id="invalid_reply",
+        ),
+        pytest.param({"side_effect": OSError("No route to host")}, id="unreachable"),
+    ],
+)
 async def test_local_rtsp_set_failure(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_ezviz_client: AsyncMock,
     camera_entry: MockConfigEntry,
     mock_lan_client: MagicMock,
+    write: dict[str, Any],
 ) -> None:
-    """Test a rejected or failed write raises an error."""
+    """Test a rejected or failed write raises an error and keeps the state."""
     await _setup(hass, mock_config_entry, mock_ezviz_client, camera_entry)
 
-    mock_lan_client.services_switch_set.return_value = SimpleNamespace(succeeded=False)
+    mock_lan_client.services_switch_set.configure_mock(**write)
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            SWITCH_DOMAIN,
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
 
-    mock_lan_client.services_switch_set.side_effect = OSError("No route to host")
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
-        )
+    assert hass.states.get(ENTITY_ID).state == STATE_ON
 
 
 async def test_local_rtsp_unreachable(
@@ -250,6 +271,9 @@ async def test_local_rtsp_unknown_ip(
     mock_lan_client.services_switch_state.assert_not_called()
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     mock_lan_client.services_switch_set.assert_not_called()
