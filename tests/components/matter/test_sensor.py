@@ -1949,7 +1949,7 @@ async def test_periodic_energy_not_discovered_with_cumulative(
             {
                 "native_value": 6767,
                 "native_unit_of_measurement": "mWh",
-                "period_start": [None, 508013602, None],
+                "period_start": [None, 508013602],
                 "last_reset": "2025-01-01T13:45:00.345000+00:00",
             },
             "2025-01-01T13:45:00.345000+00:00",
@@ -2029,39 +2029,9 @@ async def test_periodic_energy_restore_state_round_trip(
     assert saved["extra_data"] == {
         "native_value": 6767,
         "native_unit_of_measurement": "mWh",
-        "period_start": [None, 508013602, None],
+        "period_start": [None, 508013602],
         "last_reset": "2025-01-01T13:45:00.345000+00:00",
     }
-
-
-@pytest.mark.freeze_time("2025-01-01T14:16:00+00:00")
-@pytest.mark.parametrize("node_fixture", ["mock_periodic_energy_meter"])
-@pytest.mark.parametrize("attributes", [{"0/51/1": 5}])
-async def test_periodic_energy_same_system_time_after_reboot(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test that a period after a reboot with the same system time starts a new cycle."""
-    set_node_attribute(matter_node, 1, 145, 3, {"0": 2000, "3": 1000, "4": 901000})
-    await trigger_subscription_callback(hass, matter_client)
-    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
-    assert state
-    assert state.attributes[SensorEntityStateAttribute.LAST_RESET] == (
-        "2025-01-01T14:01:00+00:00"
-    )
-
-    freezer.move_to("2025-01-01T14:35:00+00:00")
-    set_node_attribute(matter_node, 0, 51, 1, 6)
-    set_node_attribute(matter_node, 1, 145, 3, {"0": 1500, "3": 1000, "4": 901000})
-    await trigger_subscription_callback(hass, matter_client)
-    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
-    assert state
-    assert state.state == "0.0015"
-    assert state.attributes[SensorEntityStateAttribute.LAST_RESET] == (
-        "2025-01-01T14:20:00+00:00"
-    )
 
 
 @pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")

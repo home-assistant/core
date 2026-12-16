@@ -544,8 +544,6 @@ class PeriodStart(NamedTuple):
 
     timestamp: int | None
     systime: int | None
-    # system time counts from boot: the node's RebootCount tells the boots apart
-    reboot_count: int | None
 
     def same_period(self, other: PeriodStart | None) -> bool:
         """Return if both starts are of the same period, using the fields both have."""
@@ -553,15 +551,7 @@ class PeriodStart(NamedTuple):
             return False
         if self.timestamp is not None and other.timestamp is not None:
             return self.timestamp == other.timestamp
-        return (
-            self.systime is not None
-            and self.systime == other.systime
-            and (
-                self.reboot_count is None
-                or other.reboot_count is None
-                or self.reboot_count == other.reboot_count
-            )
-        )
+        return self.systime is not None and self.systime == other.systime
 
 
 @dataclass
@@ -592,7 +582,7 @@ class MatterPeriodicEnergyExtraStoredData(SensorExtraStoredData):
             extra.native_value,
             extra.native_unit_of_measurement,
             PeriodStart(*start)
-            if isinstance(start, list) and len(start) == 3
+            if isinstance(start, list) and len(start) == 2
             else None,
             dt_util.parse_datetime(last_reset) if isinstance(last_reset, str) else None,
         )
@@ -623,15 +613,7 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
         if start_timestamp is None and value.startSystime is None:
             self._attr_native_value = None
             return
-        period_start = PeriodStart(
-            start_timestamp,
-            value.startSystime,
-            self._endpoint.node.get_attribute_value(
-                0,
-                clusters.GeneralDiagnostics,
-                clusters.GeneralDiagnostics.Attributes.RebootCount,
-            ),
-        )
+        period_start = PeriodStart(start_timestamp, value.startSystime)
         if not period_start.same_period(self._period_start):
             self._attr_last_reset = _period_start_utc(value)
         self._period_start = period_start
