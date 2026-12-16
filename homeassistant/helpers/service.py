@@ -59,6 +59,7 @@ from . import (
     target as target_helpers,
     template,
 )
+from .field_visibility import VISIBLE_SCHEMA
 from .selector import TargetSelector
 from .typing import ConfigType, TemplateVarsType, VolDictType, VolSchemaType
 
@@ -175,12 +176,14 @@ _FIELD_SCHEMA = probatio.Schema(
                 probatio.All(str, validate_supported_feature)
             ],
         },
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
 _SECTION_SCHEMA = probatio.Schema(
     {
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
         probatio.Required("fields"): probatio.Schema({str: _FIELD_SCHEMA}),
     },
     extra=probatio.ALLOW_EXTRA,
