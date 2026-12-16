@@ -40,7 +40,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
@@ -558,7 +558,7 @@ async def test_entity_async_update_by_key_type(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -610,7 +610,7 @@ async def test_option_entity_async_update(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -671,7 +671,7 @@ async def test_entity_async_update_with_non_data_key(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -751,7 +751,7 @@ async def test_entity_async_update_error(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -780,7 +780,7 @@ async def test_entity_async_update_unsupported_setting_availability(
     )
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -797,7 +797,7 @@ async def test_entity_async_update_unsupported_setting_availability(
     )
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -851,7 +851,7 @@ async def test_entity_async_update_unauthorized_error_starts_reauth(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
@@ -887,7 +887,7 @@ async def test_disabled_entity_async_update_does_not_fetch_data(
     client.get_setting.reset_mock()
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
