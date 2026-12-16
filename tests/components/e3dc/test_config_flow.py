@@ -288,24 +288,33 @@ async def test_reconfigure_other_device(
     assert mock_config_entry.data == MOCK_ENTRY_DATA
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(ModbusTimeoutError(), "cannot_connect", id="no_answer"),
+        pytest.param(ModbusDeviceInUseError("in use"), "device_in_use", id="in_use"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_reconfigure_cannot_connect(
     hass: HomeAssistant,
     identified: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
+    error: Exception,
+    expected: str,
 ) -> None:
-    """Test a station that does not answer during reconfigure shows an error and the user can retry."""
+    """Test a failed connection during reconfigure shows an error and the user can retry."""
     mock_config_entry.add_to_hass(hass)
     result = await mock_config_entry.start_reconfigure_flow(hass)
     with patch(
         "homeassistant.components.e3dc.config_flow.async_get_temporary_unit",
-        side_effect=ModbusTimeoutError(),
+        side_effect=error,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "192.168.1.200", CONF_PORT: 502}
         )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": expected}
     assert mock_config_entry.data == MOCK_ENTRY_DATA
 
     with _patch_temporary_unit(identified):
