@@ -11,7 +11,7 @@ from zwave_js_server.model.node import Node
 
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.zwave_js import DOMAIN
-from homeassistant.const import STATE_UNKNOWN, EntityCategory
+from homeassistant.const import STATE_UNKNOWN, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -396,6 +396,44 @@ async def test_set_wake_up_interval(
     }
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_set_wake_up_interval_in_hours(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    zooz_zse43: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a wake-up interval set in hours is sent as whole seconds."""
+    entity_registry.async_update_entity_options(
+        ZSE43_WAKE_UP_INTERVAL_ENTITY,
+        NUMBER_DOMAIN,
+        {"unit_of_measurement": UnitOfTime.HOURS},
+    )
+    await hass.async_block_till_done()
+
+    # 1.1 h converts to 3960.0000000000005 s
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        "set_value",
+        {"entity_id": ZSE43_WAKE_UP_INTERVAL_ENTITY, "value": 1.1},
+        blocking=True,
+    )
+
+    # The node is asleep, so the command is queued without waiting for a result
+    assert len(client.async_send_command_no_wait.call_args_list) == 1
+    assert client.async_send_command_no_wait.call_args[0][0] == {
+        "command": "node.set_value",
+        "nodeId": zooz_zse43.node_id,
+        "valueId": {
+            "commandClass": CommandClass.WAKE_UP,
+            "endpoint": 0,
+            "property": "wakeUpInterval",
+        },
+        "value": 3960,
+    }
+
+
 @pytest.mark.usefixtures(
     "entity_registry_enabled_by_default", "zooz_zse43", "integration"
 )
@@ -434,8 +472,9 @@ async def test_wake_up_interval_number_without_allowed_values(
     integration: MockConfigEntry,
 ) -> None:
     """Test the wake-up interval number when the metadata has no allowed values."""
-    # This older metadata only has min and max, so any whole number between them
-    # is accepted
+    # This older metadata has no allowed values, only min and max (and a legacy
+    # `steps` that the library doesn't expose), so any whole number between min
+    # and max is accepted
     assert multisensor_6.values["52-132-0-wakeUpInterval"].metadata.allowed is None
     state = hass.states.get(MULTISENSOR_6_WAKE_UP_INTERVAL_ENTITY)
     assert state
