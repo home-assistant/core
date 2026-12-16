@@ -497,3 +497,29 @@ async def test_hwsb_sensors_with_quirk(
     state_energy = hass.states.get("sensor.inverflow_total_energy")
     assert state_energy is not None
     assert float(state_energy.state) == pytest.approx(12.5)
+
+
+@pytest.mark.parametrize("mock_device_code", ["jtmspro_uffvic2udujqykyx"])
+async def test_sleeping_lock_stays_available(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Test a lock keeps its last known state while the cloud reports it offline."""
+    entity_id = "sensor.servico_battery_state"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    # The fixture is offline: the lock sleeps between uses
+    assert not mock_device.online
+    assert hass.states.get(entity_id).state == "high"
+
+    await notification_helper.async_mock_online(mock_device)
+    await notification_helper.async_send_device_update(
+        mock_device, {"battery_state": "low"}
+    )
+    assert hass.states.get(entity_id).state == "low"
+
+    await notification_helper.async_mock_offline(mock_device)
+    assert hass.states.get(entity_id).state == "low"
