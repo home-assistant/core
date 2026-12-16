@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterable
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -541,6 +541,33 @@ async def test_a_failed_transcript_of_a_run_nobody_spoke_in(
     errors = [event for event in events if event.type == PipelineEventType.ERROR]
     assert len(errors) == 1
     assert errors[0].data["code"] == code
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_a_provider_that_fails_before_the_command_ends_failed(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a provider that gives up before the command ends is not taken as silence.
+
+    One that cannot be reached fails at once, before anybody could have spoken.
+    """
+    with patch.object(
+        mock_stt_provider_entity,
+        "internal_async_process_audio_stream",
+        AsyncMock(return_value=stt.SpeechResult(None, stt.SpeechResultState.ERROR)),
+    ):
+        events = await _async_run_pipeline(
+            hass,
+            _audio_stream(*([COMMAND] * 6)),
+            wake_word_audio_ms=None,
+            wake_word_phrase=None,
+            is_vad_enabled=True,
+            client=MockClient([(4, speech_ended(40))]),
+        )
+
+    errors = [event for event in events if event.type == PipelineEventType.ERROR]
+    assert len(errors) == 1
+    assert errors[0].data["code"] == "stt-stream-failed"
 
 
 @pytest.mark.usefixtures("init_components")

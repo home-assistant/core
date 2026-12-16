@@ -101,6 +101,8 @@ class _DefaultPipelineProcessor:
     _invalidated: bool = field(init=False, default=False)
     _stt_last_timestamp_ms: int | None = field(init=False, default=None)
     _sent_stt_vad_end: bool = field(init=False, default=False)
+    _stt_read_to_end: bool = field(init=False, default=False)
+    """Speech-to-text read the audio to where the command ended."""
     _paused: asyncio.Event = field(init=False, default_factory=asyncio.Event)
     """Nobody spoke after the wake word, so the command is asked for."""
     _may_ask_for_command: bool = field(init=False, default=False)
@@ -457,11 +459,16 @@ class _DefaultPipelineProcessor:
                 self._async_stt_vad_end(self._stt_last_timestamp_ms or 0)
 
         if result.result != stt.SpeechResultState.SUCCESS:
-            if (run is not None) and (run.speech_started_ms is None):
+            if (
+                (run is not None)
+                and (run.speech_started_ms is None)
+                and self._stt_read_to_end
+            ):
                 # Nobody spoke, which some providers fail on: nothing was
                 # said, as after a question nobody answers. The run need not
                 # have said so yet; a busy app may still be catching up when
-                # the command's cap ends the audio.
+                # the command's cap ends the audio. A provider that gave up
+                # before that, as one that cannot be reached does, failed.
                 raise SpeechToTextError(
                     code="stt-no-text-recognized", message="Nobody spoke"
                 )
@@ -571,6 +578,8 @@ class _DefaultPipelineProcessor:
 
             self._stt_last_timestamp_ms = chunk.timestamp_ms
             yield chunk.audio
+
+        self._stt_read_to_end = True
 
     async def _unless_paused(
         self, transcribe: Coroutine[Any, Any, stt.SpeechResult]

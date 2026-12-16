@@ -505,6 +505,8 @@ class EsphomeAssistSatellite(
                 }
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_ERROR:
             assert event.data is not None
+            # A reply that failed is not followed up
+            self._continues_conversation = False
             data_to_send = {
                 "code": event.data["code"],
                 "message": event.data["message"],
@@ -823,6 +825,8 @@ class EsphomeAssistSatellite(
     async def handle_pipeline_stop(self, abort: bool) -> None:
         """Handle request for pipeline to stop."""
         if abort:
+            # Nor is one the satellite stopped
+            self._continues_conversation = False
             self._abort_pipeline()
         else:
             self._stop_pipeline()

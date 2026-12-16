@@ -2391,22 +2391,38 @@ async def test_secondary_pipeline(
 
     # A run that answers the satellite's question keeps the pipeline of the
     # wake word it repeats, but is no wake-up of its own
-    satellite.on_pipeline_event(
-        PipelineEvent(
-            type=PipelineEventType.INTENT_END,
-            data={
-                "intent_output": {
-                    "conversation_id": "conversation",
-                    "continue_conversation": True,
-                    "response": {"speech": {}},
-                }
-            },
-        )
+    asks = PipelineEvent(
+        type=PipelineEventType.INTENT_END,
+        data={
+            "intent_output": {
+                "conversation_id": "conversation",
+                "continue_conversation": True,
+                "response": {"speech": {}},
+            }
+        },
     )
+    satellite.on_pipeline_event(asks)
     assert (await get_pipeline("Hey Jarvis")) == "Secondary Pipeline"
     assert pipeline_kwargs["wake_word_phrase"] is None
 
     # Only the run right after
+    assert (await get_pipeline("Hey Jarvis")) == "Secondary Pipeline"
+    assert pipeline_kwargs["wake_word_phrase"] == "Hey Jarvis"
+
+    # A reply that failed is not followed up
+    satellite.on_pipeline_event(asks)
+    satellite.on_pipeline_event(
+        PipelineEvent(
+            type=PipelineEventType.ERROR,
+            data={"code": "tts-failed", "message": "Reply failed"},
+        )
+    )
+    assert (await get_pipeline("Hey Jarvis")) == "Secondary Pipeline"
+    assert pipeline_kwargs["wake_word_phrase"] == "Hey Jarvis"
+
+    # Nor is one the satellite stopped
+    satellite.on_pipeline_event(asks)
+    await satellite.handle_pipeline_stop(abort=True)
     assert (await get_pipeline("Hey Jarvis")) == "Secondary Pipeline"
     assert pipeline_kwargs["wake_word_phrase"] == "Hey Jarvis"
 
