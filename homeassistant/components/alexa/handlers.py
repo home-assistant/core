@@ -23,6 +23,11 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelService,
     AlarmControlPanelServiceArgument,
 )
+from homeassistant.components.alert import DOMAIN as ALERT_DOMAIN, AlertService
+from homeassistant.components.automation import (
+    DOMAIN as AUTOMATION_DOMAIN,
+    AutomationService,
+)
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -45,12 +50,17 @@ from homeassistant.components.fan import (
     FanServiceArgument,
 )
 from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.humidifier import (
     DOMAIN as HUMIDIFIER_DOMAIN,
     HumidifierEntityCapabilityAttribute,
     HumidifierEntityStateAttribute,
     HumidifierService,
     HumidifierServiceArgument,
+)
+from homeassistant.components.input_boolean import (
+    DOMAIN as INPUT_BOOLEAN_DOMAIN,
+    InputBooleanService,
 )
 from homeassistant.components.input_button import (
     DOMAIN as INPUT_BUTTON_DOMAIN,
@@ -62,8 +72,10 @@ from homeassistant.components.input_number import (
     InputNumberServiceArgument,
 )
 from homeassistant.components.light import (
+    DOMAIN as LIGHT_DOMAIN,
     LightEntityCapabilityAttribute,
     LightEntityStateAttribute,
+    LightService,
     LightServiceArgument,
 )
 from homeassistant.components.lock import LockService
@@ -86,6 +98,9 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.timer import DOMAIN as TIMER_DOMAIN, TimerService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
@@ -109,8 +124,6 @@ from homeassistant.components.water_heater import (
 from homeassistant.const import (
     ATTR_CODE,
     ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     EntityStateAttribute,
     TargetKey,
     UnitOfTemperature,
@@ -187,6 +200,50 @@ MIN_MAX_TEMP: dict[str, dict[str, str]] = {
 SERVICE_SET_TEMPERATURE: dict[str, str] = {
     CLIMATE_DOMAIN: ClimateService.SET_TEMPERATURE,
     WATER_HEATER_DOMAIN: WaterHeaterService.SET_TEMPERATURE,
+}
+
+# Groups are switched through the homeassistant domain
+_TURN_ON_SERVICES: dict[str, str] = {
+    ALERT_DOMAIN: AlertService.TURN_ON,
+    AUTOMATION_DOMAIN: AutomationService.TURN_ON,
+    CLIMATE_DOMAIN: ClimateService.TURN_ON,
+    COVER_DOMAIN: CoverService.OPEN,
+    FAN_DOMAIN: FanService.TURN_ON,
+    GROUP_DOMAIN: HomeAssistantService.TURN_ON,
+    HUMIDIFIER_DOMAIN: HumidifierService.TURN_ON,
+    INPUT_BOOLEAN_DOMAIN: InputBooleanService.TURN_ON,
+    LIGHT_DOMAIN: LightService.TURN_ON,
+    MEDIA_PLAYER_DOMAIN: MediaPlayerService.TURN_ON,
+    REMOTE_DOMAIN: RemoteService.TURN_ON,
+    SWITCH_DOMAIN: SwitchService.TURN_ON,
+    TIMER_DOMAIN: TimerService.START,
+    VACUUM_DOMAIN: VacuumService.START,
+    WATER_HEATER_DOMAIN: WaterHeaterService.TURN_ON,
+}
+
+_TURN_OFF_SERVICES: dict[str, str] = {
+    ALERT_DOMAIN: AlertService.TURN_OFF,
+    AUTOMATION_DOMAIN: AutomationService.TURN_OFF,
+    CLIMATE_DOMAIN: ClimateService.TURN_OFF,
+    COVER_DOMAIN: CoverService.CLOSE,
+    FAN_DOMAIN: FanService.TURN_OFF,
+    GROUP_DOMAIN: HomeAssistantService.TURN_OFF,
+    HUMIDIFIER_DOMAIN: HumidifierService.TURN_OFF,
+    INPUT_BOOLEAN_DOMAIN: InputBooleanService.TURN_OFF,
+    LIGHT_DOMAIN: LightService.TURN_OFF,
+    MEDIA_PLAYER_DOMAIN: MediaPlayerService.TURN_OFF,
+    REMOTE_DOMAIN: RemoteService.TURN_OFF,
+    SWITCH_DOMAIN: SwitchService.TURN_OFF,
+    TIMER_DOMAIN: TimerService.CANCEL,
+    VACUUM_DOMAIN: VacuumService.RETURN_TO_BASE,
+    WATER_HEATER_DOMAIN: WaterHeaterService.TURN_OFF,
+}
+
+_ACTIVATE_SERVICES: dict[str, str] = {
+    BUTTON_DOMAIN: ButtonService.PRESS,
+    INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
+    SCENE_DOMAIN: SceneService.TURN_ON,
+    SCRIPT_DOMAIN: ScriptService.TURN_ON,
 }
 
 HANDLERS: Registry[
@@ -286,25 +343,10 @@ async def async_api_turn_on(
 ) -> AlexaResponse:
     """Process a turn on request."""
     entity = directive.entity
-    if (domain := entity.domain) == GROUP_DOMAIN:
-        domain = ha.DOMAIN
+    domain = entity.domain
 
-    service = SERVICE_TURN_ON
-    if domain == COVER_DOMAIN:
-        service = CoverService.OPEN
-    elif domain == CLIMATE_DOMAIN:
-        service = ClimateService.TURN_ON
-    elif domain == FAN_DOMAIN:
-        service = FanService.TURN_ON
-    elif domain == HUMIDIFIER_DOMAIN:
-        service = HumidifierService.TURN_ON
-    elif domain == REMOTE_DOMAIN:
-        service = RemoteService.TURN_ON
-    elif domain == VACUUM_DOMAIN:
-        service = VacuumService.START
-    elif domain == TIMER_DOMAIN:
-        service = TimerService.START
-    elif domain == MEDIA_PLAYER_DOMAIN:
+    service = _TURN_ON_SERVICES[domain]
+    if domain == MEDIA_PLAYER_DOMAIN:
         supported = entity.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
         power_features = (
             media_player.MediaPlayerEntityFeature.TURN_ON
@@ -316,7 +358,7 @@ async def async_api_turn_on(
     await _async_call_service(
         hass,
         directive,
-        domain,
+        ha.DOMAIN if domain == GROUP_DOMAIN else domain,
         service,
         {TargetKey.ENTITY_ID: entity.entity_id},
         blocking=False,
@@ -336,25 +378,9 @@ async def async_api_turn_off(
     """Process a turn off request."""
     entity = directive.entity
     domain = entity.domain
-    if entity.domain == GROUP_DOMAIN:
-        domain = ha.DOMAIN
 
-    service = SERVICE_TURN_OFF
-    if entity.domain == COVER_DOMAIN:
-        service = CoverService.CLOSE
-    elif domain == CLIMATE_DOMAIN:
-        service = ClimateService.TURN_OFF
-    elif domain == FAN_DOMAIN:
-        service = FanService.TURN_OFF
-    elif domain == REMOTE_DOMAIN:
-        service = RemoteService.TURN_OFF
-    elif domain == HUMIDIFIER_DOMAIN:
-        service = HumidifierService.TURN_OFF
-    elif domain == VACUUM_DOMAIN:
-        service = VacuumService.RETURN_TO_BASE
-    elif domain == TIMER_DOMAIN:
-        service = TimerService.CANCEL
-    elif domain == MEDIA_PLAYER_DOMAIN:
+    service = _TURN_OFF_SERVICES[domain]
+    if domain == MEDIA_PLAYER_DOMAIN:
         supported = entity.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
         power_features = (
             media_player.MediaPlayerEntityFeature.TURN_ON
@@ -366,7 +392,7 @@ async def async_api_turn_off(
     await _async_call_service(
         hass,
         directive,
-        domain,
+        ha.DOMAIN if domain == GROUP_DOMAIN else domain,
         service,
         {TargetKey.ENTITY_ID: entity.entity_id},
         blocking=False,
@@ -391,7 +417,7 @@ async def async_api_set_brightness(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.BRIGHTNESS_PCT: brightness,
@@ -419,7 +445,7 @@ async def async_api_adjust_brightness(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.BRIGHTNESS_STEP_PCT: brightness_delta,
@@ -450,7 +476,7 @@ async def async_api_set_color(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {TargetKey.ENTITY_ID: entity.entity_id, LightServiceArgument.RGB_COLOR: rgb},
         blocking=False,
         context=context,
@@ -474,7 +500,7 @@ async def async_api_set_color_temperature(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.COLOR_TEMP_KELVIN: kelvin,
@@ -505,7 +531,7 @@ async def async_api_decrease_color_temp(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.COLOR_TEMP_KELVIN: value,
@@ -536,7 +562,7 @@ async def async_api_increase_color_temp(
         hass,
         directive,
         entity.domain,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: entity.entity_id,
             LightServiceArgument.COLOR_TEMP_KELVIN: value,
@@ -559,17 +585,11 @@ async def async_api_activate(
     entity = directive.entity
     domain = entity.domain
 
-    service = SERVICE_TURN_ON
-    if domain == BUTTON_DOMAIN:
-        service = ButtonService.PRESS
-    elif domain == INPUT_BUTTON_DOMAIN:
-        service = InputButtonService.PRESS
-
     await _async_call_service(
         hass,
         directive,
         domain,
-        service,
+        _ACTIVATE_SERVICES[domain],
         {TargetKey.ENTITY_ID: entity.entity_id},
         blocking=False,
         context=context,
@@ -600,7 +620,7 @@ async def async_api_deactivate(
         hass,
         directive,
         domain,
-        SERVICE_TURN_OFF,
+        ScriptService.TURN_OFF,
         {TargetKey.ENTITY_ID: entity.entity_id},
         blocking=False,
         context=context,
