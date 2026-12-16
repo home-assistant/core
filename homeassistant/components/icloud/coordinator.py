@@ -6,18 +6,20 @@ from datetime import date, datetime, timedelta, tzinfo
 import logging
 from typing import override
 
-from pyicloud.exceptions import PyiCloudException
+from pyicloud.exceptions import PyiCloudAPIResponseException, PyiCloudException
 from pyicloud.services.calendar import CalendarService, EventObject
 from pyicloud.services.reminders.client import RemindersApiError, RemindersAuthError
 from pyicloud.services.reminders.service import RemindersService
+from requests.exceptions import RequestException
 
 from homeassistant.components.calendar import CalendarEvent
+from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .account import IcloudConfigEntry
+from .account import IcloudConfigEntry, is_auth_error
 from .const import CONF_INCLUDE_COMPLETED, DEFAULT_INCLUDE_COMPLETED, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -213,6 +215,11 @@ def _as_calendar_event(event: EventObject) -> CalendarEvent | None:
 
 REMINDERS_SCAN_INTERVAL = timedelta(minutes=5)
 
+# An account that has never used Reminders has no Reminders zone, which is a
+# permanent state rather than a failure, so poll it gently: often enough for
+# the lists to appear by themselves once the account starts using Reminders.
+MISSING_ZONE_SCAN_INTERVAL = timedelta(hours=1)
+
 # pyicloud raises these for CloudKit failures; neither subclasses
 # PyiCloudException, so both have to be caught explicitly.
 # `get()` raises a bare LookupError when a reminder was removed elsewhere.
@@ -235,6 +242,28 @@ UNDECODED_TITLE = "Error Decoding Title"
 
 # Reminders are fetched one list at a time, so keep the per-list page bounded.
 RESULTS_LIMIT = 200
+
+# An account with hundreds of lists would otherwise issue hundreds of CloudKit
+# requests per refresh and hit FETCH_TIMEOUT before any entity appeared. Visit
+# a rotating window instead; the other lists keep their last known reminders.
+REMINDERS_LIST_WINDOW = 20
+
+
+def _is_zone_not_found_error(err: Exception) -> bool:
+    """Return True if err is a CloudKit zone-not-found error.
+
+    pyicloud raises RemindersApiError for CloudKit failures with the raw
+    response as .payload. A missing zone comes back as a zones entry with
+    serverErrorCode ZONE_NOT_FOUND, meaning the account has never used
+    Reminders and the zone was never created.
+    """
+    payload = getattr(err, "payload", None)
+    if not isinstance(payload, dict):
+        return False
+    return any(
+        isinstance(zone, dict) and zone.get("serverErrorCode") == "ZONE_NOT_FOUND"
+        for zone in payload.get("zones") or ()
+    )
 
 
 @dataclass(slots=True)
@@ -274,8 +303,11 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
             update_interval=REMINDERS_SCAN_INTERVAL,
         )
         self.account = entry.runtime_data
+        self._username = entry.data[CONF_USERNAME]
         self._warned_undecoded = False
         self._skipped_undecoded = False
+        self._zone_missing = False
+        self._fetch_offset = 0
         # Fetching years of completed reminders means paging through tens of
         # thousands of CloudKit records on every refresh, which is what made
         # setup hang. The default excludes them; the option brings them back.
@@ -292,12 +324,34 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
         return api.reminders
 
     def _fetch(self) -> dict[str, IcloudReminderList]:
-        """Fetch every list and its reminders. Runs in the executor."""
+        """Fetch a rotating window of lists and their contents. Runs in the executor."""
         service = self.reminders
-        result: dict[str, IcloudReminderList] = {}
         self._skipped_undecoded = False
 
-        for list_id, name in _live_lists(service):
+        lists = _live_lists(service)
+        previous = self.data or {}
+        # Keep every live list present in the snapshot; those outside the
+        # window retain their last reminders rather than losing their entities.
+        result: dict[str, IcloudReminderList] = {
+            list_id: IcloudReminderList(
+                list_id=list_id,
+                name=name,
+                reminders=previous[list_id].reminders if list_id in previous else [],
+            )
+            for list_id, name in lists
+        }
+
+        total = len(lists)
+        if total:
+            start = self._fetch_offset % total
+            window = lists[start : start + REMINDERS_LIST_WINDOW]
+            # A slice stops at the end of the list, so the next window resumes
+            # there and wraps around to the beginning once everything was seen.
+            self._fetch_offset = (start + len(window)) % total
+        else:
+            window = []
+
+        for list_id, name in window:
             batch = service.list_reminders(
                 list_id=list_id,
                 include_completed=self._include_completed,
@@ -325,12 +379,42 @@ class IcloudRemindersCoordinator(DataUpdateCoordinator[dict[str, IcloudReminderL
             async with asyncio.timeout(FETCH_TIMEOUT):
                 data = await self.hass.async_add_executor_job(self._fetch)
         except REMINDERS_ERRORS as err:
+            if isinstance(err, PyiCloudAPIResponseException) and is_auth_error(err):
+                # A rejected session is not an outage: only logging in again
+                # recovers it, and the repair is raised from the reauth flow.
+                raise ConfigEntryAuthFailed from err
+            if _is_zone_not_found_error(err):
+                self._handle_missing_zone()
+                # Keep the last snapshot: returning {} here would make
+                # _sync_lists() delete every to-do entity from the registry.
+                return self.data or {}
             raise UpdateFailed(f"Error fetching reminders: {err}") from err
         except TimeoutError as err:
             raise UpdateFailed("Timed out fetching reminders") from err
 
+        self._handle_zone_restored()
         self._warn_if_undecoded()
         return data
+
+    def _handle_missing_zone(self) -> None:
+        """Accept that the account has no Reminders and stop hammering the zone."""
+        if not self._zone_missing:
+            self._zone_missing = True
+            _LOGGER.info(
+                "The iCloud account for '%s' has no Reminders data; to-do lists "
+                "will appear if Reminders is enabled for the account",
+                self._username,
+            )
+        # Not an error: the user may simply not use Reminders. Poll gently so
+        # the lists still appear on their own if the account starts using them.
+        self.update_interval = MISSING_ZONE_SCAN_INTERVAL
+
+    def _handle_zone_restored(self) -> None:
+        """Return to normal polling after a successful fetch."""
+        if not self._zone_missing:
+            return
+        self._zone_missing = False
+        self.update_interval = REMINDERS_SCAN_INTERVAL
 
     def _warn_if_undecoded(self) -> None:
         """Warn once if reminders had to be left out because of encryption.
@@ -386,3 +470,70 @@ def _as_reminder(reminder) -> IcloudReminder:
         completed_at=reminder.completed_date,
         parent_uid=reminder.parent_reminder_id,
     )
+
+
+@dataclass(slots=True)
+class IcloudStorageData:
+    """A snapshot of iCloud storage usage in bytes."""
+
+    total: int
+    used: int
+    media: dict[str, int | None]
+    labels: dict[str, str]
+
+    @property
+    def free(self) -> int:
+        """Return remaining storage."""
+        return self.total - self.used
+
+    @property
+    def percentage(self) -> float | None:
+        """Return utilization when capacity is greater than zero."""
+        if not self.total:
+            return None
+        return self.used / self.total * 100
+
+
+class IcloudStorageCoordinator(DataUpdateCoordinator[IcloudStorageData]):
+    """Fetch account storage independently of device location updates."""
+
+    def __init__(self, hass: HomeAssistant, entry: IcloudConfigEntry) -> None:
+        """Initialize the coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN} storage",
+            update_interval=timedelta(hours=1),
+            always_update=False,
+        )
+        self.account = entry.runtime_data
+
+    def _fetch(self) -> IcloudStorageData:
+        """Fetch a fresh storage snapshot in the executor."""
+        if (api := self.account.api) is None:
+            raise UpdateFailed("iCloud account is not authenticated")
+        storage = api.account.refresh_storage()
+        return IcloudStorageData(
+            total=storage.usage.total_storage_in_bytes,
+            used=storage.usage.used_storage_in_bytes,
+            media={
+                key: media.usage_data.get("usageInBytes")
+                for key, media in storage.usages_by_media.items()
+            },
+            labels={
+                key: media.usage_data.get("displayLabel") or key
+                for key, media in storage.usages_by_media.items()
+            },
+        )
+
+    @override
+    async def _async_update_data(self) -> IcloudStorageData:
+        """Fetch storage without affecting the other iCloud platforms."""
+        try:
+            async with asyncio.timeout(FETCH_TIMEOUT):
+                return await self.hass.async_add_executor_job(self._fetch)
+        except (KeyError, PyiCloudException, RequestException, ValueError) as err:
+            raise UpdateFailed(f"Error fetching storage: {err}") from err
+        except TimeoutError as err:
+            raise UpdateFailed("Timed out fetching storage") from err

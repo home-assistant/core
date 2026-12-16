@@ -21,6 +21,12 @@ from .common import (
 )
 
 
+@pytest.fixture
+def platform() -> Platform:
+    """Return the platform under test."""
+    return Platform.LIGHT
+
+
 @pytest.mark.usefixtures("matter_devices")
 async def test_lights(
     hass: HomeAssistant,
@@ -476,6 +482,40 @@ async def test_extended_color_light(
                     hue=167,
                     saturation=254,
                     transitionTime=40,
+                    optionsMask=1,
+                    optionsOverride=1,
+                ),
+            ),
+            call(
+                node_id=matter_node.node_id,
+                endpoint_id=1,
+                command=clusters.OnOff.Commands.On(),
+            ),
+        ]
+    )
+    matter_client.send_device_command.reset_mock()
+
+    # Turn the light on with HS color that converts to fractional Matter values
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+            "hs_color": (39.685, 98.425),
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 2
+    matter_client.send_device_command.assert_has_calls(
+        [
+            call(
+                node_id=matter_node.node_id,
+                endpoint_id=1,
+                command=clusters.ColorControl.Commands.MoveToHueAndSaturation(
+                    hue=28,
+                    saturation=250,
+                    transitionTime=0,
                     optionsMask=1,
                     optionsOverride=1,
                 ),

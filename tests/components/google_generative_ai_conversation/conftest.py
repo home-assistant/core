@@ -2,10 +2,11 @@
 
 from collections.abc import AsyncGenerator, Generator
 import json
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 from google.genai._api_client import HttpRequest, HttpResponse
 from google.genai.types import HttpOptionsOrDict
+from google.genai.voices import VoiceListResponse
 import httpx
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -39,7 +40,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
             "api_key": "bla",
         },
         version=2,
-        minor_version=3,
+        minor_version=5,
         subentries_data=[
             {
                 "data": RECOMMENDED_CONVERSATION_OPTIONS,
@@ -115,7 +116,7 @@ async def mock_init_component(
 ) -> AsyncGenerator[None]:
     """Initialize integration."""
     with patch("google.genai.models.AsyncModels.get"):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         yield
 
@@ -214,3 +215,11 @@ def mock_genai_interactions_transport() -> Generator[Mock]:
 
     with patch("httpx.AsyncClient.send", send):
         yield mock
+
+
+@pytest.fixture(autouse=True)
+def mock_genai_voices() -> Generator[Mock]:
+    """Avoid loading the voice library from the real API."""
+    with patch("google.genai.Client.voices", new_callable=PropertyMock) as mock:
+        mock.return_value.list.return_value = VoiceListResponse(voices=[])
+        yield mock.return_value.list

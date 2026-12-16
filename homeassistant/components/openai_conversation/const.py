@@ -40,15 +40,15 @@ CONF_WEB_SEARCH_TIMEZONE = "timezone"
 CONF_WEB_SEARCH_INLINE_CITATIONS = "inline_citations"
 RECOMMENDED_CODE_INTERPRETER = False
 RECOMMENDED_DECISION_MODEL = "gpt-6-luna"
-RECOMMENDED_CHAT_MODEL = "gpt-4o-mini"
-RECOMMENDED_IMAGE_MODEL = "gpt-image-2.5-flare"
+RECOMMENDED_CHAT_MODEL = "gpt-6-luna"
+RECOMMENDED_IMAGE_MODEL = "gpt-image-2.6-flare"
 RECOMMENDED_MAX_TOKENS = 3000
 RECOMMENDED_PRO_MODE = False
 RECOMMENDED_REASONING_EFFORT = "low"
 RECOMMENDED_STORE_RESPONSES = False
 RECOMMENDED_REASONING_SUMMARY = "auto"
 RECOMMENDED_SERVICE_TIER = "auto"
-RECOMMENDED_STT_MODEL = "gpt-4o-mini-transcribe"
+RECOMMENDED_STT_MODEL = "gpt-transcribe"
 RECOMMENDED_TEMPERATURE = 1.0
 RECOMMENDED_TOP_P = 1.0
 RECOMMENDED_TTS_SPEED = 1.0
@@ -128,24 +128,32 @@ RECOMMENDED_TTS_OPTIONS = {
     CONF_CHAT_MODEL: "gpt-4o-mini-tts",
 }
 
-UNSUPPORTED_FLEX_SERVICE_TIERS_MODELS: list[str] = [
-    "gpt-5.3",
-    "gpt-5.2-chat",
-    "gpt-5.1-chat",
-    "gpt-5-chat",
-    "gpt-5.2-codex",
-    "gpt-5.1-codex",
-    "gpt-5-codex",
-    "gpt-5.2-pro",
-    "gpt-5-pro",
-    "gpt-4",
-    "o1",
-    "o3-pro",
-    "o3-deep-research",
-    "o4-mini-deep-research",
-    "o3-mini",
-    "codex-mini",
-]
+SUPPORTED_FLEX_SERVICE_TIERS_MODELS = {
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-5.5",
+    "gpt-5.5-2026-04-23",
+    "gpt-5.5-pro",
+    "gpt-5.5-pro-2026-04-23",
+    "gpt-5.4",
+    "gpt-5.4-2026-03-05",
+    "gpt-5.4-pro",
+    "gpt-5.4-pro-2026-03-05",
+    "gpt-5.4-mini",
+    "gpt-5.4-mini-2026-03-17",
+    "gpt-5.4-nano",
+    "gpt-5.4-nano-2026-03-17",
+    "gpt-5.2",
+    "gpt-5.2-2025-12-11",
+    "gpt-5.1",
+    "gpt-5.1-2025-11-13",
+}
 UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS: list[str] = [
     "gpt-5-nano",
     "gpt-5.3-chat",
@@ -161,4 +169,10 @@ UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS: list[str] = [
     "o4-mini-deep-research",
     "o3-mini",
     "codex-mini",
+]
+ULTRAFAST_SERVICE_TIERS_MODELS: list[str] = [
+    "gpt-6-astra",
+    "gpt-6.1-sol",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
 ]

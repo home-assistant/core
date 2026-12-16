@@ -3,9 +3,9 @@
 from asyncio import timeout
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
-from typing import override
+from typing import Any, override
 
 from iammeter.client import IamMeter
 import probatio
@@ -124,7 +124,7 @@ async def async_setup_platform(
         _LOGGER.error("Device is not ready")
         raise PlatformNotReady from err
 
-    async def async_update_data():
+    async def async_update_data() -> dict[str, Any]:
         try:
             async with timeout(PLATFORM_TIMEOUT):
                 return await hass.async_add_executor_job(api.client.get_data)
@@ -158,7 +158,10 @@ async def async_setup_platform(
         )
 
 
-class IammeterSensor(update_coordinator.CoordinatorEntity, SensorEntity):
+class IammeterSensor(
+    update_coordinator.CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]],
+    SensorEntity,
+):
     """Representation of a Sensor."""
 
     entity_description: IammeterSensorEntityDescription
@@ -167,7 +170,7 @@ class IammeterSensor(update_coordinator.CoordinatorEntity, SensorEntity):
 
     def __init__(
         self,
-        coordinator: DataUpdateCoordinator,
+        coordinator: DataUpdateCoordinator[dict[str, Any]],
         description: IammeterSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
@@ -182,10 +185,12 @@ class IammeterSensor(update_coordinator.CoordinatorEntity, SensorEntity):
 
     @property
     @override
-    def native_value(self):
+    def native_value(self) -> float | int | None:
         """Return the native sensor value."""
-        raw_attr = self.coordinator.data.get(self.entity_description.key, None)
-        if self.entity_description.value:
+        raw_attr: float | int | None = self.coordinator.data.get(
+            self.entity_description.key
+        )
+        if raw_attr is not None and self.entity_description.value:
             return self.entity_description.value(raw_attr)
         return raw_attr
 
@@ -194,7 +199,7 @@ class IammeterSensor(update_coordinator.CoordinatorEntity, SensorEntity):
 class IammeterSensorEntityDescription(SensorEntityDescription):
     """Describes Iammeter sensor entity."""
 
-    value: Callable[[float | int], float] | Callable[[datetime], datetime] | None = None
+    value: Callable[[float | int], float] | None = None
 
 
 SENSOR_TYPES_3080: tuple[IammeterSensorEntityDescription, ...] = (

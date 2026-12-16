@@ -23,8 +23,6 @@ from homeassistant.config import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_GPS_ACCURACY,
-    ATTR_ICON,
-    ATTR_NAME,
     CONF_ICON,
     CONF_MAC,
     CONF_NAME,
@@ -61,24 +59,10 @@ from homeassistant.util.async_ import create_eager_task
 from homeassistant.util.yaml import dump
 
 from .const import (
-    ATTR_ATTRIBUTES,
-    ATTR_BATTERY,
-    ATTR_CONSIDER_HOME,
-    ATTR_DEV_ID,
-    ATTR_GPS,
-    ATTR_HOST_NAME,
-    ATTR_LOCATION_NAME,
-    ATTR_MAC,
-    ATTR_SOURCE_TYPE,
     CONF_CONSIDER_HOME,
-    CONF_NEW_DEVICE_DEFAULTS,
-    CONF_SCAN_INTERVAL,
-    CONF_TRACK_NEW,
     DEFAULT_CONSIDER_HOME,
-    DEFAULT_TRACK_NEW,
     DOMAIN,
     LOGGER,
-    PLATFORM_TYPE_LEGACY,
     SCAN_INTERVAL,
     DeviceTrackerEntityStateAttribute,
     SourceType,
@@ -88,6 +72,23 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_SEE: Final = "see"
+
+PLATFORM_TYPE_LEGACY: Final = "legacy"
+
+CONF_NEW_DEVICE_DEFAULTS: Final = "new_device_defaults"
+CONF_SCAN_INTERVAL: Final = "interval_seconds"
+CONF_TRACK_NEW: Final = "track_new_devices"
+DEFAULT_TRACK_NEW: Final = True
+
+ATTR_ATTRIBUTES: Final = "attributes"
+ATTR_BATTERY: Final = "battery"
+ATTR_CONSIDER_HOME: Final = "consider_home"
+ATTR_DEV_ID: Final = "dev_id"
+ATTR_GPS: Final = "gps"
+ATTR_HOST_NAME: Final = "host_name"
+ATTR_LOCATION_NAME: Final = "location_name"
+ATTR_MAC: Final = "mac"
+ATTR_SOURCE_TYPE: Final = "source_type"
 
 SOURCE_TYPES = [cls.value for cls in SourceType]
 
@@ -956,7 +957,11 @@ class Device(RestoreEntity):
             self._state = self.location_name
         elif self.gps is not None and self.source_type == SourceType.GPS:
             zone_state = zone.async_active_zone(
-                self.hass, self.gps[0], self.gps[1], self.gps_accuracy
+                self.hass,
+                self.gps[0],
+                self.gps[1],
+                self.gps_accuracy,
+                force_overlap=True,
             )
             if zone_state is None:
                 self._state = STATE_NOT_HOME
@@ -1085,9 +1090,9 @@ def update_config(path: str, dev_id: str, device: Device) -> None:
     with open(path, "a", encoding="utf8") as out:
         device_config = {
             device.dev_id: {
-                ATTR_NAME: device.name,
-                ATTR_MAC: device.mac,
-                ATTR_ICON: device.icon,
+                CONF_NAME: device.name,
+                CONF_MAC: device.mac,
+                CONF_ICON: device.icon,
                 "picture": device.config_picture,
                 "track": device.track,
             }

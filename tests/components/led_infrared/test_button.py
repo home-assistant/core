@@ -5,8 +5,10 @@ from unittest.mock import patch
 
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
+    Generic6KeyCode,
     Generic10KeyCode,
     Generic13KeyCode,
+    Generic21KeyCode,
     Generic24KeyCode,
     Generic40KeyCode,
     Generic44KeyCode,
@@ -17,7 +19,7 @@ from pytest_homeassistant.components.infrared import EMITTER_ENTITY_ID
 from pytest_homeassistant.components.infrared.common import MockInfraredEmitterEntity
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.led_infrared.const import (
     CONF_DEVICE_TYPE,
     CONF_INFRARED_ENTITY_ID,
@@ -25,7 +27,7 @@ from homeassistant.components.led_infrared.const import (
     LEDIrDeviceType,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -43,8 +45,11 @@ def button_only() -> Generator[None]:
 @pytest.mark.parametrize(
     "config_entry",
     [
+        LEDIrDeviceType.GENERIC_6_KEY,
         LEDIrDeviceType.GENERIC_10_KEY,
+        LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
+        LEDIrDeviceType.GENERIC_21_KEY,
         LEDIrDeviceType.GENERIC_24_KEY,
         LEDIrDeviceType.GENERIC_40_KEY,
         LEDIrDeviceType.GENERIC_44_KEY,
@@ -70,6 +75,12 @@ async def test_setup(
 
 
 _BUTTON_PRESSES: dict[LEDIrDeviceType, list[tuple[str, list[BaseGenericLEDCode]]]] = {
+    LEDIrDeviceType.GENERIC_6_KEY: [
+        ("timer_4h", [Generic6KeyCode.TIMER_4H]),
+        ("timer_6h", [Generic6KeyCode.TIMER_6H]),
+        ("timer_8h", [Generic6KeyCode.TIMER_8H]),
+        ("timer_10h", [Generic6KeyCode.TIMER_10H]),
+    ],
     LEDIrDeviceType.GENERIC_10_KEY: [
         ("brightness_up", [Generic10KeyCode.BRIGHTNESS_UP]),
         ("brightness_down", [Generic10KeyCode.BRIGHTNESS_DOWN]),
@@ -113,6 +124,14 @@ _BUTTON_PRESSES: dict[LEDIrDeviceType, list[tuple[str, list[BaseGenericLEDCode]]
         ("quick", [Generic44KeyCode.QUICK]),
         ("slow", [Generic44KeyCode.SLOW]),
     ],
+    LEDIrDeviceType.GENERIC_21_KEY: [
+        ("brightness_down", [Generic21KeyCode.BRIGHTNESS_DOWN]),
+        ("brightness_up", [Generic21KeyCode.BRIGHTNESS_UP]),
+        ("mode_down", [Generic21KeyCode.MODE_DOWN]),
+        ("mode_up", [Generic21KeyCode.MODE_UP]),
+        ("speed_down", [Generic21KeyCode.SPEED_DOWN]),
+        ("speed_up", [Generic21KeyCode.SPEED_UP]),
+    ],
 }
 
 
@@ -150,8 +169,8 @@ async def test_button_press(
 
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: entity_id},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

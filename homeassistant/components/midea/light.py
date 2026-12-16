@@ -7,14 +7,12 @@ from midealocal.const import DeviceType
 from midealocal.devices.x13 import Midea13Device
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -140,28 +138,29 @@ class MideaLight(MideaEntity, LightEntity):
         return EFFECT_OFF if value == "none" else value
 
     @override
-    def turn_on(self, **kwargs: Any) -> None:
+    async def async_turn_on(self, **kwargs: Any) -> None:
         """Midea light turn on."""
         with midea_api_call():
             if not self.is_on:
                 self._device.set_attribute(attr="power", value=True)
-            if ATTR_BRIGHTNESS in kwargs:
+            if LightServiceArgument.BRIGHTNESS in kwargs:
                 self._device.set_attribute(
-                    attr="brightness", value=kwargs[ATTR_BRIGHTNESS]
+                    attr="brightness", value=kwargs[LightServiceArgument.BRIGHTNESS]
                 )
-            if ATTR_COLOR_TEMP_KELVIN in kwargs:
+            if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
                 self._device.set_attribute(
-                    attr="color_temperature", value=kwargs[ATTR_COLOR_TEMP_KELVIN]
+                    attr="color_temperature",
+                    value=kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
                 )
-            if ATTR_EFFECT in kwargs:
-                effect = kwargs[ATTR_EFFECT]
+            if LightServiceArgument.EFFECT in kwargs:
+                effect = kwargs[LightServiceArgument.EFFECT]
                 self._device.set_attribute(
                     attr="effect",
                     value="none" if effect == EFFECT_OFF else effect,
                 )
 
     @override
-    def turn_off(self, **kwargs: Any) -> None:
+    async def async_turn_off(self, **kwargs: Any) -> None:
         """Midea light turn off."""
         with midea_api_call():
             self._device.set_attribute(attr="power", value=False)

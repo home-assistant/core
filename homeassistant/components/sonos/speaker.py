@@ -20,16 +20,16 @@ from sonos_websocket import SonosWebsocket
 from sonos_websocket.exception import SonosWebsocketError
 
 from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
     dispatcher_send,
 )
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .alarms import SonosAlarms
@@ -72,6 +72,7 @@ if TYPE_CHECKING:
 
 
 NEVER_TIME = -1200.0
+POSITION_POLL_DELAY = 2.0
 RESUB_COOLDOWN_SECONDS = 10.0
 WAIT_FOR_GROUPS_TIMEOUT = 30.0
 EVENT_CHARGING = {
@@ -141,6 +142,7 @@ class SonosSpeaker:
 
         # Scheduled callback handles
         self._poll_timer: Callable | None = None
+        self._position_poll_timer: CALLBACK_TYPE | None = None
 
         # Dispatcher handles
         self.dispatchers: list[Callable] = []
@@ -340,9 +342,10 @@ class SonosSpeaker:
         return self._share_link_plugin
 
     @property
-    def subscription_address(self) -> str:
+    def subscription_address(self) -> str | None:
         """Return the current subscription callback address."""
-        assert len(self._subscriptions) > 0
+        if not self._subscriptions:
+            return None
         addr, port = self._subscriptions[0].event_listener.address
         return ":".join([addr, str(port)])
 
@@ -384,6 +387,10 @@ class SonosSpeaker:
             self._subscription_lock = asyncio.Lock()
 
         async with self._subscription_lock:
+            # The device can be disabled while setup is still in progress
+            if self.device_disabled:
+                await self._async_offline()
+                return
             try:
                 await self._async_subscribe()
             except SonosSubscriptionsFailed:
@@ -456,6 +463,8 @@ class SonosSpeaker:
         if self._poll_timer:
             self._poll_timer()
             self._poll_timer = None
+
+        self._async_cancel_position_poll()
 
     @callback
     def async_renew_failed(self, exception: Exception) -> None:
@@ -590,9 +599,54 @@ class SonosSpeaker:
             return
 
         self.event_stats.process(event)
-        self.hass.async_add_executor_job(
-            self.media.update_media_from_event, event.variables
+        self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_update_media_from_event(event.variables),
+            "sonos media update",
         )
+
+    async def _async_update_media_from_event(self, variables: dict[str, Any]) -> None:
+        """Update media from an event, then schedule a position re-poll."""
+        await self.hass.async_add_executor_job(
+            self.media.update_media_from_event, variables
+        )
+        if self.available:
+            self._async_schedule_position_poll()
+
+    @callback
+    def _async_schedule_position_poll(self) -> None:
+        """Re-poll the position once the transport change has settled.
+
+        Speakers can report a stale position, such as 0:00:00 while a stream
+        rebuffers, when polled right after a track or transport change.
+        """
+        self._async_cancel_position_poll()
+        self._position_poll_timer = async_call_later(
+            self.hass,
+            POSITION_POLL_DELAY,
+            HassJob(
+                self._async_poll_media_position,
+                "sonos position poll",
+                cancel_on_shutdown=True,
+            ),
+        )
+
+    @callback
+    def _async_cancel_position_poll(self) -> None:
+        """Cancel a pending position poll."""
+        if self._position_poll_timer:
+            self._position_poll_timer()
+            self._position_poll_timer = None
+
+    async def _async_poll_media_position(self, now: dt.datetime) -> None:
+        """Poll the current media position."""
+        self._position_poll_timer = None
+        try:
+            await self.hass.async_add_executor_job(self.media.poll_media_position)
+        except SonosUpdateError as err:
+            _LOGGER.debug(
+                "Could not poll media position for %s: %s", self.zone_name, err
+            )
 
     @callback
     def async_update_volume(self, event: SonosEvent) -> None:
@@ -661,9 +715,23 @@ class SonosSpeaker:
             [("InstanceID", 0), ("Channel", "Master")], timeout=1
         )
 
+    @property
+    def device_disabled(self) -> bool:
+        """Return if the speaker's device is disabled in the device registry."""
+        device = dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, self.uid), self.config_entry.entry_id
+        )
+        return device is not None and device.disabled
+
     @callback
     def speaker_activity(self, source: str) -> None:
         """Track the last activity on this speaker, set availability and resubscribe."""
+        if not self.available and self.device_disabled:
+            _LOGGER.debug(
+                "Activity on disabled %s from %s, ignoring", self.zone_name, source
+            )
+            return
+
         if self._resub_cooldown_expires_at:
             if time.monotonic() < self._resub_cooldown_expires_at:
                 _LOGGER.debug(
@@ -732,6 +800,8 @@ class SonosSpeaker:
         if self._poll_timer:
             self._poll_timer()
             self._poll_timer = None
+
+        self._async_cancel_position_poll()
 
         await self.async_unsubscribe()
 
@@ -1239,8 +1309,11 @@ class SonosSpeaker:
         speakers_set = {s for s in speakers if s.soco_snapshot}
         if missing_snapshots := set(speakers) - speakers_set:
             raise HomeAssistantError(
-                "Restore failed, speakers are missing snapshots:"
-                f" {[s.zone_name for s in missing_snapshots]}"
+                translation_domain=DOMAIN,
+                translation_key="restore_missing_snapshots",
+                translation_placeholders={
+                    "speakers": ", ".join(s.zone_name for s in missing_snapshots)
+                },
             )
 
         if with_group:

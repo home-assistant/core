@@ -18,7 +18,7 @@ from homeassistant.const import (
     UnitOfRatio,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import BROADLINK_DATA
@@ -111,21 +111,31 @@ async def async_setup_entry(
     device = hass.data[BROADLINK_DATA].devices[config_entry.entry_id]
     if TYPE_CHECKING:
         assert device.update_manager is not None
-    sensor_data = device.update_manager.coordinator.data
-    if TYPE_CHECKING:
-        assert sensor_data is not None
-    sensors = [
-        BroadlinkSensor(device, description)
-        for description in SENSOR_TYPES
-        if description.key in sensor_data
-        and (
-            # These devices have optional sensors.
-            # We don't create entities if the value is 0.
-            sensor_data[description.key] != 0
-            or device.api.type not in {"RM4PRO", "RM4MINI"}
-        )
-    ]
-    async_add_entities(sensors)
+    coordinator = device.update_manager.coordinator
+    # These devices have optional sensors that read 0 when absent, so their
+    # entities are only added once the sensor reports a value.
+    optional_sensors = device.api.type in {"RM4PRO", "RM4MINI"}
+    added_keys: set[str] = set()
+
+    @callback
+    def _async_add_sensors() -> None:
+        sensor_data = coordinator.data
+        if TYPE_CHECKING:
+            assert sensor_data is not None
+        sensors = [
+            BroadlinkSensor(device, description)
+            for description in SENSOR_TYPES
+            if description.key in sensor_data
+            and description.key not in added_keys
+            and (sensor_data[description.key] != 0 or not optional_sensors)
+        ]
+        if sensors:
+            added_keys.update(sensor.entity_description.key for sensor in sensors)
+            async_add_entities(sensors)
+
+    _async_add_sensors()
+    if optional_sensors:
+        config_entry.async_on_unload(coordinator.async_add_listener(_async_add_sensors))
 
 
 class BroadlinkSensor(BroadlinkEntity, SensorEntity):

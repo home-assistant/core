@@ -1,19 +1,20 @@
 """The tests for the Ring event platform."""
 
+from dataclasses import replace
 from datetime import datetime
 import time
 from unittest.mock import Mock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import snapshot_platform
-from ring_doorbell import Ring
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
+from ring_doorbell import Ring, RingEvent
+from ring_doorbell.listen import RingEventListener
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.event import ATTR_EVENT_TYPE, DoorbellEventType
-from homeassistant.components.ring.binary_sensor import RingEvent
-from homeassistant.components.ring.coordinator import RingEventListener
-from homeassistant.const import Platform
+from homeassistant.components.event import DoorbellEventType, EventEntityStateAttribute
+from homeassistant.components.ring.const import SCAN_INTERVAL
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -32,6 +33,64 @@ async def test_states(
     mock_config_entry.add_to_hass(hass)
     await setup_platform(hass, Platform.EVENT)
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_ring_client")
+async def test_registration_recovery(
+    hass: HomeAssistant,
+    mock_ring_event_listener_class: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Event entities become available when registration recovers without a ding."""
+    listener = mock_ring_event_listener_class.return_value
+    listener.connected = False
+    await setup_platform(hass, Platform.EVENT)
+    entity_id = "event.front_door_ding"
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    listener.connected = True
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+
+async def test_disconnect_after_event_between_connection_checks(
+    hass: HomeAssistant,
+    mock_ring_client: Mock,
+    mock_ring_event_listener_class: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A brief reconnect between checks cannot leave the event entity available."""
+    listener = mock_ring_event_listener_class.return_value
+    listener.connected = False
+    await setup_platform(hass, Platform.EVENT)
+    entity_id = "event.front_door_ding"
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    listener.connected = True
+    event = RingEvent(
+        1,
+        FRONT_DOOR_DEVICE_ID,
+        "Front Door",
+        "doorbell",
+        time.time(),
+        180,
+        kind="ding",
+        state="ringing",
+    )
+    mock_ring_client.active_alerts.return_value = [event]
+    listener.add_notification_callback.call_args.args[0](event)
+    assert (
+        hass.states.get(entity_id).attributes[EventEntityStateAttribute.EVENT_TYPE]
+        == DoorbellEventType.RING
+    )
+
+    listener.connected = False
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
 @pytest.mark.parametrize(
@@ -108,4 +167,60 @@ async def test_event(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == start_time_str
-    assert state.attributes[ATTR_EVENT_TYPE] == event_type
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == event_type
+
+
+async def test_motion_event_details(
+    hass: HomeAssistant,
+    mock_ring_client: Mock,
+    mock_ring_event_listener_class: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Enrich the current motion event without firing it twice."""
+    await setup_platform(hass, Platform.EVENT)
+    listener = mock_ring_event_listener_class.return_value
+    on_event = listener.add_notification_callback.call_args.args[0]
+    entity_id = "event.front_door_motion"
+    event = RingEvent(
+        1,
+        FRONT_DOOR_DEVICE_ID,
+        "Front Door",
+        "doorbell",
+        time.time(),
+        180,
+        kind="motion",
+        state="active",
+        detection_type="person",
+    )
+    mock_ring_client.active_alerts.return_value = [event]
+    on_event(event)
+    assert (original := hass.states.get(entity_id))
+    assert original.attributes["detection_type"] == "person"
+
+    freezer.tick(2)
+    details = replace(
+        event,
+        is_update=True,
+        detection_type=None,
+        description="Person at the door",
+        description_provider="ring",
+    )
+    mock_ring_client.active_alerts.return_value = [details]
+    on_event(details)
+    assert (enriched := hass.states.get(entity_id))
+    assert enriched.state == original.state
+    assert enriched.attributes["description"] == "Person at the door"
+    assert enriched.attributes["description_provider"] == "ring"
+    assert enriched.attributes["detection_type"] == "person"
+
+    second = replace(event, id=2, now=time.time(), detection_type=None)
+    mock_ring_client.active_alerts.return_value = [second]
+    on_event(second)
+    assert (current := hass.states.get(entity_id))
+    assert current.state != original.state
+    assert "description" not in current.attributes
+    assert "detection_type" not in current.attributes
+
+    mock_ring_client.active_alerts.return_value = [details]
+    on_event(details)
+    assert hass.states.get(entity_id) == current

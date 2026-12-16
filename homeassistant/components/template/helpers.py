@@ -18,7 +18,6 @@ from homeassistant.const import (
     CONF_TRIGGERS,
     CONF_UNIQUE_ID,
     CONF_VALUE_TEMPLATE,
-    SERVICE_RELOAD,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, PlatformNotReady
@@ -34,10 +33,17 @@ from homeassistant.helpers.entity_platform import (
 from homeassistant.helpers.script import async_validate_actions_config
 from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.validation_errors import unexpected_validation_error
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_ADDITIONAL_OPTIONS, CONF_DEFAULT_ENTITY_ID, DOMAIN, PLATFORMS
+from .const import (
+    CONF_ADDITIONAL_OPTIONS,
+    CONF_DEFAULT_ENTITY_ID,
+    DOMAIN,
+    PLATFORMS,
+    TemplateService,
+)
 from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
 from .template_entity import TemplateEntity
@@ -86,7 +92,7 @@ def _blueprint_in_use(hass: HomeAssistant, blueprint_path: str) -> bool:
 
 async def _reload_blueprint_templates(hass: HomeAssistant, blueprint_path: str) -> None:
     """Reload all templates that rely on a specific blueprint."""
-    await hass.services.async_call(DOMAIN, SERVICE_RELOAD)
+    await hass.services.async_call(DOMAIN, TemplateService.RELOAD)
 
 
 @singleton(DATA_BLUEPRINTS)
@@ -138,6 +144,26 @@ def _get_config_breadcrumbs(config: ConfigType) -> str:
     return breadcrumb
 
 
+async def async_validate_block[_T](
+    hass: HomeAssistant,
+    validator: Callable[[HomeAssistant, list[ConfigType]], Coroutine[Any, Any, _T]],
+    config: list[ConfigType],
+) -> _T:
+    """Validate triggers, conditions or actions.
+
+    An exception which is not a validation error is a bug in the validator of
+    an integration. It is logged and raised as a validation error, to not fail
+    more than what is validated.
+    """
+    try:
+        return await validator(hass, config)
+    except probatio.Invalid, HomeAssistantError:
+        raise
+    except Exception as err:
+        _LOGGER.exception("Unexpected error validating %s", config)
+        raise unexpected_validation_error(err) from err
+
+
 async def validate_actions_and_conditions_config(
     hass: HomeAssistant,
     config: ConfigType,
@@ -152,8 +178,8 @@ async def validate_actions_and_conditions_config(
     breadcrumb: str | None = None
     if (condition_config := config.pop(CONF_CONDITIONS, None)) is not None:
         try:
-            config[CONF_CONDITIONS] = await async_validate_conditions_config(
-                hass, condition_config
+            config[CONF_CONDITIONS] = await async_validate_block(
+                hass, async_validate_conditions_config, condition_config
             )
         except (probatio.Invalid, HomeAssistantError) as err:
             if not breadcrumb:
@@ -171,8 +197,8 @@ async def validate_actions_and_conditions_config(
     for script_option in script_options:
         if (script_config := config.pop(script_option, None)) is not None:
             try:
-                config[script_option] = await async_validate_actions_config(
-                    hass, script_config
+                config[script_option] = await async_validate_block(
+                    hass, async_validate_actions_config, script_config
                 )
             except (probatio.Invalid, HomeAssistantError) as err:
                 if not breadcrumb:
@@ -329,8 +355,8 @@ async def process_config(hass: HomeAssistant, hass_config: ConfigType) -> None:
         if CONF_TRIGGERS in conf_section:
             if actions_config := conf_section.get(CONF_ACTIONS):
                 try:
-                    conf_section[CONF_ACTIONS] = await async_validate_actions_config(
-                        hass, actions_config
+                    conf_section[CONF_ACTIONS] = await async_validate_block(
+                        hass, async_validate_actions_config, actions_config
                     )
                 except (probatio.Invalid, HomeAssistantError) as err:
                     breadcrumb = "template section"

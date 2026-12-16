@@ -43,6 +43,17 @@
       }
     }
   },
+  "device": {
+    "lens": {
+      "name": "Lens {lens}"
+    },
+    "telephoto": {
+      "name": "Telephoto lens"
+    },
+    "wide": {
+      "name": "Wide lens"
+    }
+  },
   "entity": {
     "binary_sensor": {
       "animal": {
@@ -253,47 +264,17 @@
       "ext": {
         "name": "Balanced"
       },
-      "ext_lens_0": {
-        "name": "Balanced lens 0"
-      },
-      "ext_lens_1": {
-        "name": "Balanced lens 1"
-      },
       "main": {
         "name": "Clear"
-      },
-      "main_lens_0": {
-        "name": "Clear lens 0"
-      },
-      "main_lens_1": {
-        "name": "Clear lens 1"
       },
       "snapshots_main": {
         "name": "Snapshots clear"
       },
-      "snapshots_main_lens_0": {
-        "name": "Snapshots clear lens 0"
-      },
-      "snapshots_main_lens_1": {
-        "name": "Snapshots clear lens 1"
-      },
       "snapshots_sub": {
         "name": "Snapshots fluent"
       },
-      "snapshots_sub_lens_0": {
-        "name": "Snapshots fluent lens 0"
-      },
-      "snapshots_sub_lens_1": {
-        "name": "Snapshots fluent lens 1"
-      },
       "sub": {
         "name": "Fluent"
-      },
-      "sub_lens_0": {
-        "name": "Fluent lens 0"
-      },
-      "sub_lens_1": {
-        "name": "Fluent lens 1"
       },
       "telephoto_main": {
         "name": "Telephoto clear"
@@ -891,9 +872,6 @@
       "privacy_mask": {
         "name": "Privacy mask"
       },
-      "privacy_mask_lens": {
-        "name": "Privacy mask lens {channel}"
-      },
       "privacy_mode": {
         "name": "Privacy mode"
       },
@@ -1036,7 +1014,7 @@
       "title": "Reolink firmware update required"
     },
     "https_webhook": {
-      "description": "Reolink products cannot push motion events to an HTTPS address (SSL), please configure a (local) HTTP address under \"Home Assistant URL\" in the [network settings]({network_link}). The current (local) address is: `{base_url}`, a valid address could, for example, be `{example_url}` where `{example_ip}` is the IP of the Home Assistant device",
+      "description": "Reolink products, such as {name}, cannot push motion events to an HTTPS address (SSL), please configure a (local) HTTP address under \"Home Assistant URL\" in the [network settings]({network_link}). The current (local) address is: `{base_url}`, a valid address could, for example, be `{example_url}` where `{example_ip}` is the IP of the Home Assistant device",
       "title": "Reolink webhook URL uses HTTPS (SSL)"
     },
     "password_too_long": {
@@ -1044,7 +1022,7 @@
       "title": "Reolink password too long"
     },
     "ssl": {
-      "description": "Global SSL certificate configured in the [configuration.yaml under http]({ssl_link}) while a local HTTP address `{base_url}` is configured under \"Home Assistant URL\" in the [network settings]({network_link}). Therefore, the Reolink device cannot reach Home Assistant to push its motion/AI events. Please make sure the local HTTP address is not covered by the SSL certificate by, for instance, using the [NGINX app for Home Assistant]({nginx_link}) instead of a globally enforced SSL certificate.",
+      "description": "Global SSL certificate configured in the [configuration.yaml under http]({ssl_link}) while a local HTTP address `{base_url}` is configured under \"Home Assistant URL\" in the [network settings]({network_link}). Therefore, the Reolink device {name} cannot reach Home Assistant to push its motion/AI events. Please make sure the local HTTP address is not covered by the SSL certificate by, for instance, using the [NGINX app for Home Assistant]({nginx_link}) instead of a globally enforced SSL certificate.",
       "title": "Reolink incompatible with global SSL certificate"
     },
     "webhook_url": {
@@ -1059,7 +1037,7 @@
           "protocol": "Protocol"
         },
         "data_description": {
-          "protocol": "Streaming protocol to use for the camera entities. RTSP supports 4K streams (H.265 encoding) while RTMP and FLV do not. FLV is the least demanding on the camera."
+          "protocol": "Streaming protocol to use for the camera entities. RTSP supports 4K streams (H.265 encoding) and two-way audio while RTMP and FLV do not. FLV is the least demanding on the camera."
         }
       }
     }

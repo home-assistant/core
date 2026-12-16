@@ -6,8 +6,11 @@ from unittest.mock import patch
 
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
+    Generic6KeyCode,
+    Generic10KeyB708Code,
     Generic10KeyCode,
     Generic13KeyCode,
+    Generic21KeyCode,
     Generic24KeyCode,
     Generic40KeyCode,
     Generic44KeyCode,
@@ -54,7 +57,9 @@ def event_only() -> Generator[None]:
 @pytest.mark.parametrize(
     "config_entry",
     [
+        LEDIrDeviceType.GENERIC_6_KEY,
         LEDIrDeviceType.GENERIC_10_KEY,
+        LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
         LEDIrDeviceType.GENERIC_24_KEY,
         LEDIrDeviceType.GENERIC_40_KEY,
@@ -84,6 +89,14 @@ async def test_setup(
 _RECEIVED_COMMANDS: dict[
     LEDIrDeviceType, list[tuple[BaseGenericLEDCode, str, str | None]]
 ] = {
+    LEDIrDeviceType.GENERIC_6_KEY: [
+        (Generic6KeyCode.TIMER_4H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_6H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_8H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_10H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.ON, "on", None),
+        (Generic6KeyCode.OFF, "off", None),
+    ],
     LEDIrDeviceType.GENERIC_10_KEY: [
         (Generic10KeyCode.BRIGHTNESS_UP, STATE_UNKNOWN, None),
         (Generic10KeyCode.BRIGHTNESS_DOWN, STATE_UNKNOWN, None),
@@ -95,6 +108,11 @@ _RECEIVED_COMMANDS: dict[
         (Generic10KeyCode.OFF, "off", None),
         (Generic10KeyCode.CANDLE, "on", "candle"),
         (Generic10KeyCode.LIGHT, "on", "light"),
+    ],
+    LEDIrDeviceType.GENERIC_10_KEY_B708: [
+        (Generic10KeyB708Code.ON, "on", None),
+        (Generic10KeyB708Code.OFF, "off", None),
+        (Generic10KeyB708Code.CANDLE, "on", "candle"),
     ],
     LEDIrDeviceType.GENERIC_13_KEY: [
         (Generic13KeyCode.TIMER, STATE_UNKNOWN, None),
@@ -225,6 +243,29 @@ _RECEIVED_COMMANDS: dict[
         (Generic44KeyCode.PINK, "on", "pink"),
         (Generic44KeyCode.LIGHT_CYAN, "on", "light_cyan"),
     ],
+    LEDIrDeviceType.GENERIC_21_KEY: [
+        (Generic21KeyCode.BRIGHTNESS_DOWN, STATE_UNKNOWN, None),
+        (Generic21KeyCode.BRIGHTNESS_UP, STATE_UNKNOWN, None),
+        (Generic21KeyCode.MODE_UP, STATE_UNKNOWN, None),
+        (Generic21KeyCode.MODE_DOWN, STATE_UNKNOWN, None),
+        (Generic21KeyCode.SPEED_UP, STATE_UNKNOWN, None),
+        (Generic21KeyCode.SPEED_DOWN, STATE_UNKNOWN, None),
+        (Generic21KeyCode.ON, "on", None),
+        (Generic21KeyCode.OFF, "off", None),
+        (Generic21KeyCode.AUTO, "on", "auto"),
+        (Generic21KeyCode.RED, "on", "red"),
+        (Generic21KeyCode.GREEN, "on", "green"),
+        (Generic21KeyCode.BLUE, "on", "blue"),
+        (Generic21KeyCode.LIGHT_YELLOW, "on", "light_yellow"),
+        (Generic21KeyCode.MOCCASIN, "on", "moccasin"),
+        (Generic21KeyCode.YELLOW, "on", "yellow"),
+        (Generic21KeyCode.ORANGE, "on", "orange"),
+        (Generic21KeyCode.GHOST_WHITE, "on", "ghost_white"),
+        (Generic21KeyCode.SKY_BLUE, "on", "sky_blue"),
+        (Generic21KeyCode.PINK, "on", "pink"),
+        (Generic21KeyCode.LIGHT_GREEN, "on", "light_green"),
+        (Generic21KeyCode.FLORAL_WHITE, "on", "floral_white"),
+    ],
 }
 
 
@@ -282,8 +323,12 @@ async def test_event(
         assert (state := hass.states.get(LIGHT_ENTITY_ID))
         assert state.state == expected_light_state
         assert (
-            state.attributes[LightEntityStateAttribute.EFFECT] == expected_light_effect
+            state.attributes.get(LightEntityStateAttribute.EFFECT)
+            == expected_light_effect
         )
+
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == "2026-01-01T13:12:00.000+00:00"
 
 
 @pytest.mark.parametrize(
@@ -318,6 +363,8 @@ async def test_event_unknown_commands(
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
     assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.freeze_time("2026-01-01T13:12:00.000+00:00")
@@ -343,4 +390,6 @@ async def test_event_non_nec_commands(
         )
     )
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] is None
+    assert state.state == STATE_UNKNOWN
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID))
     assert state.state == STATE_UNKNOWN

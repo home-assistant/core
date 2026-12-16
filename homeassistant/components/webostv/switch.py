@@ -47,6 +47,12 @@ class LgWebOSScreenSwitchEntity(WebOsTvEntity, SwitchEntity):
 
     @property
     @override
+    def assumed_state(self) -> bool:
+        """Return true if the TV does not report the screen state."""
+        return self._client.screen_state_assumed
+
+    @property
+    @override
     def is_on(self) -> bool:
         """Return true if screen is on."""
         return self._client.tv_state.is_screen_on

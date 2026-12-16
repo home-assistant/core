@@ -72,8 +72,14 @@
       "auto": {
         "name": "Auto"
       },
+      "auto_comfort": {
+        "name": "Auto comfort"
+      },
       "auto_plus": {
         "name": "Auto plus"
+      },
+      "auto_turbo": {
+        "name": "Auto turbo"
       },
       "bound": {
         "name": "Bound"

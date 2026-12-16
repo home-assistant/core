@@ -1,5 +1,25 @@
 {
   "entity": {
+    "button": {
+      "close_tilt_one_step": {
+        "default": "mdi:arrow-bottom-left"
+      },
+      "go_to_alias_favorite1": {
+        "default": "mdi:star"
+      },
+      "go_to_alias_partial": {
+        "default": "mdi:arrow-expand-vertical"
+      },
+      "go_to_alias_pedestrian": {
+        "default": "mdi:walk"
+      },
+      "go_to_alias_ventilation": {
+        "default": "mdi:weather-windy"
+      },
+      "open_tilt_one_step": {
+        "default": "mdi:arrow-top-right"
+      }
+    },
     "climate": {
       "overkiz": {
         "state_attributes": {

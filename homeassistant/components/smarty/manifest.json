@@ -4,9 +4,10 @@
   "categories": ["climate.fans_ventilation"],
   "codeowners": ["@z0mbieprocess", "@marcodutto"],
   "config_flow": true,
+  "connectivity": ["modbus"],
   "documentation": "https://www.home-assistant.io/integrations/smarty",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "loggers": ["pymodbus", "pysmarty2"],
-  "requirements": ["pysmarty2==0.10.3"]
+  "requirements": ["pysmarty2==0.10.4"]
 }
