@@ -210,4 +210,3 @@ async def test_setup_serial_mismatch(
     await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_client.update.assert_called_once()
-

@@ -12,7 +12,7 @@ from homeassistant.components.fortios.client import FortiOSClient, FortiOSDevice
 from homeassistant.components.fortios.const import DOMAIN
 from homeassistant.const import CONF_HOST, STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import MAC, SERIAL, USER_INPUT
 
@@ -24,6 +24,7 @@ async def test_discovery_and_grace(
     mock_config_entry: MockConfigEntry,
     mock_client: MagicMock,
     freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
     """Create only online clients, share polls, and preserve grace after disappearance."""
     other_mac = "11:22:33:44:55:66"
@@ -44,6 +45,12 @@ async def test_discovery_and_grace(
     await hass.async_block_till_done(wait_background_tasks=True)
     await hass.async_block_till_done()
     assert len(hass.states.async_all("device_tracker")) == 2
+    for mac, name in ((MAC, "phone"), (other_mac, "laptop")):
+        device = device_registry.async_get_device(
+            connections={(dr.CONNECTION_NETWORK_MAC, mac)}
+        )
+        assert device is not None
+        assert device.name == name
     assert mock_client.update.call_count == 2
     mock_client.update.return_value = {}
     freezer.tick(timedelta(seconds=12))

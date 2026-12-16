@@ -146,11 +146,13 @@ class FortiOSTracker(CoordinatorEntity[FortiOSCoordinator], ScannerEntity):
         """Initialize the entity."""
         super().__init__(coordinator)
         self._mac = mac
-        self._attr_device_info = DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})
         self._attr_unique_id = f"{coordinator.client.serial}_{mac}"
         device = coordinator.data.get(mac)
         self._attr_name = (
             (device.hostname if device else None) or name or mac.replace(":", "_")
+        )
+        self._attr_device_info = DeviceInfo(
+            connections={(CONNECTION_NETWORK_MAC, mac)}, name=self._attr_name
         )
 
     @property

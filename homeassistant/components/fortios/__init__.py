@@ -49,4 +49,3 @@ async def async_setup_entry(hass: HomeAssistant, entry: FortiOSConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: FortiOSConfigEntry) -> None:
     """Unload the tracker platform."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
