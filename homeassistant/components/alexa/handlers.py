@@ -87,7 +87,7 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.components.scene import SceneService
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
 from homeassistant.components.timer import DOMAIN as TIMER_DOMAIN, TimerService
 from homeassistant.components.vacuum import (
@@ -551,6 +551,14 @@ async def async_api_increase_color_temp(
     return directive.response()
 
 
+_ACTIVATE_SERVICES: dict[str, str] = {
+    BUTTON_DOMAIN: ButtonService.PRESS,
+    INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
+    SCENE_DOMAIN: SceneService.TURN_ON,
+    SCRIPT_DOMAIN: ScriptService.TURN_ON,
+}
+
+
 @HANDLERS.register(("Alexa.SceneController", "Activate"))
 async def async_api_activate(
     hass: ha.HomeAssistant,
@@ -562,19 +570,11 @@ async def async_api_activate(
     entity = directive.entity
     domain = entity.domain
 
-    service: str = SceneService.TURN_ON
-    if domain == BUTTON_DOMAIN:
-        service = ButtonService.PRESS
-    elif domain == INPUT_BUTTON_DOMAIN:
-        service = InputButtonService.PRESS
-    elif domain == SCRIPT_DOMAIN:
-        service = ScriptService.TURN_ON
-
     await _async_call_service(
         hass,
         directive,
         domain,
-        service,
+        _ACTIVATE_SERVICES[domain],
         {TargetKey.ENTITY_ID: entity.entity_id},
         blocking=False,
         context=context,
