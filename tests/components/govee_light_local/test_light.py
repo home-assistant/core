@@ -96,7 +96,7 @@ async def test_light_unknown_device(
     light = hass.states.get("light.XYZK")
     assert light is not None
     assert light.state == STATE_ON
-    assert light.attributes[ATTR_COLOR_MODE] == ColorMode.ONOFF
+    assert light.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.ONOFF
 
 
 @pytest.mark.parametrize(
