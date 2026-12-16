@@ -23,8 +23,8 @@
       },
       "reconfigure": {
         "data": {
-          "host": "Host",
-          "port": "Port",
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
           "version": "[%key:component::snmp::config::step::user::data::version%]"
         },
         "data_description": {
