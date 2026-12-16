@@ -1,16 +1,21 @@
 """Config flow for Schlage integration."""
 
 from collections.abc import Mapping
+from functools import partial
+import re
 from typing import Any, override
 
 import probatio
 import pyschlage
 from pyschlage.exceptions import NotAuthorizedError
+from schlage_ble.recovery import commission
+from schlage_ble.session import Declined
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.config_entries import SOURCE_BLUETOOTH, ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_ADDRESS, CONF_CODE, CONF_PASSWORD, CONF_USERNAME
 
 from .const import DOMAIN, LOGGER
+from .coordinator import CONNECTION_ERRORS, connect, owner_store
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -23,13 +28,85 @@ STEP_REAUTH_DATA_SCHEMA = probatio.Schema(
 )
 
 
+_ADDRESS = probatio.Schema({probatio.Required(CONF_ADDRESS): str})
+_CODE = probatio.Schema({probatio.Required(probatio.Secret(CONF_CODE)): str})
+
+
 class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Schlage."""
 
     VERSION = 1
 
+    _address: str
+
+    async def async_step_sense(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select a lock by its Bluetooth address."""
+        errors = {}
+        if user_input is not None:
+            address = user_input[CONF_ADDRESS].strip().upper()
+            if re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", address):
+                await self.async_set_unique_id(address)
+                self._abort_if_unique_id_configured()
+                self._address = address
+                return await self.async_step_pair()
+            errors[CONF_ADDRESS] = "invalid_address"
+        return self.async_show_form(
+            step_id="sense", data_schema=_ADDRESS, errors=errors
+        )
+
+    async def async_step_pair(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Request a programming code only when there is no saved pairing."""
+        address = self._address
+        store = owner_store(self.hass, address)
+        record = await store.async_load()
+        code = None
+        if record is None:
+            if user_input is None or not re.fullmatch(
+                "[0-9]{6}", user_input[CONF_CODE]
+            ):
+                return self.async_show_form(
+                    step_id="pair",
+                    data_schema=_CODE,
+                    errors={CONF_CODE: "invalid_code"}
+                    if user_input is not None
+                    else {},
+                )
+            code = user_input[CONF_CODE]
+        elif record.get("stage") not in ("paired", "ready"):
+            return self.async_abort(reason="uncertain")
+
+        async def save(data: dict[str, Any]) -> None:
+            await store.async_save(data)
+            if await owner_store(self.hass, address).async_load() != data:
+                raise OSError
+
+        try:
+            await commission(partial(connect, self.hass, address), save, record, code)
+        except Declined as err:
+            if err.code == 145 and record is None:
+                return self.async_abort(reason="already_paired")
+            return self.async_abort(reason="declined")
+        except CONNECTION_ERRORS:
+            return self.async_abort(reason="cannot_connect")
+        return self.async_create_entry(
+            title=f"Schlage Sense {address[-5:].replace(':', '')}",
+            data={CONF_ADDRESS: address},
+        )
+
     @override
     async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose a Schlage connection."""
+        if self.source == SOURCE_BLUETOOTH:
+            return await self.async_step_cloud(user_input)
+        return self.async_show_menu(step_id="user", menu_options=["cloud", "sense"])
+
+    async def async_step_cloud(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step."""
@@ -56,7 +133,7 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
     def _show_user_form(self, errors: dict[str, str]) -> ConfigFlowResult:
         """Show the user form."""
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+            step_id="cloud", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
         )
 
     async def async_step_reauth(
@@ -104,6 +181,8 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle reconfiguration of the account credentials."""
         reconfigure_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
+        if CONF_ADDRESS in reconfigure_entry.data:
+            return self.async_abort(reason="already_paired")
         username = reconfigure_entry.data[CONF_USERNAME]
         if user_input is not None:
             username = user_input[CONF_USERNAME].lower()

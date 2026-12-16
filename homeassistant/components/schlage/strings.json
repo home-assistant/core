@@ -6,13 +6,38 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "already_paired": "The lock reports an existing pairing. Check the current controller before proceeding.",
+      "cannot_connect": "Could not complete the Bluetooth connection. Check the lock and the nearest Bluetooth adapter.",
+      "declined": "The lock declined the request.",
+      "uncertain": "An earlier pairing attempt was interrupted. Check the existing pairing before continuing.",
       "wrong_account": "The user credentials provided do not match this Schlage account."
     },
     "error": {
+      "invalid_address": "Enter a Bluetooth address in the format AA:BB:CC:DD:EE:FF.",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_code": "Enter the six-digit programming code.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "cloud": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "password": "[%key:component::schlage::common::data_description_password%]",
+          "username": "[%key:component::schlage::common::data_description_username%]"
+        }
+      },
+      "pair": {
+        "data": {
+          "code": "Programming code"
+        },
+        "data_description": {
+          "code": "The six-digit code on the lock label or in the user guide."
+        },
+        "description": "Only continue with an unpaired lock. Keep the door open. Press the outside Schlage button, enter the six-digit programming code and press 0. Enter the same code here."
+      },
       "reauth_confirm": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]"
@@ -33,14 +58,19 @@
           "username": "[%key:component::schlage::common::data_description_username%]"
         }
       },
-      "user": {
+      "sense": {
         "data": {
-          "password": "[%key:common::config_flow::data::password%]",
-          "username": "[%key:common::config_flow::data::username%]"
+          "address": "Bluetooth address"
         },
         "data_description": {
-          "password": "[%key:component::schlage::common::data_description_password%]",
-          "username": "[%key:component::schlage::common::data_description_username%]"
+          "address": "Use the lock's address from the Bluetooth advertisement monitor, for example AA:BB:CC:DD:EE:FF."
+        },
+        "description": "Enter the Bluetooth address of your Schlage Sense."
+      },
+      "user": {
+        "menu_options": {
+          "cloud": "Schlage Home account",
+          "sense": "Schlage Sense via Bluetooth"
         }
       }
     }
@@ -80,6 +110,12 @@
     }
   },
   "exceptions": {
+    "command_failed": {
+      "message": "Could not confirm the bolt position. Check the door."
+    },
+    "read_failed": {
+      "message": "Could not read the bolt position."
+    },
     "schlage_add_code_failed": {
       "message": "Failed to add PIN code to the lock."
     },
@@ -109,6 +145,12 @@
     },
     "schlage_temporary_dates_required": {
       "message": "Both start and end datetimes must be provided for a temporary PIN."
+    },
+    "sense_codes_failed": {
+      "message": "Could not verify keypad access. Check the lock before retrying."
+    },
+    "sense_invalid_code": {
+      "message": "Use a four-digit PIN and a name of up to 32 bytes without leading or trailing spaces. Schlage Sense does not support scheduled codes."
     }
   },
   "services": {

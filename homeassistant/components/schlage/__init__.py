@@ -3,14 +3,18 @@
 from pycognito.exceptions import WarrantException
 import pyschlage
 
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import CONF_ADDRESS, CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
-from .coordinator import SchlageConfigEntry, SchlageDataUpdateCoordinator
+from .coordinator import (
+    SchlageCombinedConfigEntry,
+    SchlageDataUpdateCoordinator,
+    SenseCoordinator,
+)
 from .services import async_setup_services
 
 PLATFORMS: list[Platform] = [
@@ -31,8 +35,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: SchlageConfigEntry) -> None:
+async def async_setup_entry(
+    hass: HomeAssistant, entry: SchlageCombinedConfigEntry
+) -> None:
     """Set up Schlage from a config entry."""
+    if CONF_ADDRESS in entry.data:
+        coordinator_ble = SenseCoordinator(hass, entry)
+        await coordinator_ble.async_config_entry_first_refresh()
+        entry.runtime_data = coordinator_ble
+        await hass.config_entries.async_forward_entry_setups(entry, [Platform.LOCK])
+        return
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
     try:
@@ -50,6 +62,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: SchlageConfigEntry) -> N
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: SchlageConfigEntry) -> None:
+async def async_unload_entry(
+    hass: HomeAssistant, entry: SchlageCombinedConfigEntry
+) -> None:
     """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(
+        entry, [Platform.LOCK] if CONF_ADDRESS in entry.data else PLATFORMS
+    )

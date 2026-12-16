@@ -49,6 +49,9 @@ async def test_full_flow(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "cloud"}
+    )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {}
 
@@ -80,6 +83,9 @@ async def test_already_configured(
     """Test we abort if the account is already configured."""
     init_result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    init_result = await hass.config_entries.flow.async_configure(
+        init_result["flow_id"], {"next_step_id": "cloud"}
     )
     assert init_result["type"] is FlowResultType.FORM
     assert init_result["errors"] == {}
@@ -114,6 +120,9 @@ async def test_form_errors(
     """Test we handle errors and recover."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "cloud"}
     )
 
     mock_pyschlage_auth.authenticate.side_effect = side_effect
@@ -334,7 +343,7 @@ async def test_bluetooth_discovery(
         data=_bluetooth_discovery(),
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "cloud"
     assert result["errors"] == {}
 
     mock_pyschlage_auth.authenticate.side_effect = NotAuthorizedError
@@ -401,6 +410,9 @@ async def test_user_flow_replaces_bluetooth_discovery(
     )
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "cloud"}
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
