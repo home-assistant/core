@@ -572,12 +572,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Found Theme Words',
+    'object_id_base': 'Found theme words',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Found Theme Words',
+    'original_name': 'Found theme words',
     'platform': 'nyt_games',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -590,7 +590,7 @@
 # name: test_all_entities[sensor.strands_found_theme_words-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Strands Found Theme Words',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Strands Found theme words',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL: 'total'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'words',
     }),
@@ -735,12 +735,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'No Hints Used',
+    'object_id_base': 'No hints used',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'No Hints Used',
+    'original_name': 'No hints used',
     'platform': 'nyt_games',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -753,7 +753,7 @@
 # name: test_all_entities[sensor.strands_no_hints_used-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Strands No Hints Used',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Strands No hints used',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL: 'total'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'games',
     }),
@@ -843,12 +843,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Spangram First',
+    'object_id_base': 'Spangram first',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Spangram First',
+    'original_name': 'Spangram first',
     'platform': 'nyt_games',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -861,7 +861,7 @@
 # name: test_all_entities[sensor.strands_spangram_first-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Strands Spangram First',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Strands Spangram first',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.TOTAL: 'total'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'games',
     }),
