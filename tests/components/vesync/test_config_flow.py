@@ -308,7 +308,7 @@ async def test_reconfigure_flow_unmigrated_entry(hass: HomeAssistant) -> None:
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    # The account ID is migrated by a successful setup
+    # Setup fails to log in, so the entry keeps waiting for its account ID
     with patch(
         "pyvesync.vesync.VeSync.login", side_effect=VeSyncServerError("Mock error")
     ):
@@ -337,7 +337,7 @@ async def test_reconfigure_flow_unmigrated_entry_already_configured(
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    # The account ID is migrated by a successful setup
+    # Setup fails to log in, so the entry keeps waiting for its account ID
     with patch(
         "pyvesync.vesync.VeSync.login", side_effect=VeSyncServerError("Mock error")
     ):
@@ -366,7 +366,7 @@ async def test_reconfigure_flow_unmigrated_entry_wrong_account(
         minor_version=2,
     )
     entry.add_to_hass(hass)
-    # The account ID is migrated by a successful setup
+    # Setup fails to log in, so the entry keeps waiting for its account ID
     with patch(
         "pyvesync.vesync.VeSync.login", side_effect=VeSyncServerError("Mock error")
     ):
