@@ -47,6 +47,14 @@
       "state_of_health": {
         "default": "mdi:battery-heart"
       }
+    },
+    "switch": {
+      "battery_priority": {
+        "default": "mdi:battery-lock"
+      },
+      "grid_charging": {
+        "default": "mdi:transmission-tower-import"
+      }
     }
   },
   "services": {
