@@ -69,9 +69,7 @@ async def async_setup_entry(
 
     config_entry.runtime_data = gateway
 
-    # The module is the device through which the entry's devices are reached.
-    # It is identified by the entry, so that a replaced module updates the same
-    # device. An ESP2 module reports no EURID, so it has no serial number.
+    # Identified by the entry, so a replaced module updates the same device
     version_info = gateway.version_info
     if TYPE_CHECKING:
         assert version_info is not None
