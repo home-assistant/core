@@ -545,10 +545,8 @@ class PeriodStart(NamedTuple):
     timestamp: int | None
     systime: int | None
 
-    def same_period(self, other: PeriodStart | None) -> bool:
+    def same_period(self, other: PeriodStart) -> bool:
         """Return if both starts are of the same period, using the fields both have."""
-        if other is None:
-            return False
         if self.timestamp is not None and other.timestamp is not None:
             return self.timestamp == other.timestamp
         return self.systime is not None and self.systime == other.systime
@@ -614,7 +612,15 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
             self._attr_native_value = None
             return
         period_start = PeriodStart(start_timestamp, value.startSystime)
-        if not period_start.same_period(self._period_start):
+        if self._period_start is not None and period_start.same_period(
+            self._period_start
+        ):
+            # same period: keep the start fields an earlier report gave
+            period_start = PeriodStart(
+                period_start.timestamp or self._period_start.timestamp,
+                period_start.systime or self._period_start.systime,
+            )
+        else:
             self._attr_last_reset = _period_start_utc(value)
         self._period_start = period_start
         self._attr_native_value = value.energy

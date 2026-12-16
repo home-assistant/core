@@ -1802,6 +1802,29 @@ def _matter_epoch(hours: int, minutes: int, seconds: int = 0) -> int:
         pytest.param(
             [
                 (
+                    "14:00:20",
+                    {
+                        "0": 6767,
+                        "1": _matter_epoch(13, 45, 0),
+                        "3": 508013602,
+                        "4": 508913257,
+                    },
+                    "0.006767",
+                    "13:45:00.345",
+                ),
+                ("14:00:30", PERIODIC_ENERGY_REPORT, "0.006767", "13:45:00.345"),
+                (
+                    "14:00:40",
+                    {"0": 6767, "1": _matter_epoch(13, 45, 0)},
+                    "0.006767",
+                    "13:45:00.345",
+                ),
+            ],
+            id="same-period-with-different-start-fields",
+        ),
+        pytest.param(
+            [
+                (
                     "14:16",
                     {"0": 2000, "1": 0, "3": 508920000, "4": 509820000},
                     "0.002",
@@ -2012,15 +2035,39 @@ async def test_periodic_energy_restore(
 
 
 @pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
-async def test_periodic_energy_restore_state_round_trip(
+@pytest.mark.parametrize("node_fixture", ["mock_periodic_energy_meter"])
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        pytest.param(
+            {},
+            {
+                "native_value": 6767,
+                "native_unit_of_measurement": "mWh",
+                "period_start": [None, 508013602],
+                "last_reset": "2025-01-01T13:45:00.345000+00:00",
+            },
+            id="counted-period",
+        ),
+        pytest.param(
+            {"1/145/3": None},
+            {
+                "native_value": None,
+                "native_unit_of_measurement": "mWh",
+                "period_start": None,
+                "last_reset": None,
+            },
+            id="no-period-yet",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_periodic_energy_restore_state_saved(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    matter_client: MagicMock,
+    expected: dict[str, Any],
 ) -> None:
-    """Test that the data saved at shutdown is the data that is restored."""
-    await setup_integration_with_node_fixture(
-        hass, "mock_periodic_energy_meter", matter_client
-    )
+    """Test the data saved at shutdown, which is the data that is restored."""
     await async_mock_restore_state_shutdown_restart(hass)
 
     (saved,) = [
@@ -2028,35 +2075,4 @@ async def test_periodic_energy_restore_state_round_trip(
         for stored in hass_storage[RESTORE_STATE_KEY]["data"]
         if stored["state"]["entity_id"] == PERIODIC_ENERGY_ENTITY_ID
     ]
-    assert saved["extra_data"] == {
-        "native_value": 6767,
-        "native_unit_of_measurement": "mWh",
-        "period_start": [None, 508013602],
-        "last_reset": "2025-01-01T13:45:00.345000+00:00",
-    }
-
-
-@pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
-@pytest.mark.parametrize("attributes", [{"1/145/3": None}])
-async def test_periodic_energy_restore_state_without_period(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    matter_client: MagicMock,
-    attributes: dict[str, Any],
-) -> None:
-    """Test that the state is saved before any period was reported."""
-    await setup_integration_with_node_fixture(
-        hass,
-        "mock_periodic_energy_meter",
-        matter_client,
-        override_attributes=attributes,
-    )
-    await async_mock_restore_state_shutdown_restart(hass)
-
-    (saved,) = [
-        stored
-        for stored in hass_storage[RESTORE_STATE_KEY]["data"]
-        if stored["state"]["entity_id"] == PERIODIC_ENERGY_ENTITY_ID
-    ]
-    assert saved["extra_data"]["period_start"] is None
-    assert saved["extra_data"]["last_reset"] is None
+    assert saved["extra_data"] == expected
