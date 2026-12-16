@@ -639,6 +639,40 @@ async def test_media_view_serves_media_inline(
     assert "Content-Disposition" not in resp.headers
 
 
+async def test_media_view_preserves_validated_mkv_content_type(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator, tmp_path: Path
+) -> None:
+    """Serve the validated type for HEAD, full GET, and range GET."""
+    data = b"sample video"
+    (tmp_path / "sample.mkv").write_bytes(data)
+    await async_process_ha_core_config(hass, {"media_dirs": {"local": str(tmp_path)}})
+    assert await async_setup_component(hass, const.DOMAIN, {})
+    await hass.async_block_till_done()
+    client = await hass_client()
+    url = "/media/local/sample.mkv"
+    mime_type = "video/x-matroska"
+
+    with patch(
+        "homeassistant.components.media_source.local_source.mimetypes.guess_type",
+        return_value=(mime_type, None),
+    ):
+        response = await client.head(url)
+        assert response.status == HTTPStatus.OK
+        assert response.content_type == mime_type
+        assert await response.read() == b""
+
+        response = await client.get(url)
+        assert response.status == HTTPStatus.OK
+        assert response.content_type == mime_type
+        assert await response.read() == data
+
+        response = await client.get(url, headers={"Range": "bytes=0-5"})
+        assert response.status == HTTPStatus.PARTIAL_CONTENT
+        assert response.content_type == mime_type
+        assert response.headers["Content-Range"] == f"bytes 0-5/{len(data)}"
+        assert await response.read() == data[:6]
+
+
 async def test_media_view_serves_svg_as_attachment(
     hass: HomeAssistant, hass_client: ClientSessionGenerator, tmp_path: Path
 ) -> None:
