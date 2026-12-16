@@ -141,6 +141,10 @@
       },
       "title": "Installed app has been removed from repository"
     },
+    "issue_addon_excessive_logging": {
+      "description": "The app {addon} wrote more than one log line per second over the last 10 minutes. Every log line is written to the data disk, and flash storage such as eMMC and SSDs wears out as it is written.\n\nCheck the app's [log]({addon_url}/logs) to see what it reports. If the app has a log level option, lower it. Otherwise, fix what it reports or contact the app's developer.",
+      "title": "{addon} is logging excessively"
+    },
     "issue_addon_pwned": {
       "description": "App {addon} uses secrets/passwords in its configuration which are detected as not secure. See [pwned passwords and secrets]({more_info_pwned}) for more information on this issue.",
       "title": "Insecure secrets detected in app configuration"
@@ -148,6 +152,10 @@
     "issue_core_deprecated_tcp_api_request": {
       "description": "Something in Home Assistant is calling the Supervisor API with the `{supervisor_token}` token, for example a request to `{reference}`.\n\nThis usually comes from a [Command line]({command_line_url}) or [Shell command]({shell_command_url}) configuration, or from a custom integration. Select Learn more to find out how to find and update it.",
       "title": "Deprecated use of the Supervisor API token"
+    },
+    "issue_core_excessive_logging": {
+      "description": "Home Assistant logged more than one line per second from {reference} over the last 10 minutes. Every log line is written to the data disk, and flash storage such as eMMC and SSDs wears out as it is written.\n\nCheck the [logs]({logs_url}) to see what it reports. If you turned on debug logging for it, turn it off. Otherwise, fix what it reports or report it to the developer of {reference}.",
+      "title": "{reference} is logging excessively"
     },
     "issue_mount_mount_failed": {
       "fix_flow": {
