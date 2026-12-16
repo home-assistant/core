@@ -573,6 +573,12 @@ def _build_targets(
         notify_config_entry = service.hass.config_entries.async_get_known_entry(
             entity_entry.config_entry_id
         )
+        if notify_config_entry.state is not ConfigEntryState.LOADED:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="entry_not_loaded",
+                translation_placeholders={"telegram_bot": notify_config_entry.title},
+            )
 
         # get chat id from subentry
         assert entity_entry.config_subentry_id is not None
