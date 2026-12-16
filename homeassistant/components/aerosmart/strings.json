@@ -5,6 +5,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This connection is already in use with different Modbus link settings. All devices on one connection must use the same settings.",
       "invalid_integer": "Enter a whole number.",
       "same_unit": "The ventilation and heat pump unit IDs must be different."
     },
