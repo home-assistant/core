@@ -68,7 +68,7 @@ rules:
     status: exempt
     comment: The integration does not have any entities that are noisy or rarely used.
   entity-translations: done
-  exception-translations: done
+  exception-translations: todo
   icon-translations:
     status: exempt
     comment: The integration relies on device class icons
