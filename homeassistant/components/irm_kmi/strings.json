@@ -146,7 +146,7 @@
       "message": "The rain radar reported no forecast for this location."
     },
     "out_of_be_lux": {
-      "message": "{location} is not Belgium or Luxembourg. Since September 2026, the IRM KMI stopped providing data for the Netherlands. Please, remove this configuration entry from your integrations."
+      "message": "{location} is not in Belgium or Luxembourg. Since September 2026, IRM KMI no longer provides data for the Netherlands. Please remove this configuration entry."
     },
     "radar_unavailable": {
       "message": "The rain radar image could not be downloaded."
