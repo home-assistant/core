@@ -28,6 +28,7 @@ from .const import (
     ATTR_ID,
     ATTR_IS_KNOWN,
     ATTR_NAME,
+    ATTR_PERSONS,
     CONF_CLOUDHOOK_URL,
     DEFAULT_PERSON,
     DOMAIN,
@@ -89,7 +90,7 @@ def async_evaluate_event(data_handler: NetatmoDataHandler, event_data: dict) -> 
     event_type = event_data.get(ATTR_EVENT_TYPE, "None")
 
     if event_type == "person":
-        for person in event_data.get("persons", {}):
+        for person in event_data.get(ATTR_PERSONS, {}):
             person_event_data = dict(event_data)
             person_event_data[ATTR_ID] = person.get(ATTR_ID)
             person_event_data[ATTR_NAME] = data_handler.persons[
