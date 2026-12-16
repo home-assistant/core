@@ -3610,17 +3610,6 @@ async def test_subscribe_condition_error(
                 ),
             },
         ),
-        # An incomplete entity ID submitted while editing condition YAML
-        (
-            {"condition": "state", "entity_id": "sensor.fixture_", "state": "on"},
-            {
-                "code": "invalid_format",
-                "message": (
-                    "Entity sensor.fixture_ is neither a valid entity ID nor a valid UUID"
-                    " at 'condition.entity_id'. Got 'sensor.fixture_'"
-                ),
-            },
-        ),
         # Empty device or domain of a device condition, raised as probatio.Invalid
         (
             {"condition": "device", "domain": "", "device_id": "abc123"},
@@ -3674,6 +3663,68 @@ async def test_subscribe_condition_config_error(
 
     # The expected error is not logged by the default websocket error handler
     assert "Error handling message" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        (
+            {"condition": "state", "entity_id": "sensor.fixture_", "state": "on"},
+            "Entity sensor.fixture_ is neither a valid entity ID nor a valid UUID"
+            " at 'condition.entity_id'. Got 'sensor.fixture_'",
+        ),
+        (
+            {
+                "condition": "state",
+                "entity_id": "sensor.fixture",
+                "state": "on",
+                "password": "fixture-secret",
+            },
+            "not a valid option at 'condition.password'. Got '**REDACTED**'",
+        ),
+    ],
+    ids=["incomplete_entity_id", "redacted_invalid_value"],
+)
+async def test_subscribe_condition_schema_error_logging(
+    websocket_client: MockHAClientWebSocket,
+    caplog: pytest.LogCaptureFixture,
+    config: dict[str, str],
+    error: str,
+) -> None:
+    """Report invalid conditions with details while logging only at debug."""
+    logger = "homeassistant.components.websocket_api.commands"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    await websocket_client.send_json_auto_id(
+        {"type": "subscribe_condition", "condition": config}
+    )
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    assert msg["error"] == {"code": const.ERR_INVALID_FORMAT, "message": error}
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.name == logger
+        and record.getMessage() == f"Invalid condition subscription: {error}"
+    ] == [logging.DEBUG]
+    assert "Error handling message" not in caplog.text
+
+
+async def test_subscribe_condition_missing_condition(
+    websocket_client: MockHAClientWebSocket, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The missing envelope field still uses the generic error handler."""
+    await websocket_client.send_json_auto_id({"type": "subscribe_condition"})
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    assert msg["error"]["code"] == const.ERR_INVALID_FORMAT
+    assert "required key not provided" in msg["error"]["message"]
+    assert [
+        record.levelno
+        for record in caplog.records
+        if "Error handling message" in record.getMessage()
+    ] == [logging.ERROR]
 
 
 async def test_execute_script(
