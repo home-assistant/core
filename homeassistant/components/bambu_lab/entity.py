@@ -76,7 +76,7 @@ class BambuLabAmsEntity(BambuLabEntity):
         """Initialize the entity."""
         super().__init__(client)
         self._ams_id = ams.id
-        info = next((info for info in client.info.ams if info.id == ams.id), None)
+        info = client.info.ams.get(ams.id)
         self._ams_key = (info and info.serial) or f"{client.serial}_ams_{ams.id}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._ams_key)},
@@ -92,9 +92,7 @@ class BambuLabAmsEntity(BambuLabEntity):
     @property
     def _ams(self) -> Ams | None:
         """Return the state of the AMS, or None if the printer no longer has it."""
-        return next(
-            (ams for ams in self._client.state.ams if ams.id == self._ams_id), None
-        )
+        return self._client.state.ams.get(self._ams_id)
 
     @override
     @property

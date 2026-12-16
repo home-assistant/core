@@ -171,10 +171,10 @@ async def test_ams_drying_update(
     assert (state := hass.states.get(AMS_HT_DRYING)) is not None
     assert state.state == STATE_ON
 
-    ams, ams_ht = mock_ams.state.ams
+    ams = mock_ams.state.ams
     mock_ams.state = replace(
         mock_ams.state,
-        ams=(replace(ams, drying_remaining_minutes=minutes), ams_ht),
+        ams={**ams, 0: replace(ams[0], drying_remaining_minutes=minutes)},
     )
     push_update(mock_ams)
     await hass.async_block_till_done()

@@ -70,7 +70,7 @@ async def async_setup_entry(
     ]
     entities += (
         BambuLabAmsDryingBinarySensor(client, printer_device_id, ams)
-        for ams in client.state.ams
+        for ams in client.state.ams.values()
         if AmsFeature.DRYING in client.ams_features(ams.id)
     )
     async_add_entities(entities)
