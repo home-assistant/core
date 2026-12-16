@@ -1,5 +1,6 @@
 """Test the victron_gx init."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -34,6 +35,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.setup import async_setup_component
 
 from .const import MOCK_INSTALLATION_ID
@@ -220,12 +222,33 @@ async def test_checkpoint_path_per_entry(
 
     assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
 
-    first_path = hass.config.path(DOMAIN, f"{mock_config_entry.entry_id}.json")
-    second_path = hass.config.path(DOMAIN, f"{second_entry.entry_id}.json")
+    first_path = hass.config.path(
+        STORAGE_DIR, DOMAIN, f"{mock_config_entry.entry_id}.json"
+    )
+    second_path = hass.config.path(STORAGE_DIR, DOMAIN, f"{second_entry.entry_id}.json")
     assert [
         call.kwargs["checkpoint_path"]
         for call in mock_victron_hub_library.call_args_list
     ] == [first_path, second_path, first_path]
+
+
+async def test_remove_entry_checkpoint(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, tmp_path: Path
+) -> None:
+    """Removing an entry deletes only its checkpoint, even if it is not loaded."""
+    hass.config.config_dir = str(tmp_path)
+    mock_config_entry.add_to_hass(hass)
+    directory = tmp_path / STORAGE_DIR / DOMAIN
+    directory.mkdir(parents=True)
+    checkpoint = directory / f"{mock_config_entry.entry_id}.json"
+    checkpoint.touch()
+    other_checkpoint = directory / "other-entry.json"
+    other_checkpoint.touch()
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+
+    assert not checkpoint.exists()
+    assert other_checkpoint.is_file()
 
 
 async def test_discovery_during_disconnect_does_not_survive_reload(
