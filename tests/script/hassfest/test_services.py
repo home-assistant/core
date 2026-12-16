@@ -65,15 +65,42 @@ from script.hassfest import services
             """,
             id="boolean",
         ),
+        pytest.param(
+            """
+            record:
+              fields:
+                source:
+                  fields:
+                    mode:
+                      selector:
+                        text:
+                output:
+                  fields:
+                    duration:
+                      visible:
+                        field: mode
+                        value: clip
+                      selector:
+                        duration:
+            """,
+            id="field_in_another_section",
+        ),
     ],
 )
-def test_valid_visible(services_yaml: str) -> None:
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(services.CORE_INTEGRATION_SERVICES_SCHEMA, id="core"),
+        pytest.param(services.CUSTOM_INTEGRATION_SERVICES_SCHEMA, id="custom"),
+    ],
+)
+def test_valid_visible(schema: probatio.Schema, services_yaml: str) -> None:
     """Test valid visible conditions."""
-    services.CORE_INTEGRATION_SERVICES_SCHEMA(parse_yaml(services_yaml))
+    schema(parse_yaml(services_yaml))
 
 
 @pytest.mark.parametrize(
-    "services_yaml",
+    ("services_yaml", "match"),
     [
         pytest.param(
             """
@@ -86,6 +113,7 @@ def test_valid_visible(services_yaml: str) -> None:
                   selector:
                     duration:
             """,
+            "Visible condition of duration refers to unknown field mode",
             id="unknown_field",
         ),
         pytest.param(
@@ -99,6 +127,7 @@ def test_valid_visible(services_yaml: str) -> None:
                   selector:
                     duration:
             """,
+            "Visible condition of duration cannot refer to its own field duration",
             id="itself",
         ),
         pytest.param(
@@ -114,6 +143,7 @@ def test_valid_visible(services_yaml: str) -> None:
                       selector:
                         duration:
             """,
+            "Visible condition of advanced cannot refer to its own field duration",
             id="section_own_field",
         ),
         pytest.param(
@@ -129,6 +159,7 @@ def test_valid_visible(services_yaml: str) -> None:
                       selector:
                         text:
             """,
+            "Visible condition of options cannot refer to its own field options",
             id="section_and_field_with_the_same_name",
         ),
         pytest.param(
@@ -146,11 +177,82 @@ def test_valid_visible(services_yaml: str) -> None:
                   selector:
                     duration:
             """,
+            "value must be one of .* at 'record.fields.duration.visible.operator'",
             id="unknown_operator",
+        ),
+        pytest.param(
+            """
+            record:
+              fields:
+                advanced:
+                  fields:
+                    duration:
+                      selector:
+                        duration:
+                mode:
+                  visible:
+                    field: advanced
+                    operator: exists
+                  selector:
+                    text:
+            """,
+            "Visible condition of mode refers to unknown field advanced",
+            id="section_name",
+        ),
+        pytest.param(
+            """
+            record:
+              fields:
+                mode:
+                  visible:
+                    field: duration
+                    operator: exists
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: exists
+                  selector:
+                    duration:
+            """,
+            "Visible conditions of duration, mode depend on each other",
+            id="loop",
+        ),
+        pytest.param(
+            """
+            record:
+              fields:
+                mode:
+                  visible:
+                    field: duration
+                    operator: exists
+                  selector:
+                    text:
+                advanced:
+                  visible:
+                    field: mode
+                    operator: exists
+                  fields:
+                    duration:
+                      selector:
+                        duration:
+            """,
+            "Visible conditions of duration, mode depend on each other",
+            id="loop_through_section",
         ),
     ],
 )
-def test_invalid_visible(services_yaml: str) -> None:
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(services.CORE_INTEGRATION_SERVICES_SCHEMA, id="core"),
+        pytest.param(services.CUSTOM_INTEGRATION_SERVICES_SCHEMA, id="custom"),
+    ],
+)
+def test_invalid_visible(
+    schema: probatio.Schema, services_yaml: str, match: str
+) -> None:
     """Test invalid visible conditions are rejected."""
-    with pytest.raises(probatio.Invalid):
-        services.CORE_INTEGRATION_SERVICES_SCHEMA(parse_yaml(services_yaml))
+    with pytest.raises(probatio.Invalid, match=match):
+        schema(parse_yaml(services_yaml))
