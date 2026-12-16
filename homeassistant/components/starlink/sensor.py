@@ -26,7 +26,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import now
-from homeassistant.util.variance import ignore_variance
 
 from .coordinator import StarlinkConfigEntry, StarlinkData
 from .entity import StarlinkEntity
@@ -91,11 +90,6 @@ class StarlinkAccumulationSensor(StarlinkSensorEntity, RestoreSensor):
             if TYPE_CHECKING:
                 assert isinstance(last_native_value, (int, float))
             self._attr_native_value = last_native_value
-
-
-uptime_to_stable_datetime = ignore_variance(
-    lambda value: now() - timedelta(seconds=value), timedelta(minutes=1)
-)
 
 
 def signal_quality_to_percentage(data: StarlinkData) -> float | None:
@@ -163,9 +157,9 @@ SENSORS: tuple[StarlinkSensorEntityDescription, ...] = (
     StarlinkSensorEntityDescription(
         key="last_boot_time",
         translation_key="last_restart",
-        device_class=SensorDeviceClass.TIMESTAMP,
+        device_class=SensorDeviceClass.UPTIME,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda data: uptime_to_stable_datetime(data.status["uptime"]),
+        value_fn=lambda data: now() - timedelta(seconds=data.status["uptime"]),
         entity_class=StarlinkSensorEntity,
     ),
     StarlinkSensorEntityDescription(
