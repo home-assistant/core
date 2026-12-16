@@ -218,6 +218,20 @@ async def test_static_api_keeps_prefixed_tool_names(
     assert instance.tools == [tool]
 
 
+async def test_static_api_tool_without_integration(
+    hass: HomeAssistant, llm_context: llm.LLMContext
+) -> None:
+    """A tool that no integration provides keeps its name."""
+    tool = llm.Tool()
+    tool.name = "test_tool"
+    api = llm.StaticAPI(
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
+    )
+    instance = await llm.async_get_api(hass, [api], llm_context)
+
+    assert instance.tools == [tool]
+
+
 async def test_get_api_requires_admin(
     hass: HomeAssistant,
     hass_admin_user: MockUser,
