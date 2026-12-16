@@ -10,6 +10,7 @@ import requests
 from syrupy.assertion import SnapshotAssertion
 from tuya_device_handlers import TUYA_QUIRKS_REGISTRY
 from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing.exceptions import ApiRequestException
 
 from homeassistant.components.tuya.const import (
     CONF_ENDPOINT,
@@ -411,6 +412,37 @@ async def test_network_error_retries_setup(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expected_state", "expected_reason"),
+    [
+        pytest.param(
+            1108,
+            ConfigEntryState.SETUP_RETRY,
+            "request_rejected",
+            id="uri_path_invalid",
+        ),
+        pytest.param(1010, ConfigEntryState.SETUP_ERROR, None, id="other_error"),
+    ],
+)
+async def test_api_error_during_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    error_code: int,
+    expected_state: ConfigEntryState,
+    expected_reason: str | None,
+) -> None:
+    """Test a Tuya cloud error during setup: retried only for "uri path invalid"."""
+    manager = create_manager()
+    manager.update_device_cache.side_effect = ApiRequestException(
+        error_code=error_code, error_message="rejected"
+    )
+
+    await initialize_entry(hass, manager, mock_config_entry, [])
+
+    assert mock_config_entry.state is expected_state
+    assert mock_config_entry.error_reason_translation_key == expected_reason
 
 
 async def test_mq_stopped_on_home_assistant_stop(
