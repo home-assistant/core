@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
+    Generic6KeyCode,
     Generic10KeyB708Code,
     Generic10KeyCode,
     Generic13KeyCode,
@@ -56,6 +57,7 @@ def event_only() -> Generator[None]:
 @pytest.mark.parametrize(
     "config_entry",
     [
+        LEDIrDeviceType.GENERIC_6_KEY,
         LEDIrDeviceType.GENERIC_10_KEY,
         LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
@@ -87,6 +89,14 @@ async def test_setup(
 _RECEIVED_COMMANDS: dict[
     LEDIrDeviceType, list[tuple[BaseGenericLEDCode, str, str | None]]
 ] = {
+    LEDIrDeviceType.GENERIC_6_KEY: [
+        (Generic6KeyCode.TIMER_4H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_6H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_8H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.TIMER_10H, STATE_UNKNOWN, None),
+        (Generic6KeyCode.ON, "on", None),
+        (Generic6KeyCode.OFF, "off", None),
+    ],
     LEDIrDeviceType.GENERIC_10_KEY: [
         (Generic10KeyCode.BRIGHTNESS_UP, STATE_UNKNOWN, None),
         (Generic10KeyCode.BRIGHTNESS_DOWN, STATE_UNKNOWN, None),
@@ -313,7 +323,8 @@ async def test_event(
         assert (state := hass.states.get(LIGHT_ENTITY_ID))
         assert state.state == expected_light_state
         assert (
-            state.attributes[LightEntityStateAttribute.EFFECT] == expected_light_effect
+            state.attributes.get(LightEntityStateAttribute.EFFECT)
+            == expected_light_effect
         )
 
     assert (state := hass.states.get(RECEIVER_ENTITY_ID))

@@ -7,6 +7,7 @@ from typing import Any, Final, override
 
 from pyvesync.base_devices import (
     VeSyncBaseDevice,
+    VeSyncBaseToggleDevice,
     VeSyncFanBase,
     VeSyncHumidifier,
     VeSyncPurifier,
@@ -42,36 +43,41 @@ _LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1
 
 
-def _toggle_switch(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
+def _toggle_switch(device: VeSyncBaseDevice[Any], *args: Any) -> Awaitable[bool]:
     """Toggle power on."""
-    if args and args[0] is True and hasattr(device, "turn_on"):
-        return device.turn_on()
-    if args and args[0] is False and hasattr(device, "turn_off"):
-        return device.turn_off()
+    if isinstance(device, VeSyncBaseToggleDevice):
+        if args and args[0] is True and hasattr(device, "turn_on"):
+            return device.turn_on()
+        if args and args[0] is False and hasattr(device, "turn_off"):
+            return device.turn_off()
     raise HomeAssistantError(
         translation_domain=DOMAIN, translation_key="power_not_supported"
     )
 
 
-def _toggle_display(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
+def _toggle_display(device: VeSyncBaseDevice[Any], *args: Any) -> Awaitable[bool]:
     """Toggle display on."""
-    if hasattr(device, "toggle_display"):
+    if isinstance(
+        device, (VeSyncFanBase, VeSyncHumidifier, VeSyncPurifier)
+    ) and hasattr(device, "toggle_display"):
         return device.toggle_display(*args)
     raise HomeAssistantError(
         translation_domain=DOMAIN, translation_key="display_not_supported"
     )
 
 
-def _toggle_child_lock(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
+def _toggle_child_lock(device: VeSyncBaseDevice[Any], *args: Any) -> Awaitable[bool]:
     """Toggle child lock on."""
-    if hasattr(device, "toggle_child_lock"):
+    if isinstance(device, (VeSyncHumidifier, VeSyncPurifier)) and hasattr(
+        device, "toggle_child_lock"
+    ):
         return device.toggle_child_lock(*args)
     raise HomeAssistantError(
         translation_domain=DOMAIN, translation_key="child_lock_not_supported"
     )
 
 
-def _toggle_auto_stop(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
+def _toggle_auto_stop(device: VeSyncBaseDevice[Any], *args: Any) -> Awaitable[bool]:
     """Toggle automatic stop on."""
     match device:
         case VeSyncHumidifier() as sw if hasattr(sw, "toggle_automatic_stop"):
@@ -83,7 +89,7 @@ def _toggle_auto_stop(device: VeSyncBaseDevice, *args: Any) -> Awaitable[bool]:
 
 
 def _toggle_drying_mode_on_power_off(
-    device: VeSyncBaseDevice, target: bool
+    device: VeSyncBaseDevice[Any], target: bool
 ) -> Awaitable[bool]:
     """Toggle auto drying mode on purifier devices."""
     match device:
@@ -95,7 +101,9 @@ def _toggle_drying_mode_on_power_off(
             )
 
 
-def _toggle_light_detection(device: VeSyncBaseDevice, target: bool) -> Awaitable[bool]:
+def _toggle_light_detection(
+    device: VeSyncBaseDevice[Any], target: bool
+) -> Awaitable[bool]:
     """Toggle light detection on purifier devices."""
     match device:
         case VeSyncPurifier() as sw if hasattr(sw, "toggle_light_detection"):
@@ -107,7 +115,7 @@ def _toggle_light_detection(device: VeSyncBaseDevice, target: bool) -> Awaitable
             )
 
 
-def _toggle_mute(device: VeSyncBaseDevice, target: bool) -> Awaitable[bool]:
+def _toggle_mute(device: VeSyncBaseDevice[Any], target: bool) -> Awaitable[bool]:
     """Toggle mute on fan devices."""
     match device:
         case VeSyncFanBase() as sw if hasattr(sw, "toggle_mute"):
@@ -122,10 +130,10 @@ def _toggle_mute(device: VeSyncBaseDevice, target: bool) -> Awaitable[bool]:
 class VeSyncSwitchEntityDescription(SwitchEntityDescription):
     """A class that describes custom switch entities."""
 
-    is_on: Callable[[VeSyncBaseDevice], bool]
-    exists_fn: Callable[[VeSyncBaseDevice], bool]
-    on_fn: Callable[[VeSyncBaseDevice], Awaitable[bool]]
-    off_fn: Callable[[VeSyncBaseDevice], Awaitable[bool]]
+    is_on: Callable[[VeSyncBaseDevice[Any]], bool]
+    exists_fn: Callable[[VeSyncBaseDevice[Any]], bool]
+    on_fn: Callable[[VeSyncBaseDevice[Any]], Awaitable[bool]]
+    off_fn: Callable[[VeSyncBaseDevice[Any]], Awaitable[bool]]
 
 
 SENSOR_DESCRIPTIONS: Final[tuple[VeSyncSwitchEntityDescription, ...]] = (
@@ -245,14 +253,14 @@ def _setup_entities(
     )
 
 
-class VeSyncSwitchEntity(SwitchEntity, VeSyncBaseEntity[VeSyncBaseDevice]):
+class VeSyncSwitchEntity(SwitchEntity, VeSyncBaseEntity[VeSyncBaseDevice[Any]]):
     """VeSync switch entity class."""
 
     entity_description: VeSyncSwitchEntityDescription
 
     def __init__(
         self,
-        device: VeSyncBaseDevice,
+        device: VeSyncBaseDevice[Any],
         description: VeSyncSwitchEntityDescription,
         coordinator: VeSyncDataCoordinator,
     ) -> None:
