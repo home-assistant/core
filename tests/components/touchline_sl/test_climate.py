@@ -1,9 +1,11 @@
 """Tests for the Roth Touchline SL climate platform."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import ATTR_PRESET_MODE, HVACMode
 from homeassistant.components.touchline_sl import DOMAIN
@@ -55,6 +57,37 @@ async def test_climate_zone_mode_without_preset(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
+    assert state.attributes[ATTR_PRESET_MODE] is None
+
+
+@pytest.mark.parametrize("mode", ["localSchedule", "timeLimit"])
+async def test_climate_zone_preset_cleared_on_mode_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchlinesl_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    mode: str,
+) -> None:
+    """Test that the preset is cleared when a zone moves to a mode without one."""
+    zone = make_mock_zone(alarm=None)
+    module = make_mock_module([zone])
+    mock_touchlinesl_client.modules = AsyncMock(return_value=[module])
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.attributes[ATTR_PRESET_MODE] == "constant_temperature"
+
+    zone.mode = mode
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
     assert state.attributes[ATTR_PRESET_MODE] is None
 
 
