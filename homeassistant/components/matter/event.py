@@ -188,7 +188,7 @@ class MatterDoorbellEventEntity(MatterEntity, EventEntity):
         ):
             return
 
-        self._trigger_event(DoorbellEventType.RING, data.data)
+        self._trigger_event(DoorbellEventType.RING)
         self.async_write_ha_state()
 
 

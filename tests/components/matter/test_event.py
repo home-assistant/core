@@ -203,13 +203,18 @@ async def test_generic_switch_unknown_event(
 
 
 def _switch_event(
-    node: MatterNode, event_id: int, data: dict[str, int] | None = None
+    node: MatterNode,
+    event_id: int,
+    data: dict[str, int] | None = None,
+    *,
+    endpoint_id: int = 1,
+    cluster_id: int = 59,
 ) -> MatterNodeEvent:
-    """Return a Switch cluster event of endpoint 1."""
+    """Return a Switch cluster event."""
     return MatterNodeEvent(
         node_id=node.node_id,
-        endpoint_id=1,
-        cluster_id=59,
+        endpoint_id=endpoint_id,
+        cluster_id=cluster_id,
         event_id=event_id,
         event_number=0,
         priority=1,
@@ -225,15 +230,15 @@ def _switch_event(
         pytest.param(
             "mock_doorbell",
             "event.mock_doorbell_doorbell",
-            # InitialPress, ShortRelease
-            [(1, None), (3, None)],
+            # ShortRelease
+            [(3, None)],
             id="momentary",
         ),
         pytest.param(
             "mock_doorbell_multi_press",
             "event.mock_multi_press_doorbell_doorbell",
-            # InitialPress, ShortRelease, MultiPressComplete
-            [(1, None), (3, None), (6, {"totalNumberOfPressesCounted": 1})],
+            # ShortRelease, MultiPressComplete
+            [(3, None), (6, {"totalNumberOfPressesCounted": 1})],
             id="multi_press",
         ),
     ],
@@ -245,11 +250,29 @@ async def test_doorbell_ring(
     entity_id: str,
     events: list[tuple[int, dict[str, int] | None]],
 ) -> None:
-    """Test a doorbell press fires a single ring event."""
+    """Test only the InitialPress of the doorbell endpoint fires a ring event."""
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "unknown"
     assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == ["ring"]
+
+    # an InitialPress of another endpoint or cluster must not ring
+    for other_event in (
+        _switch_event(matter_node, 1, endpoint_id=2),
+        _switch_event(matter_node, 1, cluster_id=6),
+    ):
+        await trigger_subscription_callback(
+            hass, matter_client, EventType.NODE_EVENT, other_event
+        )
+    assert hass.states.get(entity_id).state == "unknown"
+
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_EVENT, _switch_event(matter_node, 1)
+    )
+    state = hass.states.get(entity_id)
+    assert state.state != "unknown"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "ring"
+    ring_state = state.state
 
     for event_id, data in events:
         await trigger_subscription_callback(
@@ -259,9 +282,8 @@ async def test_doorbell_ring(
             _switch_event(matter_node, event_id, data),
         )
 
-    # the other events of the press must not overwrite the ring
-    state = hass.states.get(entity_id)
-    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "ring"
+    # the other events of the press must not trigger another ring
+    assert hass.states.get(entity_id).state == ring_state
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_doorbell_multi_press"])
