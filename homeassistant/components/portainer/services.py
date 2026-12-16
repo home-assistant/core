@@ -1,17 +1,13 @@
 """Services for the Portainer integration."""
 
 from datetime import timedelta
+from enum import StrEnum
 
 import probatio
-from pyportainer import (
-    PortainerAuthenticationError,
-    PortainerConnectionError,
-    PortainerTimeoutError,
-)
 
-from homeassistant.const import ATTR_DEVICE_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -19,33 +15,56 @@ from homeassistant.helpers import (
 )
 
 from .const import DOMAIN
-from .coordinator import PortainerConfigEntry
+from .coordinator import PortainerConfigEntry, PortainerContainerData
+from .util import is_portainer_container
 
-ATTR_DATE_UNTIL = "until"
-ATTR_DANGLING = "dangling"
-ATTR_TIMEOUT = "timeout"
-ATTR_PULL_IMAGE = "pull_image"
-ATTR_CONTAINER_DEVICE_ID = "container_device_id"
 
-SERVICE_PRUNE_IMAGES = "prune_images"
+class PortainerService(StrEnum):
+    """Store keys for Portainer services."""
+
+    PRUNE_IMAGES = "prune_images"
+    PRUNE_BUILD_CACHE = "prune_build_cache"
+    RECREATE_CONTAINER = "recreate_container"
+
+
+class PortainerServiceArgument(StrEnum):
+    """Store keys for Portainer service arguments."""
+
+    ALL = "all"
+    UNTIL = "until"
+    DANGLING = "dangling"
+    TIMEOUT = "timeout"
+    PULL_IMAGE = "pull_image"
+    CONTAINER_DEVICE_ID = "container_device_id"
+
+
 SERVICE_PRUNE_IMAGES_SCHEMA = probatio.Schema(
     {
-        probatio.Required(ATTR_DEVICE_ID): cv.string,
-        probatio.Optional(ATTR_DATE_UNTIL): probatio.All(
+        probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
+        probatio.Optional(PortainerServiceArgument.UNTIL): probatio.All(
             cv.time_period, probatio.Range(min=timedelta(minutes=1))
         ),
-        probatio.Optional(ATTR_DANGLING): cv.boolean,
+        probatio.Optional(PortainerServiceArgument.DANGLING): cv.boolean,
     },
 )
 
-SERVICE_RECREATE_CONTAINER = "recreate_container"
-SERVICE_RECREATE_CONTAINER_SCHEMA = probatio.Schema(
+SERVICE_PRUNE_BUILD_CACHE_SCHEMA = probatio.Schema(
     {
-        probatio.Required(ATTR_CONTAINER_DEVICE_ID): cv.string,
-        probatio.Optional(ATTR_TIMEOUT): probatio.All(
+        probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
+        probatio.Optional(PortainerServiceArgument.ALL, default=True): cv.boolean,
+        probatio.Optional(PortainerServiceArgument.UNTIL): probatio.All(
             cv.time_period, probatio.Range(min=timedelta(minutes=1))
         ),
-        probatio.Optional(ATTR_PULL_IMAGE): cv.boolean,
+    },
+)
+
+SERVICE_RECREATE_CONTAINER_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(PortainerServiceArgument.CONTAINER_DEVICE_ID): cv.string,
+        probatio.Optional(PortainerServiceArgument.TIMEOUT): probatio.All(
+            cv.time_period, probatio.Range(min=timedelta(minutes=1))
+        ),
+        probatio.Optional(PortainerServiceArgument.PULL_IMAGE): cv.boolean,
     }
 )
 
@@ -84,11 +103,11 @@ def _async_get_endpoint_id(
 
 
 @callback
-def _async_get_container_and_endpoint_ids(
+def _async_get_endpoint_id_and_container(
     device: dr.AnyDeviceEntry,
     config_entry: PortainerConfigEntry,
-) -> tuple[int, str]:
-    """Get the endpoint ID and container ID from a container device entry."""
+) -> tuple[int, PortainerContainerData]:
+    """Get the endpoint ID and container data from a container device entry."""
     coordinator = config_entry.runtime_data
 
     for data in coordinator.data.values():
@@ -97,7 +116,7 @@ def _async_get_container_and_endpoint_ids(
                 DOMAIN,
                 f"{config_entry.entry_id}_{data.endpoint.id}_{container_name}",
             ) in device.identifiers:
-                return data.endpoint.id, container_data.container.id
+                return data.endpoint.id, container_data
 
     raise ServiceValidationError(
         translation_domain=DOMAIN,
@@ -107,66 +126,60 @@ def _async_get_container_and_endpoint_ids(
 
 async def prune_images(call: ServiceCall) -> None:
     """Prune unused images in Portainer, with more controls."""
-    device, config_entry = _async_get_device_and_entry(call, call.data[ATTR_DEVICE_ID])
+    device, config_entry = _async_get_device_and_entry(
+        call, call.data[CommonServiceArgument.DEVICE_ID]
+    )
     coordinator = config_entry.runtime_data
     endpoint_id = _async_get_endpoint_id(device, config_entry)
 
-    try:
-        await coordinator.portainer.images_prune(
+    await coordinator.async_call_portainer(
+        coordinator.portainer.images_prune(
             endpoint_id=endpoint_id,
-            until=call.data.get(ATTR_DATE_UNTIL),
-            dangling=call.data.get(ATTR_DANGLING, False),
-        )
-    except PortainerAuthenticationError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="invalid_auth",
-        ) from err
-    except PortainerConnectionError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="cannot_connect",
-        ) from err
-    except PortainerTimeoutError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="timeout_connect",
-        ) from err
+            until=call.data.get(PortainerServiceArgument.UNTIL),
+            dangling=call.data.get(PortainerServiceArgument.DANGLING, False),
+        ),
+    )
+
+
+async def prune_build_cache(call: ServiceCall) -> None:
+    """Prune the build cache in Portainer, with more controls."""
+    device, config_entry = _async_get_device_and_entry(
+        call, call.data[CommonServiceArgument.DEVICE_ID]
+    )
+    coordinator = config_entry.runtime_data
+    endpoint_id = _async_get_endpoint_id(device, config_entry)
+
+    await coordinator.async_call_portainer(
+        coordinator.portainer.prune_build_cache(
+            endpoint_id,
+            all_cache=call.data[PortainerServiceArgument.ALL],
+            until=call.data.get(PortainerServiceArgument.UNTIL),
+        ),
+    )
 
 
 async def recreate_container(call: ServiceCall) -> None:
     """Recreate a container in Portainer, with more controls."""
     device, config_entry = _async_get_device_and_entry(
-        call, call.data[ATTR_CONTAINER_DEVICE_ID]
+        call, call.data[PortainerServiceArgument.CONTAINER_DEVICE_ID]
     )
     coordinator = config_entry.runtime_data
-    endpoint_id, container_id = _async_get_container_and_endpoint_ids(
-        device, config_entry
-    )
-    timeout: timedelta | None = call.data.get(ATTR_TIMEOUT)
-
-    try:
-        await coordinator.portainer.container_recreate(
-            endpoint_id=endpoint_id,
-            container_id=container_id,
-            **({"timeout": timeout} if timeout is not None else {}),
-            pull_image=call.data.get(ATTR_PULL_IMAGE, False),
+    endpoint_id, container = _async_get_endpoint_id_and_container(device, config_entry)
+    if is_portainer_container(container):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="recreate_portainer_container",
         )
-    except PortainerAuthenticationError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="invalid_auth",
-        ) from err
-    except PortainerConnectionError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="cannot_connect",
-        ) from err
-    except PortainerTimeoutError as err:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN,
-            translation_key="timeout_connect",
-        ) from err
+    timeout: timedelta | None = call.data.get(PortainerServiceArgument.TIMEOUT)
+
+    await coordinator.async_call_portainer(
+        coordinator.portainer.container_recreate(
+            endpoint_id=endpoint_id,
+            container_id=container.container.id,
+            **({"timeout": timeout} if timeout is not None else {}),
+            pull_image=call.data.get(PortainerServiceArgument.PULL_IMAGE, False),
+        ),
+    )
 
     await coordinator.async_request_refresh()
 
@@ -175,9 +188,10 @@ async def recreate_container(call: ServiceCall) -> None:
 def async_setup_services(hass: HomeAssistant) -> None:
     """Set up services."""
 
-    hass.services.async_register(
+    service.async_register_admin_service(
+        hass,
         DOMAIN,
-        SERVICE_PRUNE_IMAGES,
+        PortainerService.PRUNE_IMAGES,
         prune_images,
         SERVICE_PRUNE_IMAGES_SCHEMA,
     )
@@ -185,7 +199,15 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_admin_service(
         hass,
         DOMAIN,
-        SERVICE_RECREATE_CONTAINER,
+        PortainerService.PRUNE_BUILD_CACHE,
+        prune_build_cache,
+        SERVICE_PRUNE_BUILD_CACHE_SCHEMA,
+    )
+
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        PortainerService.RECREATE_CONTAINER,
         recreate_container,
         SERVICE_RECREATE_CONTAINER_SCHEMA,
     )

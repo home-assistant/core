@@ -3,13 +3,7 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.power.trigger import TRIGGERS
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfPower
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     TargetSupport,
     TriggerStateDescription,
     assert_trigger_behavior_all,
@@ -23,7 +17,12 @@ from tests.components.common import (
     target_entities,
 )
 
-_POWER_UNIT_ATTRIBUTES = {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+from homeassistant.components.power.trigger import TRIGGERS
+from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.const import EntityStateAttribute, UnitOfPower
+from homeassistant.core import HomeAssistant
+
+_POWER_UNIT_ATTRIBUTES = {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
 
 
 @pytest.fixture

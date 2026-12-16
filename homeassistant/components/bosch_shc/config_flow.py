@@ -96,7 +96,7 @@ def get_info_from_host(
 class BoschSHCConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Bosch SHC."""
 
-    VERSION = 1
+    VERSION = 2
     info: dict[str, str | None]
     host: str
 
@@ -207,7 +207,8 @@ class BoschSHCConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = probatio.Schema(
             {
                 probatio.Required(
-                    CONF_PASSWORD, default=user_input.get(CONF_PASSWORD, "")
+                    probatio.Secret(CONF_PASSWORD),
+                    default=user_input.get(CONF_PASSWORD, ""),
                 ): str,
             }
         )

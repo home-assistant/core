@@ -1,15 +1,15 @@
 """Tests for the todo LLM tools platform."""
 
 import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import llm as llm_component, todo
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.components.todo import llm as todo_llm
+from homeassistant.components.todo.services import TODO_SERVICE_GET_ITEMS_SCHEMA
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import config_validation as cv, llm
 from homeassistant.setup import async_setup_component
-
-from tests.common import async_mock_service
 
 ENTITY_ID = "todo.test_list"
 
@@ -66,8 +66,8 @@ async def test_todo_get_items_tool(hass: HomeAssistant) -> None:
     calls = async_mock_service(
         hass,
         domain=todo.DOMAIN,
-        service=todo.TodoServices.GET_ITEMS,
-        schema=cv.make_entity_service_schema(todo.TODO_SERVICE_GET_ITEMS_SCHEMA),
+        service=todo.TodoService.GET_ITEMS,
+        schema=cv.make_entity_service_schema(TODO_SERVICE_GET_ITEMS_SCHEMA),
         response={
             ENTITY_ID: {
                 "items": [
@@ -112,8 +112,8 @@ async def test_todo_get_items_status_filter(
     calls = async_mock_service(
         hass,
         domain=todo.DOMAIN,
-        service=todo.TodoServices.GET_ITEMS,
-        schema=cv.make_entity_service_schema(todo.TODO_SERVICE_GET_ITEMS_SCHEMA),
+        service=todo.TodoService.GET_ITEMS,
+        schema=cv.make_entity_service_schema(TODO_SERVICE_GET_ITEMS_SCHEMA),
         response={ENTITY_ID: {"items": []}},
     )
     await tool.async_call(

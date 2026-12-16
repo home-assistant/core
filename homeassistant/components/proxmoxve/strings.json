@@ -105,6 +105,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "guest_agent": {
+        "name": "Guest agent"
+      },
       "node_backup_status": {
         "name": "Backup status"
       },
@@ -143,7 +146,7 @@
       "reset": {
         "name": "Reset"
       },
-      "resume_all": {
+      "resume": {
         "name": "Resume"
       },
       "shutdown": {
@@ -204,9 +207,6 @@
           "suspended": "Suspended"
         }
       },
-      "container_uptime": {
-        "name": "Uptime"
-      },
       "node_backup_duration": {
         "name": "Backup duration"
       },
@@ -240,9 +240,6 @@
           "offline": "Offline",
           "online": "Online"
         }
-      },
-      "node_uptime": {
-        "name": "Uptime"
       },
       "storage_available": {
         "name": "Available storage"
@@ -290,9 +287,6 @@
           "stopped": "Stopped",
           "suspended": "Suspended"
         }
-      },
-      "vm_uptime": {
-        "name": "Uptime"
       }
     },
     "update": {

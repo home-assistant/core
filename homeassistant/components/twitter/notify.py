@@ -13,10 +13,9 @@ import probatio
 from TwitterAPI import TwitterAPI
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -35,10 +34,10 @@ ATTR_MEDIA = "media"
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        probatio.Required(CONF_ACCESS_TOKEN): cv.string,
-        probatio.Required(CONF_ACCESS_TOKEN_SECRET): cv.string,
+        probatio.Required(probatio.Secret(CONF_ACCESS_TOKEN)): cv.string,
+        probatio.Required(probatio.Secret(CONF_ACCESS_TOKEN_SECRET)): cv.string,
         probatio.Required(CONF_CONSUMER_KEY): cv.string,
-        probatio.Required(CONF_CONSUMER_SECRET): cv.string,
+        probatio.Required(probatio.Secret(CONF_CONSUMER_SECRET)): cv.string,
         probatio.Optional(CONF_USERNAME): cv.string,
     }
 )
@@ -82,8 +81,8 @@ class TwitterNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Tweet a message, optionally with media."""
-        data = kwargs.get(ATTR_DATA)
-        targets = kwargs.get(ATTR_TARGET)
+        data = kwargs.get(NotifyServiceArgument.DATA)
+        targets = kwargs.get(NotifyServiceArgument.TARGET)
 
         media = None
         if data:

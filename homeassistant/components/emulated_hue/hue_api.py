@@ -24,56 +24,51 @@ from homeassistant.components import (
     script,
 )
 from homeassistant.components.climate import (
-    SERVICE_SET_TEMPERATURE,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
 )
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverEntityFeature,
     CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
 )
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     FanEntityFeature,
     FanEntityStateAttribute,
+    FanServiceArgument,
 )
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.components.humidifier import (
-    ATTR_HUMIDITY,
-    SERVICE_SET_HUMIDITY,
     HumidifierEntityStateAttribute,
+    HumidifierService,
+    HumidifierServiceArgument,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
-    ATTR_XY_COLOR,
     ColorMode,
     LightEntityCapabilityAttribute,
     LightEntityFeature,
     LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
     MediaPlayerEntityFeature,
     MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
-    SERVICE_VOLUME_SET,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import Event, EventStateChangedData, State
 from homeassistant.helpers.event import async_track_state_change_event
@@ -469,7 +464,9 @@ class HueOneLightChangeView(HomeAssistantView):
                 # Convert 0-254 to 0-100
                 level = (parsed[STATE_BRIGHTNESS] / HUE_API_STATE_BRI_MAX) * 100
                 parsed[STATE_BRIGHTNESS] = round(level)
-                parsed[STATE_ON] = True
+                parsed[STATE_ON] = (
+                    entity.domain != cover.DOMAIN or parsed[STATE_BRIGHTNESS] > 0
+                )
 
         # Choose general HA domain
         domain = core.DOMAIN
@@ -481,7 +478,7 @@ class HueOneLightChangeView(HomeAssistantView):
         service: str | None = SERVICE_TURN_ON if parsed[STATE_ON] else SERVICE_TURN_OFF
 
         # Construct what we need to send to the service
-        data: dict[str, Any] = {ATTR_ENTITY_ID: entity_id}
+        data: dict[str, Any] = {TargetKey.ENTITY_ID: entity_id}
 
         # If the requested entity is a light, set the brightness, hue,
         # saturation and color temp
@@ -491,7 +488,7 @@ class HueOneLightChangeView(HomeAssistantView):
                     light.brightness_supported(color_modes)
                     and parsed[STATE_BRIGHTNESS] is not None
                 ):
-                    data[ATTR_BRIGHTNESS] = hue_brightness_to_hass(
+                    data[LightServiceArgument.BRIGHTNESS] = hue_brightness_to_hass(
                         parsed[STATE_BRIGHTNESS]
                     )
 
@@ -511,16 +508,16 @@ class HueOneLightChangeView(HomeAssistantView):
                         hue = int((hue / HUE_API_STATE_HUE_MAX) * 360)
                         sat = int((sat / HUE_API_STATE_SAT_MAX) * 100)
 
-                        data[ATTR_HS_COLOR] = (hue, sat)
+                        data[LightServiceArgument.HS_COLOR] = (hue, sat)
 
                     if parsed[STATE_XY] is not None:
-                        data[ATTR_XY_COLOR] = parsed[STATE_XY]
+                        data[LightServiceArgument.XY_COLOR] = parsed[STATE_XY]
 
                 if (
                     light.color_temp_supported(color_modes)
                     and parsed[STATE_COLOR_TEMP] is not None
                 ):
-                    data[ATTR_COLOR_TEMP_KELVIN] = (
+                    data[LightServiceArgument.COLOR_TEMP_KELVIN] = (
                         color_util.color_temperature_mired_to_kelvin(
                             parsed[STATE_COLOR_TEMP]
                         )
@@ -530,7 +527,9 @@ class HueOneLightChangeView(HomeAssistantView):
                     entity_features & LightEntityFeature.TRANSITION
                     and parsed[STATE_TRANSITION] is not None
                 ):
-                    data[ATTR_TRANSITION] = parsed[STATE_TRANSITION] / 10
+                    data[LightServiceArgument.TRANSITION] = (
+                        parsed[STATE_TRANSITION] / 10
+                    )
 
         # If the requested entity is a script, add some variables
         elif entity.domain == script.DOMAIN:
@@ -552,16 +551,16 @@ class HueOneLightChangeView(HomeAssistantView):
                 and parsed[STATE_BRIGHTNESS] is not None
             ):
                 domain = entity.domain
-                service = SERVICE_SET_TEMPERATURE
-                data[ATTR_TEMPERATURE] = parsed[STATE_BRIGHTNESS]
+                service = ClimateService.SET_TEMPERATURE
+                data[ClimateServiceArgument.TEMPERATURE] = parsed[STATE_BRIGHTNESS]
 
         # If the requested entity is a humidifier, set the humidity
         elif entity.domain == humidifier.DOMAIN:
             if parsed[STATE_BRIGHTNESS] is not None:
                 turn_on_needed = True
                 domain = entity.domain
-                service = SERVICE_SET_HUMIDITY
-                data[ATTR_HUMIDITY] = parsed[STATE_BRIGHTNESS]
+                service = HumidifierService.SET_HUMIDITY
+                data[HumidifierServiceArgument.HUMIDITY] = parsed[STATE_BRIGHTNESS]
 
         # If the requested entity is a media player, convert to volume
         elif entity.domain == media_player.DOMAIN:
@@ -571,25 +570,27 @@ class HueOneLightChangeView(HomeAssistantView):
             ):
                 turn_on_needed = True
                 domain = entity.domain
-                service = SERVICE_VOLUME_SET
+                service = MediaPlayerService.VOLUME_SET
                 # Convert 0-100 to 0.0-1.0
-                data[ATTR_MEDIA_VOLUME_LEVEL] = parsed[STATE_BRIGHTNESS] / 100.0
+                data[MediaPlayerServiceArgument.VOLUME_LEVEL] = (
+                    parsed[STATE_BRIGHTNESS] / 100.0
+                )
 
         # If the requested entity is a cover, convert to open_cover/close_cover
         elif entity.domain == cover.DOMAIN:
             domain = entity.domain
             if service == SERVICE_TURN_ON:
-                service = SERVICE_OPEN_COVER
+                service = CoverService.OPEN
             else:
-                service = SERVICE_CLOSE_COVER
+                service = CoverService.CLOSE
 
             if (
                 entity_features & CoverEntityFeature.SET_POSITION
                 and parsed[STATE_BRIGHTNESS] is not None
             ):
                 domain = entity.domain
-                service = SERVICE_SET_COVER_POSITION
-                data[ATTR_POSITION] = parsed[STATE_BRIGHTNESS]
+                service = CoverService.SET_POSITION
+                data[CoverServiceArgument.POSITION] = parsed[STATE_BRIGHTNESS]
 
         # If the requested entity is a fan, convert to speed
         elif (
@@ -599,7 +600,7 @@ class HueOneLightChangeView(HomeAssistantView):
         ):
             domain = entity.domain
             # Convert 0-100 to a fan speed
-            data[ATTR_PERCENTAGE] = parsed[STATE_BRIGHTNESS]
+            data[FanServiceArgument.PERCENTAGE] = parsed[STATE_BRIGHTNESS]
 
         # Map the off command to on
         if entity.domain in config.off_maps_to_on_domains:
@@ -609,8 +610,8 @@ class HueOneLightChangeView(HomeAssistantView):
         if turn_on_needed:
             await hass.services.async_call(
                 core.DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: entity_id},
+                HomeAssistantService.TURN_ON,
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=False,
             )
 
@@ -622,8 +623,13 @@ class HueOneLightChangeView(HomeAssistantView):
             if state_will_change:
                 # Wait for the state to change.
                 await wait_for_state_change_or_timeout(
-                    hass, entity_id, STATE_CACHED_TIMEOUT
+                    hass, entity_id, STATE_CHANGE_WAIT_TIMEOUT
                 )
+
+        # Cover positions use percentages internally, but Hue responses and the
+        # state cache must retain the original Hue brightness scale.
+        if entity.domain == cover.DOMAIN and parsed[STATE_BRIGHTNESS] is not None:
+            parsed[STATE_BRIGHTNESS] = int(request_json[HUE_API_STATE_BRI])
 
         # Create success responses for all received keys
         json_response = [
@@ -670,11 +676,14 @@ def get_entity_state_dict(config: Config, entity: State) -> dict[str, Any]:
             # Handle the case where the entity is listed
             # in config.off_maps_to_on_domains.
             cached_state = entry_state
-        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and entry_state[
-            STATE_ON
-        ] == _hass_to_hue_state(entity):
-            # We only want to use the cache if the actual state of the entity
-            # is in sync so that it can be detected as an error by Alexa.
+        elif time.time() - entry_time < STATE_CACHED_TIMEOUT and (
+            entry_state[STATE_ON] == _hass_to_hue_state(entity)
+            or (
+                entity.domain == cover.DOMAIN and entity.state in ("opening", "closing")
+            )
+        ):
+            # Use the requested state while a cover is moving; otherwise
+            # require the actual on/off state to match the cached state.
             cached_state = entry_state
         else:
             # Remove the now stale cached entry.
@@ -954,7 +963,7 @@ async def wait_for_state_change_or_timeout(
     unsub = async_track_state_change_event(hass, [entity_id], _async_event_changed)
 
     try:
-        async with asyncio.timeout(STATE_CHANGE_WAIT_TIMEOUT):
+        async with asyncio.timeout(timeout):
             await ev.wait()
     except TimeoutError:
         pass

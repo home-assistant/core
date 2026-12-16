@@ -2,13 +2,15 @@
 
 import asyncio
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from pathlib import Path
 
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 import requests
 from requests_mock import Mocker
 
-from homeassistant.components.downloader.const import DOMAIN
+from homeassistant.components.downloader.const import CONF_DOWNLOAD_DIR, DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
@@ -161,3 +163,20 @@ async def test_download_exceptions(
             DOMAIN, "download_file", {"url": download_url}, blocking=True
         )
     await download_failed.wait()
+
+
+async def test_download_not_loaded(hass: HomeAssistant, download_dir: Path) -> None:
+    """Test the action raises when no config entry is loaded."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_DOWNLOAD_DIR: str(download_dir / "missing")}
+    )
+    config_entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "download_file",
+            {"url": "http://example.com/file.txt"},
+            blocking=True,
+        )

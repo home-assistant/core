@@ -8,8 +8,12 @@ from telegram import Bot
 from telegram.error import InvalidToken, TelegramError
 
 from homeassistant.const import CONF_API_KEY, CONF_PLATFORM, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -24,14 +28,7 @@ from .bot import (
     TelegramNotificationService,
     initialize_bot,
 )
-
-# The ATTR_* below are unused here, but re-exported for the telegram integration.
 from .const import (
-    ATTR_CHAT_ID,  # noqa: F401
-    ATTR_DISABLE_NOTIF,  # noqa: F401
-    ATTR_DISABLE_WEB_PREV,  # noqa: F401
-    ATTR_MESSAGE_TAG,  # noqa: F401
-    ATTR_MESSAGE_THREAD_ID,  # noqa: F401
     ATTR_PARSER,
     CONF_API_ENDPOINT,
     CONF_CHAT_ID,
@@ -76,7 +73,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: TelegramBotConfigEntry
-) -> bool:
+) -> None:
     """Migrate Telegram Bot config entry."""
 
     version = config_entry.version
@@ -86,6 +83,26 @@ async def async_migrate_entry(
         version,
         minor_version,
     )
+
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    devices = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
+
+    bot_devices = [device for device in devices if device.via_device_id is None]
+    bot_device = next(iter(bot_devices), None)
+    bot_id = None
+    if bot_device is not None:
+        bot_id = next(
+            identifier
+            for domain, identifier in bot_device.identifiers
+            if domain == DOMAIN
+        )
+    bot_ids = {
+        identifier
+        for device in bot_devices
+        for domain, identifier in device.identifiers
+        if domain == DOMAIN
+    }
 
     # version 1.1: to add default API endpoint
     if version == 1 and minor_version == 1:
@@ -104,18 +121,7 @@ async def async_migrate_entry(
     # version 1.2 -> 1.3: give each chat its own device, linked to the shared bot device,
     # and make sure the bot device is tied to (entry, None).
     if version == 1 and config_entry.minor_version < 3:
-        device_registry = dr.async_get(hass)
-        entity_registry = er.async_get(hass)
-        devices = dr.async_entries_for_config_entry(
-            device_registry, config_entry.entry_id
-        )
-        if devices:
-            bot_device = devices[0]
-            bot_id = next(
-                identifier
-                for domain, identifier in bot_device.identifiers
-                if domain == DOMAIN
-            )
+        if bot_id is not None and bot_device is not None:
             notify_entities = {
                 entity.config_subentry_id: entity
                 for entity in er.async_entries_for_config_entry(
@@ -124,16 +130,17 @@ async def async_migrate_entry(
                 # The event entity (no subentry) stays on the shared bot device
                 if entity.config_subentry_id is not None
             }
-            for subentry_id, subentry in config_entry.subentries.items():
+            for subentry_id in config_entry.subentries:
                 per_chat_device = device_registry.async_get_or_create(
                     config_entry_id=config_entry.entry_id,
                     config_subentry_id=subentry_id,
-                    identifiers={(DOMAIN, f"{bot_id}_{subentry.data[CONF_CHAT_ID]}")},
+                    identifiers={(DOMAIN, f"{bot_id}_{subentry_id}")},
                     via_device_id=bot_device.id,
                 )
                 if entity := notify_entities.get(subentry_id):
                     entity_registry.async_update_entity(
-                        entity.entity_id, device_id=per_chat_device.id
+                        entity.entity_id,
+                        device_id=per_chat_device.id,
                     )
             # Hand the bot device back to (entry, None), keeping the event entity
             device_registry.async_update_device(
@@ -141,7 +148,54 @@ async def async_migrate_entry(
             )
         hass.config_entries.async_update_entry(config_entry, minor_version=3)
 
-    return True
+    # version 1.3 -> 1.4: migrate notify entity unique IDs and per-chat device
+    # identifiers to stable subentry IDs.
+    if version == 1 and config_entry.minor_version < 4:
+        if bot_ids:
+            old_to_new_unique_ids = {
+                f"{bot_id}_{subentry.data[CONF_CHAT_ID]}": (
+                    f"{bot_id}_{subentry.subentry_id}"
+                )
+                for bot_id in bot_ids
+                for subentry in config_entry.subentries.values()
+            }
+
+            for subentry in config_entry.subentries.values():
+                for bot_id in bot_ids:
+                    old_device = device_registry.async_get_device_by_identifier(
+                        (DOMAIN, f"{bot_id}_{subentry.data[CONF_CHAT_ID]}"),
+                        config_entry.entry_id,
+                    )
+                    if old_device is None or old_device.config_subentry_id != (
+                        subentry_id := subentry.subentry_id
+                    ):
+                        continue
+                    device_registry.async_update_device(
+                        old_device.id,
+                        new_identifiers={(DOMAIN, f"{bot_id}_{subentry_id}")},
+                    )
+
+            @callback
+            def update_unique_id(
+                registry_entry: er.RegistryEntry,
+            ) -> dict[str, str] | None:
+                """Update old chat ID based unique IDs."""
+                if registry_entry.domain != Platform.NOTIFY:
+                    return None
+                if (
+                    new_unique_id := old_to_new_unique_ids.get(registry_entry.unique_id)
+                ) is None:
+                    return None
+                if entity_registry.async_get_entity_id(
+                    registry_entry.domain, registry_entry.platform, new_unique_id
+                ):
+                    return None
+                return {"new_unique_id": new_unique_id}
+
+            await er.async_migrate_entries(
+                hass, config_entry.entry_id, update_unique_id
+            )
+        hass.config_entries.async_update_entry(config_entry, minor_version=4)
 
 
 def bot_device_info(config_entry: TelegramBotConfigEntry, bot_id: int) -> dr.DeviceInfo:
@@ -156,7 +210,7 @@ def bot_device_info(config_entry: TelegramBotConfigEntry, bot_id: int) -> dr.Dev
     )
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) -> None:
     """Create the Telegram bot from config entry."""
     # Registered before the bot is built: the library logs the token as soon as
     # it constructs the API URLs.
@@ -166,8 +220,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) 
     try:
         await bot.get_me()
     except InvalidToken as err:
-        # pylint: disable-next=home-assistant-exception-not-translated
-        raise ConfigEntryAuthFailed("Invalid API token for Telegram Bot.") from err
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_api_key",
+        ) from err
     except TelegramError as err:
         # Do not let the message through: the Telegram API URL embeds the bot
         # token, and library errors quote that URL.
@@ -182,10 +238,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) 
     module = cast(BotPlatformModule, MODULES[p_type])
     try:
         receiver_service = await module.async_setup_bot_platform(hass, bot, entry)
-    except Exception:
-        _LOGGER.exception("Error setting up Telegram bot %s", p_type)
+    except Exception as err:
         await bot.shutdown()
-        return False
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="platform_setup_failed",
+        ) from err
 
     notify_service = TelegramNotificationService(
         hass, receiver_service, bot, entry, entry.options[ATTR_PARSER]
@@ -194,15 +252,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) 
 
     # Create the bot device before the platforms are set up, so the per-chat devices can
     # resolve it as their via_device no matter which platform is set up first
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **bot_device_info(entry, bot.id)
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=bot_device_info(entry, bot.id)
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     entry.async_on_unload(entry.add_update_listener(update_listener))
-
-    return True
 
 
 async def update_listener(hass: HomeAssistant, entry: TelegramBotConfigEntry) -> None:
@@ -220,7 +276,7 @@ async def update_listener(hass: HomeAssistant, entry: TelegramBotConfigEntry) ->
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: TelegramBotConfigEntry
-) -> bool:
+) -> None:
     """Unload Telegram app."""
     async_unredact_token(entry.data[CONF_API_KEY])
 
@@ -228,4 +284,4 @@ async def async_unload_entry(
     if entry.runtime_data.app:
         await entry.runtime_data.app.shutdown()
 
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

@@ -6,9 +6,6 @@
       }
     },
     "binary_sensor": {
-      "alarm_sound_detection": {
-        "default": "mdi:alarm-bell"
-      },
       "animal_detected": {
         "default": "mdi:paw"
       },
@@ -30,101 +27,23 @@
       "co_alarm_detected": {
         "default": "mdi:molecule-co"
       },
-      "detections_animal": {
-        "default": "mdi:paw"
-      },
-      "detections_baby_cry": {
-        "default": "mdi:cradle"
-      },
-      "detections_barking": {
-        "default": "mdi:dog"
-      },
-      "detections_car_alarm": {
-        "default": "mdi:car"
-      },
-      "detections_car_horn": {
-        "default": "mdi:bugle"
-      },
-      "detections_co_alarm": {
-        "default": "mdi:molecule-co"
-      },
-      "detections_glass_break": {
-        "default": "mdi:glass-fragile"
-      },
-      "detections_license_plate": {
-        "default": "mdi:car"
-      },
       "detections_motion": {
         "default": "mdi:run-fast"
-      },
-      "detections_package": {
-        "default": "mdi:package-variant-closed"
-      },
-      "detections_person": {
-        "default": "mdi:walk"
-      },
-      "detections_siren": {
-        "default": "mdi:alarm-bell"
-      },
-      "detections_smoke": {
-        "default": "mdi:fire"
-      },
-      "detections_speaking": {
-        "default": "mdi:account-voice"
-      },
-      "detections_vehicle": {
-        "default": "mdi:car"
-      },
-      "doorbell": {
-        "default": "mdi:doorbell-video"
-      },
-      "flood_light": {
-        "default": "mdi:spotlight-beam"
       },
       "glass_break_detected": {
         "default": "mdi:glass-fragile"
       },
-      "hdr_mode": {
-        "default": "mdi:brightness-7"
-      },
-      "high_fps": {
-        "default": "mdi:video-high-definition"
-      },
-      "humidity_sensor": {
-        "default": "mdi:water-percent"
-      },
-      "humidity_sensor_enabled": {
-        "default": "mdi:water-percent"
-      },
       "is_dark": {
         "default": "mdi:brightness-6"
-      },
-      "light_sensor": {
-        "default": "mdi:brightness-5"
-      },
-      "light_sensor_enabled": {
-        "default": "mdi:brightness-5"
-      },
-      "motion_detection_enabled": {
-        "default": "mdi:walk"
       },
       "object_detected": {
         "default": "mdi:eye"
       },
-      "overlay_show_date": {
-        "default": "mdi:fullscreen"
-      },
-      "overlay_show_logo": {
-        "default": "mdi:fullscreen"
-      },
-      "overlay_show_name": {
-        "default": "mdi:fullscreen"
-      },
-      "overlay_show_nerd_mode": {
-        "default": "mdi:fullscreen"
-      },
       "person_detected": {
         "default": "mdi:walk"
+      },
+      "relay_input": {
+        "default": "mdi:import"
       },
       "siren_detected": {
         "default": "mdi:alarm-bell"
@@ -135,20 +54,11 @@
       "speaking_detected": {
         "default": "mdi:account-voice"
       },
-      "ssh_enabled": {
-        "default": "mdi:lock"
-      },
       "status_light": {
         "default": "mdi:led-on"
       },
       "system_sounds": {
         "default": "mdi:speaker"
-      },
-      "temperature_sensor": {
-        "default": "mdi:thermometer"
-      },
-      "temperature_sensor_enabled": {
-        "default": "mdi:thermometer"
       },
       "tracking_person": {
         "default": "mdi:walk"
@@ -175,6 +85,15 @@
       }
     },
     "event": {
+      "alarm": {
+        "default": "mdi:alarm-light"
+      },
+      "alarm_hub": {
+        "default": "mdi:alarm-panel"
+      },
+      "alarm_hub_input": {
+        "default": "mdi:electric-switch"
+      },
       "doorbell": {
         "default": "mdi:doorbell-video"
       },
@@ -183,6 +102,9 @@
       },
       "keyfob": {
         "default": "mdi:remote"
+      },
+      "maintenance": {
+        "default": "mdi:smoke-detector-variant"
       },
       "motion_detection": {
         "default": "mdi:motion-sensor"
@@ -254,12 +176,6 @@
       "liveview": {
         "default": "mdi:view-dashboard"
       },
-      "mount_type": {
-        "default": "mdi:screwdriver"
-      },
-      "paired_camera": {
-        "default": "mdi:cctv"
-      },
       "ptz_patrol": {
         "default": "mdi:rotate-360"
       },
@@ -271,47 +187,17 @@
       "chime_type": {
         "default": "mdi:bell"
       },
-      "cpu_utilization": {
-        "default": "mdi:speedometer"
-      },
-      "doorbell_text": {
-        "default": "mdi:card-text"
-      },
       "fob_status": {
         "default": "mdi:remote"
       },
       "infrared_mode": {
         "default": "mdi:circle-opacity"
       },
-      "last_doorbell_ring": {
-        "default": "mdi:doorbell-video"
-      },
       "last_ring": {
         "default": "mdi:bell"
       },
-      "lens_type": {
-        "default": "mdi:camera-iris"
-      },
-      "light_mode": {
-        "default": "mdi:spotlight"
-      },
       "liveview": {
         "default": "mdi:view-dashboard"
-      },
-      "memory_utilization": {
-        "default": "mdi:memory"
-      },
-      "microphone_level": {
-        "default": "mdi:microphone"
-      },
-      "motion_sensitivity": {
-        "default": "mdi:walk"
-      },
-      "mount_type": {
-        "default": "mdi:screwdriver"
-      },
-      "paired_camera": {
-        "default": "mdi:cctv"
       },
       "recording_capacity": {
         "default": "mdi:record-rec"
@@ -328,8 +214,8 @@
       "resolution_hd_video": {
         "default": "mdi:cctv"
       },
-      "sensitivity": {
-        "default": "mdi:walk"
+      "signal_quality": {
+        "default": "mdi:signal"
       },
       "storage_utilization": {
         "default": "mdi:harddisk"
@@ -343,17 +229,11 @@
       "type_timelapse_video": {
         "default": "mdi:server"
       },
-      "uptime": {
-        "default": "mdi:clock"
-      },
       "volume": {
         "default": "mdi:speaker"
       }
     },
     "switch": {
-      "analytics_enabled": {
-        "default": "mdi:google-analytics"
-      },
       "color_night_vision": {
         "default": "mdi:light-flood-down"
       },
@@ -402,17 +282,11 @@
       "detections_vehicle": {
         "default": "mdi:car"
       },
-      "hdr_mode": {
-        "default": "mdi:brightness-7"
-      },
       "high_fps": {
         "default": "mdi:video-high-definition"
       },
       "humidity_sensor": {
         "default": "mdi:water-percent"
-      },
-      "insights_enabled": {
-        "default": "mdi:magnify"
       },
       "light_sensor": {
         "default": "mdi:brightness-5"
@@ -434,9 +308,6 @@
       },
       "privacy_mode": {
         "default": "mdi:eye-settings"
-      },
-      "ssh_enabled": {
-        "default": "mdi:lock"
       },
       "status_light": {
         "default": "mdi:led-on"
@@ -470,6 +341,9 @@
     },
     "set_chime_paired_doorbells": {
       "service": "mdi:bell-cog"
+    },
+    "trigger_alarm_webhook": {
+      "service": "mdi:webhook"
     }
   }
 }

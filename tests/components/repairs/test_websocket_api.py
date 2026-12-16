@@ -9,29 +9,33 @@ from unittest.mock import ANY, AsyncMock, Mock
 import orjson
 import probatio
 import pytest
-
-from homeassistant import data_entry_flow
-from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
-from homeassistant.components.repairs.const import DOMAIN
-from homeassistant.config_entries import ConfigFlow
-from homeassistant.const import __version__ as ha_version
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
-from homeassistant.setup import async_setup_component
-
-from tests.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
     MockUser,
+    async_capture_events,
     mock_config_flow,
     mock_integration,
     mock_platform,
 )
-from tests.typing import (
+from pytest_homeassistant.typing import (
     ClientSessionGenerator,
     MockHAClientWebSocket,
     WebSocketGenerator,
 )
+
+from homeassistant import data_entry_flow
+from homeassistant.components.repairs import FlowType, RepairsFlow, RepairsFlowResult
+from homeassistant.components.repairs.const import DOMAIN
+from homeassistant.config_entries import (
+    ConfigEntryDisabler,
+    ConfigEntryState,
+    ConfigFlow,
+)
+from homeassistant.const import __version__ as ha_version
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 DEFAULT_ISSUES = [
     {
@@ -195,6 +199,10 @@ async def test_dismiss_issue(
     )
     msg = await client.receive_json()
     assert not msg["success"]
+    assert msg["error"] == {
+        "code": "unknown_issue",
+        "message": "Issue 'no_such_issue' not found",
+    }
 
     await client.send_json(
         {
@@ -763,6 +771,109 @@ async def test_list_issues(
     }
 
 
+async def _async_list_issue_ids(client: MockHAClientWebSocket) -> dict[str, bool]:
+    """Return listed issue ids mapped to their ignored flag."""
+    await client.send_json_auto_id({"type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    return {issue["issue_id"]: issue["ignored"] for issue in msg["result"]["issues"]}
+
+
+@pytest.fixture
+def mock_test_config_flow() -> Iterator[None]:
+    """Mock a config flow for the test domain."""
+    with mock_config_flow("test", ConfigFlow):
+        yield
+
+
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+@pytest.mark.usefixtures("mock_test_config_flow")
+async def test_list_issues_hides_disabled_config_entry_issues(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test issues of a disabled config entry are hidden until it's re-enabled."""
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
+        ),
+    )
+    mock_platform(hass, "test.config_flow", None)
+    hass.config.components.add("test")
+    entry = MockConfigEntry(domain="test", state=ConfigEntryState.LOADED)
+    entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(domain="test")
+    other_entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    for issue_id, config_entry_id in (
+        ("entry_issue", entry.entry_id),
+        ("other_entry_issue", other_entry.entry_id),
+        ("no_entry_issue", None),
+    ):
+        ir.async_create_issue(
+            hass,
+            "test",
+            issue_id,
+            config_entry_id=config_entry_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="abc_123",
+        )
+    ir.async_ignore_issue(hass, "test", "entry_issue", True)
+
+    client = await hass_ws_client(hass)
+    assert await _async_list_issue_ids(client) == {
+        "entry_issue": True,
+        "other_entry_issue": False,
+        "no_entry_issue": False,
+    }
+
+    events = async_capture_events(hass, ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED)
+    assert await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    # Let the frontend refresh the issue list
+    assert [event.data for event in events] == [
+        {"action": "update", "domain": "test", "issue_id": "entry_issue"}
+    ]
+
+    assert await _async_list_issue_ids(client) == {
+        "other_entry_issue": False,
+        "no_entry_issue": False,
+    }
+    # Hidden issues are kept in the registry and can still be accessed directly
+    assert issue_registry.async_get_issue("test", "entry_issue").dismissed_version == (
+        ha_version
+    )
+    await client.send_json_auto_id(
+        {"type": "repairs/get_issue_data", "domain": "test", "issue_id": "entry_issue"}
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+
+    events.clear()
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert [event.data for event in events] == [
+        {"action": "update", "domain": "test", "issue_id": "entry_issue"}
+    ]
+
+    assert await _async_list_issue_ids(client) == {
+        "entry_issue": True,
+        "other_entry_issue": False,
+        "no_entry_issue": False,
+    }
+    assert issue_registry.async_get_issue("test", "entry_issue").dismissed_version == (
+        ha_version
+    )
+
+
 @pytest.mark.parametrize("ignore_translations_for_mock_domains", ["fake_integration"])
 async def test_fix_issue_aborted(
     hass: HomeAssistant,
@@ -900,3 +1011,78 @@ async def test_get_issue_data(
         "code": "unknown_issue",
         "message": "Issue 'unknown' not found",
     }
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(
+            {"type": "repairs/get_issue_data", "domain": "test", "issue_id": "issue_1"},
+            id="get_issue_data",
+        ),
+        pytest.param(
+            {
+                "type": "repairs/ignore_issue",
+                "domain": "test",
+                "issue_id": "issue_1",
+                "ignore": True,
+            },
+            id="ignore_issue",
+        ),
+    ],
+)
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+async def test_commands_require_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+    issue_registry: ir.IssueRegistry,
+    command: dict[str, Any],
+) -> None:
+    """Test non-admin users can't read issue data or ignore issues."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    ir.async_create_issue(
+        hass,
+        "test",
+        "issue_1",
+        data={"key": "value"},
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="abc_123",
+    )
+
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    await client.send_json_auto_id(command)
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+    issue = issue_registry.async_get_issue("test", "issue_1")
+    assert issue is not None
+    assert issue.dismissed_version is None
+
+
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+async def test_list_issues_non_admin(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_access_token: str,
+) -> None:
+    """Test non-admin users can list issues, the frontend loads them for all users."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    ir.async_create_issue(
+        hass,
+        "test",
+        "issue_1",
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="abc_123",
+    )
+
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+
+    await client.send_json_auto_id({"type": "repairs/list_issues"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    assert [issue["issue_id"] for issue in msg["result"]["issues"]] == ["issue_1"]

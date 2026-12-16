@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from modbus_connection import ModbusError, ModbusTcpParams
 from modbus_connection.mock import MockModbusUnit
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.flexit.const import (
     CONF_BAUDRATE,
@@ -12,17 +13,12 @@ from homeassistant.components.flexit.const import (
     DOMAIN,
     TYPE_TCP,
 )
-from homeassistant.config_entries import (
-    SOURCE_RECONFIGURE,
-    SOURCE_USER,
-    ConfigEntryState,
-)
+from homeassistant.components.modbus import ModbusDeviceInUseError
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.exceptions import HomeAssistantError
-
-from tests.common import MockConfigEntry
 
 TCP_USER_INPUT = {CONF_HOST: "1.1.1.1", CONF_PORT: 502, CONF_UNIT: 1}
 TCP_ENTRY_DATA = {CONF_TYPE: TYPE_TCP, **TCP_USER_INPUT}
@@ -201,13 +197,22 @@ async def test_form_cannot_read_device(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "cannot_connect"}
 
+    mock_modbus_unit.fail_requests(None)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        TCP_USER_INPUT,
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
 
 async def test_form_shared_link_conflict(
     hass: HomeAssistant,
     mock_get_temporary_modbus_unit: MagicMock,
 ) -> None:
     """Test an incompatible shared connection is a connection error."""
-    mock_get_temporary_modbus_unit.side_effect = HomeAssistantError
+    temporary_unit = mock_get_temporary_modbus_unit.side_effect
+    mock_get_temporary_modbus_unit.side_effect = ModbusDeviceInUseError
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -222,10 +227,26 @@ async def test_form_shared_link_conflict(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "cannot_connect"}
 
+    mock_get_temporary_modbus_unit.side_effect = temporary_unit
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], TCP_USER_INPUT
+    )
 
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        Exception,
+        # Only the dedicated error means an incompatible shared connection
+        HomeAssistantError,
+    ],
+)
 async def test_form_unknown_exception(
     hass: HomeAssistant,
     mock_get_temporary_modbus_unit: MagicMock,
+    exception: type[Exception],
 ) -> None:
     """Test we handle unknown exception."""
     result = await hass.config_entries.flow.async_init(
@@ -236,7 +257,7 @@ async def test_form_unknown_exception(
     )
 
     temporary_unit = mock_get_temporary_modbus_unit.side_effect
-    mock_get_temporary_modbus_unit.side_effect = Exception
+    mock_get_temporary_modbus_unit.side_effect = exception
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -262,10 +283,7 @@ async def test_reconfigure_flow(
 ) -> None:
     """Test reconfiguration flow."""
     mock_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": mock_config_entry.entry_id},
-    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure"
 
@@ -284,13 +302,7 @@ async def test_reconfigure_flow_serial(
 ) -> None:
     """Test reconfiguration flow for a serial connection."""
     mock_serial_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_RECONFIGURE,
-            "entry_id": mock_serial_config_entry.entry_id,
-        },
-    )
+    result = await mock_serial_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure"
 
@@ -312,13 +324,7 @@ async def test_reconfigure_loaded_entry_releases_connection(
     mock_serial_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_serial_config_entry.entry_id)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_RECONFIGURE,
-            "entry_id": mock_serial_config_entry.entry_id,
-        },
-    )
+    result = await mock_serial_config_entry.start_reconfigure_flow(hass)
 
     async def check_connection_after_unload(*_: object) -> None:
         assert mock_serial_config_entry.state is not ConfigEntryState.LOADED
@@ -342,13 +348,7 @@ async def test_reconfigure_loaded_entry_restored_after_error(
     mock_serial_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_serial_config_entry.entry_id)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_RECONFIGURE,
-            "entry_id": mock_serial_config_entry.entry_id,
-        },
-    )
+    result = await mock_serial_config_entry.start_reconfigure_flow(hass)
 
     with patch(
         "homeassistant.components.flexit.config_flow.check_connection",
@@ -362,6 +362,13 @@ async def test_reconfigure_loaded_entry_restored_after_error(
     assert result["errors"] == {"base": "cannot_connect"}
     assert mock_serial_config_entry.state is ConfigEntryState.LOADED
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**SERIAL_USER_INPUT, "baudrate": 38400}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
 
 async def test_reconfigure_stops_when_unload_fails(
     hass: HomeAssistant,
@@ -371,13 +378,7 @@ async def test_reconfigure_stops_when_unload_fails(
     mock_serial_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_serial_config_entry.entry_id)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_RECONFIGURE,
-            "entry_id": mock_serial_config_entry.entry_id,
-        },
-    )
+    result = await mock_serial_config_entry.start_reconfigure_flow(hass)
 
     with (
         patch.object(
@@ -396,6 +397,13 @@ async def test_reconfigure_stops_when_unload_fails(
     assert result["errors"] == {"base": "unknown"}
     check_connection.assert_not_awaited()
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**SERIAL_USER_INPUT, "baudrate": 38400}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
 
 async def test_reconfigure_flow_errors(
     hass: HomeAssistant,
@@ -404,10 +412,7 @@ async def test_reconfigure_flow_errors(
 ) -> None:
     """Test error handling in reconfiguration flow."""
     mock_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": mock_config_entry.entry_id},
-    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
 
     mock_modbus_unit.fail_requests(ModbusError("update failed"))
@@ -442,10 +447,7 @@ async def test_reconfigure_flow_already_configured(
     mock_config_entry.add_to_hass(hass)
     other_entry.add_to_hass(hass)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": mock_config_entry.entry_id},
-    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],

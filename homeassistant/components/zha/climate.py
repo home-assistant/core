@@ -16,12 +16,9 @@ from zha.application.platforms.climate.const import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TEMPERATURE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -84,7 +81,7 @@ class Thermostat(ZHASupportedFeaturesEntity, ClimateEntity):
     """Representation of a ZHA Thermostat device."""
 
     _attr_precision = PRECISION_TENTHS
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_translation_key: str = "thermostat"
 
     @staticmethod
@@ -151,7 +148,7 @@ class Thermostat(ZHASupportedFeaturesEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._zha_state.current_temperature
 
@@ -169,19 +166,19 @@ class Thermostat(ZHASupportedFeaturesEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self._zha_state.target_temperature
 
     @property
     @override
-    def target_temperature_high(self) -> float | None:
+    def native_target_temperature_high(self) -> float | None:
         """Return the upper bound temperature we try to reach."""
         return self._zha_state.target_temperature_high
 
     @property
     @override
-    def target_temperature_low(self) -> float | None:
+    def native_target_temperature_low(self) -> float | None:
         """Return the lower bound temperature we try to reach."""
         return self._zha_state.target_temperature_low
 
@@ -223,9 +220,9 @@ class Thermostat(ZHASupportedFeaturesEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         await self.entity_data.entity.async_set_temperature(
-            target_temp_low=kwargs.get(ATTR_TARGET_TEMP_LOW),
-            target_temp_high=kwargs.get(ATTR_TARGET_TEMP_HIGH),
-            temperature=kwargs.get(ATTR_TEMPERATURE),
-            hvac_mode=kwargs.get(ATTR_HVAC_MODE),
+            target_temp_low=kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW),
+            target_temp_high=kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH),
+            temperature=kwargs.get(ClimateServiceArgument.TEMPERATURE),
+            hvac_mode=kwargs.get(ClimateServiceArgument.HVAC_MODE),
         )
         self.async_write_ha_state()

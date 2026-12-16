@@ -1,11 +1,13 @@
 """Test function in __init__.py."""
 
 from collections.abc import Callable
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from mysensors import BaseSyncGateway
 from mysensors.sensor import Sensor
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.mysensors import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -14,8 +16,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from tests.common import MockConfigEntry
-from tests.typing import WebSocketGenerator
+
+async def test_gateway_setup_failed(
+    hass: HomeAssistant, serial_entry: MockConfigEntry
+) -> None:
+    """Test setup fails when the gateway can't be set up."""
+    serial_entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.mysensors.setup_gateway", return_value=None):
+        await hass.config_entries.async_setup(serial_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert serial_entry.state is ConfigEntryState.SETUP_ERROR
+    assert serial_entry.reason == "Gateway setup failed"
 
 
 async def test_load_unload(
@@ -196,3 +209,116 @@ async def test_remove_config_entry_device_rejects_child_device(
         == "Failed to remove device entry, rejected by integration"
     )
     assert device_registry.async_get(child_device.id)
+
+
+async def test_remove_config_entry_device_entry_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    gps_sensor: Sensor,
+    integration: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test that removing a device fails when the config entry is not loaded."""
+    config_entry = integration
+    assert await async_setup_component(hass, "config", {})
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{config_entry.entry_id}-1"), config_entry.entry_id
+    )
+    assert device_entry
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device_entry.id)
+
+    assert not response["success"]
+    assert (
+        response["error"]["message"]
+        == "The gateway is not loaded. Reload the integration and try again"
+    )
+    assert device_registry.async_get(device_entry.id)
+
+
+STALE_DEVICE_IDENTIFIERS = pytest.mark.parametrize(
+    ("identifier_domain", "identifier_template"),
+    [
+        pytest.param(DOMAIN, "other_gateway_id-1", id="other_gateway"),
+        pytest.param(DOMAIN, "{entry_id}-not_a_node", id="invalid_node_id"),
+        pytest.param("other_domain", "{entry_id}-1", id="no_mysensors_identifier"),
+    ],
+)
+
+
+@STALE_DEVICE_IDENTIFIERS
+async def test_remove_config_entry_device_stale_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    gps_sensor: Sensor,
+    integration: MockConfigEntry,
+    gateway: BaseSyncGateway,
+    hass_ws_client: WebSocketGenerator,
+    identifier_domain: str,
+    identifier_template: str,
+) -> None:
+    """Test that a stale device is removed without touching the gateway."""
+    entity_id = "sensor.gps_sensor_1_1"
+    node_id = 1
+    config_entry = integration
+    assert await async_setup_component(hass, "config", {})
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={
+            (
+                identifier_domain,
+                identifier_template.format(entry_id=config_entry.entry_id),
+            )
+        },
+    )
+    assert node_id in gateway.sensors
+    assert hass.states.get(entity_id)
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(stale_device.id)
+    await hass.async_block_till_done()
+
+    assert response["success"]
+    assert not device_registry.async_get(stale_device.id)
+    assert node_id in gateway.sensors
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{config_entry.entry_id}-{node_id}"), config_entry.entry_id
+    )
+    assert hass.states.get(entity_id)
+
+
+@STALE_DEVICE_IDENTIFIERS
+async def test_remove_config_entry_device_stale_device_entry_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    integration: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    identifier_domain: str,
+    identifier_template: str,
+) -> None:
+    """Test that a stale device can be removed when the config entry is not loaded."""
+    config_entry = integration
+    assert await async_setup_component(hass, "config", {})
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={
+            (
+                identifier_domain,
+                identifier_template.format(entry_id=config_entry.entry_id),
+            )
+        },
+    )
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(stale_device.id)
+
+    assert response["success"]
+    assert not device_registry.async_get(stale_device.id)

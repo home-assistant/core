@@ -8,6 +8,7 @@ from aiohttp import web
 from aioimmich.assets.models import AssetType
 from aioimmich.exceptions import ImmichError, ImmichForbiddenError, ImmichNotFoundError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.immich.const import DOMAIN
 from homeassistant.components.immich.media_source import (
@@ -27,8 +28,6 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.aiohttp import MockRequest, MockStreamReaderChunked
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry
 
 
 async def test_get_media_source(hass: HomeAssistant) -> None:
@@ -555,6 +554,40 @@ async def test_browse_media_title_of_unknown_collection_item(
     assert len(root_media_source.children) == 0
 
 
+async def test_browse_media_person_without_name(
+    hass: HomeAssistant,
+    mock_immich: Mock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test browse_media shows people without a name with an empty title."""
+    assert await async_setup_component(hass, "media_source", {})
+
+    with patch("homeassistant.components.immich.PLATFORMS", []):
+        await setup_integration(hass, mock_config_entry)
+
+    person = mock_immich.people.async_get_person_by_id.return_value
+    person.name = None
+    mock_immich.people.async_get_all_people.return_value = [person]
+
+    source = await async_get_media_source(hass)
+
+    item = MediaSourceItem(hass, DOMAIN, f"{mock_config_entry.unique_id}|people", None)
+    root_media_source = await source.async_browse_media(item)
+
+    assert len(root_media_source.children) == 1
+    assert root_media_source.children[0].title == ""
+
+    item = MediaSourceItem(
+        hass,
+        DOMAIN,
+        f"{mock_config_entry.unique_id}|people|{person.person_id}",
+        None,
+    )
+    root_media_source = await source.async_browse_media(item)
+
+    assert root_media_source.title == ""
+
+
 async def test_media_view(
     hass: HomeAssistant,
     tmp_path: Path,
@@ -581,6 +614,15 @@ async def test_media_view(
             "e7ef5713-9dab-4bd4-b899-715b0ca4379e",
             "2e94c203-50aa-4ad2-8e29-56dd74e0eff4/thumbnail",
         )
+
+    # invalid asset size
+    with pytest.raises(web.HTTPNotFound):
+        await view.get(
+            request,
+            "e7ef5713-9dab-4bd4-b899-715b0ca4379e",
+            "2e94c203-50aa-4ad2-8e29-56dd74e0eff4/invalid/image/jpeg",
+        )
+    mock_immich.assets.async_view_asset.assert_not_called()
 
     # exception in async_view_asset()
     mock_immich.assets.async_view_asset.side_effect = ImmichError(
@@ -640,6 +682,9 @@ async def test_media_view(
             "2e94c203-50aa-4ad2-8e29-56dd74e0eff4/thumbnail/image/jpeg",
         )
         assert isinstance(result, web.Response)
+    mock_immich.assets.async_view_asset.assert_awaited_with(
+        "2e94c203-50aa-4ad2-8e29-56dd74e0eff4", "thumbnail", edited=True
+    )
     with patch.object(tempfile, "tempdir", tmp_path):
         result = await view.get(
             request,
@@ -856,4 +901,134 @@ async def test_search_media_errors(
                 hass, "immich", "e7ef5713-9dab-4bd4-b899-715b0ca4379e", None
             ),
             SearchMediaQuery(search_query="my search"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("identifier", "translation_key"),
+    [
+        pytest.param(None, "search_requires_account", id="root"),
+        pytest.param("unknown_unique_id", "account_not_loaded", id="unknown_account"),
+    ],
+)
+@pytest.mark.usefixtures("mock_immich")
+async def test_search_media_invalid_scope(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    identifier: str | None,
+    translation_key: str,
+) -> None:
+    """Test search_media outside of a loaded Immich account."""
+    assert await async_setup_component(hass, "media_source", {})
+
+    with patch("homeassistant.components.immich.PLATFORMS", []):
+        await setup_integration(hass, mock_config_entry)
+
+    source = await async_get_media_source(hass)
+
+    with pytest.raises(BrowseError) as exc_info:
+        await source.async_search_media(
+            MediaSourceItem(hass, DOMAIN, identifier, None),
+            SearchMediaQuery(search_query="my search"),
+        )
+    assert exc_info.value.translation_key == translation_key
+
+
+@pytest.mark.usefixtures("mock_immich")
+async def test_search_media_account_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test search_media on an unloaded Immich account."""
+    assert await async_setup_component(hass, "media_source", {})
+
+    with patch("homeassistant.components.immich.PLATFORMS", []):
+        await setup_integration(hass, mock_config_entry)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    source = await async_get_media_source(hass)
+
+    with pytest.raises(BrowseError) as exc_info:
+        await source.async_search_media(
+            MediaSourceItem(hass, DOMAIN, mock_config_entry.unique_id, None),
+            SearchMediaQuery(search_query="my search"),
+        )
+    assert exc_info.value.translation_key == "account_not_loaded"
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        pytest.param("unknown_unique_id", id="unknown_account"),
+        pytest.param("unloaded_unique_id", id="unloaded_account"),
+    ],
+)
+@pytest.mark.usefixtures("mock_immich")
+async def test_browse_media_account_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    identifier: str,
+) -> None:
+    """Test browse_media on an account that is not loaded."""
+    assert await async_setup_component(hass, "media_source", {})
+
+    with patch("homeassistant.components.immich.PLATFORMS", []):
+        await setup_integration(hass, mock_config_entry)
+    MockConfigEntry(domain=DOMAIN, unique_id="unloaded_unique_id").add_to_hass(hass)
+
+    source = await async_get_media_source(hass)
+
+    with pytest.raises(BrowseError) as exc_info:
+        await source.async_browse_media(MediaSourceItem(hass, DOMAIN, identifier, None))
+    assert exc_info.value.translation_key == "account_not_loaded"
+
+
+@pytest.mark.usefixtures("mock_immich")
+async def test_browse_media_only_account_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test browse_media on the only account after it is unloaded."""
+    assert await async_setup_component(hass, "media_source", {})
+
+    with patch("homeassistant.components.immich.PLATFORMS", []):
+        await setup_integration(hass, mock_config_entry)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    source = await async_get_media_source(hass)
+
+    with pytest.raises(BrowseError) as exc_info:
+        await source.async_browse_media(
+            MediaSourceItem(hass, DOMAIN, mock_config_entry.unique_id, None)
+        )
+    assert exc_info.value.translation_key == "account_not_loaded"
+
+
+@pytest.mark.parametrize(
+    "unique_id",
+    [
+        pytest.param("unknown_unique_id", id="unknown_account"),
+        pytest.param("unloaded_unique_id", id="unloaded_account"),
+    ],
+)
+@pytest.mark.usefixtures("mock_immich")
+async def test_media_view_account_not_loaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    unique_id: str,
+) -> None:
+    """Test ImmichMediaView on an account that is not loaded."""
+    assert await async_setup_component(hass, "media_source", {})
+
+    with patch("homeassistant.components.immich.PLATFORMS", []):
+        await setup_integration(hass, mock_config_entry)
+    MockConfigEntry(domain=DOMAIN, unique_id="unloaded_unique_id").add_to_hass(hass)
+
+    view = ImmichMediaView(hass)
+
+    with pytest.raises(web.HTTPNotFound):
+        await view.get(
+            MockRequest(b"", DOMAIN),
+            unique_id,
+            "2e94c203-50aa-4ad2-8e29-56dd74e0eff4/thumbnail/image/jpeg",
         )

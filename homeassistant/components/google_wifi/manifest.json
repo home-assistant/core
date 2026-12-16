@@ -1,8 +1,13 @@
 {
   "domain": "google_wifi",
   "name": "Google Wifi",
-  "codeowners": [],
+  "categories": ["computers_network.routers_network"],
+  "codeowners": ["@EReaso"],
+  "config_flow": true,
+  "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/google_wifi",
+  "integration_type": "hub",
   "iot_class": "local_polling",
-  "quality_scale": "legacy"
+  "quality_scale": "legacy",
+  "requirements": ["googlewifiapi==0.1.4"]
 }

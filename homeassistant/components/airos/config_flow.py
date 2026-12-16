@@ -19,6 +19,7 @@ from airos.exceptions import (
     AirOSListenerError,
     AirOSTLSCompatibilityError,
 )
+from airos.gigabeam import AirOSGigaBeam
 from airos.helpers import DetectDeviceData, async_get_firmware_data
 import probatio
 
@@ -61,7 +62,7 @@ from .helpers import build_legacy_context
 
 _LOGGER = logging.getLogger(__name__)
 
-AirOSDeviceDetect = AirOS8 | AirOS6
+AirOSDeviceDetect = AirOS8 | AirOS6 | AirOSGigaBeam
 
 # Discovery duration in seconds, airOS announces every 20 seconds
 DISCOVER_INTERVAL: int = 30
@@ -69,7 +70,7 @@ DISCOVER_INTERVAL: int = 30
 STEP_DISCOVERY_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_USERNAME, default=DEFAULT_USERNAME): str,
-        probatio.Required(CONF_PASSWORD): str,
+        probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
         probatio.Required(SECTION_ADDITIONAL_SETTINGS): section(
             probatio.Schema(
                 {
@@ -227,7 +228,7 @@ class AirOSConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(CONF_PASSWORD): TextSelector(
+                    probatio.Required(probatio.Secret(CONF_PASSWORD)): TextSelector(
                         TextSelectorConfig(
                             type=TextSelectorType.PASSWORD,
                             autocomplete="current-password",
@@ -259,7 +260,7 @@ class AirOSConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(CONF_PASSWORD): TextSelector(
+                    probatio.Required(probatio.Secret(CONF_PASSWORD)): TextSelector(
                         TextSelectorConfig(
                             type=TextSelectorType.PASSWORD,
                             autocomplete="current-password",

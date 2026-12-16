@@ -13,12 +13,12 @@ from tessie_api import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
+from homeassistant.const import PRECISION_HALVES, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -58,7 +58,7 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     _attr_precision = PRECISION_HALVES
     _attr_min_temp = 15
     _attr_max_temp = 28
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT_COOL, HVACMode.OFF]
     _attr_supported_features = (
         ClimateEntityFeature.TURN_ON
@@ -90,13 +90,13 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self.get("climate_state_inside_temp")
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self.get("climate_state_driver_temp_setting")
 
@@ -136,10 +136,10 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             await self.async_set_hvac_mode(mode)
 
-        if temp := kwargs.get(ATTR_TEMPERATURE):
+        if temp := kwargs.get(ClimateServiceArgument.TEMPERATURE):
             await self.run(set_temperature, temperature=temp)
             self.set(("climate_state_driver_temp_setting", temp))
 
@@ -172,7 +172,7 @@ class TessieClimateEntity(TessieEntity, ClimateEntity):
 class TessieCabinOverheatProtectionClimateEntity(TessieEntity, ClimateEntity):
     """Vehicle Cabin Overheat Protection."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.COOL]
     _attr_entity_registry_enabled_default = False
     _attr_supported_features = (

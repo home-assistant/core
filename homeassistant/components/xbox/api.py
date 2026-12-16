@@ -2,7 +2,7 @@
 
 from typing import override
 
-from httpx import AsyncClient, HTTPStatusError, RequestError
+from httpx2 import AsyncClient, HTTPStatusError, RequestError
 from pythonxbox.authentication.manager import AuthenticationManager
 from pythonxbox.authentication.models import OAuth2TokenResponse
 from pythonxbox.common.exceptions import AuthenticationException
@@ -30,7 +30,9 @@ class AsyncConfigEntryAuth(AuthenticationManager):
 
         if not self._oauth_session.valid_token:
             await self._oauth_session.async_ensure_token_valid()
-            self.oauth = self._get_oauth_token()
+
+        # A reauth can replace the token without the entry being reloaded
+        self.oauth = self._get_oauth_token()
 
         # This will skip the OAuth refresh and only refresh User and XSTS tokens
         try:

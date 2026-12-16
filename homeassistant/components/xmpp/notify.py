@@ -1,4 +1,4 @@
-"""Jabber (XMPP) notification service."""
+"""XMPP notification service."""
 
 from concurrent.futures import TimeoutError as FutTimeoutError
 from http import HTTPStatus
@@ -21,12 +21,10 @@ from slixmpp.plugins.xep_0363.http_upload import (
 from slixmpp.xmlstream.xmlstream import NotConnectedError
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_PASSWORD,
@@ -58,8 +56,10 @@ XEP_0363_TIMEOUT = 10
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
         probatio.Required(CONF_SENDER): cv.string,
-        probatio.Required(CONF_PASSWORD): cv.string,
-        probatio.Required(CONF_RECIPIENT): probatio.All(cv.ensure_list, [cv.string]),
+        probatio.Required(probatio.Secret(CONF_PASSWORD)): cv.string,
+        probatio.Required(CONF_RECIPIENT): probatio.All(
+            probatio.EnsureList(), [cv.string]
+        ),
         probatio.Optional(CONF_RESOURCE, default=DEFAULT_RESOURCE): cv.string,
         probatio.Optional(CONF_ROOM, default=""): cv.string,
         probatio.Optional(CONF_TLS, default=True): cv.boolean,
@@ -73,7 +73,7 @@ async def async_get_service(
     config: ConfigType,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> XmppNotificationService:
-    """Get the Jabber (XMPP) notification service."""
+    """Get the XMPP notification service."""
     return XmppNotificationService(
         config.get(CONF_SENDER),
         config.get(CONF_RESOURCE),
@@ -87,7 +87,7 @@ async def async_get_service(
 
 
 class XmppNotificationService(BaseNotificationService):
-    """Implement the notification service for Jabber (XMPP)."""
+    """Implement the notification service for XMPP."""
 
     def __init__(self, sender, resource, password, recipient, tls, verify, room, hass):
         """Initialize the service."""
@@ -103,10 +103,10 @@ class XmppNotificationService(BaseNotificationService):
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a user."""
-        title = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+        title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
         text = f"{title}: {message}" if title else message
-        targets = kwargs.get(ATTR_TARGET, self._recipients)
-        data = kwargs.get(ATTR_DATA)
+        targets = kwargs.get(NotifyServiceArgument.TARGET, self._recipients)
+        data = kwargs.get(NotifyServiceArgument.DATA)
         timeout = data.get(ATTR_TIMEOUT, XEP_0363_TIMEOUT) if data else None
 
         await async_send_message(
@@ -138,10 +138,10 @@ async def async_send_message(  # noqa: C901
     """Send a message over XMPP."""
 
     class SendNotificationBot(slixmpp.ClientXMPP):
-        """Service for sending Jabber (XMPP) messages."""
+        """Service for sending XMPP messages."""
 
         def __init__(self):
-            """Initialize the Jabber Bot."""
+            """Initialize the XMPP bot."""
             super().__init__(sender, password)
 
             self.loop = hass.loop
@@ -235,9 +235,9 @@ async def async_send_message(  # noqa: C901
                 _LOGGER.error("The server did not respond in time, %s", ex)
 
         async def upload_file(self, timeout=None):
-            """Upload file to Jabber server and return new URL.
+            """Upload file to XMPP server and return new URL.
 
-            upload a file with Jabber XEP_0363 from a remote URL or a local
+            upload a file with XMPP XEP_0363 from a remote URL or a local
             file path and return a URL of that file.
             """
             if data.get(ATTR_URL_TEMPLATE):

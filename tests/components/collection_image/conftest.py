@@ -1,10 +1,11 @@
-"""Fixtures for the Collection Image integration tests."""
+"""Fixtures for the Image Collection integration tests."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.collection_image.const import DOMAIN
 from homeassistant.components.media_player import BrowseError, BrowseMedia, MediaClass
@@ -24,8 +25,6 @@ from .const import (
 )
 from .helpers import directory, image
 
-from tests.common import MockConfigEntry
-
 
 @dataclass
 class MediaSourceState:
@@ -43,20 +42,25 @@ class MediaSourceMocks:
 
     config_flow_browse: AsyncMock
     image_browse: AsyncMock
+    diagnostics_browse: AsyncMock
     resolve: AsyncMock
+    diagnostics_resolve: AsyncMock
 
 
 @pytest.fixture
 def config_entry() -> MockConfigEntry:
-    """Return the default collection-image config entry."""
+    """Return the default Image Collection config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Random Image",
-        data={
-            "media": {
-                "media_content_id": MOCK_MEDIA_DIR_URI_1,
-                "media_content_type": "",
-            },
+        version=2,
+        options={
+            "media": [
+                {
+                    "media_content_id": MOCK_MEDIA_DIR_URI_1,
+                    "media_content_type": "",
+                }
+            ],
         },
     )
 
@@ -109,7 +113,7 @@ def media_source_state() -> MediaSourceState:
 def mock_media_source(
     media_source_state: MediaSourceState,
 ) -> Iterator[MediaSourceMocks]:
-    """Patch media-source calls made by the collection-image integration."""
+    """Patch media-source calls made by the Image Collection integration."""
 
     async def browse_side_effect(
         _hass: HomeAssistant,
@@ -148,16 +152,26 @@ def mock_media_source(
             new=AsyncMock(side_effect=browse_side_effect),
         ) as config_flow_browse,
         patch(
-            "homeassistant.components.collection_image.image.async_browse_media",
+            "homeassistant.components.collection_image.media.async_browse_media",
             new=AsyncMock(side_effect=browse_side_effect),
         ) as image_browse,
+        patch(
+            "homeassistant.components.collection_image.diagnostics.async_browse_media",
+            new=AsyncMock(side_effect=browse_side_effect),
+        ) as diagnostics_browse,
         patch(
             "homeassistant.components.collection_image.image.async_resolve_media",
             new=AsyncMock(side_effect=resolve_side_effect),
         ) as resolve,
+        patch(
+            "homeassistant.components.collection_image.diagnostics.async_resolve_media",
+            new=AsyncMock(side_effect=resolve_side_effect),
+        ) as diagnostics_resolve,
     ):
         yield MediaSourceMocks(
             config_flow_browse=config_flow_browse,
             image_browse=image_browse,
+            diagnostics_browse=diagnostics_browse,
             resolve=resolve,
+            diagnostics_resolve=diagnostics_resolve,
         )

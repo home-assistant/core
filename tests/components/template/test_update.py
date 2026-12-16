@@ -4,17 +4,23 @@ from enum import StrEnum
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    assert_setup_component,
+    mock_restore_cache_with_extra_data,
+)
+from pytest_homeassistant.plugins import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import template, update
 from homeassistant.components.template.update import DEFAULT_NAME, SCRIPT_FIELDS
+from homeassistant.components.update import UpdateService
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError
@@ -38,13 +44,6 @@ from .conftest import (
     setup_and_test_unique_id,
     setup_entity,
 )
-
-from tests.common import (
-    MockConfigEntry,
-    assert_setup_component,
-    mock_restore_cache_with_extra_data,
-)
-from tests.conftest import WebSocketGenerator
 
 TEST_INSTALLED_SENSOR = "sensor.installed_update"
 TEST_LATEST_SENSOR = "sensor.latest_update"
@@ -407,7 +406,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
 
     await hass.services.async_call(
         update.DOMAIN,
-        update.SERVICE_INSTALL,
+        UpdateService.INSTALL,
         {"entity_id": TEST_UPDATE.entity_id},
         blocking=True,
     )
@@ -424,7 +423,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             update.DOMAIN,
-            update.SERVICE_INSTALL,
+            UpdateService.INSTALL,
             {"entity_id": TEST_UPDATE.entity_id},
             blocking=True,
         )
@@ -447,7 +446,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
         (
             "picture",
             "{% if is_state('sensor.installed_update', 'on') %}something{% endif %}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "something",
         ),
         (
@@ -456,7 +455,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
                 "{% if is_state('sensor.installed_update', 'on') %}"
                 "mdi:something{% endif %}"
             ),
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:something",
         ),
     ],
@@ -503,7 +502,7 @@ async def test_entity_picture_uses_default(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_UPDATE.entity_id)
-    assert state.attributes[ATTR_ENTITY_PICTURE] == "foo.png"
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE] == "foo.png"
 
     state = hass.states.async_set(TEST_INSTALLED_SENSOR, STATE_OFF)
     await hass.async_block_till_done()
@@ -511,7 +510,7 @@ async def test_entity_picture_uses_default(hass: HomeAssistant) -> None:
     state = hass.states.get(TEST_UPDATE.entity_id)
 
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE]
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
         == "/api/brands/integration/template/icon.png"
     )
 
@@ -797,7 +796,7 @@ async def test_supported_features(
 
     await hass.services.async_call(
         update.DOMAIN,
-        update.SERVICE_INSTALL,
+        UpdateService.INSTALL,
         {"entity_id": TEST_UPDATE.entity_id, **action_data},
         blocking=True,
     )

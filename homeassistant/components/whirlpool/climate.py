@@ -14,9 +14,10 @@ from homeassistant.components.climate import (
     SWING_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -78,17 +79,17 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     )
     _attr_swing_modes = SUPPORTED_SWING_MODES
     _attr_target_temperature_step = SUPPORTED_TARGET_TEMPERATURE_STEP
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     @property
     @override
-    def current_temperature(self) -> float:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._appliance.get_current_temp()
 
     @property
     @override
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self._appliance.get_temp()
 
@@ -96,12 +97,12 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         AirConEntity._check_service_request(
-            await self._appliance.set_temp(kwargs.get(ATTR_TEMPERATURE))
+            await self._appliance.set_temp(kwargs[ClimateServiceArgument.TEMPERATURE])
         )
 
     @property
     @override
-    def current_humidity(self) -> int:
+    def current_humidity(self) -> int | None:
         """Return the current humidity."""
         return self._appliance.get_current_humidity()
 
@@ -112,7 +113,8 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
         if not self._appliance.get_power_on():
             return HVACMode.OFF
 
-        mode: AirconMode = self._appliance.get_mode()
+        if (mode := self._appliance.get_mode()) is None:
+            return None
         return AIRCON_MODE_MAP.get(mode)
 
     @override
@@ -135,7 +137,8 @@ class AirConEntity(WhirlpoolEntity, ClimateEntity):
     @override
     def fan_mode(self) -> str:
         """Return the fan setting."""
-        fanspeed = self._appliance.get_fanspeed()
+        if (fanspeed := self._appliance.get_fanspeed()) is None:
+            return FAN_OFF
         return AIRCON_FANSPEED_MAP.get(fanspeed, FAN_OFF)
 
     @override

@@ -43,7 +43,7 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
         probatio.Required(CONF_URL): TextSelector(
             config=TextSelectorConfig(type=TextSelectorType.URL)
         ),
-        probatio.Required(CONF_API_KEY): TextSelector(
+        probatio.Required(probatio.Secret(CONF_API_KEY)): TextSelector(
             config=TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
         probatio.Required(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): bool,
@@ -113,7 +113,7 @@ class ImmichConfigFlow(ConfigFlow, domain=DOMAIN):
                     await self.async_set_unique_id(my_user_info.user_id)
                     self._abort_if_unique_id_configured()
                     return self.async_create_entry(
-                        title=my_user_info.name,
+                        title=my_user_info.name or my_user_info.email,
                         data={
                             CONF_HOST: host,
                             CONF_PORT: port,
@@ -168,7 +168,9 @@ class ImmichConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=probatio.Schema({probatio.Required(CONF_API_KEY): str}),
+            data_schema=probatio.Schema(
+                {probatio.Required(probatio.Secret(CONF_API_KEY)): str}
+            ),
             description_placeholders={"name": self._name},
             errors=errors,
         )

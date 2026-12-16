@@ -9,9 +9,9 @@ import pyitachip2ir
 
 from homeassistant.components import remote
 from homeassistant.components.remote import (
-    ATTR_NUM_REPEATS,
     DEFAULT_NUM_REPEATS,
     PLATFORM_SCHEMA as REMOTE_PLATFORM_SCHEMA,
+    RemoteServiceArgument,
 )
 from homeassistant.const import (
     CONF_DEVICES,
@@ -46,9 +46,9 @@ PLATFORM_SCHEMA = REMOTE_PLATFORM_SCHEMA.extend(
     {
         probatio.Optional(CONF_MAC): cv.string,
         probatio.Required(CONF_HOST): cv.string,
-        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
+        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
         probatio.Required(CONF_DEVICES): probatio.All(
-            cv.ensure_list,
+            probatio.EnsureList(),
             [
                 {
                     probatio.Optional(CONF_NAME): cv.string,
@@ -56,7 +56,7 @@ PLATFORM_SCHEMA = REMOTE_PLATFORM_SCHEMA.extend(
                     probatio.Required(CONF_CONNADDR): cv.positive_int,
                     probatio.Optional(CONF_IR_COUNT): cv.positive_int,
                     probatio.Required(CONF_COMMANDS): probatio.All(
-                        cv.ensure_list,
+                        probatio.EnsureList(),
                         [
                             {
                                 probatio.Required(CONF_NAME): cv.string,
@@ -149,7 +149,7 @@ class ITachIP2IRRemote(remote.RemoteEntity):
     @override
     def send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a command to one device."""
-        num_repeats = kwargs.get(ATTR_NUM_REPEATS, DEFAULT_NUM_REPEATS)
+        num_repeats = kwargs.get(RemoteServiceArgument.NUM_REPEATS, DEFAULT_NUM_REPEATS)
         for single_command in command:
             self.itachip2ir.send(
                 self.name, single_command, self._ir_count * num_repeats

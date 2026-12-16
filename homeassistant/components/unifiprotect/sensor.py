@@ -2,21 +2,17 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from functools import partial
 import logging
 import operator
-from typing import Any, override
+from typing import Any, cast, override
 
 from uiprotect.data import (
     NVR,
-    Camera,
     Fob,
     FobAwayState,
-    Light,
     ModelType,
     ProtectAdoptableDeviceModel,
-    ProtectDeviceModel,
     Sensor,
 )
 from uiprotect.data.public_devices import PublicDeviceModel, SensorFeatureCapability
@@ -33,31 +29,25 @@ from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     Platform,
-    UnitOfDataRate,
-    UnitOfElectricPotential,
-    UnitOfInformation,
     UnitOfTemperature,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .data import ProtectData, ProtectDeviceType, UFPConfigEntry
 from .entity import (
     BaseProtectEntity,
-    EventEntityMixin,
     PermRequired,
     ProtectDeviceEntity,
     ProtectEntityDescription,
-    ProtectEventMixin,
-    ProtectFobEntity,
     ProtectNVREntity,
     T,
     async_all_device_entities,
     async_remove_unsupported_sense_entities,
 )
-from .utils import async_get_light_motion_current_public
 
 _LOGGER = logging.getLogger(__name__)
 OBJECT_TYPE_NONE = "none"
@@ -88,34 +78,11 @@ class ProtectSensorEntityDescription(
         return None if (v := getter(obj)) is None else round(v, precision)
 
 
-@dataclass(frozen=True, kw_only=True)
-class ProtectSensorEventEntityDescription(
-    ProtectEventMixin[T], SensorEntityDescription
-):
-    """Describes UniFi Protect Sensor entity."""
-
-
-def _get_uptime(obj: ProtectDeviceModel) -> datetime | None:
-    if obj.up_since is None:
-        return None
-
-    # up_since can vary slightly over time
-    # truncate to ensure no extra state_change events fire
-    return obj.up_since.replace(second=0, microsecond=0)
-
-
 def _get_nvr_recording_capacity(obj: NVR) -> int:
     if obj.storage_stats.capacity is None:
         return 0
 
     return int(obj.storage_stats.capacity.total_seconds())
-
-
-def _get_nvr_memory(obj: NVR) -> float | None:
-    memory = obj.system_info.memory
-    if memory.available is None or memory.total is None:
-        return None
-    return (1 - memory.available / memory.total) * 100
 
 
 def _get_alarm_sound(obj: Sensor) -> str:
@@ -131,36 +98,6 @@ def _get_alarm_sound(obj: Sensor) -> str:
 
 ALL_DEVICES_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
     ProtectSensorEntityDescription(
-        key="uptime",
-        translation_key="uptime",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        ufp_value_fn=_get_uptime,
-    ),
-    ProtectSensorEntityDescription(
-        key="ble_signal",
-        translation_key="bluetooth_signal_strength",
-        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value="bluetooth_connection_state.signal_strength",
-        ufp_required_field="bluetooth_connection_state.signal_strength",
-    ),
-    ProtectSensorEntityDescription(
-        key="phy_rate",
-        translation_key="link_speed",
-        device_class=SensorDeviceClass.DATA_RATE,
-        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value="wired_connection_state.phy_rate",
-        ufp_required_field="wired_connection_state.phy_rate",
-    ),
-    ProtectSensorEntityDescription(
         key="wifi_signal",
         translation_key="wifi_signal_strength",
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
@@ -174,74 +111,6 @@ ALL_DEVICES_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
 )
 
 CAMERA_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
-    ProtectSensorEntityDescription(
-        key="oldest_recording",
-        translation_key="oldest_recording",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        entity_registry_enabled_default=False,
-        ufp_value="stats.video.recording_start",
-    ),
-    ProtectSensorEntityDescription(
-        key="storage_used",
-        translation_key="storage_used",
-        native_unit_of_measurement=UnitOfInformation.BYTES,
-        device_class=SensorDeviceClass.DATA_SIZE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value="stats.storage.used",
-        suggested_unit_of_measurement=UnitOfInformation.MEGABYTES,
-        suggested_display_precision=2,
-    ),
-    ProtectSensorEntityDescription(
-        key="write_rate",
-        translation_key="disk_write_rate",
-        device_class=SensorDeviceClass.DATA_RATE,
-        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value="stats.storage.rate_per_second",
-        precision=2,
-        suggested_unit_of_measurement=UnitOfDataRate.MEGABYTES_PER_SECOND,
-        suggested_display_precision=2,
-    ),
-    ProtectSensorEntityDescription(
-        key="voltage",
-        device_class=SensorDeviceClass.VOLTAGE,
-        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value="voltage",
-        # no feature flag, but voltage will be null if device does not have
-        # voltage sensor (i.e. is not G4 Doorbell or not on 1.20.1+)
-        ufp_required_field="voltage",
-        precision=2,
-    ),
-    ProtectSensorEntityDescription(
-        key="doorbell_last_trip_time",
-        translation_key="last_doorbell_ring",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        ufp_required_field="feature_flags.is_doorbell",
-        ufp_value="last_ring",
-        entity_registry_enabled_default=False,
-    ),
-    ProtectSensorEntityDescription(
-        key="lens_type",
-        translation_key="lens_type",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_required_field="has_removable_lens",
-        ufp_value="feature_flags.lens_type",
-    ),
-    ProtectSensorEntityDescription(
-        key="mic_level",
-        translation_key="microphone_level",
-        native_unit_of_measurement=PERCENTAGE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_required_field="has_mic",
-        ufp_value="mic_volume",
-        ufp_enabled="feature_flags.has_mic",
-        ufp_perm=PermRequired.NO_WRITE,
-    ),
     ProtectSensorEntityDescription(
         key="recording_mode",
         translation_key="recording_mode",
@@ -258,47 +127,12 @@ CAMERA_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
         ufp_perm=PermRequired.NO_WRITE,
     ),
     ProtectSensorEntityDescription(
-        key="doorbell_text",
-        translation_key="doorbell_text",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_required_field="feature_flags.has_lcd_screen",
-        ufp_value="lcd_message.text",
-        ufp_perm=PermRequired.NO_WRITE,
-    ),
-    ProtectSensorEntityDescription(
         key="chime_type",
         translation_key="chime_type",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         ufp_required_field="feature_flags.has_chime",
         ufp_value="chime_type",
-    ),
-)
-
-CAMERA_DISABLED_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
-    ProtectSensorEntityDescription(
-        key="stats_rx",
-        translation_key="received_data",
-        native_unit_of_measurement=UnitOfInformation.BYTES,
-        device_class=SensorDeviceClass.DATA_SIZE,
-        entity_registry_enabled_default=False,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        ufp_value="stats.rx_bytes",
-        suggested_unit_of_measurement=UnitOfInformation.MEGABYTES,
-        suggested_display_precision=2,
-    ),
-    ProtectSensorEntityDescription(
-        key="stats_tx",
-        translation_key="transferred_data",
-        native_unit_of_measurement=UnitOfInformation.BYTES,
-        device_class=SensorDeviceClass.DATA_SIZE,
-        entity_registry_enabled_default=False,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        ufp_value="stats.tx_bytes",
-        suggested_unit_of_measurement=UnitOfInformation.MEGABYTES,
-        suggested_display_precision=2,
     ),
 )
 
@@ -370,39 +204,28 @@ SENSE_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
     ProtectSensorEntityDescription(
-        key="sensitivity",
-        translation_key="sensitivity",
+        key="signal_quality",
+        translation_key="signal_quality",
         native_unit_of_measurement=PERCENTAGE,
         entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_value="motion_settings.sensitivity",
-        ufp_capability=SensorFeatureCapability.MOTION,
-        ufp_perm=PermRequired.NO_WRITE,
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        ufp_public_value="wireless_connection_state.signal_state.signal_quality",
     ),
+    # Sensors connect over Bluetooth or SuperLink, which the public API does
+    # not tell apart, so the name stays generic.
     ProtectSensorEntityDescription(
-        key="mount_type",
-        translation_key="mount_type",
+        key="signal_strength",
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_value="mount_type",
-        ufp_capability=SensorFeatureCapability.OPEN,
-        ufp_perm=PermRequired.NO_WRITE,
-    ),
-    ProtectSensorEntityDescription(
-        key="paired_camera",
-        translation_key="paired_camera",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_value="camera.display_name",
-        ufp_perm=PermRequired.NO_WRITE,
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        ufp_public_value="wireless_connection_state.signal_state.signal_strength",
     ),
 )
 
 NVR_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
-    ProtectSensorEntityDescription(
-        key="uptime",
-        translation_key="uptime",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_value_fn=_get_uptime,
-    ),
     ProtectSensorEntityDescription(
         key="storage_utilization",
         translation_key="storage_utilization",
@@ -476,76 +299,12 @@ NVR_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
     ),
 )
 
-NVR_DISABLED_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
-    ProtectSensorEntityDescription(
-        key="cpu_utilization",
-        translation_key="cpu_utilization",
-        native_unit_of_measurement=PERCENTAGE,
-        entity_registry_enabled_default=False,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value="system_info.cpu.average_load",
-    ),
-    ProtectSensorEntityDescription(
-        key="cpu_temperature",
-        translation_key="cpu_temperature",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        entity_registry_enabled_default=False,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value="system_info.cpu.temperature",
-    ),
-    ProtectSensorEntityDescription[NVR](
-        key="memory_utilization",
-        translation_key="memory_utilization",
-        native_unit_of_measurement=PERCENTAGE,
-        entity_registry_enabled_default=False,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        state_class=SensorStateClass.MEASUREMENT,
-        ufp_value_fn=_get_nvr_memory,
-        precision=2,
-    ),
-)
-
 LIGHT_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
     ProtectSensorEntityDescription(
         key="motion_last_trip_time",
         translation_key="last_motion_detected",
         device_class=SensorDeviceClass.TIMESTAMP,
         ufp_public_value="last_motion_dt",
-        entity_registry_enabled_default=False,
-    ),
-    ProtectSensorEntityDescription(
-        key="sensitivity",
-        translation_key="motion_sensitivity",
-        native_unit_of_measurement=PERCENTAGE,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_public_value="light_device_settings.pir_sensitivity",
-        ufp_perm=PermRequired.NO_WRITE,
-    ),
-    ProtectSensorEntityDescription[Light](
-        key="light_motion",
-        translation_key="light_mode",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_public_value_fn=async_get_light_motion_current_public,
-        ufp_perm=PermRequired.NO_WRITE,
-    ),
-    ProtectSensorEntityDescription(
-        key="paired_camera",
-        translation_key="paired_camera",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        ufp_value="camera.display_name",
-        ufp_perm=PermRequired.NO_WRITE,
-    ),
-)
-
-MOTION_TRIP_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
-    ProtectSensorEntityDescription(
-        key="motion_last_trip_time",
-        translation_key="last_motion_detected",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        ufp_value="last_motion",
         entity_registry_enabled_default=False,
     ),
 )
@@ -578,7 +337,7 @@ VIEWER_SENSORS: tuple[ProtectSensorEntityDescription, ...] = (
 )
 
 _MODEL_DESCRIPTIONS: dict[ModelType, Sequence[ProtectEntityDescription]] = {
-    ModelType.CAMERA: CAMERA_SENSORS + CAMERA_DISABLED_SENSORS,
+    ModelType.CAMERA: CAMERA_SENSORS,
     ModelType.SENSOR: SENSE_SENSORS,
     ModelType.LIGHT: LIGHT_SENSORS,
     ModelType.CHIME: CHIME_SENSORS,
@@ -597,6 +356,13 @@ def _fob_signal_strength(fob: Fob) -> int | None:
     """Return the key fob Bluetooth signal strength, if it has been reported."""
     if (signal := fob.wireless_connection_state.signal_state) is not None:
         return signal.signal_strength
+    return None
+
+
+def _fob_signal_quality(fob: Fob) -> int | None:
+    """Return the key fob signal quality, if it has been reported."""
+    if (signal := fob.wireless_connection_state.signal_state) is not None:
+        return signal.signal_quality
     return None
 
 
@@ -638,6 +404,15 @@ FOB_SENSORS: tuple[ProtectFobSensorEntityDescription, ...] = (
         value_fn=_fob_signal_strength,
     ),
     ProtectFobSensorEntityDescription(
+        key="signal_quality",
+        translation_key="signal_quality",
+        native_unit_of_measurement=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_fob_signal_quality,
+    ),
+    ProtectFobSensorEntityDescription(
         key="status",
         translation_key="fob_status",
         device_class=SensorDeviceClass.ENUM,
@@ -648,27 +423,38 @@ FOB_SENSORS: tuple[ProtectFobSensorEntityDescription, ...] = (
 )
 
 
-class ProtectFobSensor(ProtectFobEntity, SensorEntity):
+class ProtectFobSensor(ProtectDeviceEntity, SensorEntity):
     """A sensor entity for a UniFi Protect key fob (Public API)."""
 
     entity_description: ProtectFobSensorEntityDescription
-    _fob_state_attrs = ("_attr_available", "_attr_native_value")
-
-    def __init__(
-        self,
-        data: ProtectData,
-        fob: Fob,
-        description: ProtectFobSensorEntityDescription,
-    ) -> None:
-        """Initialize the key fob sensor."""
-        self.entity_description = description
-        self._attr_unique_id = f"{fob.mac}_{description.key}"
-        super().__init__(data, fob)
+    _state_attrs = ("_attr_available", "_attr_native_value")
+    _ufp_uses_public = True
 
     @callback
     @override
-    def _async_update_from_fob(self, fob: Fob) -> None:
-        self._attr_native_value = self.entity_description.value_fn(fob)
+    def _async_update_device_from_protect(self, device: ProtectDeviceType) -> None:
+        super()._async_update_device_from_protect(device)
+        if (fob := self._ufp_public_obj) is not None:
+            self._attr_native_value = self.entity_description.value_fn(cast(Fob, fob))
+
+
+@callback
+def _async_public_entities(
+    data: ProtectData, device: PublicDeviceModel
+) -> list[Entity]:
+    """Return the sensors for one public device."""
+    if isinstance(device, Fob):
+        return [
+            ProtectFobSensor(data, device, description) for description in FOB_SENSORS
+        ]
+    return list(
+        async_all_device_entities(
+            data,
+            ProtectDeviceSensor,
+            model_descriptions=_MODEL_DESCRIPTIONS,
+            public_device=device,
+        )
+    )
 
 
 async def async_setup_entry(
@@ -681,81 +467,57 @@ async def async_setup_entry(
 
     @callback
     def _add_new_public_device(device: PublicDeviceModel) -> None:
-        if isinstance(device, Fob):
-            async_add_entities(
-                ProtectFobSensor(data, device, description)
-                for description in FOB_SENSORS
-            )
+        async_add_entities(_async_public_entities(data, device))
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, data.public_add_signal, _add_new_public_device)
     )
 
+    async_remove_unsupported_sense_entities(hass, Platform.SENSOR, data, SENSE_SENSORS)
+
+    entities: list[Entity] = []
     # The public bootstrap is primed only with an API key and supported NVR
     # firmware; without it there are no fobs to expose.
     api = data.api
     if api.has_public_bootstrap:
-        async_add_entities(
-            ProtectFobSensor(data, fob, description)
-            for fob in api.public_bootstrap.fobs.values()
-            for description in FOB_SENSORS
-        )
+        for fob in api.public_bootstrap.fobs.values():
+            entities.extend(_async_public_entities(data, fob))
 
-    # Everything below is driven by the private bootstrap, which public-only
-    # entries do not have.
     if api.is_public_only:
+        # The remaining sensors read the private bootstrap; the migrated ones
+        # are built from the public devices instead.
+        entities.extend(
+            async_all_device_entities(
+                data, ProtectDeviceSensor, model_descriptions=_MODEL_DESCRIPTIONS
+            )
+        )
+        async_add_entities(entities)
         return
-
-    async_remove_unsupported_sense_entities(hass, Platform.SENSOR, data, SENSE_SENSORS)
 
     @callback
     def _add_new_device(device: ProtectAdoptableDeviceModel) -> None:
-        entities = async_all_device_entities(
+        async_add_entities(
+            async_all_device_entities(
+                data,
+                ProtectDeviceSensor,
+                all_descs=ALL_DEVICES_SENSORS,
+                model_descriptions=_MODEL_DESCRIPTIONS,
+                ufp_device=device,
+            )
+        )
+
+    data.async_subscribe_adopt(_add_new_device)
+    entities.extend(
+        async_all_device_entities(
             data,
             ProtectDeviceSensor,
             all_descs=ALL_DEVICES_SENSORS,
             model_descriptions=_MODEL_DESCRIPTIONS,
-            ufp_device=device,
         )
-        # AiPort inherits from Camera but should not create camera-specific entities
-        if (
-            device.model is ModelType.CAMERA
-            and isinstance(device, Camera)
-            and device.is_adopted_by_us
-        ):
-            entities += _async_event_entities(data, ufp_device=device)
-        async_add_entities(entities)
-
-    data.async_subscribe_adopt(_add_new_device)
-    entities = async_all_device_entities(
-        data,
-        ProtectDeviceSensor,
-        all_descs=ALL_DEVICES_SENSORS,
-        model_descriptions=_MODEL_DESCRIPTIONS,
     )
-    entities += _async_event_entities(data)
-    entities += _async_nvr_entities(data)
+    entities.extend(_async_nvr_entities(data))
 
     async_add_entities(entities)
-
-
-@callback
-def _async_event_entities(
-    data: ProtectData,
-    ufp_device: Camera | None = None,
-) -> list[ProtectDeviceEntity]:
-    entities: list[ProtectDeviceEntity] = []
-    cameras = data.get_cameras() if ufp_device is None else [ufp_device]
-    for camera in cameras:
-        for description in MOTION_TRIP_SENSORS:
-            entities.append(ProtectDeviceSensor(data, camera, description))
-            _LOGGER.debug(
-                "Adding trip sensor entity %s for %s",
-                description.name,
-                camera.display_name,
-            )
-
-    return entities
 
 
 @callback
@@ -764,7 +526,7 @@ def _async_nvr_entities(
 ) -> list[BaseProtectEntity]:
     entities: list[BaseProtectEntity] = []
     device = data.api.bootstrap.nvr
-    for description in NVR_SENSORS + NVR_DISABLED_SENSORS:
+    for description in NVR_SENSORS:
         entities.append(ProtectNVRSensor(data, device, description))
         _LOGGER.debug("Adding NVR sensor entity %s", description.name)
 
@@ -777,6 +539,7 @@ class BaseProtectSensor(BaseProtectEntity, SensorEntity):
     entity_description: ProtectSensorEntityDescription
     _state_attrs = ("_attr_available", "_attr_native_value")
 
+    @callback
     @override
     def _async_update_device_from_protect(self, device: ProtectDeviceType) -> None:
         super()._async_update_device_from_protect(device)
@@ -791,14 +554,3 @@ class ProtectDeviceSensor(BaseProtectSensor, ProtectDeviceEntity):
 
 class ProtectNVRSensor(BaseProtectSensor, ProtectNVREntity):
     """A Ubiquiti UniFi Protect Sensor."""
-
-
-class ProtectEventSensor(EventEntityMixin, SensorEntity):
-    """A UniFi Protect Device Sensor with access tokens."""
-
-    entity_description: ProtectSensorEventEntityDescription
-    _state_attrs = (
-        "_attr_available",
-        "_attr_native_value",
-        "_attr_extra_state_attributes",
-    )

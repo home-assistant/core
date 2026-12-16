@@ -13,12 +13,12 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .common import async_setup_unit_entities, perform_action, unit_ids
 from .const import DOMAIN
-from .coordinator import MelCloudHomeConfigEntry, MelCloudHomeCoordinator
+from .coordinator import MelCloudHomeConfigEntry
 from .entity import MelCloudHomeATAUnitEntity, MelCloudHomeATWUnitEntity
 
 PARALLEL_UPDATES = 1
@@ -206,17 +206,6 @@ class ATANumber(MelCloudHomeATAUnitEntity, NumberEntity):
 
     entity_description: MelCloudHomeNumberEntityDescription[ATAUnit]
 
-    def __init__(
-        self,
-        coordinator: MelCloudHomeCoordinator,
-        entity_description: MelCloudHomeNumberEntityDescription[ATAUnit],
-        unit: ATAUnit,
-    ) -> None:
-        """Initialize the entity."""
-        super().__init__(coordinator, unit)
-        self.entity_description = entity_description
-        self._attr_unique_id = f"{unit.id}_{entity_description.key}"
-
     @property
     @override
     def available(self) -> bool:
@@ -235,7 +224,7 @@ class ATANumber(MelCloudHomeATAUnitEntity, NumberEntity):
         if self.entity_description.validate_fn and (
             error_key := self.entity_description.validate_fn(self.unit, value)
         ):
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key=error_key,
             )
@@ -252,17 +241,6 @@ class ATWNumber(MelCloudHomeATWUnitEntity, NumberEntity):
 
     entity_description: MelCloudHomeNumberEntityDescription[ATWUnit]
 
-    def __init__(
-        self,
-        coordinator: MelCloudHomeCoordinator,
-        entity_description: MelCloudHomeNumberEntityDescription[ATWUnit],
-        unit: ATWUnit,
-    ) -> None:
-        """Initialize the entity."""
-        super().__init__(coordinator, unit)
-        self.entity_description = entity_description
-        self._attr_unique_id = f"{unit.id}_{entity_description.key}"
-
     @property
     @override
     def available(self) -> bool:
@@ -281,7 +259,7 @@ class ATWNumber(MelCloudHomeATWUnitEntity, NumberEntity):
         if self.entity_description.validate_fn and (
             error_key := self.entity_description.validate_fn(self.unit, value)
         ):
-            raise HomeAssistantError(
+            raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key=error_key,
             )

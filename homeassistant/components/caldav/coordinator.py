@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, cast, override
 
 from caldav.calendarobjectresource import CalendarObjectResource
 from caldav.collection import Calendar
+from caldav.lib.error import DAVError
+from caldav.lib.http_sync import requests as caldav_requests
 
 from homeassistant.components.calendar import (
     CalendarEvent,
@@ -14,6 +16,7 @@ from homeassistant.components.calendar import (
     extract_offset,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -31,11 +34,9 @@ OFFSET = "!!"
 def _get_status(vevent: CalendarObjectResource) -> CalendarEventStatus | None:
     """Return the rfc5545 STATUS of a VEVENT, if a calendar entity reports it.
 
-    Anything outside the supported set is dropped rather than passed on, which
-    covers both the cancelled status a calendar entity does not report and the
-    iana-tokens and x-names that rfc5545 also permits here: reporting no status
-    at all is closer to the truth than reporting one the consumer cannot
-    interpret.
+    Cancelled events never reach this, they are filtered out before an event is
+    built. Anything else outside the supported set is dropped: rfc5545 also
+    permits iana-tokens and x-names here, which a consumer cannot interpret.
     """
     if (value := get_attr_value(vevent, "status")) is None:
         return None
@@ -44,6 +45,17 @@ def _get_status(vevent: CalendarObjectResource) -> CalendarEventStatus | None:
     except ValueError:
         _LOGGER.debug("Ignoring unsupported event status %s", value)
         return None
+
+
+def _is_cancelled(vevent: CalendarObjectResource) -> bool:
+    """Return whether a VEVENT has been called off.
+
+    rfc5545 keeps a cancelled event in the calendar rather than deleting it, so
+    a calendar has to be read to find out. A calendar entity does not return
+    such events.
+    """
+    value = get_attr_value(vevent, "status")
+    return value is not None and value.lower() == "cancelled"
 
 
 class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
@@ -78,7 +90,16 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
         """Get all events in a specific time frame."""
-        return await hass.async_add_executor_job(self._get_events, start_date, end_date)
+        try:
+            return await hass.async_add_executor_job(
+                self._get_events, start_date, end_date
+            )
+        except (
+            caldav_requests.exceptions.ConnectionError,
+            caldav_requests.exceptions.Timeout,
+            DAVError,
+        ) as err:
+            raise HomeAssistantError(f"CalDAV fetch error: {err}") from err
 
     def _get_events(
         self, start_date: datetime, end_date: datetime
@@ -101,6 +122,8 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
             vevent = event.vobject_instance.vevent
             if not self.is_matching(vevent, self.search):
                 continue
+            if _is_cancelled(vevent):
+                continue
             event_list.append(
                 CalendarEvent(
                     summary=get_attr_value(vevent, "summary") or "",
@@ -118,6 +141,9 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
                 )
             )
 
+        # Sort by timestamp, as datetimes in the same time zone are compared by
+        # wall time, which puts events in the wrong order when clocks fall back
+        event_list.sort(key=lambda event: event.start_datetime_local.timestamp())
         return event_list
 
     @override
@@ -196,6 +222,7 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
                     self.is_matching(vevent, self.search)
                     and (not self.is_all_day(vevent) or self.include_all_day)
                     and not self.is_over(vevent)
+                    and not _is_cancelled(vevent)
                 )
             ),
             None,

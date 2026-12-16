@@ -13,6 +13,7 @@ from airos.exceptions import (
     AirOSKeyDataMissingError,
     AirOSTLSCompatibilityError,
 )
+from airos.gigabeam import AirOSGigaBeam, is_gigabeam
 from airos.helpers import DetectDeviceData, async_get_firmware_data
 
 from homeassistant.const import (
@@ -58,7 +59,7 @@ _PLATFORMS: list[Platform] = [
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> None:
     """Set up Ubiquiti airOS from a config entry."""
     owns_session = False
     verify_ssl = entry.data[SECTION_ADDITIONAL_SETTINGS][CONF_VERIFY_SSL]
@@ -115,9 +116,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> boo
             translation_domain=DOMAIN, translation_key="unknown"
         ) from err
 
-    airos_class: type[AirOS8 | AirOS6] = (
+    airos_class: type[AirOS8 | AirOS6 | AirOSGigaBeam] = (
         AirOS8 if device_data["fw_major"] == 8 else AirOS6
     )
+    # GigaBeam runs its own firmware line (v1.x), detect it by model
+    if is_gigabeam(device_data["devmodel"]):
+        airos_class = AirOSGigaBeam
 
     airos_device = airos_class(**conn_data)
 
@@ -152,10 +156,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> boo
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
-    return True
 
-
-async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> None:
     """Migrate old config entry."""
 
     # 1.1 Migrate config_entry to add additional ssl settings
@@ -234,14 +236,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> b
             minor_version=new_minor_version,
         )
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> None:
     """Unload a config entry."""
-    unload_state = await hass.config_entries.async_unload_platforms(entry, _PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)
     # Clean up legacy session if needed
-    if unload_state and entry.runtime_data.owns_session:
+    if entry.runtime_data.owns_session:
         await entry.runtime_data.session.close()
-
-    return unload_state
