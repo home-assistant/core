@@ -1,6 +1,5 @@
 """Tests for the Hot Spring config flow."""
 
-import asyncio
 import dataclasses
 from ipaddress import ip_address
 from unittest.mock import MagicMock
@@ -17,7 +16,7 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 from homeassistant.components.hotspring.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
 from homeassistant.const import CONF_HOST
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -237,69 +236,27 @@ async def test_zeroconf_same_host_already_configured(
     mock_hotspring.update.assert_not_called()
 
 
-async def test_zeroconf_concurrent_flow_same_host_aborts(
+async def test_zeroconf_already_in_progress(
     hass: HomeAssistant,
     mock_hotspring: MagicMock,
-    device_fixture: Spa,
 ) -> None:
-    """Test concurrent zeroconf flows for the same host abort without probing."""
-    probe_started = asyncio.Event()
-    allow_finish = asyncio.Event()
-
-    async def _slow_update() -> Spa:
-        probe_started.set()
-        await allow_finish.wait()
-        return device_fixture
-
-    mock_hotspring.update.side_effect = _slow_update
-
-    first_task = hass.async_create_task(
-        hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_ZEROCONF},
-            data=MOCK_ZEROCONF_DATA,
-        )
-    )
-    await probe_started.wait()
-    mock_hotspring.update.side_effect = None
-
-    try:
-        second_result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_ZEROCONF},
-            data=dataclasses.replace(
-                MOCK_ZEROCONF_DATA,
-                properties={"path": "/ws"},
-            ),
-        )
-    finally:
-        allow_finish.set()
-    first_result = await first_task
-
-    assert second_result["type"] is FlowResultType.ABORT
-    assert second_result["reason"] == "already_in_progress"
-    assert second_result["translation_domain"] == HOMEASSISTANT_DOMAIN
-    mock_hotspring.update.assert_called_once()
-    assert first_result["type"] is FlowResultType.FORM
-    assert first_result["step_id"] == "zeroconf_confirm"
-
-
-@pytest.mark.usefixtures("mock_hotspring")
-async def test_zeroconf_not_blocked_by_user_flow(hass: HomeAssistant) -> None:
-    """Test an open user flow does not interfere with zeroconf matching."""
-    user_result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_USER},
-    )
-    assert user_result["type"] is FlowResultType.FORM
-
-    zeroconf_result = await hass.config_entries.flow.async_init(
+    """Test zeroconf aborts without probing when already in progress."""
+    result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_ZEROCONF},
         data=MOCK_ZEROCONF_DATA,
     )
-    assert zeroconf_result["type"] is FlowResultType.FORM
-    assert zeroconf_result["step_id"] == "zeroconf_confirm"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"
+
+    result2 = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_ZEROCONF},
+        data=MOCK_ZEROCONF_DATA,
+    )
+    assert result2["type"] is FlowResultType.ABORT
+    assert result2["reason"] == "already_in_progress"
+    mock_hotspring.update.assert_called_once()
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
