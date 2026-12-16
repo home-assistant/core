@@ -42,6 +42,7 @@ from .const import (
     Dop1OvenClass1ProgramId,
     Dop1SteamOvenProgramId,
     MieleAppliance,
+    OvenProgramId,
     PlatePowerStep,
     StateDryingStep,
     StateProgramType,
@@ -1246,12 +1247,14 @@ class MieleProgramIdSensor(MieleSensor):
     ) -> None:
         """Initialize the program sensor."""
         super().__init__(coordinator, device_id, description)
-        self._default_programs = PROGRAM_IDS.get(self.device.device_type)
         self._set_programs(self.device.raw["ident"].get("protocolVersion"))
 
     def _set_programs(self, version: int | None) -> None:
         """Build the state lookup and options from the same program IDs."""
         self._protocol_version = version
+        self._default_programs = PROGRAM_IDS.get(self.device.device_type)
+        if self.device.device_type == MieleAppliance.DIALOG_OVEN and version in (3, 4):
+            self._default_programs = OvenProgramId
         self._overrides = _get_program_overrides(self.device, version)
         programs = (
             self._default_programs.by_id() if self._default_programs is not None else {}

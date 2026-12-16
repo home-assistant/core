@@ -669,6 +669,9 @@ async def test_laundry_wash_scenario(
         pytest.param(12, "H6860-60BP", 2, 7, "fan_plus", id="legacy-oven"),
         pytest.param(12, "H 6260 B", 2, 7, "conventional_heat", id="class-1-oven"),
         pytest.param(12, "H7660BP", 4, 7, "auto_roast", id="new-oven"),
+        pytest.param(12, "H7660BP", 4, 465, "lasagne", id="oven-recipe"),
+        pytest.param(67, "DO7860", 4, 13, "fan_plus", id="dialog-shared"),
+        pytest.param(67, "DO7860", 4, 3031, "lasagne", id="dialog-recipe"),
         pytest.param(13, "H6800BMX", 2, 7, "bottom_heat", id="microwave-oven"),
         pytest.param(13, "H6800BMX", 2, 15, "browning", id="microwave-browning"),
         pytest.param(15, "DG6600", 2, 1, "steam_cooking", id="steam-oven"),
@@ -676,18 +679,29 @@ async def test_laundry_wash_scenario(
         pytest.param(31, "DGC 6860 D", 2, 3, "conventional_heat", id="combi-heat"),
         pytest.param(31, "DGC6400", 2, 1, "combination_mode", id="class-2-combi"),
         pytest.param(31, "DGC7460", 4, 2078, "potato_wedges", id="new-combi"),
+        pytest.param(
+            31, "DGC7460", 4, 3419, "prawns_and_green_beans", id="combi-recipe"
+        ),
         pytest.param(45, "DGM6800", 2, 2, "microwave", id="steam-microwave"),
         pytest.param(1, "WMG823", 2, 2, "cottons", id="legacy-washer"),
         pytest.param(1, "WWH860", 4, 2, "normal", id="new-washer"),
+        pytest.param(1, "WWH860", 4, 19, "drain_only", id="drain-only"),
+        pytest.param(1, "WWH860", 4, 20, "spin_only", id="spin-only"),
+        pytest.param(1, "WWH860", 4, 21, "drain_spin", id="drain-and-spin"),
+        pytest.param(24, "WTR870", 3, 255, "mobile_start", id="mobile-start"),
         pytest.param(24, "WTR870", 4, 61, "down_duvets", id="washer-dryer"),
         pytest.param(2, "TMV840WP", 2, 24, "cottons_hygiene", id="dryer-hygiene"),
         pytest.param(2, "TSL783WP", 4, 24, "steam_care", id="dryer-steam-care"),
         pytest.param(2, "TCR790WP", 4, 40, "minimum_iron_hygiene", id="dryer-iron"),
         pytest.param(7, "G6865-W", 2, 28, "eco", id="legacy-dishwasher"),
         pytest.param(7, "G6865-W", 2, 44, "glasses_warm", id="legacy-glasses"),
+        pytest.param(7, "G6865-W", 2, 29, "quick_wash_40_c", id="legacy-quick-wash"),
+        pytest.param(7, "G7310", 4, 29, "glasses", id="new-glasses"),
         pytest.param(7, "G7310", 4, 28, "intensive", id="new-dishwasher"),
         pytest.param(7, "G7196", 4, 216, "quick_intense", id="quick-intense"),
         pytest.param(17, "CM6160", 4, 24054, "japanese_tea", id="second-profile"),
+        pytest.param(17, "CM6160", 4, 24029, "japanese_tea_pot", id="tea-pot"),
+        pytest.param(17, "CM6160", 4, 24030, "coffee_pot", id="coffee-pot"),
     ],
 )
 async def test_program_by_appliance(
@@ -734,6 +748,7 @@ async def test_legacy_oven_program_options(
     options = state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
     assert "microwave" not in options
     assert "moisture_plus_fan_plus" in options  # ID 40 is reassigned, but 49 remains.
+    assert "prawns_and_green_beans" not in options
 
 
 @pytest.mark.parametrize("load_device_file", ["laundry.json"])
@@ -742,6 +757,11 @@ async def test_legacy_oven_program_options(
     [
         pytest.param({"protocolVersion": 4}, 2, "cottons", id="normal"),
         pytest.param({"protocolVersion": 4}, 6, "warm_air", id="time-dry"),
+        pytest.param({"protocolVersion": 4}, 10, "pre_ironing", id="pre-ironing"),
+        pytest.param({"protocolVersion": 3}, 38, "pre_ironing", id="smoothing"),
+        pytest.param(
+            {"protocolVersion": 2}, 100, "gentle_smoothing", id="legacy-smoothing"
+        ),
         pytest.param({"protocolVersion": 4}, 20, "large_pillows", id="pillows"),
         pytest.param({"protocolVersion": 4}, 60, "dry_fresh", id="dry-fresh"),
         pytest.param({"protocolVersion": 3}, 60, "dry_fresh", id="protocol-3"),
