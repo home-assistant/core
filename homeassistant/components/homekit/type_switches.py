@@ -45,6 +45,7 @@ from homeassistant.components.lawn_mower import (
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
 from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
     SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
@@ -145,6 +146,14 @@ SWITCH_TURN_OFF_SERVICES: dict[str, str] = {
     INPUT_BOOLEAN_DOMAIN: InputBooleanService.TURN_OFF,
     REMOTE_DOMAIN: RemoteService.TURN_OFF,
     SWITCH_DOMAIN: SwitchService.TURN_OFF,
+}
+
+SELECT_OPTION_SERVICES: dict[str, tuple[str, str]] = {
+    INPUT_SELECT_DOMAIN: (
+        InputSelectService.SELECT_OPTION,
+        InputSelectServiceArgument.OPTION,
+    ),
+    SELECT_DOMAIN: (SelectService.SELECT_OPTION, SelectServiceArgument.OPTION),
 }
 
 ACTIVATE_ONLY_RESET_SECONDS = 10
@@ -598,16 +607,12 @@ class SelectSwitch(HomeAccessory):
     def select_option(self, option: str) -> None:
         """Set option from HomeKit."""
         _LOGGER.debug("%s: Set option to %s", self.entity_id, option)
-        params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
-        if self.domain == INPUT_SELECT_DOMAIN:
-            service: InputSelectService | SelectService = (
-                InputSelectService.SELECT_OPTION
-            )
-            params[InputSelectServiceArgument.OPTION] = option
-        else:
-            service = SelectService.SELECT_OPTION
-            params[SelectServiceArgument.OPTION] = option
-        self.async_call_service(self.domain, service, params)
+        service, option_argument = SELECT_OPTION_SERVICES[self.domain]
+        self.async_call_service(
+            self.domain,
+            service,
+            {TargetKey.ENTITY_ID: self.entity_id, option_argument: option},
+        )
 
     @callback
     @override
