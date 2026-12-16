@@ -24,7 +24,7 @@
     }
   ],
   "categories": ["sensors.air_quality"],
-  "codeowners": ["@vincegio", "@LaStrada"],
+  "codeowners": ["@LaStrada"],
   "config_flow": true,
   "connectivity": ["bluetooth"],
   "dependencies": ["bluetooth_adapters"],
