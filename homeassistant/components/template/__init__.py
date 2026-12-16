@@ -10,7 +10,14 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.helper_integration import async_remove_helper_devices
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_ADDITIONAL_OPTIONS, CONF_MAX, CONF_MIN, CONF_STEP, DOMAIN
+from .const import (
+    CONF_ADDITIONAL_OPTIONS,
+    CONF_MAX,
+    CONF_MIN,
+    CONF_STEP,
+    DOMAIN,
+    TemplateService,
+)
 from .helpers import async_get_blueprints, process_config
 from .image_cache import async_prune_image_cache, async_remove_entry_image_cache
 from .repairs import async_update_deprecated_template_options_issues
@@ -20,6 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 __all__ = [
     "DOMAIN",
+    "TemplateService",
 ]
 
 

@@ -30,6 +30,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_PASSWORD: TEST_PASSWORD,
         },
         unique_id="USER-UUID",
+        minor_version=2,
     )
 
 
@@ -70,6 +71,7 @@ def mock_api() -> MagicMock:
     jf_api = create_autospec(API)
     jf_api.get_user_settings.return_value = load_json_fixture("get-user-settings.json")
     jf_api.sessions.return_value = load_json_fixture("sessions.json")
+    jf_api.get_sessions.return_value = []
 
     jf_api.artwork.side_effect = api_artwork_side_effect
     jf_api.audio_url.side_effect = api_audio_url_side_effect

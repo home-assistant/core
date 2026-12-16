@@ -2005,16 +2005,14 @@ async def test_port_link_speed_sensors(
     p2_reg_entry = entity_registry.async_get("sensor.mock_name_port_2_link_speed")
     assert p2_reg_entry.disabled_by == RegistryEntryDisabler.INTEGRATION
 
-    # Port with speed 0 should not create an entity
-    assert not entity_registry.async_get("sensor.mock_name_port_3_link_speed")
+    p3_reg_entry = entity_registry.async_get("sensor.mock_name_port_3_link_speed")
+    assert p3_reg_entry.disabled_by == RegistryEntryDisabler.INTEGRATION
 
     # Enable entity
-    entity_registry.async_update_entity(
-        entity_id="sensor.mock_name_port_1_link_speed", disabled_by=None
-    )
-    entity_registry.async_update_entity(
-        entity_id="sensor.mock_name_port_2_link_speed", disabled_by=None
-    )
+    for port in (1, 2, 3):
+        entity_registry.async_update_entity(
+            entity_id=f"sensor.mock_name_port_{port}_link_speed", disabled_by=None
+        )
     await hass.async_block_till_done()
 
     async_fire_time_changed(
@@ -2026,15 +2024,28 @@ async def test_port_link_speed_sensors(
     # Verify sensor state
     assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "1000"
     assert hass.states.get("sensor.mock_name_port_2_link_speed").state == "100"
+    assert hass.states.get("sensor.mock_name_port_3_link_speed").state == "0"
 
     # Verify state update
     device_1 = device_payload[0]
     device_1["port_table"][0]["speed"] = 100
+    device_1["port_table"][2]["up"] = True
+    device_1["port_table"][2]["speed"] = 1000
 
     mock_websocket_message(message=MessageKey.DEVICE, data=device_1)
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "100"
+    assert hass.states.get("sensor.mock_name_port_3_link_speed").state == "1000"
+
+    # Verify a port that loses its link keeps its entity
+    device_1["port_table"][0]["up"] = False
+    device_1["port_table"][0]["speed"] = 0
+
+    mock_websocket_message(message=MessageKey.DEVICE, data=device_1)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.mock_name_port_1_link_speed").state == "0"
 
 
 @pytest.mark.parametrize(
