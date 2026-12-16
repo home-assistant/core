@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 import aiohttp
 from aiohttp.hdrs import CONTENT_TYPE
 from async_upnp_client.client import UpnpService, UpnpStateVariable
-from async_upnp_client.exceptions import UpnpError
+from async_upnp_client.exceptions import UpnpActionError, UpnpError
 from wiim.consts import PlayingStatus as SDKPlayingStatus
 from wiim.exceptions import WiimDeviceException, WiimException, WiimRequestException
 from wiim.models import (
@@ -145,7 +145,9 @@ def media_player_exception_wrap[
         try:
             result = await func(self, *args, **kwargs)
         except (WiimDeviceException, WiimRequestException, WiimException) as err:
-            await self._async_handle_critical_error(err)
+            # A UPnP fault means the device answered and refused the command
+            if not isinstance(err.__cause__, UpnpActionError):
+                await self._async_handle_critical_error(err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_failed",

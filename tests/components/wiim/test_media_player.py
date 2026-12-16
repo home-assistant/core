@@ -8,7 +8,11 @@ import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
-from async_upnp_client.exceptions import UpnpError
+from async_upnp_client.exceptions import (
+    UpnpActionResponseError,
+    UpnpCommunicationError,
+    UpnpError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -1015,6 +1019,52 @@ async def test_command_error_uses_translation(
         "command": "async_media_play",
         "entity_id": MEDIA_PLAYER_ENTITY_ID,
     }
+
+
+@pytest.mark.parametrize(
+    ("cause", "expected_state"),
+    [
+        (
+            UpnpActionResponseError(
+                status=HTTPStatus.INTERNAL_SERVER_ERROR,
+                error_code=701,
+                error_desc="Transition not available",
+            ),
+            MediaPlayerState.IDLE,
+        ),
+        (UpnpCommunicationError("connection reset"), STATE_UNAVAILABLE),
+    ],
+    ids=["refused", "communication_error"],
+)
+async def test_command_refused_by_device_keeps_entity_available(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_wiim_device: MagicMock,
+    mock_wiim_controller: MagicMock,
+    cause: UpnpError,
+    expected_state: str,
+) -> None:
+    """Test a UPnP fault reply fails the command without marking the device offline."""
+    await setup_integration(hass, mock_config_entry)
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+    assert state.state == MediaPlayerState.IDLE
+
+    error = WiimDeviceException("UPnP action Pause failed")
+    error.__cause__ = cause
+    mock_wiim_device.async_pause.side_effect = error
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.MEDIA_PAUSE,
+            {TargetKey.ENTITY_ID: MEDIA_PLAYER_ENTITY_ID},
+            blocking=True,
+        )
+
+    state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
+    assert state is not None
+    assert state.state == expected_state
 
 
 async def test_repeat_and_shuffle_services_update_state_machine(
