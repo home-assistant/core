@@ -3,7 +3,7 @@
 import logging
 from unittest.mock import MagicMock
 
-from pyhik.constants import SENSOR_MAP
+from aiohikvision.shim.pyhik.constants import SENSOR_MAP
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion

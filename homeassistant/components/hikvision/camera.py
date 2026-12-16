@@ -2,7 +2,7 @@
 
 from typing import override
 
-from pyhik.hikvision import VideoChannel
+from aiohikvision.shim.pyhik.hikvision import VideoChannel
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import HomeAssistant

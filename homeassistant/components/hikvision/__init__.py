@@ -4,8 +4,12 @@ from dataclasses import dataclass, field
 import logging
 from xml.etree.ElementTree import ParseError
 
-from pyhik.constants import SENSOR_MAP
-from pyhik.hikvision import HikCamera, VideoChannel, get_video_channels
+from aiohikvision.shim.pyhik.constants import SENSOR_MAP
+from aiohikvision.shim.pyhik.hikvision import (
+    HikCamera,
+    VideoChannel,
+    get_video_channels,
+)
 import requests
 
 from homeassistant.config_entries import ConfigEntry
@@ -149,10 +153,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     async def _async_stop_stream(event: Event) -> None:
         await hass.async_add_executor_job(camera.disconnect)
 
-    # pyHik's stream thread is non-daemonic and publishes straight into hass, so
-    # it has to be joined before the event loop closes. Starting it yields, so
-    # the stop event may already have been fired by the time we get here, and
-    # listening for it now would never hear it.
+    # The stream's thread publishes straight into hass, so it has to be joined
+    # before the event loop closes. Starting it yields, so the stop event may
+    # already have been fired by the time we get here, and listening for it now
+    # would never hear it.
     if hass.is_stopping:
         await hass.async_add_executor_job(camera.disconnect)
         raise ConfigEntryNotReady("Home Assistant is stopping")

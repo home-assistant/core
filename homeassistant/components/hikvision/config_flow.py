@@ -3,8 +3,8 @@
 import logging
 from typing import Any, override
 
+from aiohikvision.shim.pyhik.hikvision import HikCamera
 import probatio
-from pyhik.hikvision import HikCamera
 import requests
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult

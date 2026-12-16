@@ -3,7 +3,7 @@
 import logging
 from typing import Any, override
 
-from pyhik.constants import SENSOR_MAP
+from aiohikvision.shim.pyhik.constants import SENSOR_MAP
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,

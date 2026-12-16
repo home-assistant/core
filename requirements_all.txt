@@ -313,6 +313,9 @@ aioharmony==1.0.10
 # homeassistant.components.hassio
 aiohasupervisor==0.11.0
 
+# homeassistant.components.hikvision
+aiohikvision[shim]==0.3.0b4
+
 # homeassistant.components.home_connect
 aiohomeconnect==0.43.0
 
@@ -2113,9 +2116,6 @@ pyElectra==2.5.0
 
 # homeassistant.components.emby
 pyEmby==1.11
-
-# homeassistant.components.hikvision
-pyHik==0.5.1
 
 # homeassistant.components.homee
 pyHomee==1.4.8
