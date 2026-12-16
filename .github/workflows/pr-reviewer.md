@@ -28,15 +28,15 @@ on:
   roles: all
 permissions:
   contents: read
-  actions: read
   pull-requests: read
   copilot-requests: write
 engine:
   id: copilot
   model: "claude-opus-5.5?effort=high"
-  # One agent run per pull request at a time. Newer runs wait instead of
-  # cancelling the running one. Every waiting run is kept: without the queue,
-  # GitHub keeps only the newest waiting one, which may be for an older commit.
+  # A manual dispatch run and an automatic run for the same pull request are in
+  # different workflow concurrency groups, so they take turns here, at the agent job.
+  # The later one can start before the earlier one posts its review, so it may not see
+  # that review and can repeat a full one.
   concurrency:
     group: "gh-aw-copilot-pr-reviewer-${{ needs.prepare.outputs.pr_number }}"
     queue: max
@@ -137,16 +137,14 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
           HEAD_SHA: ${{ steps.task.outputs.head_sha }}
         run: script/pr_reviewer/wait_for_copilot.py "${PR_NUMBER}" "${HEAD_SHA}"
+# One run per pull request at a time, so each run sees what the previous one posted.
+# The queue keeps the waiting runs: without it, GitHub keeps only the newest waiting
+# one, which may be for an older commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.id || inputs.pull_request_number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ inputs.pull_request_number || format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
+  queue: max
   job-discriminator: ${{ github.run_id }}
 steps:
-  - name: Wait for earlier runs to finish posting
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
-    run: script/pr_reviewer/wait_for_runs.py "${PR_NUMBER}"
   - name: Collect the pull request, its reviews and comments
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -246,5 +244,6 @@ When `task.review` is false, post nothing, call `noop` with a one-line reason, a
 
     completed-review: true
     model: <model>
+    commit: ${{ needs.prepare.outputs.head_sha }}
     </details>
     ```

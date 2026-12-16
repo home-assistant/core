@@ -105,17 +105,28 @@ async def test_static_capability_entity_is_disabled_by_default(
     assert hass.states.get(entity_id) is None
 
 
+@pytest.mark.parametrize(
+    "unique_id_suffix",
+    [
+        "ventilation_anforderung_abtauen",
+        "heat_pump_wp_niederdruck",
+        "heat_pump_wp_hochdruck",
+        "carbon_dioxide_co2_measurement",
+        "general_revisionstuer",
+    ],
+)
 async def test_dynamic_diagnostic_entity_is_enabled_by_default(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     mock_config_entry: MockConfigEntry,
+    unique_id_suffix: str,
 ) -> None:
     """Dynamic diagnostic states remain available for automations by default."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    unique_id = f"{mock_config_entry.entry_id}_ventilation_anforderung_abtauen"
+    unique_id = f"{mock_config_entry.entry_id}_{unique_id_suffix}"
     entity_id = entity_registry.async_get_entity_id(
         "binary_sensor", "aerosmart", unique_id
     )

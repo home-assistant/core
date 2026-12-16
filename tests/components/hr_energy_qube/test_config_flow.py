@@ -15,6 +15,7 @@ from homeassistant.components.hr_energy_qube.const import (
     DOMAIN,
     MDNS_LOOKUP_TIMEOUT,
 )
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF, ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -139,7 +140,7 @@ async def test_flow_link_settings_in_use(hass: HomeAssistant) -> None:
     )
     with patch(
         "homeassistant.components.hr_energy_qube.config_flow.async_get_temporary_unit",
-        side_effect=HomeAssistantError,
+        side_effect=ModbusDeviceInUseError,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "1.2.3.4"}
@@ -153,6 +154,24 @@ async def test_flow_link_settings_in_use(hass: HomeAssistant) -> None:
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_qube_client")
+async def test_flow_unrelated_error_is_not_cannot_connect(hass: HomeAssistant) -> None:
+    """Test only the dedicated error is reported as cannot_connect."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with (
+        patch(
+            "homeassistant.components.hr_energy_qube.config_flow.async_get_temporary_unit",
+            side_effect=HomeAssistantError("other"),
+        ),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "1.2.3.4"}
+        )
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
