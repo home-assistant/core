@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Mapping
 from contextlib import suppress
 from datetime import datetime, timedelta
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from neopool_modbus.decoders import get_machine_name, parse_version
 from neopool_modbus.exceptions import NeoPoolError
@@ -154,6 +154,8 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
         self._write_future = None
         token = self._pending_token
         pending = self._pending_value
+        if TYPE_CHECKING:
+            assert pending is not None
         task = self.coordinator.config_entry.async_create_background_task(
             self.hass,
             self._async_flush(future, pending, token),
@@ -168,15 +170,13 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
     async def _async_flush(
         self,
         future: asyncio.Future[Exception | None] | None,
-        pending: _T | None,
+        pending: _T,
         token: int,
     ) -> None:
         """Write the settled value, resolving the awaited coalesce future."""
         # False until a run reaches the end; the finally fails any earlier exit.
         resolved = False
         try:
-            if pending is None:  # pragma: no cover - timer fires only when queued
-                return
             async with self._flush_lock:
                 if self._abort_if_removing(future):
                     resolved = True
@@ -209,12 +209,6 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
                     self._clear_pending_if_current(token)
                     if future is not None and not future.done():
                         future.set_result(None)
-                    resolved = True
-                    return
-                if self._abort_if_removing(future):  # pragma: no cover
-                    # Removal cancels every tracked flush task, so a batch
-                    # waiting on the lock unwinds before it writes; this
-                    # post-write removal check is a defensive guard.
                     resolved = True
                     return
                 try:
