@@ -196,14 +196,15 @@ MIN_MAX_TEMP: dict[str, dict[str, str]] = {
     },
 }
 
-SERVICE_SET_TEMPERATURE: dict[str, str] = {
-    CLIMATE_DOMAIN: ClimateService.SET_TEMPERATURE,
-    WATER_HEATER_DOMAIN: WaterHeaterService.SET_TEMPERATURE,
-}
-
-SET_TEMPERATURE_FIELD: dict[str, str] = {
-    CLIMATE_DOMAIN: ClimateServiceArgument.TEMPERATURE,
-    WATER_HEATER_DOMAIN: WaterHeaterServiceArgument.TEMPERATURE,
+SERVICE_SET_TEMPERATURE: dict[str, tuple[str, str]] = {
+    CLIMATE_DOMAIN: (
+        ClimateService.SET_TEMPERATURE,
+        ClimateServiceArgument.TEMPERATURE,
+    ),
+    WATER_HEATER_DOMAIN: (
+        WaterHeaterService.SET_TEMPERATURE,
+        WaterHeaterServiceArgument.TEMPERATURE,
+    ),
 }
 
 # Groups are switched through the homeassistant domain
@@ -1087,6 +1088,7 @@ async def async_api_set_target_temp(
     """Process a set target temperature request."""
     entity = directive.entity
     domain = entity.domain
+    service, temperature_field = SERVICE_SET_TEMPERATURE[domain]
 
     min_temp = entity.attributes[MIN_MAX_TEMP[domain]["min_temp"]]
     max_temp = entity.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP]
@@ -1100,7 +1102,7 @@ async def async_api_set_target_temp(
         temp = temperature_from_object(payload["targetSetpoint"], unit)
         if temp < min_temp or temp > max_temp:
             raise AlexaTempRangeError(unit, temp, min_temp, max_temp)
-        data[SET_TEMPERATURE_FIELD[domain]] = temp
+        data[temperature_field] = temp
         response.add_context_property(
             {
                 "name": "targetSetpoint",
@@ -1133,8 +1135,6 @@ async def async_api_set_target_temp(
             }
         )
 
-    service = SERVICE_SET_TEMPERATURE[domain]
-
     await _async_call_service(
         hass,
         directive,
@@ -1159,6 +1159,7 @@ async def async_api_adjust_target_temp(
     data: dict[str, Any]
     entity = directive.entity
     domain = entity.domain
+    service, temperature_field = SERVICE_SET_TEMPERATURE[domain]
     min_temp = entity.attributes[MIN_MAX_TEMP[domain]["min_temp"]]
     max_temp = entity.attributes[MIN_MAX_TEMP[domain]["max_temp"]]
     unit = entity.attributes[ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT]
@@ -1220,7 +1221,7 @@ async def async_api_adjust_target_temp(
 
         data = {
             TargetKey.ENTITY_ID: entity.entity_id,
-            SET_TEMPERATURE_FIELD[domain]: target_temp,
+            temperature_field: target_temp,
         }
         response.add_context_property(
             {
@@ -1229,8 +1230,6 @@ async def async_api_adjust_target_temp(
                 "value": {"value": target_temp, "scale": API_TEMP_UNITS[unit]},
             }
         )
-
-    service = SERVICE_SET_TEMPERATURE[domain]
 
     await _async_call_service(
         hass,
