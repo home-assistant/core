@@ -392,6 +392,7 @@ async def test_reconfigure_keeps_the_fields_left_out(hass: HomeAssistant) -> Non
         domain=DOMAIN,
         data={**MOCK_ENTRY_DATA, CONF_BAUDRATE: 19200, CONF_UNIT_ID: 2},
         options=MOCK_ENTRY_OPTIONS,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
     connection = MockModbusConnection()
