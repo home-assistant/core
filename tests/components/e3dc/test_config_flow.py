@@ -131,7 +131,7 @@ async def test_user_step_success(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        pytest.param(ModbusDeviceInUseError("in use"), "cannot_connect", id="in_use"),
+        pytest.param(ModbusDeviceInUseError("in use"), "device_in_use", id="in_use"),
         # Only the dedicated error stands for an address in use
         pytest.param(HomeAssistantError("other"), "unknown", id="unrelated_error"),
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),

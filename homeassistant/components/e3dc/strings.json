@@ -11,6 +11,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This address is already in use by another integration with different Modbus link settings.",
       "no_serial_number": "The power station answered, but reports no serial number.",
       "not_e3dc": "The device answered, but it is not an E3/DC power station in E3/DC protocol mode. Set the Modbus protocol to E3DC in the power station's Smart Home menu.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
