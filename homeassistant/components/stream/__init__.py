@@ -432,7 +432,7 @@ class Stream:
                 if (
                     not self.dynamic_stream_settings.preload_stream
                     or fmt == RECORDER_PROVIDER
-                ) and fmt in self._outputs:
+                ) and self._outputs.get(fmt) is provider:
                     await self.remove_provider(self._outputs[fmt])
                 self.check_idle()
 
