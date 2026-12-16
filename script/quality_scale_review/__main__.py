@@ -42,18 +42,22 @@ def decide_skip(
     towards the size limits.
     """
     # A longer file list is truncated, so it can miss a domain.
-    truncated = pr.changed_files > MAX_LISTED_FILES
-    if not domains and not truncated:
+    if pr.changed_files > MAX_LISTED_FILES:
+        return SkipDecision(
+            skip=True,
+            too_long=True,
+            reason=(
+                f"changes {pr.changed_files} files, more than the "
+                f"{MAX_LISTED_FILES} files the GitHub API lists"
+            ),
+        )
+    if not domains:
         return SkipDecision(
             skip=True,
             too_long=False,
             reason="touches no integration with a quality_scale.yaml",
         )
-    if (
-        truncated
-        or pr.reviewed_lines > max_changed_lines
-        or pr.reviewed_files > max_changed_files
-    ):
+    if pr.reviewed_lines > max_changed_lines or pr.reviewed_files > max_changed_files:
         return SkipDecision(
             skip=True,
             too_long=True,

@@ -155,6 +155,25 @@ def test_pull_request_without_a_domain(
     assert (decision.skip, decision.too_long) == (True, too_long)
 
 
+def test_reason_for_a_truncated_file_list() -> None:
+    """The API file cap, not the size limits, is the reason for a truncated list."""
+    decision = decide_skip(
+        _pull_request(
+            MAX_LISTED_FILES + 1,
+            0,
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES,
+            MAX_LISTED_FILES,
+        ),
+        ["peblar"],
+    )
+    assert (decision.skip, decision.too_long, decision.reason) == (
+        True,
+        True,
+        "changes 3001 files, more than the 3000 files the GitHub API lists",
+    )
+
+
 @pytest.mark.usefixtures("stub_github")
 def test_writes_the_full_artifact_for_a_reviewed_pull_request(tmp_path: Path) -> None:
     """A reviewed pull request ships the diff and the rules alongside its data."""
