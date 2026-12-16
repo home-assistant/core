@@ -96,7 +96,7 @@ async def test_sensor_update(
     assert hass.states.get("sensor.home_temperature").state == "22.5"
 
 
-@pytest.mark.parametrize("data_value", ["NaN", "INF", "-inf"])
+@pytest.mark.parametrize("data_value", ["", "NaN", "INF", "-inf"])
 async def test_sensor_invalid_value(
     hass: HomeAssistant,
     config_entry_factory: ConfigEntryFactoryType,
