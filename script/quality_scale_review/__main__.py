@@ -11,6 +11,8 @@ from .models import PullRequest, Results
 
 MAX_CHANGED_LINES = 4000
 MAX_CHANGED_FILES = 50
+# The pull request files endpoint lists at most this many files.
+MAX_LISTED_FILES = 3000
 
 
 @dataclass(slots=True, frozen=True)
@@ -18,7 +20,7 @@ class SkipDecision:
     """Whether to skip the review, and why.
 
     `reason` continues the sentence "this pull request ..." in the comment the
-    agentic stage posts on a pull request that is too long to review.
+    agentic stage posts on a skipped pull request.
     """
 
     skip: bool
@@ -35,11 +37,21 @@ def decide_skip(
 ) -> SkipDecision:
     """Decide whether this pull request is reviewed.
 
-    It is skipped when it is too large to review reliably, or when it touches
-    no integration that declares a quality scale. Test snapshots do not count
+    It is skipped when it touches no integration that declares a quality scale,
+    or when it is too large to review reliably. Test snapshots do not count
     towards the size limits.
     """
-    if pr.reviewed_lines > max_changed_lines or pr.reviewed_files > max_changed_files:
+    too_long = (
+        pr.reviewed_lines > max_changed_lines or pr.reviewed_files > max_changed_files
+    )
+    # A longer file list is truncated, so it can miss a domain.
+    if not domains and not (too_long and pr.changed_files > MAX_LISTED_FILES):
+        return SkipDecision(
+            skip=True,
+            too_long=False,
+            reason="touches no integration with a quality_scale.yaml",
+        )
+    if too_long:
         return SkipDecision(
             skip=True,
             too_long=True,
@@ -49,12 +61,6 @@ def decide_skip(
                 f"above the limit of {max_changed_lines} lines "
                 f"and {max_changed_files} files"
             ),
-        )
-    if not domains:
-        return SkipDecision(
-            skip=True,
-            too_long=False,
-            reason="touches no integration with a quality_scale.yaml",
         )
     return SkipDecision(skip=False, too_long=False, reason="")
 

@@ -10,6 +10,7 @@ from script.quality_scale_review import __main__, github_api, integrations, rule
 from script.quality_scale_review.__main__ import (
     MAX_CHANGED_FILES,
     MAX_CHANGED_LINES,
+    MAX_LISTED_FILES,
     decide_skip,
 )
 from script.quality_scale_review.models import PullRequest, RuleDoc
@@ -128,10 +129,17 @@ def test_limits_can_be_overridden() -> None:
     assert decision.too_long is True
 
 
-def test_the_size_limit_wins_over_the_missing_domain() -> None:
-    """A too long pull request is reported as too long, not as out of scope."""
-    decision = decide_skip(_pull_request(MAX_CHANGED_LINES + 1, 0, 1), [])
-    assert decision.too_long is True
+@pytest.mark.parametrize(
+    ("files", "too_long"),
+    [
+        pytest.param(1, False, id="complete-file-list"),
+        pytest.param(MAX_LISTED_FILES + 1, True, id="truncated-file-list"),
+    ],
+)
+def test_too_long_pull_request_without_a_domain(files: int, too_long: bool) -> None:
+    """It is out of scope, unless its truncated file list can miss a domain."""
+    decision = decide_skip(_pull_request(MAX_CHANGED_LINES + 1, 0, files), [])
+    assert (decision.skip, decision.too_long) == (True, too_long)
 
 
 @pytest.mark.usefixtures("stub_github")
