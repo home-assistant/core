@@ -44,7 +44,7 @@ async def async_migrate_entry(
 ) -> None:
     """Migrate a config entry to version 2."""
     if entry.version == 1:
-        # Version 1 was a single entry for every lamp. Turning it into the
+        # Version 1 was a single entry for the integration. Turning it into the
         # entry of one lamp needs that lamp to answer a scan, so that happens
         # during setup; the version only keeps older releases from loading
         # version 2 entries.
