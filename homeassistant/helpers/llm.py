@@ -350,7 +350,11 @@ class API(ABC):
 
 @dataclass(slots=True, kw_only=True)
 class StaticAPI(API):
-    """An API with a prompt and tools that do not depend on the LLM context."""
+    """An API with a prompt and tools that do not depend on the LLM context.
+
+    Tool names are prefixed with the API ID, as in "<api_id>__<tool_name>",
+    unless they already are. The prompt has to use the prefixed names.
+    """
 
     api_prompt: str
     tools: list[Tool]
@@ -358,11 +362,18 @@ class StaticAPI(API):
     @override
     async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:
         """Return the instance of the API."""
+        namespace = unicode_slug.slugify(self.id)
+        prefix = f"{namespace}__"
         return APIInstance(
             api=self,
             api_prompt=self.api_prompt,
             llm_context=llm_context,
-            tools=self.tools,
+            tools=[
+                tool
+                if tool.name.startswith(prefix)
+                else NamespacedTool(namespace, tool)
+                for tool in self.tools
+            ],
         )
 
 

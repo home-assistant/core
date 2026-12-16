@@ -145,7 +145,9 @@ async def test_llm_api_registered_after_setup(
     await knx.setup_integration()
 
     instance = await _api_instance(hass, hass_admin_user)
-    assert {tool.name for tool in instance.tools} == _EXPECTED_TOOLS
+    assert {tool.name for tool in instance.tools} == {
+        f"knx__{name}" for name in _EXPECTED_TOOLS
+    }
 
     await hass.config_entries.async_unload(knx.mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -212,7 +214,7 @@ async def test_tools_declare_their_safety_hints(
     await knx.setup_integration()
     instance = await _api_instance(hass, hass_admin_user)
 
-    tool = _tool(instance.tools, tool_name)
+    tool = _tool(instance.tools, f"knx__{tool_name}")
     assert tool.integration == "knx"
     assert tool.title  # forwarded by the MCP server as the display name
     assert tool.annotations == llm.ToolAnnotations(
@@ -462,7 +464,7 @@ async def test_describe_dpt_tool_call(
 
     result = (
         await instance.async_call_tool(
-            llm.ToolInput(tool_name="describe_dpt", tool_args={"dpt": "9.001"})
+            llm.ToolInput(tool_name="knx__describe_dpt", tool_args={"dpt": "9.001"})
         )
     ).data
     assert result["found"] is True
@@ -487,7 +489,7 @@ async def test_query_telegrams_tool_call(
         instance = await _api_instance(hass, hass_admin_user)
         result = (
             await instance.async_call_tool(
-                llm.ToolInput(tool_name="query_telegrams", tool_args={"limit": 5})
+                llm.ToolInput(tool_name="knx__query_telegrams", tool_args={"limit": 5})
             )
         ).data
 
@@ -528,7 +530,7 @@ async def test_project_tool_without_project_raises(
 
     with pytest.raises(HomeAssistantError, match="No ETS project is loaded") as err:
         await instance.async_call_tool(
-            llm.ToolInput(tool_name="get_project_info", tool_args={})
+            llm.ToolInput(tool_name="knx__get_project_info", tool_args={})
         )
     assert err.value.translation_key == "llm_no_project_loaded"
 
@@ -542,7 +544,7 @@ async def test_bus_write_tool_call_reaches_the_bus(
 
     result = await instance.async_call_tool(
         llm.ToolInput(
-            tool_name="send_group_value_write",
+            tool_name="knx__send_group_value_write",
             tool_args={
                 "group_address": "1/2/3",
                 "value": 21.5,
@@ -585,7 +587,7 @@ async def test_library_errors_become_translated_tool_errors(
 
     with pytest.raises(HomeAssistantError) as err:
         await instance.async_call_tool(
-            llm.ToolInput(tool_name=tool_name, tool_args=tool_args)
+            llm.ToolInput(tool_name=f"knx__{tool_name}", tool_args=tool_args)
         )
     assert err.value.translation_key == "llm_tool_failed"
 
@@ -1122,7 +1124,7 @@ async def _call_api(
     """Call a tool of the registered KNX API."""
     instance = await _api_instance(hass, admin_user)
     result = await instance.async_call_tool(
-        llm.ToolInput(tool_name=name, tool_args=args)
+        llm.ToolInput(tool_name=f"knx__{name}", tool_args=args)
     )
     return result.data
 

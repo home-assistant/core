@@ -54,14 +54,15 @@ API_PROMPT = (
     'reads and writes. Address formats: group addresses like "1/2/3", individual '
     'device addresses like "1.1.5", DPTs like "9.001". A space_id names a '
     "building, floor or room of the ETS project - not a Home Assistant area: "
-    "find it with list_spaces, resolve it with describe_space.\n"
+    "find it with knx__list_spaces, resolve it with knx__describe_space.\n"
     "Tools to create KNX entities in Home Assistant: start from "
-    "list_entity_suggestions and pass a suggestion id to create_entity, or look "
-    "up the options of a platform with get_entity_schema and the group addresses "
-    "in the ETS project. Use validate_entity to check a configuration without "
-    "creating anything. Entities can be grouped in a device made by create_device. "
-    "Entities created this way are listed by list_entities; update_entity "
-    "replaces the configuration get_entity_config returns."
+    "knx__list_entity_suggestions and pass a suggestion id to "
+    "knx__create_entity, or look up the options of a platform with "
+    "knx__get_entity_schema and the group addresses in the ETS project. Use "
+    "knx__validate_entity to check a configuration without creating anything. "
+    "Entities can be grouped in a device made by knx__create_device. Entities "
+    "created this way are listed by knx__list_entities; knx__update_entity "
+    "replaces the configuration knx__get_entity_config returns."
 )
 
 
@@ -827,14 +828,14 @@ _ENTITY_MARKERS: dict[Any, Any] = {
     probatio.Optional(
         "suggestion_id",
         description=(
-            "Id of a suggestion from list_entity_suggestions to take the platform "
+            "Id of a suggestion from knx__list_entity_suggestions to take the platform "
             "and `knx` options from."
         ),
     ): str,
     probatio.Optional(
         "entity",
         description=(
-            "Common entity options: `name`, `device_info` (from create_device; "
+            "Common entity options: `name`, `device_info` (from knx__create_device; "
             "an entity without a name is the main entity of its device) and "
             '`entity_category` ("config" or "diagnostic"). A name or a device is '
             "required; a suggestion without either uses its suggested name."
@@ -843,7 +844,7 @@ _ENTITY_MARKERS: dict[Any, Any] = {
     probatio.Optional(
         "knx",
         description=(
-            "Platform options as described by get_entity_schema. A group address "
+            "Platform options as described by knx__get_entity_schema. A group address "
             'option is an object like {"write": "1/2/3", "state": "1/2/4", '
             '"passive": [], "dpt": "9.001"} - `dpt` only where the schema lists '
             "DPTs to choose from. Options given next to a suggestion replace "
@@ -985,7 +986,7 @@ def _tool_specs() -> list[_ToolSpec]:
                     probatio.Required(
                         "channel_identifier",
                         description=(
-                            'Channel identifier from list_channels, e.g. "CH-1".'
+                            'Channel identifier from knx__list_channels, e.g. "CH-1".'
                         ),
                     ): str,
                 }
@@ -1188,7 +1189,7 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "list_entities",
             "List configured entities",
-            "KNX entities created from the UI or by create_entity, with the "
+            "KNX entities created from the UI or by knx__create_entity, with the "
             "group addresses they use and the device they belong to. Entities "
             "configured in YAML are not included.",
             probatio.Schema(
@@ -1207,7 +1208,7 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "get_entity_config",
             "Entity configuration",
-            "The stored configuration of an entity from list_entities: its "
+            "The stored configuration of an entity from knx__list_entities: its "
             "platform and the `entity` and `knx` options.",
             probatio.Schema(
                 {
@@ -1267,9 +1268,9 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "update_entity",
             "Update an entity",
-            "Replace the configuration of an entity from list_entities. Options "
+            "Replace the configuration of an entity from knx__list_entities. Options "
             "left out are reset to their defaults, so start from "
-            "get_entity_config. The platform can not be changed. Returns the "
+            "knx__get_entity_config. The platform can not be changed. Returns the "
             "invalid options if the configuration is not valid.",
             probatio.Schema(
                 {
@@ -1287,7 +1288,7 @@ def _tool_specs() -> list[_ToolSpec]:
                     probatio.Required(
                         "knx",
                         description=(
-                            "Platform options as described by get_entity_schema."
+                            "Platform options as described by knx__get_entity_schema."
                         ),
                     ): dict,
                 }
@@ -1298,7 +1299,7 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "delete_entity",
             "Delete an entity",
-            "Delete an entity from list_entities together with its configuration.",
+            "Delete an entity from knx__list_entities together with its configuration.",
             probatio.Schema(
                 {
                     probatio.Required(
@@ -1313,14 +1314,15 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "delete_device",
             "Delete a device",
-            "Delete a device made by create_device or in the UI, together with "
+            "Delete a device made by knx__create_device or in the UI, together with "
             "all entities assigned to it.",
             probatio.Schema(
                 {
                     probatio.Required(
                         "device_id",
                         description=(
-                            "Device id as returned by create_device or list_entities."
+                            "Device id as returned by knx__create_device or "
+                            "knx__list_entities."
                         ),
                     ): str
                 }
