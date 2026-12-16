@@ -52,10 +52,7 @@ class HotSpringConfigFlow(ConfigFlow, domain=DOMAIN):
     @override
     def is_matching(self, other_flow: Self) -> bool:
         """Return True if other_flow is matching this flow."""
-        return (
-            self.discovered_host is not None
-            and self.discovered_host == other_flow.discovered_host
-        )
+        return other_flow.discovered_host == self.discovered_host
 
     @override
     async def async_step_user(
