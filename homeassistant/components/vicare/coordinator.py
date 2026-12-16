@@ -142,12 +142,27 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
             or self._error_history_read_at is None
         ):
             return False
-        max_age = timedelta(
+        max_age = self._history_period() * ERROR_HISTORY_MAX_MISSED
+        return dt_util.utcnow() - self._error_history_read_at <= max_age
+
+    def _history_period(self) -> timedelta:
+        """Return the time between two history fetches."""
+        return timedelta(
             seconds=feature_interval(self._gateway_count, error_history=True)
             * ERROR_HISTORY_EVERY
-            * ERROR_HISTORY_MAX_MISSED
         )
-        return dt_util.utcnow() - self._error_history_read_at <= max_age
+
+    def _recovered_late(self) -> bool:
+        """Return whether the refresh follows a failure and the history is due.
+
+        Failed refreshes skip the history, so after an outage it is read at
+        once instead of up to a history period later.
+        """
+        return (
+            not self.last_update_success
+            and self._error_history_read_at is not None
+            and dt_util.utcnow() - self._error_history_read_at > self._history_period()
+        )
 
     def active_errors(self, device_id: str) -> list[ViCareEvent] | None:
         """Return the raises of the device's errors that stand.
@@ -246,7 +261,7 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
         """Fetch the error history when due. Runs in the executor."""
         if not self._error_history_device_ids:
             return
-        if self._refreshes_until_error_history > 0:
+        if self._refreshes_until_error_history > 0 and not self._recovered_late():
             self._refreshes_until_error_history -= 1
             return
         # A failed fetch waits its turn too, or it would spend a call each refresh.

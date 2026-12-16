@@ -1367,6 +1367,63 @@ async def test_error_history_too_old(
     assert hass.states.get("binary_sensor.model0_problem").state == "off"
 
 
+async def test_error_history_read_on_recovery(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the history is read with the first refresh after a long outage.
+
+    Failed refreshes skip the history, which would otherwise wait up to a
+    history period after the outage.
+    """
+    mock_vicare_error_events.fetch_all_features.side_effect = (
+        PyViCareInternalServerError(
+            {"statusCode": 500, "message": "boom", "viErrorId": "1"}
+        )
+    )
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY + 2)
+    assert hass.states.get(SENSOR_ID).state == STATE_UNAVAILABLE
+    assert mock_vicare_error_events.fetch_events.call_count == 1
+
+    mock_vicare_error_events.fetch_all_features.side_effect = (
+        mock_vicare_error_events._fetch_all_features
+    )
+    mock_vicare_error_events.add_error_event(
+        "deviceId0", "F.380", True, "2026-11-28T10:00:00.000Z"
+    )
+    await async_poll(hass, freezer, mock_config_entry)
+    assert mock_vicare_error_events.fetch_events.call_count == 2
+    assert hass.states.get("binary_sensor.model0_problem").state == "on"
+
+    # Back to every Nth refresh.
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY - 1)
+    assert mock_vicare_error_events.fetch_events.call_count == 2
+    await async_poll(hass, freezer, mock_config_entry)
+    assert mock_vicare_error_events.fetch_events.call_count == 3
+
+
+async def test_error_history_short_outage_waits_its_turn(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed refresh within a history period does not fetch it early."""
+    mock_vicare_error_events.fetch_all_features.side_effect = (
+        PyViCareInternalServerError(
+            {"statusCode": 500, "message": "boom", "viErrorId": "1"}
+        )
+    )
+    await async_poll(hass, freezer, mock_config_entry)
+    mock_vicare_error_events.fetch_all_features.side_effect = (
+        mock_vicare_error_events._fetch_all_features
+    )
+    await async_poll(hass, freezer, mock_config_entry)
+    assert mock_vicare_error_events.fetch_events.call_count == 1
+
+
 @pytest.mark.parametrize(
     "error",
     [
