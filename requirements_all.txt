@@ -2106,7 +2106,7 @@ pyCEC==0.5.2
 pyControl4==2.0.2
 
 # homeassistant.components.duotecno
-pyDuotecno==2026.12.2
+pyDuotecno==2026.12.4
 
 # homeassistant.components.electrasmart
 pyElectra==2.5.0
