@@ -230,8 +230,10 @@ class NetatmoBaseCamera(NetatmoModuleEntity, Camera):
     def available(self) -> bool:
         """Return whether the camera can currently operate."""
         if self._override_connection is not None:
-            return self._override_connection
-        return super().available
+            reachable = self._override_connection
+        else:
+            reachable = self.device.reachable is not False
+        return super().available and reachable
 
     @property
     @override
