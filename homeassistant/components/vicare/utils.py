@@ -26,7 +26,6 @@ from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_CACHE_DURATION, VICARE_TOKEN_FILENAME
-from .types import ViCareDevice
 
 MAX_RATE_LIMIT_BACKOFF = 86400  # the quota window is a day
 
@@ -126,14 +125,6 @@ def is_supported(
         return False
     _LOGGER.debug("Found entity %s", name)
     return True
-
-
-def has_error_history(device: ViCareDevice) -> bool:
-    """Return whether the device's errors can be read from the event history."""
-    coordinator = device.coordinator
-    if coordinator is None or not coordinator.error_events_supported:
-        return False
-    return device.api.reportsDeviceMessages()
 
 
 def get_burners(device: PyViCareDevice) -> list[PyViCareHeatingDeviceComponent]:

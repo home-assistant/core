@@ -1,5 +1,6 @@
 """Test ViCare binary sensors."""
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -8,7 +9,10 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from PyViCare.PyViCareUtils import PyViCareInternalServerError
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.vicare.coordinator import ERROR_EVENTS_EVERY
+from homeassistant.components.vicare.coordinator import (
+    ERROR_HISTORY_EVERY,
+    ERROR_HISTORY_LIMIT,
+)
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -220,13 +224,13 @@ async def test_problem_from_error_events(
     mock_vicare_error_events.add_error_event(
         "deviceId0", "F.380", True, "2026-11-28T10:00:00.000Z"
     )
-    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
     assert hass.states.get("binary_sensor.model0_problem").state == STATE_ON
 
     mock_vicare_error_events.add_error_event(
         "deviceId0", "F.380", False, "2026-11-28T10:05:00.000Z"
     )
-    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
     assert hass.states.get("binary_sensor.model0_problem").state == STATE_OFF
 
 
@@ -286,6 +290,7 @@ async def test_problem_keeps_errors_raw(
     ):
         await setup_integration(hass, mock_config_entry)
         await async_update_entity(hass, "binary_sensor.model0_problem")
+    service.fetch_events.assert_not_called()
 
     problems = [
         entry
@@ -314,5 +319,34 @@ async def test_problem_unknown_until_the_history_is_read(
     assert hass.states.get("binary_sensor.model0_problem").state == STATE_UNKNOWN
 
     service.fetch_events.side_effect = service._fetch_events
-    await async_poll(hass, freezer, mock_config_entry, ERROR_EVENTS_EVERY)
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
+    assert hass.states.get("binary_sensor.model0_problem").state == STATE_OFF
+
+
+async def test_problem_ends_when_the_raise_drops_off_the_page(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an error no longer counts once its raise left the fetched page.
+
+    Its clear may have dropped off with it, and the sensor must not stick on.
+    """
+    mock_vicare_error_events.add_error_event(
+        "deviceId0", "F.357", True, "2026-11-28T08:00:00.000Z"
+    )
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
+    assert hass.states.get("binary_sensor.model0_problem").state == STATE_ON
+
+    for minute in range(ERROR_HISTORY_LIMIT):
+        mock_vicare_error_events.add_error_event(
+            "deviceId0",
+            "F.380",
+            minute % 2 == 0,
+            (
+                datetime(2026, 11, 29, tzinfo=UTC) + timedelta(minutes=minute)
+            ).isoformat(),
+        )
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
     assert hass.states.get("binary_sensor.model0_problem").state == STATE_OFF

@@ -24,14 +24,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .coordinator import ViCareCoordinator
 from .entity import ViCareCoordinatorEntity, ViCareEntity
 from .types import ViCareConfigEntry, ViCareDevice, ViCareRequiredKeysMixin
-from .utils import (
-    get_burners,
-    get_circuits,
-    get_compressors,
-    get_rooms,
-    has_error_history,
-    is_supported,
-)
+from .utils import get_burners, get_circuits, get_compressors, get_rooms, is_supported
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,8 +37,6 @@ class ViCareBinarySensorEntityDescription(
 
     value_getter: Callable[[PyViCareDevice], bool]
 
-
-DEVICE_ERROR_KEY = "device_error"
 
 CIRCUIT_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
     ViCareBinarySensorEntityDescription(
@@ -151,7 +142,7 @@ GLOBAL_SENSORS: tuple[ViCareBinarySensorEntityDescription, ...] = (
         value_getter=lambda api: api.getHolidayAtHomeActive(),
     ),
     ViCareBinarySensorEntityDescription(
-        key=DEVICE_ERROR_KEY,
+        key="device_error",
         device_class=BinarySensorDeviceClass.PROBLEM,
         value_getter=lambda api: len(api.getDeviceErrors()) > 0,
     ),
@@ -206,14 +197,10 @@ def _build_entities(
             if is_supported(description.key, description.value_getter, device.api)
         )
         # Without errors.raw the device errors come from the event history.
-        if (
-            device.coordinator is not None
-            and not is_supported(
-                DEVICE_ERROR_KEY, lambda api: api.getDeviceErrors(), device.api
-            )
-            and has_error_history(device)
+        if (coordinator := device.coordinator) is not None and (
+            device.config.getConfig().device_id in coordinator.error_history_device_ids
         ):
-            entities.append(ViCareErrorHistoryBinarySensor(device.coordinator, device))
+            entities.append(ViCareErrorHistoryBinarySensor(coordinator, device))
         # add component entities
         for component_list, entity_description_list in (
             (get_circuits(device.api), CIRCUIT_SENSORS),
@@ -282,20 +269,20 @@ class ViCareErrorHistoryBinarySensor(ViCareCoordinatorEntity, BinarySensorEntity
 
     def __init__(self, coordinator: ViCareCoordinator, device: ViCareDevice) -> None:
         """Initialize the sensor."""
-        super().__init__(coordinator, DEVICE_ERROR_KEY, device)
+        super().__init__(coordinator, "device_error", device)
         self._vicare_device_id = device.config.getConfig().device_id
 
     @property
     @override
     def available(self) -> bool:
         """Return whether the event history can still be read."""
-        return super().available and self.coordinator.error_events_supported
+        return (
+            super().available
+            and self._vicare_device_id in self.coordinator.error_history_device_ids
+        )
 
     @override
     def _read_value(self) -> None:
         """Read whether an error of this device stands, once the history is read."""
-        self._attr_is_on = (
-            bool(self.coordinator.active_errors(self._vicare_device_id))
-            if self.coordinator.error_history_fetched
-            else None
-        )
+        errors = self.coordinator.active_errors(self._vicare_device_id)
+        self._attr_is_on = None if errors is None else bool(errors)

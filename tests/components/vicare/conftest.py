@@ -150,28 +150,23 @@ class MockViCareService:
         event_type: str | None = None,
         *,
         limit: int | None = None,
-        cursor: str | None = None,
         **kwargs: Any,
     ) -> ViCareEventPage:
-        """Return a page of the gateway's events, filtered by type, newest first.
-
-        The cursor is the offset of the next page, like an opaque one would be.
-        """
+        """Return the newest page of the gateway's events, filtered by type."""
         events = [
             event
             for event in self.events
             if event_type is None or event["eventType"] == event_type
         ]
-        start = int(cursor or 0)
-        end = len(events) if limit is None else start + limit
-        next_cursor = str(end) if end < len(events) else ""
-        return ViCareEventPage.from_payload(
-            {"cursor": {"next": next_cursor}, "data": events[start:end]}
-        )
+        return ViCareEventPage.from_payload({"data": events[:limit]})
 
     def _fetch_all_features(self, accessor: ViCareDeviceAccessor):
         """Return the features of every device on the gateway."""
         return {"data": [f for features in self._features.values() for f in features]}
+
+    def loaded_features(self, accessor: ViCareDeviceAccessor) -> list[dict]:
+        """Return the features of one device, as a warm cache holds them."""
+        return self._features[accessor.device_id]
 
     def hasRoles(self, requested_roles: list[str]) -> bool:
         """Return true if requested roles are assigned."""
