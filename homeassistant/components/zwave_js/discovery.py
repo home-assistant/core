@@ -6,9 +6,7 @@ from typing import cast
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.const import (
-    CURRENT_STATE_PROPERTY,
     CURRENT_VALUE_PROPERTY,
-    TARGET_STATE_PROPERTY,
     TARGET_VALUE_PROPERTY,
     CommandClass,
 )
@@ -31,11 +29,12 @@ from .button import DISCOVERY_SCHEMAS as BUTTON_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import (
     BASIC_TARGET_VALUE_SCHEMA,
-    COVER_POSITION_PROPERTY_KEYS,
-    COVER_TILT_PROPERTY_KEYS,
     LOGGER,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+    WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
+    WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
+from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
 from .discovery_data_template import (
     ConfigurableFanValueMappingDataTemplate,
     CoverTiltDataTemplate,
@@ -70,6 +69,7 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
+    Platform.COVER: COVER_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
@@ -149,18 +149,6 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_COLOR},
     property={CURRENT_COLOR_PROPERTY},
     property_key={None},
-)
-
-WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_POSITION_PROPERTY_KEYS,
-)
-
-WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_TILT_PROPERTY_KEYS,
 )
 
 # For device class mapping see:
@@ -679,18 +667,6 @@ DISCOVERY_SCHEMAS = [
         entity_registry_enabled_default=False,
     ),
     # cover
-    # window coverings
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="window_covering",
-        primary_value=WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="window_covering",
-        primary_value=WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
-        absent_values=[WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA],
-    ),
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
         hint="multilevel_switch",
@@ -705,24 +681,6 @@ DISCOVERY_SCHEMAS = [
         absent_values=[
             WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
             WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
-    # cover
-    # motorized barriers
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="motorized_barrier",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BARRIER_OPERATOR},
-            property={CURRENT_STATE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.BARRIER_OPERATOR},
-                property={TARGET_STATE_PROPERTY},
-                type={ValueType.NUMBER},
-            ),
         ],
     ),
     # fan
