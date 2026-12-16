@@ -446,6 +446,8 @@ async def test_legacy_zeroconf_discovery_ip_change_ignored(hass: HomeAssistant) 
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         unique_id="tubeszb-cc2652-poe",
         source=config_entries.SOURCE_IGNORE,
     )
@@ -633,6 +635,7 @@ async def test_migration_strategy_recommended(
     """Test automatic migration."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -915,6 +918,8 @@ async def test_discovery_via_usb_zha_ignored_updates(hass: HomeAssistant) -> Non
     """Test usb flow that was ignored gets updated."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         source=config_entries.SOURCE_IGNORE,
         data={},
         unique_id="AAAA:AAAA_1234_test_zigbee radio",
@@ -1649,6 +1654,7 @@ async def test_hardware_migration_flow_strategy_advanced(
     """Test advanced flow strategy for hardware migration flow."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -1729,6 +1735,7 @@ async def test_hardware_migration_flow_strategy_recommended(
     """Test recommended flow strategy for hardware migration flow."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -2993,6 +3000,7 @@ async def test_migration_resets_old_radio(
     """Test that the old radio is reset during migration."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
@@ -3336,6 +3344,7 @@ async def test_plug_in_old_radio_retry(hass: HomeAssistant, backup, mock_app) ->
     """Test plug_in_old_radio step when reset fails due to unplugged adapter."""
     entry = MockConfigEntry(
         version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
         domain=DOMAIN,
         data={
             CONF_DEVICE: {
