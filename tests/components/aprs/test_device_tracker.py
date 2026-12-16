@@ -202,6 +202,7 @@ def test_aprs_listener_rx_msg(mock_ais: MagicMock) -> None:
     see.assert_called_with(
         dev_id=device_tracker.slugify("ZZ0FOOBAR-1"),
         gps=(0.0, 0.0),
+        gps_accuracy=None,
         attributes={"altitude": 0},
     )
 
@@ -238,7 +239,8 @@ def test_aprs_listener_rx_msg_ambiguity(mock_ais: MagicMock) -> None:
     see.assert_called_with(
         dev_id=device_tracker.slugify("ZZ0FOOBAR-1"),
         gps=(0.0, 0.0),
-        attributes={device_tracker.ATTR_GPS_ACCURACY: 186},
+        gps_accuracy=186,
+        attributes={},
     )
 
 
@@ -272,7 +274,10 @@ def test_aprs_listener_rx_msg_ambiguity_invalid(mock_ais: MagicMock) -> None:
     assert listener.start_success
     assert listener.start_message == "Connected to testhost with callsign testcall."
     see.assert_called_with(
-        dev_id=device_tracker.slugify("ZZ0FOOBAR-1"), gps=(0.0, 0.0), attributes={}
+        dev_id=device_tracker.slugify("ZZ0FOOBAR-1"),
+        gps=(0.0, 0.0),
+        gps_accuracy=None,
+        attributes={},
     )
 
 
@@ -327,8 +332,8 @@ def test_aprs_listener_rx_msg_object(mock_ais: MagicMock) -> None:
     see.assert_called_with(
         dev_id=device_tracker.slugify("V4310251"),
         gps=(51.09534249084249, -1.5315201465201465),
+        gps_accuracy=0,
         attributes={
-            "gps_accuracy": 0,
             "altitude": 10112.654400000001,
             "comment": (
                 "Clb=3.5m/s calibration 21% 404.40MHz"
