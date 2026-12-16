@@ -36,7 +36,7 @@ def generate_media_source_id(
     language: str | None = None,
     options: dict | None = None,
     cache: bool | None = None,
-    pregenerate: bool | None = False,
+    pregenerate: bool = False,
 ) -> str:
     """Generate a media source ID for text-to-speech."""
     from . import async_resolve_engine  # noqa: PLC0415
