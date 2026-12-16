@@ -850,9 +850,6 @@ async def test_service_set_camera_light_invalid_type(
     assert str(excinfo.value) == "NACamera <Hall> does not have a floodlight"
 
 
-        assert str(excinfo.value) == "NACamera <Hall> does not have a floodlight"
-
-
 @pytest.mark.parametrize(
     ("camera_id", "camera_entity"),
     [
@@ -933,7 +930,7 @@ async def test_camera_unavailable_when_unreachable(
         assert hass.states.get(camera_entity).state == "idle"
 
 
- @pytest.mark.parametrize(
+@pytest.mark.parametrize(
     ("camera_type", "camera_id", "camera_entity", "expected_motion_detection"),
     [
         ("NACamera", "12:34:56:00:f1:62", "camera.hall", True),
@@ -1859,116 +1856,6 @@ async def test_camera_unhealthy_status_scenarios(
             )
             await hass.async_block_till_done()
             mock_set_state.assert_called()
-
-
-@pytest.mark.parametrize(
-    ("camera_type", "camera_id", "camera_entity", "expected_motion_detection"),
-    [
-        ("NACamera", "12:34:56:00:f1:62", "camera.hall", True),
-        ("NOC", "12:34:56:10:b9:0e", "camera.front", True),
-        ("NDB", "12:34:56:10:f1:66", "camera.netatmo_doorbell", None),
-    ],
-)
-async def test_camera_availability_lifecycle(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-    camera_type: str,
-    camera_id: str,
-    camera_entity: str,
-    expected_motion_detection: bool,
-) -> None:
-    """Test webhook event on camera reconnect."""
-
-    async def fake_post(*args: Any, **kwargs: Any):
-        """Fake error during requesting backend data."""
-        return await fake_post_request(hass, *args, **kwargs)
-
-    with (
-        patch(
-            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
-        ) as mock_auth,
-        patch("homeassistant.components.netatmo.coordinator.PLATFORMS", ["camera"]),
-        patch(
-            "homeassistant.components.netatmo.async_get_config_entry_implementation",
-        ),
-        patch(
-            "homeassistant.components.netatmo.webhook.webhook_generate_url",
-        ) as mock_webhook,
-    ):
-        mock_auth.return_value.async_post_api_request.side_effect = fake_post
-        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
-        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
-        mock_webhook.return_value = "https://example.com"
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-
-        await hass.async_block_till_done()
-
-        webhook_id = config_entry.data[CONF_WEBHOOK_ID]
-
-        # Fake webhook activation
-        response = {
-            "push_type": "webhook_activation",
-        }
-        await simulate_webhook(hass, webhook_id, response)
-        await hass.async_block_till_done()
-
-        assert hass.states.get(camera_entity).state == "idle"
-        assert hass.states.get(camera_entity).attributes.get("monitoring") is True
-        assert (
-            hass.states.get(camera_entity).attributes.get("motion_detection")
-            is expected_motion_detection
-        )
-
-        netatmo_data = config_entry.runtime_data
-
-        # Simulate API failure to test entity availability state change
-        mock_auth.return_value.async_post_api_request.side_effect = pyatmo.ApiError(
-            "API failure"
-        )
-
-        netatmo_data.last_update_success = False
-
-        # Mark all publishers failed, we need 3 times
-        for _ in range(3):
-            for publisher in netatmo_data.publisher.values():
-                publisher.last_update_success = False
-                netatmo_data.async_force_update(publisher.name)
-                await hass.async_block_till_done()
-
-        await advance_time(hass, freezer, **POLLING_INTERVAL)
-
-        for _ in range(3):
-            for publisher in netatmo_data.publisher.values():
-                await netatmo_data.async_fetch_data(publisher.name)
-                await hass.async_block_till_done()
-
-        assert hass.states.get(camera_entity).state == "unavailable"
-
-        # Simulate API recovery to test entity availability state change
-        mock_auth.return_value.async_post_api_request.side_effect = fake_post
-        netatmo_data.last_update_success = True
-
-        # Mark all publishers ok, we need 3 times
-        for _ in range(3):
-            for publisher in netatmo_data.publisher.values():
-                publisher.last_update_success = True
-                netatmo_data.async_force_update(publisher.name)
-                await hass.async_block_till_done()
-
-        await advance_time(hass, freezer, **POLLING_INTERVAL)
-
-        for _ in range(3):
-            for publisher in netatmo_data.publisher.values():
-                await netatmo_data.async_fetch_data(publisher.name)
-                await hass.async_block_till_done()
-
-        assert hass.states.get(camera_entity).state == "idle"
-        assert hass.states.get(camera_entity).attributes.get("monitoring") is True
-        assert (
-            hass.states.get(camera_entity).attributes.get("motion_detection")
-            is expected_motion_detection
-        )
 
 
 @dataclass
