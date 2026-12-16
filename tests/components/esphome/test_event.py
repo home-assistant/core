@@ -22,6 +22,8 @@ from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_FRIENDLY_NAME,
     ATTR_ICON,
+    ATTR_LATITUDE,
+    ATTR_LONGITUDE,
     ATTR_RESTORED,
     STATE_UNAVAILABLE,
 )
@@ -133,6 +135,49 @@ async def test_event_entity_values_per_event_type(
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "rotate_left"
     assert state.attributes["steps"] == 3
     assert EventEntityStateAttribute.PRESS_COUNT not in state.attributes
+
+
+async def test_event_entity_repeat_without_values(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> None:
+    """Test a repeated event without values is a new event without the old values."""
+    entity_info = [
+        EventInfo(
+            object_id="dimmer",
+            key=1,
+            name="dimmer",
+            event_types=[ButtonEventType.MULTI_PRESS],
+            variables=[
+                EventVariable(
+                    name=EventEntityStateAttribute.PRESS_COUNT,
+                    type=EventVariableType.INT,
+                )
+            ],
+        )
+    ]
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        entity_info=entity_info,
+        states=[
+            Event(
+                key=1,
+                event_type=ButtonEventType.MULTI_PRESS,
+                values=[EventVariableValue(index=0, int_=2)],
+            )
+        ],
+    )
+    await hass.async_block_till_done()
+    first = hass.states.get("event.test_dimmer")
+    assert first.attributes[EventEntityStateAttribute.PRESS_COUNT] == 2
+
+    # an older queued event arrives without its values
+    device.set_state(Event(key=1, event_type=ButtonEventType.MULTI_PRESS))
+    await hass.async_block_till_done()
+    second = hass.states.get("event.test_dimmer")
+    assert second.state != first.state
+    assert EventEntityStateAttribute.PRESS_COUNT not in second.attributes
 
 
 async def test_event_entity_several_values(
@@ -375,6 +420,9 @@ async def test_event_entity_skips_reserved_variable_names(
         pytest.param(ATTR_DEVICE_CLASS, "doorbell", id="device_class"),
         # the frontend must not show an icon the device picked
         pytest.param(ATTR_ICON, "mdi:fire", id="icon"),
+        # location helpers would take the event entity for a place
+        pytest.param(ATTR_LATITUDE, "52.5", id="latitude"),
+        pytest.param(ATTR_LONGITUDE, "13.4", id="longitude"),
         # any true value stops Home Assistant saving the state for a restart
         pytest.param(ATTR_RESTORED, "yes", id="restored"),
     ],
