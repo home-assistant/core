@@ -334,61 +334,6 @@
     'state': '25.6666666666667',
   })
 # ---
-# name: test_all_entities[sensor.remote_sensor_1_volatile_organic_compounds-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('ecobee', 'WKRP')]>,
-    'disabled_by': None,
-    'domain': 'sensor',
-    'entity_category': None,
-    'entity_id': 'sensor.remote_sensor_1_volatile_organic_compounds',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Volatile organic compounds',
-    'options': dict({
-    }),
-    'original_device_class': <SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS: 'volatile_organic_compounds_parts'>,
-    'original_icon': None,
-    'original_name': 'Volatile organic compounds',
-    'platform': 'ecobee',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'volatile_organic_compounds',
-    'unique_id': 'WKRP-volatile_organic_compounds',
-    'unit_of_measurement': <UnitOfRatio.PARTS_PER_BILLION: 'ppb'>,
-  })
-# ---
-# name: test_all_entities[sensor.remote_sensor_1_volatile_organic_compounds-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'volatile_organic_compounds_parts',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Remote Sensor 1 Volatile organic compounds',
-      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_BILLION: 'ppb'>,
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.remote_sensor_1_volatile_organic_compounds',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '240',
-  })
-# ---
 # name: test_all_entities[sensor.remote_sensor_2_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([

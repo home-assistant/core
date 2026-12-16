@@ -4,7 +4,7 @@ from typing import Any
 
 from pyecobee.const import ECOBEE_STATE_CALIBRATING, ECOBEE_STATE_UNKNOWN
 import pytest
-from pytest_homeassistant.common import snapshot_platform
+from pytest_homeassistant.common import load_json_object_fixture, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.ecobee.const import DOMAIN
@@ -19,38 +19,28 @@ THERMOSTAT_VOC_ENTITY_ID = "sensor.ecobee_volatile_organic_compounds"
 
 
 @pytest.fixture
-def voc_value() -> int | str:
-    """Return the default thermostat actualVOC runtime value."""
-    return 240
+def runtime_overrides() -> dict[str, Any]:
+    """Return optional overrides for thermostat runtime fields."""
+    return {}
+
+
+@pytest.fixture
+def remote_sensor_capabilities() -> list[dict[str, str]]:
+    """Return optional extra capabilities for the code-backed remote sensor."""
+    return []
 
 
 @pytest.fixture
 def thermostat_data(
-    thermostat_data: dict[str, Any],
-    voc_value: int | str,
+    runtime_overrides: dict[str, Any],
+    remote_sensor_capabilities: list[dict[str, str]],
 ) -> dict[str, Any]:
-    """Extend base ecobee API fixture payload with air quality capabilities.
-
-    Real ecobee3_remote_sensor devices only report temperature and occupancy;
-    a synthetic vocPPM capability is attached to the code-backed remote sensor
-    to cover the ``code``-based branch in ``EcobeeSensor.unique_id``.
-    """
-    thermostat = thermostat_data["thermostatList"][0]
-    thermostat["modelNumber"] = "aresSmart"
-    thermostat["runtime"]["actualCO2"] = 650
-    thermostat["runtime"]["actualVOC"] = voc_value
-    thermostat["runtime"]["actualAQScore"] = 42
-    thermostat["remoteSensors"][0]["capability"].extend(
-        [
-            {"id": "3", "type": "co2PPM", "value": "unknown"},
-            {"id": "4", "type": "vocPPM", "value": "unknown"},
-            {"id": "5", "type": "airQuality", "value": "unknown"},
-        ]
-    )
-    thermostat["remoteSensors"][1]["capability"].append(
-        {"id": "3", "type": "vocPPM", "value": "unknown"}
-    )
-    return thermostat_data
+    """Return ecobee thermostat API payload with Premium air-quality sensors."""
+    data = load_json_object_fixture("ecobee-sensor-data.json", DOMAIN)
+    thermostat = data["thermostatList"][0]
+    thermostat["runtime"].update(runtime_overrides)
+    thermostat["remoteSensors"][1]["capability"].extend(remote_sensor_capabilities)
+    return data
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -65,13 +55,20 @@ async def test_all_entities(
 
 
 @pytest.mark.parametrize(
-    ("unique_id", "default_entity_id", "custom_object_id", "custom_name"),
+    (
+        "unique_id",
+        "default_entity_id",
+        "custom_object_id",
+        "custom_name",
+        "remote_sensor_capabilities",
+    ),
     [
         pytest.param(
             "8675309-ei:0-volatile_organic_compounds",
             THERMOSTAT_VOC_ENTITY_ID,
             "living_room_voc",
             "Living room VOC",
+            [],
             id="thermostat_voc",
         ),
         pytest.param(
@@ -79,6 +76,7 @@ async def test_all_entities(
             "sensor.remote_sensor_1_volatile_organic_compounds",
             "bedroom_voc",
             "Bedroom VOC",
+            [{"id": "3", "type": "vocPPM", "value": "unknown"}],
             id="remote_code_voc",
         ),
     ],
@@ -86,6 +84,7 @@ async def test_all_entities(
 async def test_existing_voc_registry_entry_reused(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    thermostat_data: dict[str, Any],
     unique_id: str,
     default_entity_id: str,
     custom_object_id: str,
@@ -117,15 +116,17 @@ async def test_existing_voc_registry_entry_reused(
 
     state = hass.states.get(seeded.entity_id)
     assert state is not None
-    assert state.state == "240"
+    assert state.state == str(
+        thermostat_data["thermostatList"][0]["runtime"]["actualVOC"]
+    )
 
 
 @pytest.mark.parametrize(
-    "voc_value",
+    "runtime_overrides",
     [
-        pytest.param(ECOBEE_STATE_CALIBRATING, id="calibrating"),
-        pytest.param(ECOBEE_STATE_UNKNOWN, id="unknown_int"),
-        pytest.param("unknown", id="unknown_str"),
+        pytest.param({"actualVOC": ECOBEE_STATE_CALIBRATING}, id="calibrating"),
+        pytest.param({"actualVOC": ECOBEE_STATE_UNKNOWN}, id="unknown_int"),
+        pytest.param({"actualVOC": "unknown"}, id="unknown_str"),
     ],
 )
 async def test_voc_sentinels_map_to_unknown(
