@@ -255,7 +255,9 @@ def _next_schedule_change(
     now_utc = now_local.astimezone(dt_util.UTC)
     by_weekday = schedule.by_weekday
     today = now_local.date()
-    for day_offset in range(8):
+    # Look across two weeks so a DST gap in one weekly slot still finds the
+    # next valid occurrence.
+    for day_offset in range(15):
         local_date = today + timedelta(days=day_offset)
         day = (now_local.weekday() + day_offset) % 7
         next_instant: datetime | None = None
@@ -393,8 +395,10 @@ class PeblarChargingScheduleSensorEntity(
 
     def _next_change(self) -> datetime | None:
         """Return the next scheduled change."""
+        if (schedule := self.coordinator.data_or_none) is None:
+            return None
         return _next_schedule_change(
-            self.coordinator.data,
+            schedule,
             self.coordinator.config_entry.runtime_data.user_configuration_coordinator.time_zone,
         )
 
@@ -406,6 +410,8 @@ class PeblarChargingScheduleSensorEntity(
 
     @property
     @override
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return the weekly charging schedule."""
-        return schedule_to_attributes(self.coordinator.data)
+        if (schedule := self.coordinator.data_or_none) is None:
+            return None
+        return schedule_to_attributes(schedule)
