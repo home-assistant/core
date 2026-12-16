@@ -12,6 +12,7 @@ from peblar import (
 )
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.json import JsonArrayType, JsonObjectType
 
 from .const import (
     ATTR_SCHEDULE_CURRENT_LIMIT,
@@ -36,13 +37,12 @@ def supports_custom_solar(configuration: PeblarUserConfiguration) -> bool:
     )
 
 
-def schedule_to_attributes(
-    schedule: PeblarScheduledCharging,
-) -> dict[str, list[dict[str, str | int]]]:
+def schedule_to_attributes(schedule: PeblarScheduledCharging) -> JsonObjectType:
     """Format a weekly charging schedule into readable days and slots."""
     by_weekday = schedule.by_weekday
-    return {
-        day: [
+    attributes: JsonObjectType = {}
+    for index, day in enumerate(WEEKDAYS):
+        slots: JsonArrayType = [
             {
                 ATTR_SCHEDULE_START_TIME: (
                     f"{slot.start_time // 60:02d}:{slot.start_time % 60:02d}"
@@ -51,8 +51,8 @@ def schedule_to_attributes(
             }
             for slot in sorted(by_weekday[index], key=lambda slot: slot.start_time)
         ]
-        for index, day in enumerate(WEEKDAYS)
-    }
+        attributes[day] = slots
+    return attributes
 
 
 def peblar_exception_handler[_PeblarEntityT: PeblarEntity, **_P](
