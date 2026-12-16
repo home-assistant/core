@@ -262,6 +262,9 @@ class HassAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self.data: Data | None = None
         self._init_lock = asyncio.Lock()
+        # An auth code for new credentials can be redeemed up to 10 minutes after
+        # sign in. Adding, removing or renaming the username, or changing its
+        # password, revokes them from here.
         self._issued_credentials: WeakValueDictionary[str, Credentials] = (
             WeakValueDictionary()
         )
@@ -324,7 +327,8 @@ class HassAuthProvider(AuthProvider):
             self.data.validate_login, username, password
         )
 
-        # The login may have been removed, renamed or replaced while it was checked.
+        # The password was checked against the stored entry as it was before the
+        # executor job. If the entry changed meanwhile, the check is stale.
         current = self.data.async_get_login(username)
         if current is not login or current != stored:
             raise InvalidAuth

@@ -60,7 +60,11 @@ class CommandLineAuthProvider(AuthProvider):
         """
         super().__init__(*args, **kwargs)
         self._user_meta: dict[str, dict[str, Any]] = {}
+        # Credentials removed per username, so a command that was still running
+        # when they were removed can't sign the username in.
         self._removals: dict[str, int] = {}
+        # An auth code for new credentials can be redeemed up to 10 minutes after
+        # sign in. Removing credentials of the username revokes them from here.
         self._issued_credentials: WeakValueDictionary[str, Credentials] = (
             WeakValueDictionary()
         )
@@ -98,7 +102,7 @@ class CommandLineAuthProvider(AuthProvider):
             )
             raise InvalidAuthError
 
-        # The command may have answered for a login removed while it ran.
+        # The command may have answered for credentials removed while it ran.
         if self._removals.get(username) != removals:
             raise InvalidAuthError
 
