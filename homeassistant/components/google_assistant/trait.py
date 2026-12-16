@@ -55,6 +55,7 @@ from homeassistant.components.fan import (
     FanServiceArgument,
 )
 from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.humidifier import (
     DOMAIN as HUMIDIFIER_DOMAIN,
     HumidifierEntityCapabilityAttribute,
@@ -96,8 +97,8 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaType,
 )
-from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
-from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectEntityCapabilityAttribute,
@@ -627,7 +628,11 @@ class OnOffTrait(_Trait):
         """Execute an OnOff command."""
         if (domain := self.state.domain) == GROUP_DOMAIN:
             service_domain = HOMEASSISTANT_DOMAIN
-            service = SERVICE_TURN_ON if params["on"] else SERVICE_TURN_OFF
+            service: str = (
+                HomeAssistantService.TURN_ON
+                if params["on"]
+                else HomeAssistantService.TURN_OFF
+            )
 
         else:
             service_domain = domain
@@ -828,11 +833,13 @@ class SceneTrait(_Trait):
     @override
     async def execute(self, command, data, params, challenge):
         """Execute a scene command."""
-        service = SERVICE_TURN_ON
+        service: str = SceneService.TURN_ON
         if self.state.domain == BUTTON_DOMAIN:
             service = ButtonService.PRESS
         elif self.state.domain == INPUT_BUTTON_DOMAIN:
             service = InputButtonService.PRESS
+        elif self.state.domain == SCRIPT_DOMAIN:
+            service = ScriptService.TURN_ON
 
         # Don't block for scripts or buttons, as they can be slow.
         await self.hass.services.async_call(
