@@ -1784,6 +1784,22 @@ def _matter_epoch(hours: int, minutes: int, seconds: int = 0) -> int:
         pytest.param(
             [
                 (
+                    "14:00:30",
+                    {
+                        "0": 6767,
+                        "1": _matter_epoch(13, 45, 0),
+                        "3": 508013602,
+                        "4": 508913257,
+                    },
+                    "0.006767",
+                    "13:45:00.345",
+                ),
+            ],
+            id="timestamp-added-to-same-period",
+        ),
+        pytest.param(
+            [
+                (
                     "14:05",
                     {"0": 1000, "3": 508920000, "4": 509213257},
                     "0.001",
@@ -1808,6 +1824,16 @@ def _matter_epoch(hours: int, minutes: int, seconds: int = 0) -> int:
                         "2": _matter_epoch(14, 15, 10),
                     },
                     "0.004",
+                    "14:00:10",
+                ),
+                (
+                    "14:16:30",
+                    {
+                        "0": 4500,
+                        "1": _matter_epoch(14, 0, 10),
+                        "2": _matter_epoch(14, 15, 10),
+                    },
+                    "0.0045",
                     "14:00:10",
                 ),
             ],
@@ -1912,7 +1938,7 @@ async def test_periodic_energy_not_discovered_with_cumulative(
             {
                 "native_value": 6767,
                 "native_unit_of_measurement": "mWh",
-                "period_start": [None, 508013602],
+                "period_start": [None, 508013602, None],
                 "last_reset": "2025-01-01T13:45:00.345000+00:00",
             },
             "2025-01-01T13:45:00.345000+00:00",
@@ -1992,6 +2018,62 @@ async def test_periodic_energy_restore_state_round_trip(
     assert saved["extra_data"] == {
         "native_value": 6767,
         "native_unit_of_measurement": "mWh",
-        "period_start": [None, 508013602],
+        "period_start": [None, 508013602, None],
         "last_reset": "2025-01-01T13:45:00.345000+00:00",
     }
+
+
+@pytest.mark.freeze_time("2025-01-01T14:16:00+00:00")
+@pytest.mark.parametrize("node_fixture", ["mock_periodic_energy_meter"])
+@pytest.mark.parametrize("attributes", [{"0/51/1": 5}])
+async def test_periodic_energy_same_system_time_after_reboot(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a period after a reboot with the same system time starts a new cycle."""
+    set_node_attribute(matter_node, 1, 145, 3, {"0": 2000, "3": 1000, "4": 901000})
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
+    assert state
+    assert state.attributes[SensorEntityStateAttribute.LAST_RESET] == (
+        "2025-01-01T14:01:00+00:00"
+    )
+
+    freezer.move_to("2025-01-01T14:35:00+00:00")
+    set_node_attribute(matter_node, 0, 51, 1, 6)
+    set_node_attribute(matter_node, 1, 145, 3, {"0": 1500, "3": 1000, "4": 901000})
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
+    assert state
+    assert state.state == "0.0015"
+    assert state.attributes[SensorEntityStateAttribute.LAST_RESET] == (
+        "2025-01-01T14:20:00+00:00"
+    )
+
+
+@pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
+@pytest.mark.parametrize("attributes", [{"1/145/3": None}])
+async def test_periodic_energy_restore_state_without_period(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    matter_client: MagicMock,
+    attributes: dict[str, Any],
+) -> None:
+    """Test that the state is saved before any period was reported."""
+    await setup_integration_with_node_fixture(
+        hass,
+        "mock_periodic_energy_meter",
+        matter_client,
+        override_attributes=attributes,
+    )
+    await async_mock_restore_state_shutdown_restart(hass)
+
+    (saved,) = [
+        stored
+        for stored in hass_storage[RESTORE_STATE_KEY]["data"]
+        if stored["state"]["entity_id"] == PERIODIC_ENERGY_ENTITY_ID
+    ]
+    assert saved["extra_data"]["period_start"] is None
+    assert saved["extra_data"]["last_reset"] is None

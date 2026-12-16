@@ -544,6 +544,24 @@ class PeriodStart(NamedTuple):
 
     timestamp: int | None
     systime: int | None
+    # system time counts from boot: the node's RebootCount tells the boots apart
+    reboot_count: int | None
+
+    def same_period(self, other: PeriodStart | None) -> bool:
+        """Return if both starts are of the same period, using the fields both have."""
+        if other is None:
+            return False
+        if self.timestamp is not None and other.timestamp is not None:
+            return self.timestamp == other.timestamp
+        return (
+            self.systime is not None
+            and self.systime == other.systime
+            and (
+                self.reboot_count is None
+                or other.reboot_count is None
+                or self.reboot_count == other.reboot_count
+            )
+        )
 
 
 @dataclass
@@ -574,7 +592,7 @@ class MatterPeriodicEnergyExtraStoredData(SensorExtraStoredData):
             extra.native_value,
             extra.native_unit_of_measurement,
             PeriodStart(*start)
-            if isinstance(start, list) and len(start) == 2
+            if isinstance(start, list) and len(start) == 3
             else None,
             dt_util.parse_datetime(last_reset) if isinstance(last_reset, str) else None,
         )
@@ -598,10 +616,18 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
         ):
             self._attr_native_value = None
             return
-        period_start = PeriodStart(value.startTimestamp, value.startSystime)
-        if period_start != self._period_start:
-            self._period_start = period_start
+        period_start = PeriodStart(
+            value.startTimestamp,
+            value.startSystime,
+            self._endpoint.node.get_attribute_value(
+                0,
+                clusters.GeneralDiagnostics,
+                clusters.GeneralDiagnostics.Attributes.RebootCount,
+            ),
+        )
+        if not period_start.same_period(self._period_start):
             self._attr_last_reset = _period_start_utc(value)
+        self._period_start = period_start
         self._attr_native_value = value.energy
 
     @override
@@ -622,7 +648,6 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
             return
         self._period_start = data.period_start
         self._attr_last_reset = data.last_reset
-        self._attr_native_value = data.native_value
         self._update_from_device()
 
     @property
@@ -633,7 +658,7 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
             self.native_value,
             self.native_unit_of_measurement,
             self._period_start,
-            self._attr_last_reset,
+            self.last_reset,
         )
 
 
