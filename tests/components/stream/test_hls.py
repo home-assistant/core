@@ -284,6 +284,33 @@ async def test_stream_timeout_after_stop(
     await hass.async_block_till_done()
 
 
+async def test_stream_startup_timeout(
+    hass: HomeAssistant, setup_component, should_retry
+) -> None:
+    """Test the worker stops when the stream never starts."""
+    stream = create_stream(hass, STREAM_SOURCE, {}, dynamic_stream_settings())
+    stream.add_provider(HLS_PROVIDER)
+    opened = hass.loop.create_future()
+
+    def av_open_side_effect(*args, **kwargs):
+        hass.loop.call_soon_threadsafe(lambda: opened.done() or opened.set_result(None))
+        raise av.error.InvalidDataError(-2, "error")
+
+    with patch("av.open", side_effect=av_open_side_effect):
+        should_retry.return_value = True
+        await stream.start()
+        await opened
+
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+        await hass.async_block_till_done()
+        outputs = dict(stream.outputs())
+        stopped = stream._thread is None
+        await stream.stop()
+
+    assert not outputs
+    assert stopped
+
+
 @pytest.mark.parametrize(
     ("exception"),
     [

@@ -442,6 +442,7 @@ class Stream:
                 self._stream_settings,
                 self.dynamic_stream_settings,
             )
+            provider.idle_timer.start()
             self._outputs[fmt] = provider
 
         return provider
