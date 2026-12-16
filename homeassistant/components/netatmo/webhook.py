@@ -15,13 +15,7 @@ from homeassistant.components.webhook import (
     async_register as webhook_register,
     async_unregister as webhook_unregister,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_ID,
-    ATTR_NAME,
-    ATTR_PERSONS,
-    CONF_WEBHOOK_ID,
-)
+from homeassistant.const import ATTR_DEVICE_ID, ATTR_ID, ATTR_NAME, CONF_WEBHOOK_ID
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
@@ -92,7 +86,7 @@ def async_evaluate_event(data_handler: NetatmoDataHandler, event_data: dict) -> 
     event_type = event_data.get(ATTR_EVENT_TYPE, "None")
 
     if event_type == "person":
-        for person in event_data.get(ATTR_PERSONS, {}):
+        for person in event_data.get("persons", {}):
             person_event_data = dict(event_data)
             person_event_data[ATTR_ID] = person.get(ATTR_ID)
             person_event_data[ATTR_NAME] = data_handler.persons[
