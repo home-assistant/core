@@ -3649,7 +3649,7 @@ zcc-helper==3.8
 zendure==0.3.2
 
 # homeassistant.components.zeroconf
-zeroconf==0.154.0
+zeroconf==0.154.1
 
 # homeassistant.components.zeversolar
 zeversolar==0.3.2
