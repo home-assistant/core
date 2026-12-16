@@ -127,7 +127,7 @@ async def test_migrate_entry(
 
     assert entry.state is ConfigEntryState.LOADED
     assert entry.version == 1
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.unique_id == expected_unique_id
     assert dict(entry.data) == expected_data
 
@@ -2333,7 +2333,10 @@ def _restore_pending_switch(
 ) -> tuple[MockConfigEntry, str]:
     """Restore a pending registry device whose interview finished while offline."""
     entry = MockConfigEntry(
-        domain=DOMAIN, disabled_by=disabled_by, data={"url": "ws://test.org"}
+        domain=DOMAIN,
+        minor_version=2,
+        disabled_by=disabled_by,
+        data={"url": "ws://test.org"},
     )
     entry.add_to_hass(hass)
     state = deepcopy(hank_binary_switch_state)
@@ -2347,6 +2350,41 @@ def _restore_pending_switch(
         entry, data={**entry.data, "inclusion_areas": {device.id: "pending"}}
     )
     return entry, device.id
+
+
+async def test_upgrade_preserves_pending_interview(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    hank_binary_switch_state: NodeDataType,
+) -> None:
+    """Protect a legacy placeholder without cancelling a pending node's area."""
+    entry, device_id = _restore_pending_switch(
+        hass, client, device_registry, hank_binary_switch_state, None
+    )
+    placeholder = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "provision_test")}
+    )
+    provisioning = ProvisioningEntry.from_dict(
+        {
+            "dsk": "test",
+            "securityClasses": [SecurityClass.S2_UNAUTHENTICATED],
+            "device_id": placeholder.id,
+        }
+    )
+    with (
+        patch.object(hass, "state", CoreState.starting),
+        patch(
+            f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
+            return_value=[provisioning],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    updated = device_registry.async_get(device_id)
+    assert updated is not None
+    assert updated.area_id == "front_yard"
+    assert entry.data["inclusion_areas"] == {placeholder.id: "cleared"}
 
 
 async def test_pending_area_at_startup(
@@ -2466,6 +2504,92 @@ async def _include_smart_start_switch(
     )
 
 
+async def _restore_smart_start_placeholder(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+    area_edits: tuple[str | None, ...],
+) -> ProvisioningEntry:
+    """Restore a placeholder before the integration starts observing area edits."""
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "provision_test")}
+    )
+    device_registry.async_update_device(device.id, name_by_user="Porch Light")
+    area_registry.async_create("Kitchen")
+    for area_id in area_edits:
+        device_registry.async_update_device(device.id, area_id=area_id)
+    await hass.async_block_till_done()
+    assert DOMAIN not in hass.config.components
+    assert "inclusion_areas" not in entry.data
+    return ProvisioningEntry.from_dict(
+        {
+            "dsk": "test",
+            "securityClasses": [SecurityClass.S2_UNAUTHENTICATED],
+            "device_id": device.id,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("minor_version", "area_edits", "expected_area", "entity_id"),
+    [
+        pytest.param(
+            2, ("kitchen", None), None, "switch.porch_light", id="legacy-clear"
+        ),
+        pytest.param(2, (), None, "switch.porch_light", id="legacy-untouched"),
+        pytest.param(
+            2,
+            ("kitchen",),
+            "kitchen",
+            "switch.kitchen_porch_light",
+            id="legacy-assigned",
+        ),
+        pytest.param(
+            3, (), "front_yard", "switch.front_yard_porch_light", id="tracked-untouched"
+        ),
+    ],
+)
+async def test_smart_start_area_at_startup(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+    hank_binary_switch_state: NodeDataType,
+    minor_version: int,
+    area_edits: tuple[str | None, ...],
+    expected_area: str | None,
+    entity_id: str,
+) -> None:
+    """Protect untracked area clears on upgrade, not subsequent restarts."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, minor_version=minor_version, data={"url": "ws://test.org"}
+    )
+    provisioning = await _restore_smart_start_placeholder(
+        hass, entry, device_registry, area_registry, area_edits
+    )
+    with (
+        patch.object(hass, "state", CoreState.starting),
+        patch(
+            f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
+            return_value=[provisioning],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    await _include_smart_start_switch(
+        hass,
+        client,
+        entry,
+        hank_binary_switch_state,
+        provisioning,
+        expected_area,
+        entity_id,
+    )
+
+
 @pytest.mark.parametrize(
     ("area_edits", "expected_area", "entity_id"),
     [
@@ -2489,25 +2613,12 @@ async def test_smart_start_area_at_late_setup(
     """Protect a SmartStart placeholder that predates area monitoring."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         disabled_by=ConfigEntryDisabler.USER,
         data={"url": "ws://test.org"},
     )
-    entry.add_to_hass(hass)
-    device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "provision_test")}
-    )
-    device_registry.async_update_device(device.id, name_by_user="Porch Light")
-    area_registry.async_create("Kitchen")
-    for area_id in area_edits:
-        device_registry.async_update_device(device.id, area_id=area_id)
-    await hass.async_block_till_done()
-    assert DOMAIN not in hass.config.components
-    provisioning = ProvisioningEntry.from_dict(
-        {
-            "dsk": "test",
-            "securityClasses": [SecurityClass.S2_UNAUTHENTICATED],
-            "device_id": device.id,
-        }
+    provisioning = await _restore_smart_start_placeholder(
+        hass, entry, device_registry, area_registry, area_edits
     )
     with patch(
         f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",

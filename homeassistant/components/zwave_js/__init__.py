@@ -197,15 +197,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     # On late setup we cannot distinguish untouched areas from unobserved clears.
     if hass.state is CoreState.running:
-        registry = dr.async_get(hass)
         for entry in hass.config_entries.async_entries(DOMAIN):
-            states = {
-                device.id: "cleared"
-                for device in dr.async_entries_for_config_entry(
-                    registry, entry.entry_id
-                )
-                if _is_unassigned_placeholder(device)
-            }
+            states = _unassigned_placeholder_states(hass, entry)
             if states != entry.data.get("inclusion_areas", {}):
                 _save_area_states(hass, entry, states)
 
@@ -231,6 +224,20 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, cancel_pending_area)
     return True
+
+
+@callback
+def _unassigned_placeholder_states(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry
+) -> dict[str, str]:
+    """Protect placeholders whose area history was not observed."""
+    return {
+        device.id: "cleared"
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        )
+        if _is_unassigned_placeholder(device)
+    }
 
 
 def _is_unassigned_placeholder(device: dr.AnyDeviceEntry) -> bool:
@@ -350,6 +357,16 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) ->
         hass.config_entries.async_update_entry(
             entry, data=data, unique_id=unique_id, minor_version=2
         )
+
+    if entry.version == 1 and entry.minor_version == 2:
+        # Before area tracking, even an untouched placeholder kept its empty area.
+        data = dict(entry.data)
+        if placeholders := _unassigned_placeholder_states(hass, entry):
+            data["inclusion_areas"] = {
+                **placeholders,
+                **data.get("inclusion_areas", {}),
+            }
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
