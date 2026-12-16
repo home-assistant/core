@@ -12,8 +12,9 @@ from homeassistant.components.lock import (
     LockEntity,
     LockEntityDescription,
     LockEntityFeature,
+    LockServiceArgument,
 )
-from homeassistant.const import ATTR_CODE, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -154,7 +155,7 @@ class MatterLock(MatterEntity, LockEntity):
             self._optimistic_timer = self.hass.loop.call_later(
                 30, self._reset_optimistic_state
             )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
         await self.send_device_command(
             command=clusters.DoorLock.Commands.LockDoor(code_bytes),
@@ -173,7 +174,7 @@ class MatterLock(MatterEntity, LockEntity):
             self._optimistic_timer = self.hass.loop.call_later(
                 30, self._reset_optimistic_state
             )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
         if self._attr_supported_features & LockEntityFeature.OPEN:
             # if the lock reports it has separate unbolt support,
@@ -200,7 +201,7 @@ class MatterLock(MatterEntity, LockEntity):
         self._optimistic_timer = self.hass.loop.call_later(
             30 if self._attr_is_locked else 5, self._reset_optimistic_state
         )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
         await self.send_device_command(
             command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
