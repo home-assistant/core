@@ -29,7 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 
 type OpenRGBConfigEntry = ConfigEntry[OpenRGBCoordinator]
-type SlotStorageData = dict[str, dict[str, str]]
+type SlotStorageData = dict[str, dict[str, dict[str, str | None]]]
 
 
 def create_slot_store(hass: HomeAssistant, entry_id: str) -> Store[SlotStorageData]:
@@ -104,7 +104,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.server_address = f"{self.host}:{self.port}"
         self.client_lock = asyncio.Lock()
         self._slot_store = create_slot_store(hass, self.entry_id)
-        self._location_slots: dict[str, dict[int, str]] = {}
+        self._location_slots: dict[str, dict[int, tuple[str, str | None]]] = {}
         self._slots_dirty = False
 
         config_entry.async_on_unload(self.async_client_disconnect)
@@ -115,7 +115,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         if stored := await self._slot_store.async_load():
             self._location_slots = {
                 group_key: {
-                    int(slot_idx): raw_loc for slot_idx, raw_loc in slots.items()
+                    int(slot_idx): (record["location"], record["name"])
+                    for slot_idx, record in slots.items()
                 }
                 for group_key, slots in stored.items()
             }
@@ -161,8 +162,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     await self._slot_store.async_save(
                         {
                             group_key: {
-                                str(slot_idx): raw_loc
-                                for slot_idx, raw_loc in slots.items()
+                                str(slot_idx): {"location": raw_loc, "name": name}
+                                for slot_idx, (raw_loc, name) in slots.items()
                             }
                             for group_key, slots in self._location_slots.items()
                         }
@@ -193,7 +194,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         bus indices so each keeps a distinct unique ID. Remembered slot-to-path
         assignments are matched at most once per refresh and persisted so
         disconnects, duplicate raw paths, or reloads do not shift or collapse
-        remaining devices.
+        remaining devices. The controller name is remembered per slot as well,
+        so devices that share a generic description but report different names
+        never take over each other's slot when their paths change.
         """
         grouped: dict[str, list[tuple[str, Device]]] = defaultdict(list)
 
@@ -221,29 +224,46 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             active_slots: set[int] = set()
 
             # Pass 1: match each remembered slot at most once against live paths
-            for slot_index, saved_location in sorted(slots.items()):
+            for slot_index, (saved_location, saved_name) in sorted(slots.items()):
                 for item_idx, (raw_location, device) in enumerate(items):
-                    if item_idx not in matched_items and raw_location == saved_location:
+                    if (
+                        item_idx not in matched_items
+                        and raw_location == saved_location
+                        and saved_name in (None, device.name)
+                    ):
                         matched_items.add(item_idx)
                         active_slots.add(slot_index)
+                        if saved_name is None:
+                            slots[slot_index] = (saved_location, device.name)
+                            self._slots_dirty = True
                         device_map[self._get_device_key(device, index=slot_index)] = (
                             device
                         )
                         break
 
-            # Pass 2: assign unmatched live devices to the lowest unused live slot
-            next_slot = 0
+            # Pass 2: assign unmatched live devices to a free slot, preferring one
+            # last held by a device with the same name and never taking a slot
+            # remembered for a differently named device
             for item_idx, (raw_location, device) in enumerate(items):
                 if item_idx in matched_items:
                     continue
-                while next_slot in active_slots:
-                    next_slot += 1
-                slot_index = next_slot
+                same_name = [
+                    idx
+                    for idx, (_, name) in slots.items()
+                    if idx not in active_slots and name == device.name
+                ]
+                if same_name:
+                    slot_index = min(same_name)
+                else:
+                    slot_index = 0
+                    while slot_index in active_slots or (
+                        slot_index in slots and slots[slot_index][1] is not None
+                    ):
+                        slot_index += 1
                 active_slots.add(slot_index)
-                next_slot += 1
 
-                if slots.get(slot_index) != raw_location:
-                    slots[slot_index] = raw_location
+                if slots.get(slot_index) != (raw_location, device.name):
+                    slots[slot_index] = (raw_location, device.name)
                     self._slots_dirty = True
                 device_map[self._get_device_key(device, index=slot_index)] = device
 

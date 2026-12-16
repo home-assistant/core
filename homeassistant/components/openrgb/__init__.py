@@ -53,7 +53,10 @@ def _stable_key(old_key: str) -> str | None:
     return new_key if new_key != old_key else None
 
 
-def _build_v3_key_map(keys: set[str]) -> tuple[dict[str, str], SlotStorageData]:
+def _build_v3_key_map(
+    keys: set[str],
+    device_names: dict[str, str | None],
+) -> tuple[dict[str, str], SlotStorageData]:
     """Map unambiguous legacy serial-less device keys to stable keys.
 
     Migration runs before connecting to the OpenRGB SDK server, so groups with
@@ -61,8 +64,8 @@ def _build_v3_key_map(keys: set[str]) -> tuple[dict[str, str], SlotStorageData]:
     stale paths left by earlier reconnects) cannot be matched to live hardware
     safely and are left untouched rather than risking a stale key taking slot 0
     or swapping two identical devices. For unambiguous singleton groups, the
-    legacy raw path is also returned so slot 0 stays bound to that hardware if
-    additional identical devices appear at setup.
+    legacy raw path and device name (when available) are also returned so slot
+    0 stays bound to that hardware if additional devices appear at setup.
     """
     grouped: dict[tuple[str, str, str, str, str, str], list[tuple[str, str]]] = (
         defaultdict(list)
@@ -112,7 +115,9 @@ def _build_v3_key_map(keys: set[str]) -> tuple[dict[str, str], SlotStorageData]:
             group_key = UID_SEPARATOR.join(
                 (device_type, vendor, description, serial, base_location)
             )
-            initial_slots[group_key] = {"0": raw_location}
+            initial_slots[group_key] = {
+                "0": {"location": raw_location, "name": device_names.get(old_key)}
+            }
 
     return key_map, initial_slots
 
@@ -217,14 +222,16 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) ->
                 entity_registry, entry.entry_id
             )
         }
+        device_names: dict[str, str | None] = {}
         for device_entry in dr.async_entries_for_config_entry(
             device_registry, entry.entry_id
         ):
             for domain, identifier in device_entry.identifiers:
                 if domain == DOMAIN:
                     v2_keys.add(identifier)
+                    device_names[identifier] = device_entry.name
 
-        v2_map, initial_slots = _build_v3_key_map(v2_keys)
+        v2_map, initial_slots = _build_v3_key_map(v2_keys, device_names)
         if initial_slots:
             slot_store = create_slot_store(hass, entry.entry_id)
             try:
@@ -232,7 +239,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) ->
                 await slot_store.async_save(existing_slots | initial_slots)
             except (OSError, WriteError) as err:
                 raise ConfigEntryNotReady(
-                    f"Failed to save OpenRGB slot assignments during migration: {err}"
+                    translation_domain=DOMAIN,
+                    translation_key="migration_storage_error",
+                    translation_placeholders={"error": str(err)},
                 ) from err
         await _async_apply_key_migrations(hass, entry, v2_map)
         hass.config_entries.async_update_entry(entry, version=3)

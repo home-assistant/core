@@ -1336,3 +1336,89 @@ async def test_migrate_v2_to_v3_retries_on_slot_save_failure(
     assert mock_config_entry.version == 2
     untouched = entity_registry.async_get(legacy_entity.entity_id)
     assert untouched and untouched.unique_id == legacy_key
+
+
+async def test_device_key_matches_reused_slots_by_device_name(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test serial-less devices with distinct names keep their slots on path change.
+
+    Two models that share type, vendor, description and bus but report different
+    controller names must not swap slots when both paths change in reversed order.
+    """
+    model_a = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    model_a.id = 0
+    model_a.name = "Model A"
+    model_b = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    model_b.id = 1
+    model_b.name = "Model B"
+    mock_openrgb_client.devices = [model_a, model_b]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_a = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_0")
+    )
+    entity_b = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_1")
+    )
+    assert entity_a is not None
+    assert entity_b is not None
+
+    # Simulate reboot: both paths change and discovery order reverses
+    model_a.metadata.location = "HID: /dev/hidraw31"
+    model_b.metadata.location = "HID: /dev/hidraw32"
+    mock_openrgb_client.devices = [model_b, model_a]
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    freezer.tick(SCAN_INTERVAL * 3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_a,
+            LightServiceArgument.RGB_COLOR: (255, 0, 0),
+        },
+        blocking=True,
+    )
+    assert model_a.set_color.called
+    assert not model_b.set_color.called
+
+    # Disconnecting model_a while model_b changes path must not move model_b onto hid_0
+    model_a.set_color.reset_mock()
+    model_b.set_color.reset_mock()
+    model_b.metadata.location = "HID: /dev/hidraw40"
+    mock_openrgb_client.devices = [model_b]
+
+    freezer.tick(SCAN_INTERVAL * 3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state_a = hass.states.get(entity_a)
+    state_b = hass.states.get(entity_b)
+    assert state_a and state_a.state == STATE_UNAVAILABLE
+    assert state_b and state_b.state == STATE_ON
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_b,
+            LightServiceArgument.RGB_COLOR: (0, 255, 0),
+        },
+        blocking=True,
+    )
+    assert model_b.set_color.called
+    assert not model_a.set_color.called
