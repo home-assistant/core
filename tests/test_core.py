@@ -2145,11 +2145,16 @@ async def test_serviceregistry_background_error_logs_no_service_data(
 
     hass.services.async_register("test_domain", "test_service", service_handler)
 
-    await hass.services.async_call("test_domain", "test_service", {"code": "1234"})
+    context = ha.Context()
+    await hass.services.async_call(
+        "test_domain", "test_service", {"code": "1234"}, context=context
+    )
     await hass.async_block_till_done()
 
     (record,) = [record for record in caplog.records if record.exc_info]
-    assert record.getMessage() == "Error executing service: test_domain.test_service"
+    assert record.getMessage() == (
+        f"Error executing service: test_domain.test_service (c:{context.id})"
+    )
     assert str(record.exc_info[1]) == "Cannot reach the device"
 
 

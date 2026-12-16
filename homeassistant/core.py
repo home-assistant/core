@@ -3092,9 +3092,10 @@ class ServiceRegistry:
         except Exception:
             # The service data can hold a code or a URL with a password
             _LOGGER.exception(
-                "Error executing service: %s.%s",
+                "Error executing service: %s.%s (c:%s)",
                 service_call.domain,
                 service_call.service,
+                service_call.context.id,
             )
 
     async def _execute_service(
