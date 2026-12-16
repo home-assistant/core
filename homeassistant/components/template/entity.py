@@ -453,10 +453,9 @@ class AbstractTemplateEntity(Entity):
                     continue
                 self._attr_extra_state_attributes[attr] = last_state.attributes[attr]
         elif self._attributes_template:
-            # The whole attributes map is templated, so the attribute names
-            # are only known from the last state. Restore the map as-is,
-            # without validating it, matching the per-attribute restore
-            # above. Attributes managed separately, such as the unit of
-            # measurement, device class, icon and friendly name, are
-            # applied over these when the state is written.
-            self._attr_extra_state_attributes = dict(last_state.attributes)
+            # Restore the whole map, dropping blocked capability attributes.
+            attributes = dict(last_state.attributes)
+            if self._blocked_attributes is not None:
+                for key in self._blocked_attributes.blocked(attributes):
+                    del attributes[key]
+            self._attr_extra_state_attributes = attributes

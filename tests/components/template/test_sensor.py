@@ -1640,30 +1640,50 @@ async def test_entity_restore_bad_states(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
 @pytest.mark.parametrize(
-    "config",
+    ("config", "expected_restored_attributes", "absent_attributes"),
     [
-        {
-            "state": "{{ states('sensor.test_state') }}",
-            "device_class": "humidity",
-            "unit_of_measurement": "%",
-            "attributes": {
-                "plus_one": "{{ states('sensor.test_attribute') | int(0) + 1 }}",
-                "plus_two": "{{ states('sensor.test_attribute') | int(0) + 2 }}",
+        pytest.param(
+            {
+                "state": "{{ states('sensor.test_state') }}",
+                "device_class": "humidity",
+                "unit_of_measurement": "%",
+                "attributes": {
+                    "plus_one": "{{ states('sensor.test_attribute') | int(0) + 1 }}",
+                    "plus_two": "{{ states('sensor.test_attribute') | int(0) + 2 }}",
+                },
             },
-        },
-        {
-            "state": "{{ states('sensor.test_state') }}",
-            "device_class": "humidity",
-            "unit_of_measurement": "%",
-            "attributes": (
-                "{{ {'plus_one': states('sensor.test_attribute') | int(0) + 1,"
-                " 'plus_two': states('sensor.test_attribute') | int(0) + 2} }}"
-            ),
-        },
+            {},
+            ("plus_two", "state_class", "attribution", "latitude", "longitude"),
+            id="per-attribute",
+        ),
+        pytest.param(
+            {
+                "state": "{{ states('sensor.test_state') }}",
+                "device_class": "humidity",
+                "unit_of_measurement": "%",
+                "attributes": (
+                    "{{ {'plus_one': states('sensor.test_attribute') | int(0) + 1,"
+                    " 'plus_two': states('sensor.test_attribute') | int(0) + 2} }}"
+                ),
+            },
+            # A whole-map attributes template restores the saved attributes
+            # map, except blocked capability attributes such as state_class.
+            {
+                "attribution": "Restored attribution",
+                "latitude": 1.5,
+                "longitude": 2.5,
+            },
+            ("plus_two", "state_class"),
+            id="whole-map",
+        ),
     ],
 )
 async def test_restore_state(
-    hass: HomeAssistant, style: ConfigurationStyle, config: ConfigType
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    config: ConfigType,
+    expected_restored_attributes: dict[str, object],
+    absent_attributes: tuple[str, ...],
 ) -> None:
     """Test restoring template sensors."""
     # Ensure the initial state is None so that restore data is honored
@@ -1695,28 +1715,19 @@ async def test_restore_state(
         "is_state('sensor.test_attribute', '2')",
     )
 
-    expected_attributes = {"plus_one": 55, **RESTORE_STATE_SAVED_ATTRIBUTES}
-    if isinstance(config["attributes"], str):
-        # A whole-map attributes template restores the saved attributes
-        # map as-is, including attributes such as state_class and
-        # attribution.
-        expected_attributes.update(
-            {
-                "state_class": "measurement",
-                "attribution": "Restored attribution",
-                "latitude": 1.5,
-                "longitude": 2.5,
-            }
-        )
+    expected_attributes = {
+        "plus_one": 55,
+        **RESTORE_STATE_SAVED_ATTRIBUTES,
+        **expected_restored_attributes,
+    }
     state = assert_state_and_attributes(
         hass,
         TEST_SENSOR,
         "44",
         expected_attributes,
     )
-    assert "plus_two" not in state.attributes
-    if not isinstance(config["attributes"], str):
-        assert "state_class" not in state.attributes
+    for attribute in absent_attributes:
+        assert attribute not in state.attributes
     # The configured unit wins over a stale whole-map unit, as it is
     # applied over the restored attributes when the state is written.
     assert state.attributes["unit_of_measurement"] == "%"
