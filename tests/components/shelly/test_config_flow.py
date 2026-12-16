@@ -1098,7 +1098,10 @@ async def test_form_already_configured(hass: HomeAssistant) -> None:
     """Test we get the form."""
 
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: "0.0.0.0"}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: "0.0.0.0"},
     )
     entry.add_to_hass(hass)
 
@@ -1132,6 +1135,7 @@ async def test_user_setup_ignored_device(
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0"},
         source=config_entries.SOURCE_IGNORE,
@@ -2724,7 +2728,10 @@ async def test_zeroconf_already_configured(
     """Test zeroconf updates a configured IP but keeps a configured hostname."""
 
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: configured_host}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: configured_host},
     )
     entry.add_to_hass(hass)
 
@@ -2872,6 +2879,7 @@ async def test_reauth_successful(
     """Test starting a reauthentication flow."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -2981,6 +2989,7 @@ async def test_reauth_enhanced_security(
     """Test reauth flow with enhanced_security does not upgrade port from 80."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: 2, CONF_PORT: DEFAULT_HTTP_PORT},
     )
@@ -3595,6 +3604,7 @@ async def test_reconfigure_successful(
     """Test starting a reconfiguration flow."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -3629,6 +3639,7 @@ async def test_reconfigure_unsuccessful(
     """Test reconfiguration flow failed."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -3672,7 +3683,10 @@ async def test_reconfigure_with_exception(
 ) -> None:
     """Test reconfiguration flow when an exception is raised."""
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: "0.0.0.0", CONF_GEN: 2}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: "0.0.0.0", CONF_GEN: 2},
     )
     entry.add_to_hass(hass)
 
@@ -3734,6 +3748,7 @@ async def test_reconfigure_enhanced_security(
     """Test reconfigure flow with enhanced_security does not upgrade port from 80 or 443."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_PORT: port, CONF_GEN: 2},
     )

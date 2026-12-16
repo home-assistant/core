@@ -337,7 +337,10 @@ async def test_reconfigure_updates_the_entry(
 ) -> None:
     """Test reconfigure updates the entry, keeping what it detected."""
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=MOCK_SERIAL, data={**MOCK_ENTRY_DATA, **stored}
+        domain=DOMAIN,
+        minor_version=2,
+        unique_id=MOCK_SERIAL,
+        data={**MOCK_ENTRY_DATA, **stored},
     )
     entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_TCP)
@@ -361,6 +364,7 @@ async def test_reconfigure_keeps_a_fault_handled_while_probing(
     """Test a fault the entry handles during the probe stays handled."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         unique_id=MOCK_SERIAL,
         data={**MOCK_ENTRY_DATA, LAST_HANDLED_FAULT: [3, "2026-10-09T18:30:05"]},
     )
@@ -443,7 +447,9 @@ async def test_reconfigure_unmigrated_entry(hass: HomeAssistant) -> None:
 
 async def test_reconfigure_rejects_a_different_serial(hass: HomeAssistant) -> None:
     """Test reconfigure aborts if the inverter's serial doesn't match."""
-    entry = MockConfigEntry(domain=DOMAIN, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA)
+    entry = MockConfigEntry(
+        domain=DOMAIN, minor_version=2, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA
+    )
     entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_TCP)
 
@@ -486,7 +492,9 @@ async def test_reconfigure_errors(
     expected_placeholders: dict[str, str],
 ) -> None:
     """Test the reconfigure step reports the right error and recovers."""
-    entry = MockConfigEntry(domain=DOMAIN, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA)
+    entry = MockConfigEntry(
+        domain=DOMAIN, minor_version=2, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA
+    )
     entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_TCP)
 
