@@ -742,10 +742,10 @@ async def test_added_entity_automatically(
             FanService.SET_PRESET_MODE,
             {FanServiceArgument.PRESET_MODE: "auto"},
             "HeatingVentilationAirConditioning.AirConditioner.EnumType.FanSpeedMode.Automatic",
-            FanEntityStateAttribute.PRESET_MODES,
+            FanEntityStateAttribute.PRESET_MODE,
             "HeatingVentilationAirConditioning.AirConditioner.EnumType.FanSpeedMode.Manual",
             "manual",
-            {FanEntityStateAttribute.PRESET_MODES: ["auto"]},
+            {FanEntityCapabilityAttribute.PRESET_MODES: ["auto"]},
         ),
         (
             OptionKey.HEATING_VENTILATION_AIR_CONDITIONING_AIR_CONDITIONER_FAN_SPEED_PERCENTAGE,
@@ -944,7 +944,7 @@ async def test_options_features_error_obtaining_available_program(
 
     state = hass.states.get(entity_id)
     assert state
-    assert set(state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]) == {
+    assert set(state.attributes[FanEntityCapabilityAttribute.PRESET_MODES]) == {
         "auto",
         "manual",
     }

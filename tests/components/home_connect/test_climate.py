@@ -1330,7 +1330,7 @@ async def test_preset_mode_feature_not_supported_on_missing_active_clean(
             ClimateEntityStateAttribute.FAN_MODE,
             "HeatingVentilationAirConditioning.AirConditioner.EnumType.FanSpeedMode.Manual",
             "manual",
-            {ClimateEntityStateAttribute.FAN_MODES: ["auto"]},
+            {ClimateEntityCapabilityAttribute.FAN_MODES: ["auto"]},
         ),
         (
             OptionKey.HEATING_VENTILATION_AIR_CONDITIONING_AIR_CONDITIONER_SETPOINT_TEMPERATURE,
@@ -1421,7 +1421,7 @@ async def test_options_features_available_non_writable(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ClimateEntityStateAttribute.SUPPORTED_FEATURES] & feature
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & feature
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -1469,7 +1469,7 @@ async def test_options_features_available_non_writable(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ClimateEntityStateAttribute.SUPPORTED_FEATURES] & feature
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & feature
     assert state.attributes[state_attribute] != expected_state_attribute_value
     for attr, expected_value in attributes_to_check.items():
         assert state.attributes[attr] == expected_value
@@ -1554,7 +1554,7 @@ async def test_options_features_error_obtaining_available_program(
 
     state = hass.states.get(entity_id)
     assert state
-    assert set(state.attributes[ClimateEntityStateAttribute.FAN_MODES]) == {
+    assert set(state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]) == {
         "auto",
         "manual",
     }
