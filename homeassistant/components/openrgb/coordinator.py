@@ -1,6 +1,7 @@
 """DataUpdateCoordinator for OpenRGB."""
 
 import asyncio
+from collections import defaultdict
 import logging
 from typing import override
 
@@ -92,6 +93,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.entry_id = config_entry.entry_id
         self.server_address = f"{self.host}:{self.port}"
         self.client_lock = asyncio.Lock()
+        self._location_indices: dict[
+            tuple[str, str, str, str, str], dict[str, int]
+        ] = {}
 
         config_entry.async_on_unload(self.async_client_disconnect)
 
@@ -148,10 +152,13 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         Identical devices that share the same normalized location (for example,
         multiple serial-less peripherals on HID or I2C) are assigned sequential
-        bus indices so each keeps a distinct unique ID.
+        bus indices so each keeps a distinct unique ID. Existing raw-location to
+        index assignments are preserved across refreshes so disconnecting or
+        reordering one device does not shift another device onto its slot.
         """
-        seen: dict[tuple[str, str, str, str, str], int] = {}
-        device_map: dict[str, Device] = {}
+        grouped: dict[tuple[str, str, str, str, str], list[tuple[str, Device]]] = (
+            defaultdict(list)
+        )
 
         for device in devices:
             serial = normalize_serial(device.metadata.serial)
@@ -165,11 +172,39 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 serial or "none",
                 base_location,
             )
-            index = seen.get(group, 0)
-            seen[group] = index + 1
+            grouped[group].append((raw_location, device))
 
-            key = self._get_device_key(device, index=index)
-            device_map[key] = device
+        device_map: dict[str, Device] = {}
+
+        for group, items in grouped.items():
+            known = self._location_indices.setdefault(group, {})
+            active_indices: set[int] = set()
+            unassigned: list[tuple[str, Device]] = []
+
+            # Pass 1: preserve index for every live device whose path is already known
+            for raw_location, device in items:
+                if raw_location in known:
+                    index = known[raw_location]
+                    active_indices.add(index)
+                    device_map[self._get_device_key(device, index=index)] = device
+                else:
+                    unassigned.append((raw_location, device))
+
+            # Pass 2: assign remaining devices to the lowest unused live index
+            next_index = 0
+            for raw_location, device in unassigned:
+                while next_index in active_indices:
+                    next_index += 1
+                index = next_index
+                active_indices.add(index)
+                next_index += 1
+
+                # Replace any stale path that previously held this recycled slot
+                for stale_loc, stale_idx in list(known.items()):
+                    if stale_idx == index:
+                        del known[stale_loc]
+                known[raw_location] = index
+                device_map[self._get_device_key(device, index=index)] = device
 
         return device_map
 

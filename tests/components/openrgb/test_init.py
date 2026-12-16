@@ -936,6 +936,65 @@ async def test_device_key_disambiguates_identical_devices_without_serial(
     }
 
 
+async def test_device_key_preserves_slots_on_disconnect_reconnect_and_reorder(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that identical serial-less devices keep their index slots.
+
+    Disconnecting or reordering one device must not shift the remaining device
+    onto the missing device's slot, and reconnecting on a new path should
+    reclaim the free slot.
+    """
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    second.id = 1
+    mock_openrgb_client.devices = [first, second]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = mock_config_entry.runtime_data
+    key_0 = _key(mock_config_entry, "none", "hid_0")
+    key_1 = _key(mock_config_entry, "none", "hid_1")
+
+    assert coordinator.data[key_0] is first
+    assert coordinator.data[key_1] is second
+
+    # Reordering the device list preserves existing slot assignments
+    mock_openrgb_client.devices = [second, first]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.data[key_0] is first
+    assert coordinator.data[key_1] is second
+
+    # Disconnecting the first device leaves the second on hid_1
+    mock_openrgb_client.devices = [second]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert key_0 not in coordinator.data
+    assert coordinator.data[key_1] is second
+
+    # Reconnecting the first device on a new HID path reclaims hid_0
+    first.metadata.location = "HID: /dev/hidraw31"
+    mock_openrgb_client.devices = [second, first]
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert coordinator.data[key_0] is first
+    assert coordinator.data[key_1] is second
+
+
 async def test_migrate_v2_to_v3_serial_less_devices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -944,13 +1003,65 @@ async def test_migrate_v2_to_v3_serial_less_devices(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test migrating a v2 entry with single and duplicate serial-less devices."""
-    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw21")
-    first.id = 0
-    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw22")
-    second.id = 1
-    mock_openrgb_client.devices = [first, second]
+    """Test migrating a v2 entry with unambiguous serial-less devices."""
+    device = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw21")
+    mock_openrgb_client.devices = [device]
 
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_hid = _key(mock_config_entry, "none", "HID: /dev/hidraw14")
+    legacy_i2c = _key(mock_config_entry, "none", "I2C: PIIX4, address 0x70")
+
+    entity_hid = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_hid, config_entry=mock_config_entry
+    )
+    entity_i2c = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_i2c, config_entry=mock_config_entry
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_hid)},
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_i2c)},
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    stable_hid = _key(mock_config_entry, "none", "hid_0")
+    stable_i2c = _key(mock_config_entry, "none", "i2c_0, address 0x70")
+
+    migrated_hid = entity_registry.async_get(entity_hid.entity_id)
+    migrated_i2c = entity_registry.async_get(entity_i2c.entity_id)
+    assert migrated_hid and migrated_hid.unique_id == stable_hid
+    assert migrated_i2c and migrated_i2c.unique_id == stable_i2c
+
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, stable_hid), mock_config_entry.entry_id
+    )
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, stable_i2c), mock_config_entry.entry_id
+    )
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, legacy_hid), mock_config_entry.entry_id
+    )
+    assert not device_registry.async_get_device_by_identifier(
+        (DOMAIN, legacy_i2c), mock_config_entry.entry_id
+    )
+    assert mock_config_entry.version == 3
+
+
+@pytest.mark.usefixtures("mock_openrgb_client")
+async def test_migrate_v2_to_v3_skips_ambiguous_serial_less_group(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test that ambiguous multi-key serial-less groups are left untouched."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(mock_config_entry, version=2)
 
@@ -975,24 +1086,15 @@ async def test_migrate_v2_to_v3_serial_less_devices(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    stable_first = _key(mock_config_entry, "none", "hid_0")
-    stable_second = _key(mock_config_entry, "none", "hid_1")
-
-    migrated_first = entity_registry.async_get(entity_first.entity_id)
-    migrated_second = entity_registry.async_get(entity_second.entity_id)
-    assert migrated_first and migrated_first.unique_id == stable_first
-    assert migrated_second and migrated_second.unique_id == stable_second
+    untouched_first = entity_registry.async_get(entity_first.entity_id)
+    untouched_second = entity_registry.async_get(entity_second.entity_id)
+    assert untouched_first and untouched_first.unique_id == legacy_first
+    assert untouched_second and untouched_second.unique_id == legacy_second
 
     assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, stable_first), mock_config_entry.entry_id
-    )
-    assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, stable_second), mock_config_entry.entry_id
-    )
-    assert not device_registry.async_get_device_by_identifier(
         (DOMAIN, legacy_first), mock_config_entry.entry_id
     )
-    assert not device_registry.async_get_device_by_identifier(
+    assert device_registry.async_get_device_by_identifier(
         (DOMAIN, legacy_second), mock_config_entry.entry_id
     )
     assert mock_config_entry.version == 3

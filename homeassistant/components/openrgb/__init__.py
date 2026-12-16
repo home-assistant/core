@@ -50,11 +50,13 @@ def _stable_key(old_key: str) -> str | None:
 
 
 def _build_v3_key_map(keys: set[str]) -> dict[str, str]:
-    """Map legacy serial-less device keys to indexed stable keys.
+    """Map unambiguous legacy serial-less device keys to stable keys.
 
-    Groups keys by their normalized identity so identical serial-less devices
-    on different unstable paths receive deterministic sequential indices
-    ("hid_0", "hid_1", ...).
+    Migration runs before connecting to the OpenRGB SDK server, so groups with
+    more than one legacy key (either multiple identical serial-less devices or
+    stale paths left by earlier reconnects) cannot be matched to live hardware
+    safely and are left untouched rather than risking a stale key taking slot 0
+    or swapping two identical devices.
     """
     grouped: dict[tuple[str, str, str, str, str, str], list[tuple[str, str]]] = (
         defaultdict(list)
@@ -83,15 +85,23 @@ def _build_v3_key_map(keys: set[str]) -> dict[str, str]:
         vendor,
         description,
         serial,
-        _,
+        base_location,
     ), items in grouped.items():
-        for index, (raw_location, old_key) in enumerate(sorted(items)):
-            new_location = stable_location(raw_location, index=index)
-            new_key = UID_SEPARATOR.join(
-                (entry_id, device_type, vendor, description, serial, new_location)
+        if len(items) != 1:
+            _LOGGER.debug(
+                "Skipping v3 migration for ambiguous serial-less group %s/%s (%d keys)",
+                vendor,
+                description,
+                len(items),
             )
-            if new_key != old_key:
-                key_map[old_key] = new_key
+            continue
+
+        _, old_key = items[0]
+        new_key = UID_SEPARATOR.join(
+            (entry_id, device_type, vendor, description, serial, base_location)
+        )
+        if new_key != old_key:
+            key_map[old_key] = new_key
 
     return key_map
 
