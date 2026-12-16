@@ -1,9 +1,10 @@
 """Support for setting the level of logging for components."""
 
+from collections.abc import Callable
 from functools import partial
 import logging
 import re
-from typing import override
+from typing import Any, override
 
 import probatio
 
@@ -20,6 +21,8 @@ from .const import (
     _DEPRECATED_SERVICE_SET_LEVEL as _DEPRECATED_SERVICE_SET_LEVEL,
     DOMAIN,
     LOGGER_DEFAULT,
+    LOGGER_FILTER_INCLUDE_CHILDREN,
+    LOGGER_FILTER_PATTERNS,
     LOGGER_FILTERS,
     LOGGER_LOGS,
     LOGSEVERITY,
@@ -34,6 +37,19 @@ from .helpers import (
     set_log_levels,
 )
 from .services import async_setup_services
+type LogFilter = Callable[[logging.LogRecord], bool]
+
+FILTER_SCHEMA = probatio.Any(
+    [cv.is_regex],
+    probatio.Schema(
+        {
+            probatio.Required(LOGGER_FILTER_PATTERNS): [cv.is_regex],
+            probatio.Optional(
+                LOGGER_FILTER_INCLUDE_CHILDREN, default=False
+            ): cv.boolean,
+        }
+    ),
+)
 
 # Home Assistant moved from httpx to httpx2, which logs under new logger names.
 RENAMED_LOGGERS = {"httpx": "httpx2", "httpcore": "httpcore2"}
@@ -47,7 +63,7 @@ CONFIG_SCHEMA = probatio.Schema(
                     {cv.string: VALID_LOG_LEVEL}
                 ),
                 probatio.Optional(LOGGER_FILTERS): probatio.Schema(
-                    {cv.string: [cv.is_regex]}
+                    {cv.string: FILTER_SCHEMA}
                 ),
             }
         )
@@ -69,8 +85,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     settings = LoggerSettings(hass, config)
 
     domain_config = hass.data[DATA_LOGGER] = LoggerDomainConfig({}, settings)
-    logging.setLoggerClass(_get_logger_class(domain_config.overrides))
-
+    child_filters: dict[str, LogFilter] = {}
+    logging.setLoggerClass(_get_logger_class(domain_config.overrides, child_filters))
     websocket_api.async_load_websocket_api(hass)
 
     await settings.async_load()
@@ -83,9 +99,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         set_default_log_level(hass, logger_config[LOGGER_DEFAULT])
 
     if LOGGER_FILTERS in logger_config:
-        log_filters: dict[str, list[re.Pattern]] = logger_config[LOGGER_FILTERS]
+        log_filters: dict[str, list[re.Pattern] | dict[str, Any]] = logger_config[
+            LOGGER_FILTERS
+        ]
         for key, value in log_filters.items():
-            _add_log_filter(logging.getLogger(key), value)
+            if isinstance(value, list):
+                _add_log_filter(logging.getLogger(key), value)
+                continue
+            log_filter = _create_log_filter(value[LOGGER_FILTER_PATTERNS])
+            logging.getLogger(key).addFilter(log_filter)
+            if value[LOGGER_FILTER_INCLUDE_CHILDREN]:
+                _add_child_log_filter(child_filters, key, log_filter)
 
     # Combine log levels configured in configuration.yaml
     # with log levels set by frontend
@@ -133,17 +157,42 @@ def _async_check_renamed_loggers(
         },
     )
 
-
-def _add_log_filter(logger: logging.Logger, patterns: list[re.Pattern]) -> None:
-    """Add a Filter to the logger based on a regexp of the filter_str."""
+def _create_log_filter(patterns: list[re.Pattern]) -> LogFilter:
+    """Create a filter that drops records whose message matches a pattern."""
 
     def filter_func(logrecord: logging.LogRecord) -> bool:
         return not any(p.search(logrecord.getMessage()) for p in patterns)
 
-    logger.addFilter(filter_func)
+    return filter_func
 
 
-def _get_logger_class(hass_overrides: dict[str, int]) -> type[logging.Logger]:
+def _add_log_filter(logger: logging.Logger, patterns: list[re.Pattern]) -> None:
+    """Add a Filter to the logger based on a regexp of the filter_str."""
+    logger.addFilter(_create_log_filter(patterns))
+
+
+def _is_child_logger(name: str, parent: str) -> bool:
+    """Return True if name is a descendant of the parent logger."""
+    return name.startswith(f"{parent}.")
+
+
+def _add_child_log_filter(
+    child_filters: dict[str, LogFilter], key: str, log_filter: LogFilter
+) -> None:
+    """Apply a filter to all existing and future child loggers of key.
+
+    The filter is registered first so loggers created while we walk the
+    existing loggers still get it. addFilter ignores duplicates.
+    """
+    child_filters[key] = log_filter
+    for name, existing in list(logging.root.manager.loggerDict.items()):
+        if isinstance(existing, logging.Logger) and _is_child_logger(name, key):
+            existing.addFilter(log_filter)
+
+
+def _get_logger_class(
+    hass_overrides: dict[str, int], child_filters: dict[str, LogFilter]
+) -> type[logging.Logger]:
     """Create a logger subclass.
 
     logging.setLoggerClass checks if it is a subclass of Logger and
@@ -152,6 +201,13 @@ def _get_logger_class(hass_overrides: dict[str, int]) -> type[logging.Logger]:
 
     class HassLogger(logging.Logger):
         """Home Assistant aware logger class."""
+
+        def __init__(self, name: str, level: int | str = logging.NOTSET) -> None:
+            """Initialize the logger and apply filters of parent loggers."""
+            super().__init__(name, level)
+            for key, log_filter in child_filters.items():
+                if _is_child_logger(name, key):
+                    self.addFilter(log_filter)
 
         @override
         def setLevel(self, level: int | str) -> None:
