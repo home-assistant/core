@@ -23,8 +23,8 @@
       },
       "reconfigure": {
         "data": {
-          "host": "[%key:common::config_flow::data::host%]",
-          "port": "[%key:common::config_flow::data::port%]",
+          "host": "Host",
+          "port": "Port",
           "version": "[%key:component::snmp::config::step::user::data::version%]"
         },
         "data_description": {
@@ -36,8 +36,8 @@
       },
       "user": {
         "data": {
-          "host": "[%key:common::config_flow::data::host%]",
-          "port": "[%key:common::config_flow::data::port%]",
+          "host": "Host",
+          "port": "Port",
           "version": "SNMP version"
         },
         "data_description": {
