@@ -850,7 +850,90 @@ async def test_service_set_camera_light_invalid_type(
     assert str(excinfo.value) == "NACamera <Hall> does not have a floodlight"
 
 
+        assert str(excinfo.value) == "NACamera <Hall> does not have a floodlight"
+
+
 @pytest.mark.parametrize(
+    ("camera_id", "camera_entity"),
+    [
+        ("12:34:56:00:f1:62", "camera.hall"),
+        ("12:34:56:10:b9:0e", "camera.front"),
+        ("12:34:56:10:f1:66", "camera.netatmo_doorbell"),
+    ],
+)
+async def test_camera_unavailable_when_unreachable(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    camera_id: str,
+    camera_entity: str,
+) -> None:
+    """Test a camera goes unavailable when the backend reports it unreachable.
+
+    Cameras carry no `reachable` attribute in the API; the backend signals an
+    unreachable camera with a `/homestatus` `errors[]` entry, which pyatmo turns
+    into `device.reachable is False`.
+    """
+    mock_state = {"unreachable": False}
+
+    def inject_camera_error(payload: dict[str, Any]) -> None:
+        """Move the camera into the `errors[]` list, as the API does when it is offline."""
+        if not mock_state["unreachable"]:
+            return
+        body = payload.get("body", {})
+        home = body.get("home")
+        if not isinstance(home, dict):
+            return
+        modules = home.get("modules", [])
+        if not any(module.get("id") == camera_id for module in modules):
+            return
+        home["modules"] = [
+            module for module in modules if module.get("id") != camera_id
+        ]
+        body["errors"] = [{"id": camera_id, "code": 3}]
+
+    async def fake_camera_post(*args: Any, **kwargs: Any):
+        """Fake camera status during requesting backend data."""
+        return await fake_post_request(
+            hass, *args, msg_callback=inject_camera_error, **kwargs
+        )
+
+    with (
+        patch(
+            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
+        ) as mock_auth,
+        patch("homeassistant.components.netatmo.coordinator.PLATFORMS", ["camera"]),
+        patch(
+            "homeassistant.components.netatmo.async_get_config_entry_implementation",
+        ),
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+        ) as mock_webhook,
+    ):
+        mock_auth.return_value.async_post_api_request.side_effect = fake_camera_post
+        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
+        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
+        mock_webhook.return_value = "https://example.com"
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+
+        await hass.async_block_till_done()
+
+        assert hass.states.get(camera_entity).state == "idle"
+
+        # The backend reports the camera as unreachable on the next poll.
+        mock_state["unreachable"] = True
+        await advance_time(hass, freezer, **POLLING_INTERVAL)
+
+        assert hass.states.get(camera_entity).state == "unavailable"
+
+        # The backend reports the camera as reachable again.
+        mock_state["unreachable"] = False
+        await advance_time(hass, freezer, **POLLING_INTERVAL)
+
+        assert hass.states.get(camera_entity).state == "idle"
+
+
+ @pytest.mark.parametrize(
     ("camera_type", "camera_id", "camera_entity", "expected_motion_detection"),
     [
         ("NACamera", "12:34:56:00:f1:62", "camera.hall", True),
