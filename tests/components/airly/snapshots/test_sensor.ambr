@@ -480,7 +480,7 @@
     'state': '4.37',
   })
 # ---
-# name: test_sensor[sensor.home_pressure-entry]
+# name: test_sensor[sensor.home_atmospheric_pressure-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -522,7 +522,7 @@
     'unit_of_measurement': <UnitOfPressure.HPA: 'hPa'>,
   })
 # ---
-# name: test_sensor[sensor.home_pressure-state]
+# name: test_sensor[sensor.home_atmospheric_pressure-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by Airly',
