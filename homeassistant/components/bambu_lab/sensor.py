@@ -298,8 +298,7 @@ class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
     @property
     def native_value(self) -> StateType:
         """Return the value of the sensor."""
-        ams = self._ams
-        return None if ams is None else self.entity_description.value_fn(ams)
+        return self.entity_description.value_fn(self._ams)
 
 
 class BambuLabAmsDryingFinishSensor(BambuLabAmsEntity, SensorEntity):
@@ -320,8 +319,8 @@ class BambuLabAmsDryingFinishSensor(BambuLabAmsEntity, SensorEntity):
     @property
     def native_value(self) -> datetime | None:
         """Return the moment the AMS finishes drying its filament."""
-        if (ams := self._ams) is None or not ams.drying_remaining_minutes:
+        if not (minutes := self._ams.drying_remaining_minutes):
             # The next drying must not start from the estimate of this one.
             self._finish = _finish_filter()
             return None
-        return self._finish(ams.drying_remaining_minutes)
+        return self._finish(minutes)
