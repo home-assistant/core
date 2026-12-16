@@ -512,7 +512,7 @@
     }),
     'original_device_class': <SensorDeviceClass.ATMOSPHERIC_PRESSURE: 'atmospheric_pressure'>,
     'original_icon': None,
-    'original_name': 'Atmospheric Pressure',
+    'original_name': 'Pressure',
     'platform': 'airly',
     'previous_unique_id': None,
     'suggested_object_id': None,
