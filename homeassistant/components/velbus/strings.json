@@ -46,7 +46,7 @@
           "access_token": "[%key:common::config_flow::data::access_token%]"
         },
         "data_description": {
-          "access_token": "Bearer token when Velbus Manager authentication is enabled."
+          "access_token": "[%key:component::velbus::config::step::manager::data_description::access_token%]"
         },
         "description": "The Velbus Manager rejected the access token. Provide a new token.",
         "title": "Reauthenticate Velbus Manager"
