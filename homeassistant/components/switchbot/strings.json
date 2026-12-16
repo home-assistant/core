@@ -42,9 +42,9 @@
       "encrypted_choose_method": {
         "description": "An encrypted SwitchBot device can be set up by signing in with OAuth, entering your SwitchBot app username and password, or entering the encryption key manually. Credentials and OAuth tokens are only used during setup and are not saved.",
         "menu_options": {
-          "encrypted_auth": "Sign in with username and password",
+          "encrypted_auth": "[%key:component::switchbot::config::step::user::menu_options::cloud_login%]",
           "encrypted_key": "Enter encryption key manually",
-          "encrypted_oauth": "Sign in with SwitchBot OAuth (recommended)"
+          "encrypted_oauth": "[%key:component::switchbot::config::step::user::menu_options::oauth_login%]"
         }
       },
       "encrypted_key": {
