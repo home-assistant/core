@@ -332,8 +332,8 @@ async def test_endpoint_device_for_late_value(
         # A node device with both the node and the hardware identifier resolves to
         # the node.
         ({"3245146787-7", "3245146787-7-134:3:100"}, ("3245146787", 7)),
-        # A device kept after a node replace only has the hardware identifier, and
-        # must not resolve to the node that now has its node ID.
+        # A device that only has the hardware identifier must not resolve to the
+        # node that now has its node ID.
         ({"3245146787-7-134:3:100"}, None),
         # A SmartStart placeholder resolves to no node.
         ({"provision_3245146787-7"}, None),

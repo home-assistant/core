@@ -601,6 +601,16 @@ class DriverEvents:
                     self.dev_reg.async_remove_device(device.id)
 
 
+def _is_rediscovered(unique_id: str, rediscovered_unique_ids: set[str]) -> bool:
+    """Return whether an entity unique ID belongs to a rediscovered value."""
+    # Some platforms append a suffix to the base value unique id (a state key or
+    # property key), so match those entities by their base id too.
+    return unique_id in rediscovered_unique_ids or any(
+        unique_id.startswith((f"{base_unique_id}.", f"{base_unique_id}_"))
+        for base_unique_id in rediscovered_unique_ids
+    )
+
+
 class ControllerEvents:
     """Represent controller events.
 
@@ -691,7 +701,8 @@ class ControllerEvents:
 
         # we do submit the node to device registry so user has
         # some visual feedback that something is (in the process of) being added
-        await self.async_register_node_in_dev_reg(node)
+        device, replaced_device = await self.async_register_node_in_dev_reg(node)
+        self.async_remove_replaced_device(node, replaced_device, device, set())
 
     @callback
     def async_on_node_removed(self, event: dict) -> None:
@@ -716,10 +727,9 @@ class ControllerEvents:
                     "remove_entity"
                 ),
             )
-            # We keep the parent device so its user customizations are preserved; it has
-            # a hardware based identifier that distinguishes it from the replacement. Its
-            # stale child devices are reconciled in async_register_node_in_dev_reg, which
-            # also covers a node replaced while Home Assistant was stopped.
+            # The device is kept until the replacement node is ready, because only
+            # then its hardware is known. The same hardware reuses the device, while
+            # different hardware removes it (see async_remove_replaced_device).
             return
 
         if reason == RemoveNodeReason.RESET:
@@ -824,14 +834,21 @@ class ControllerEvents:
                     new_identifiers=new_identifiers,
                 )
 
-    async def async_register_node_in_dev_reg(self, node: ZwaveNode) -> dr.DeviceEntry:
-        """Register node in dev reg."""
+    async def async_register_node_in_dev_reg(
+        self, node: ZwaveNode
+    ) -> tuple[dr.DeviceEntry, dr.DeviceEntry | None]:
+        """Register node in dev reg.
+
+        Return the node's device, and the old device of the node if its hardware
+        changed.
+        """
         driver = self.driver_events.driver
         device_id = get_device_id(driver, node)
         device_id_ext = get_device_id_ext(driver, node)
         node_id_device = self.dev_reg.async_get_device_by_identifier(
             device_id, self.config_entry.entry_id
         )
+        replaced_device: dr.DeviceEntry | None = None
         via_device_id: str | None = None
         controller = driver.controller
         # Get the controller node device ID if this node is not the controller
@@ -844,14 +861,14 @@ class ControllerEvents:
 
         if device_id_ext:
             # If there is a device with this node ID but with a different hardware
-            # signature, remove the node ID based identifier from it. The hardware
-            # signature can be different for one of two reasons: 1) in the ideal
-            # scenario, the node was replaced with a different node that's a different
-            # device entirely, or 2) the device erroneously advertised the wrong
-            # hardware identifiers (this is known to happen due to poor RF conditions).
-            # While we would like to remove the old device automatically for case 1, we
-            # have no way to distinguish between these reasons so we leave it up to the
-            # user to remove the old device manually.
+            # signature, the old device is removed and a new one is created, whatever
+            # the reason: the node was replaced with a different device, or the device
+            # reported wrong or changed hardware identifiers (this is known to happen
+            # due to poor RF conditions). The node ID based identifier is removed from
+            # the old device first, so the device registry only restores the deleted
+            # device when the same hardware returns. The old device is returned, and
+            # the caller removes it with async_remove_replaced_device, after moving
+            # the node's entities.
             if (
                 node_id_device
                 and len(node_id_device.identifiers) == 2
@@ -862,6 +879,7 @@ class ControllerEvents:
                 self.dev_reg.async_update_device(
                     node_id_device.id, new_identifiers=new_identifiers
                 )
+                replaced_device = node_id_device
                 # The old parent's child devices still hold node-id based identifiers
                 # that would collide with the replacement node's child devices
                 # (reparenting is rejected), so remove them to let the replacement's
@@ -871,19 +889,6 @@ class ControllerEvents:
                     self.dev_reg, node_id_device.id
                 ):
                     self.remove_device(child_device)
-            # If there is an orphaned device that already exists with this hardware
-            # based identifier, add the node ID based identifier to the orphaned
-            # device.
-            if (
-                hardware_device := self.dev_reg.async_get_device_by_identifier(
-                    device_id_ext, self.config_entry.entry_id
-                )
-            ) and len(hardware_device.identifiers) == 1:
-                new_identifiers = hardware_device.identifiers.copy()
-                new_identifiers.add(device_id)
-                self.dev_reg.async_update_device(
-                    hardware_device.id, new_identifiers=new_identifiers
-                )
             ids = {device_id, device_id_ext}
         else:
             ids = {device_id}
@@ -901,7 +906,43 @@ class ControllerEvents:
 
         async_dispatcher_send(self.hass, EVENT_DEVICE_ADDED_TO_REGISTRY, device)
 
-        return device
+        return device, replaced_device
+
+    @callback
+    def async_remove_replaced_device(
+        self,
+        node: ZwaveNode,
+        old_device: dr.DeviceEntry | None,
+        device: dr.DeviceEntry,
+        rediscovered_unique_ids: set[str],
+    ) -> None:
+        """Remove the old device of a node whose hardware changed.
+
+        The node's entities and the rediscovered value entities on the old device
+        are moved to the new device first, so they keep their customizations.
+        """
+        if old_device is None:
+            return
+        driver = self.driver_events.driver
+        ent_reg = er.async_get(self.hass)
+        node_unique_id_prefix = f"{get_valueless_base_unique_id(driver, node)}."
+        # The firmware update entity is not moved: it is only created again when the
+        # new hardware supports firmware updates, and then restored by the entity
+        # registry.
+        firmware_update_unique_id = f"{node_unique_id_prefix}firmware_update"
+        for entity_entry in er.async_entries_for_device(
+            ent_reg, old_device.id, include_disabled_entities=True
+        ):
+            unique_id = entity_entry.unique_id
+            if (
+                unique_id.startswith(node_unique_id_prefix)
+                and unique_id != firmware_update_unique_id
+            ) or _is_rediscovered(unique_id, rediscovered_unique_ids):
+                ent_reg.async_update_entity(entity_entry.entity_id, device_id=device.id)
+        self.remove_device(old_device)
+        async_delete_issue(
+            self.hass, DOMAIN, f"device_config_file_changed.{old_device.id}"
+        )
 
 
 class NodeEvents:
@@ -937,8 +978,12 @@ class NodeEvents:
     async def async_on_node_ready(self, node: ZwaveNode) -> None:
         """Handle node ready event."""
         LOGGER.debug("Processing node %s", node)
+        driver = self.controller_events.driver_events.driver
         # register (or update) node in device registry
-        device = await self.controller_events.async_register_node_in_dev_reg(node)
+        (
+            device,
+            replaced_device,
+        ) = await self.controller_events.async_register_node_in_dev_reg(node)
 
         # Remove any old value ids if this is a reinterview.
         self.controller_events.discovered_value_ids.pop(device.id, None)
@@ -948,7 +993,6 @@ class NodeEvents:
         self.value_updates_disc_info[node.node_id] = value_updates_disc_info
 
         # run discovery on all node values and create/update entities
-        driver = self.controller_events.driver_events.driver
         endpoint_device_ids: set[tuple[str, str]] = set()
         rediscovered_unique_ids: set[str] = set()
 
@@ -982,6 +1026,12 @@ class NodeEvents:
                 )
             self.async_handle_discovery_info(device, disc_info, value_updates_disc_info)
 
+        # Remove the old device if the node's hardware changed. This waits for pass 2,
+        # so the rediscovered value entities can be moved to the new device first.
+        self.controller_events.async_remove_replaced_device(
+            node, replaced_device, device, rediscovered_unique_ids
+        )
+
         # Prune endpoint child devices that no longer have any entities, e.g. after a
         # re-interview removed an endpoint or its colliding values.
         for child_device in dr.async_entries_for_parent_device(self.dev_reg, device.id):
@@ -995,12 +1045,8 @@ class NodeEvents:
                 for entity_entry in er.async_entries_for_device(
                     self.ent_reg, child_device.id
                 ):
-                    # Some platforms append a suffix to the base value unique id (a state
-                    # key or property key), so match those entities by their base id too.
-                    entry_unique_id = entity_entry.unique_id
-                    if entry_unique_id in rediscovered_unique_ids or any(
-                        entry_unique_id.startswith((f"{unique_id}.", f"{unique_id}_"))
-                        for unique_id in rediscovered_unique_ids
+                    if _is_rediscovered(
+                        entity_entry.unique_id, rediscovered_unique_ids
                     ):
                         self.ent_reg.async_update_entity(
                             entity_entry.entity_id, device_id=device.id

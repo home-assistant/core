@@ -367,9 +367,9 @@ def get_home_and_node_id_from_device_entry(
         # A third segment identifies either a child device (an endpoint index, or
         # ``g`` plus a group id) or the node's hardware
         # (``{manufacturer_id}:{product_type}:{product_id}``). A child device
-        # resolves to its node. A hardware identifier is skipped: a device kept after
-        # a node replace only has that one, and its node ID now belongs to the new
-        # node.
+        # resolves to its node. A hardware identifier is skipped: a device that only
+        # has that one is a leftover, kept until the next setup removes it, and its
+        # node ID may belong to a different node.
         if len(id_) > 2 and ":" in id_[2]:
             continue
         return (id_[0], int(id_[1]))
@@ -563,8 +563,8 @@ def async_get_nodes_from_area_id(
             raise
         except ValueError as err:
             # A device that doesn't resolve to a node, like a SmartStart
-            # placeholder, a device kept after a node replace or a device of a
-            # config entry that isn't loaded, is skipped.
+            # placeholder, a device that only has a hardware identifier or a
+            # device of a config entry that isn't loaded, is skipped.
             logger.debug(err.args[0])
 
     return nodes
