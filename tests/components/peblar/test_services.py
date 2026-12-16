@@ -1,5 +1,6 @@
 """Tests for the Peblar integration services."""
 
+import asyncio
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -639,6 +640,76 @@ async def test_set_charging_schedule_full_week(
         )
     )
     mock_peblar.scheduled_charging.assert_not_called()
+
+
+async def test_set_charging_schedule_serializes_concurrent_updates(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+) -> None:
+    """Test concurrent schedule updates do not overwrite each other."""
+    current_schedule: PeblarScheduledCharging = (
+        mock_peblar.scheduled_charging.return_value
+    )
+    read_started = asyncio.Event()
+    release_read = asyncio.Event()
+    first_read = True
+
+    async def _read_schedule() -> PeblarScheduledCharging:
+        nonlocal first_read
+        schedule = current_schedule
+        if first_read:
+            first_read = False
+            read_started.set()
+            await release_read.wait()
+        return schedule
+
+    async def _write_schedule(schedule: PeblarScheduledCharging) -> None:
+        nonlocal current_schedule
+        await asyncio.sleep(0)
+        current_schedule = schedule
+
+    mock_peblar.scheduled_charging.reset_mock()
+    mock_peblar.scheduled_charging.side_effect = _read_schedule
+    mock_peblar.set_scheduled_charging.side_effect = _write_schedule
+
+    first = asyncio.create_task(
+        hass.services.async_call(
+            DOMAIN,
+            PeblarService.SET_CHARGING_SCHEDULE,
+            {
+                "config_entry_id": init_integration.entry_id,
+                "monday": [{"start_time": "00:00", "current_limit": 16}],
+            },
+            blocking=True,
+        )
+    )
+    await read_started.wait()
+    second = asyncio.create_task(
+        hass.services.async_call(
+            DOMAIN,
+            PeblarService.SET_CHARGING_SCHEDULE,
+            {
+                "config_entry_id": init_integration.entry_id,
+                "tuesday": [{"start_time": "00:00", "current_limit": 10}],
+            },
+            blocking=True,
+        )
+    )
+    try:
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert mock_peblar.scheduled_charging.call_count == 1
+    finally:
+        release_read.set()
+    await asyncio.gather(first, second)
+
+    assert current_schedule.monday == [
+        PeblarScheduleSlot(current_limit=16, start_time=0)
+    ]
+    assert current_schedule.tuesday == [
+        PeblarScheduleSlot(current_limit=10, start_time=0)
+    ]
 
 
 @pytest.mark.parametrize(

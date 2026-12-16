@@ -366,40 +366,40 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entry_id = call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
         entry = _get_scheduled_charging_entry(hass, entry_id)
         peblar = entry.runtime_data.user_configuration_coordinator.peblar
-        async with _handle_peblar_errors(hass, entry_id):
-            schedule = await peblar.scheduled_charging()
-        entry.runtime_data.charging_schedule_coordinator.async_set_updated_data(
-            schedule
-        )
+        coordinator = entry.runtime_data.charging_schedule_coordinator
+        async with coordinator.update_lock:
+            async with _handle_peblar_errors(hass, entry_id):
+                schedule = await peblar.scheduled_charging()
+            coordinator.async_set_updated_data(schedule)
         return schedule_to_attributes(schedule)
 
     async def _handle_set_charging_schedule(call: ServiceCall) -> None:
         entry_id = call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
         entry = _get_scheduled_charging_entry(hass, entry_id)
         peblar = entry.runtime_data.user_configuration_coordinator.peblar
-        async with _handle_peblar_errors(hass, entry_id):
-            slots_by_day = {
-                day: _slots_from_data(call.data[day])
-                for day in WEEKDAYS
-                if day in call.data
-            }
-            if len(slots_by_day) != len(WEEKDAYS):
-                current = await peblar.scheduled_charging()
-                for index, day in enumerate(WEEKDAYS):
-                    slots_by_day.setdefault(day, current.by_weekday[index])
-            schedule = PeblarScheduledCharging(
-                monday=slots_by_day[PeblarServiceArgument.MONDAY],
-                tuesday=slots_by_day[PeblarServiceArgument.TUESDAY],
-                wednesday=slots_by_day[PeblarServiceArgument.WEDNESDAY],
-                thursday=slots_by_day[PeblarServiceArgument.THURSDAY],
-                friday=slots_by_day[PeblarServiceArgument.FRIDAY],
-                saturday=slots_by_day[PeblarServiceArgument.SATURDAY],
-                sunday=slots_by_day[PeblarServiceArgument.SUNDAY],
-            )
-            await peblar.set_scheduled_charging(schedule)
-        entry.runtime_data.charging_schedule_coordinator.async_set_updated_data(
-            schedule
-        )
+        coordinator = entry.runtime_data.charging_schedule_coordinator
+        async with coordinator.update_lock:
+            async with _handle_peblar_errors(hass, entry_id):
+                slots_by_day = {
+                    day: _slots_from_data(call.data[day])
+                    for day in WEEKDAYS
+                    if day in call.data
+                }
+                if len(slots_by_day) != len(WEEKDAYS):
+                    current = await peblar.scheduled_charging()
+                    for index, day in enumerate(WEEKDAYS):
+                        slots_by_day.setdefault(day, current.by_weekday[index])
+                schedule = PeblarScheduledCharging(
+                    monday=slots_by_day[PeblarServiceArgument.MONDAY],
+                    tuesday=slots_by_day[PeblarServiceArgument.TUESDAY],
+                    wednesday=slots_by_day[PeblarServiceArgument.WEDNESDAY],
+                    thursday=slots_by_day[PeblarServiceArgument.THURSDAY],
+                    friday=slots_by_day[PeblarServiceArgument.FRIDAY],
+                    saturday=slots_by_day[PeblarServiceArgument.SATURDAY],
+                    sunday=slots_by_day[PeblarServiceArgument.SUNDAY],
+                )
+                await peblar.set_scheduled_charging(schedule)
+            coordinator.async_set_updated_data(schedule)
 
     async_register_admin_service(
         hass,

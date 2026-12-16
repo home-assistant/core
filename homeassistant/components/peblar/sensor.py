@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from typing import Any, override
 
 from peblar import PeblarScheduledCharging, PeblarUserConfiguration
@@ -20,8 +20,9 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfPower,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 from homeassistant.util.dt import utcnow
 
@@ -247,25 +248,45 @@ SCHEDULE_DESCRIPTION = SensorEntityDescription(
 
 
 def _next_schedule_change(
-    schedule: PeblarScheduledCharging, time_zone_str: str
+    schedule: PeblarScheduledCharging, time_zone: tzinfo
 ) -> datetime | None:
     """Return the next moment a scheduled slot starts."""
-    time_zone = dt_util.get_time_zone(time_zone_str) or dt_util.DEFAULT_TIME_ZONE
-    now = dt_util.now(time_zone)
+    now_local = dt_util.now(time_zone)
+    now_utc = now_local.astimezone(dt_util.UTC)
     by_weekday = schedule.by_weekday
+    today = now_local.date()
     for day_offset in range(8):
-        day = (now.weekday() + day_offset) % 7
-        for slot in sorted(by_weekday[day], key=lambda slot: slot.start_time):
+        local_date = today + timedelta(days=day_offset)
+        day = (now_local.weekday() + day_offset) % 7
+        next_instant: datetime | None = None
+        for slot in by_weekday[day]:
             if not 0 <= slot.start_time < 24 * 60:
                 continue
-            candidate = (now + timedelta(days=day_offset)).replace(
-                hour=slot.start_time // 60,
-                minute=slot.start_time % 60,
-                second=0,
-                microsecond=0,
+            hour, minute = divmod(slot.start_time, 60)
+            naive = datetime(
+                local_date.year, local_date.month, local_date.day, hour, minute
             )
-            if candidate > now:
-                return candidate
+            # Resolve both folds so repeated local times across a daylight
+            # saving change pick the next actual instant in UTC.
+            for fold in (0, 1):
+                candidate = naive.replace(tzinfo=time_zone, fold=fold).astimezone(
+                    dt_util.UTC
+                )
+                round_trip = candidate.astimezone(time_zone)
+                if (
+                    round_trip.year,
+                    round_trip.month,
+                    round_trip.day,
+                    round_trip.hour,
+                    round_trip.minute,
+                ) != (local_date.year, local_date.month, local_date.day, hour, minute):
+                    continue
+                if candidate <= now_utc:
+                    continue
+                if next_instant is None or candidate < next_instant:
+                    next_instant = candidate
+        if next_instant is not None:
+            return next_instant
     return None
 
 
@@ -325,15 +346,63 @@ class PeblarChargingScheduleSensorEntity(
             coordinator=coordinator,
             description=SCHEDULE_DESCRIPTION,
         )
+        self._unsub_next_change: CALLBACK_TYPE | None = None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Schedule an update for the next advertised slot start."""
+        await super().async_added_to_hass()
+        self._schedule_next_change_update()
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel the scheduled next slot update."""
+        self._cancel_next_change_update()
+        await super().async_will_remove_from_hass()
+
+    @callback
+    def _cancel_next_change_update(self) -> None:
+        """Cancel any scheduled next slot update."""
+        if self._unsub_next_change is not None:
+            self._unsub_next_change()
+            self._unsub_next_change = None
+
+    @callback
+    def _schedule_next_change_update(self) -> None:
+        """Schedule a state write when the next slot starts."""
+        self._cancel_next_change_update()
+        if (next_change := self._next_change()) is None:
+            return
+        self._unsub_next_change = async_track_point_in_utc_time(
+            self.hass, self._handle_next_change, next_change
+        )
+
+    @callback
+    def _handle_next_change(self, _now: datetime) -> None:
+        """Write state when the advertised slot start is reached."""
+        self._unsub_next_change = None
+        self.async_write_ha_state()
+        self._schedule_next_change_update()
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated schedule data and reschedule the next update."""
+        super()._handle_coordinator_update()
+        self._schedule_next_change_update()
+
+    def _next_change(self) -> datetime | None:
+        """Return the next scheduled change."""
+        return _next_schedule_change(
+            self.coordinator.data,
+            self.coordinator.config_entry.runtime_data.user_configuration_coordinator.time_zone,
+        )
 
     @property
     @override
     def native_value(self) -> datetime | None:
         """Return the next scheduled change."""
-        return _next_schedule_change(
-            self.coordinator.data,
-            self.coordinator.config_entry.runtime_data.user_configuration_coordinator.data.time_zone,
-        )
+        return self._next_change()
 
     @property
     @override

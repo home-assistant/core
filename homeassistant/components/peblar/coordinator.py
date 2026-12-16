@@ -1,8 +1,9 @@
 """Data update coordinator for Peblar EV chargers."""
 
+import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from typing import Any, Concatenate, override
 
 from peblar import (
@@ -411,6 +412,7 @@ class PeblarChargingScheduleDataUpdateCoordinator(
     ) -> None:
         """Initialize the coordinator."""
         self.peblar = peblar
+        self.update_lock = asyncio.Lock()
         super().__init__(
             hass,
             LOGGER,
@@ -423,7 +425,8 @@ class PeblarChargingScheduleDataUpdateCoordinator(
     @override
     async def _async_update_data(self) -> PeblarScheduledCharging:
         """Fetch the local charging schedule from the Peblar device."""
-        return await self.peblar.scheduled_charging()
+        async with self.update_lock:
+            return await self.peblar.scheduled_charging()
 
 
 class PeblarUserConfigurationDataUpdateCoordinator(
@@ -436,6 +439,8 @@ class PeblarUserConfigurationDataUpdateCoordinator(
     ) -> None:
         """Initialize the coordinator."""
         self.peblar = peblar
+        self.time_zone: tzinfo = dt_util.DEFAULT_TIME_ZONE
+        self._time_zone_name: str | None = None
         super().__init__(
             hass,
             LOGGER,
@@ -448,4 +453,11 @@ class PeblarUserConfigurationDataUpdateCoordinator(
     @override
     async def _async_update_data(self) -> PeblarUserConfiguration:
         """Fetch data from the Peblar device."""
-        return await self.peblar.user_configuration()
+        configuration = await self.peblar.user_configuration()
+        if configuration.time_zone != self._time_zone_name:
+            self.time_zone = (
+                await dt_util.async_get_time_zone(configuration.time_zone)
+                or dt_util.DEFAULT_TIME_ZONE
+            )
+            self._time_zone_name = configuration.time_zone
+        return configuration

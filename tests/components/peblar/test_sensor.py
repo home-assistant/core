@@ -19,6 +19,7 @@ from homeassistant.components.peblar.const import (
     PEBLAR_CHARGE_LIMITER_TO_HOME_ASSISTANT,
     PEBLAR_CP_STATE_TO_HOME_ASSISTANT,
 )
+from homeassistant.components.peblar.services import PeblarService
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -97,6 +98,92 @@ async def test_charging_schedule_sensor_follows_polls(
     assert state
     assert state.attributes["monday"] == [{"start_time": "01:00", "current_limit": 16}]
     assert state.attributes["tuesday"] == []
+
+
+@pytest.mark.parametrize("init_integration", [Platform.SENSOR], indirect=True)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_charging_schedule_sensor_handles_dst_fold(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a repeated local slot picks the next instant across DST."""
+    entity_id = "sensor.peblar_ev_charger_charging_schedule"
+    freezer.move_to("2026-10-25 01:15:00+00:00")
+    mock_peblar.scheduled_charging.return_value = PeblarScheduledCharging(
+        monday=[],
+        tuesday=[],
+        wednesday=[],
+        thursday=[],
+        friday=[],
+        saturday=[],
+        sunday=[PeblarScheduleSlot(current_limit=16, start_time=2 * 60 + 30)],
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        PeblarService.GET_CHARGING_SCHEDULE,
+        {"config_entry_id": init_integration.entry_id},
+        blocking=True,
+        return_response=True,
+    )
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "2026-10-25T01:30:00+00:00"
+
+
+@pytest.mark.parametrize("mock_peblar", [{"TimeZone": "UTC"}], indirect=True)
+@pytest.mark.parametrize("init_integration", [Platform.SENSOR], indirect=True)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_charging_schedule_sensor_updates_at_slot_start(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the sensor advances when an advertised slot starts."""
+    entity_id = "sensor.peblar_ev_charger_charging_schedule"
+    freezer.move_to("2026-12-16 10:00:00+00:00")
+    mock_peblar.scheduled_charging.return_value = PeblarScheduledCharging(
+        monday=[],
+        tuesday=[],
+        wednesday=[
+            PeblarScheduleSlot(current_limit=16, start_time=10 * 60 + 1),
+            PeblarScheduleSlot(current_limit=10, start_time=10 * 60 + 2),
+        ],
+        thursday=[],
+        friday=[],
+        saturday=[],
+        sunday=[],
+    )
+    await hass.services.async_call(
+        DOMAIN,
+        PeblarService.GET_CHARGING_SCHEDULE,
+        {"config_entry_id": init_integration.entry_id},
+        blocking=True,
+        return_response=True,
+    )
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "2026-12-16T10:01:00+00:00"
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "2026-12-16T10:02:00+00:00"
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "2026-12-23T10:01:00+00:00"
 
 
 @pytest.mark.parametrize(
