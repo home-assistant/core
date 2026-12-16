@@ -39,10 +39,9 @@ _LOGGER = logging.getLogger(__name__)
 UPDATE_INTERVAL: Final = timedelta(minutes=7)
 GRACE_PERIOD: Final = 2.5 * UPDATE_INTERVAL
 
-# Belgian and Luxembourgish radar rates are per 10 minutes, Dutch ones per hour
+# Belgian and Luxembourgish radar rates are per 10 minutes
 MM_PER_HOUR_FACTOR: Final[dict[str | None, float]] = {
     "mm/10min": 6,
-    UnitOfVolumetricFlux.MILLIMETERS_PER_HOUR: 1,
 }
 
 type IrmKmiConfigEntry = ConfigEntry[IrmKmiRuntimeData]
