@@ -206,7 +206,7 @@ async def test_user_flow_device_in_use(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
 ) -> None:
-    """A device held on different link settings surfaces as cannot_connect."""
+    """A device held on different link settings is reported as in use."""
     result = await _advance_to_step(hass, TYPE_TCP)
 
     with _raising_temporary_unit(ModbusDeviceInUseError("in use")):
@@ -215,7 +215,7 @@ async def test_user_flow_device_in_use(
         )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": "device_in_use"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], USER_INPUT

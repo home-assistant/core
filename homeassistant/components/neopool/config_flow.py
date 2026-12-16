@@ -125,9 +125,7 @@ async def _async_probe(
         ) as unit:
             serial = await async_probe_serial_unit(unit)
     except ModbusDeviceInUseError:
-        # The device is already in use over different link settings, which one
-        # shared connection cannot honour.
-        return None, "cannot_connect"
+        return None, "device_in_use"
     except NeoPoolTimeoutError:
         return None, "cannot_connect"
     except NeoPoolModbusError:
