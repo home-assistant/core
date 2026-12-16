@@ -49,7 +49,7 @@ pymicro-vad==1.0.1
 pyopenssl==26.5.1
 pyserial==3.5
 pyspeex-noise==1.0.2
-python-slugify==9.2.0
+python-slugify==9.2.1
 PyTurboJPEG==1.8.3
 PyYAML==6.0.4
 requests==2.34.2

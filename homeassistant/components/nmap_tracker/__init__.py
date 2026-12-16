@@ -96,9 +96,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: NmapTrackerConfigEntry) 
     if (devices := hass.data.get(NMAP_TRACKER_DATA)) is None:
         devices = hass.data[NMAP_TRACKER_DATA] = NmapTrackedDevices()
     scanner = NmapDeviceScanner(hass, entry, devices)
-    await scanner.async_setup()
     entry.runtime_data = scanner
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await scanner.async_setup()
 
 
 async def async_unload_entry(
@@ -210,18 +210,8 @@ class NmapDeviceScanner:
                 seconds=cv.positive_float(config[CONF_CONSIDER_HOME])
             )
         self._scan_lock = asyncio.Lock()
-        if self._hass.state is CoreState.running:
-            await self._async_start_scanner()
-            return
-
-        self._entry.async_on_unload(
-            self._hass.bus.async_listen(
-                EVENT_HOMEASSISTANT_STARTED, self._async_start_scanner
-            )
-        )
         registry = er.async_get(self._hass)
         device_registry = dr.async_get(self._hass)
-        self._known_mac_addresses = {}
         for entry in registry.entities.get_entries_for_config_entry_id(self._entry_id):
             # Only set for trackers not added since their device carries the client
             # name, can be removed in HA Core 2027.5
@@ -233,6 +223,16 @@ class NmapDeviceScanner:
             ):
                 name = device.name
             self._known_mac_addresses[entry.unique_id] = name
+
+        if self._hass.state is CoreState.running:
+            await self._async_start_scanner()
+            return
+
+        self._entry.async_on_unload(
+            self._hass.bus.async_listen(
+                EVENT_HOMEASSISTANT_STARTED, self._async_start_scanner
+            )
+        )
 
     @property
     def signal_device_new(self) -> str:
