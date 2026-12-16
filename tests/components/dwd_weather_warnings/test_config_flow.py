@@ -1,6 +1,7 @@
 """Tests for Deutscher Wetterdienst (DWD) Weather Warnings config flow."""
 
 import asyncio
+from contextlib import suppress
 from typing import Final
 from unittest.mock import MagicMock, patch
 
@@ -179,22 +180,41 @@ async def test_config_flow_concurrent_duplicate_aliases(
     """Test concurrent aliases for the same warncell create one entry."""
     first_identifier = "807111000"
     second_identifier = "Stadt Koblenz"
+    existing_identifier = "Unrelated Region"
     initial_api_calls = 0
     initial_api_calls_started = asyncio.Event()
+    existing_lookup_calls = 0
+    existing_lookup_calls_started = asyncio.Event()
+
+    existing_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_REGION_IDENTIFIER: existing_identifier},
+        unique_id=existing_identifier,
+    )
+    existing_entry.add_to_hass(hass)
 
     apis = {
         first_identifier: MagicMock(warncell_id=807111000),
         second_identifier: MagicMock(warncell_id=807111000),
+        existing_identifier: MagicMock(warncell_id=999999),
     }
 
     async def add_executor_job(_target: object, identifier: str) -> MagicMock:
-        nonlocal initial_api_calls
-        if identifier in apis:
+        nonlocal initial_api_calls, existing_lookup_calls
+        if identifier in (first_identifier, second_identifier):
             initial_api_calls += 1
             if initial_api_calls <= 2:
                 if initial_api_calls == 2:
                     initial_api_calls_started.set()
                 await initial_api_calls_started.wait()
+        elif identifier == existing_identifier:
+            existing_lookup_calls += 1
+            if existing_lookup_calls == 2:
+                existing_lookup_calls_started.set()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(
+                    existing_lookup_calls_started.wait(), timeout=0.1
+                )
         return apis[identifier]
 
     first_result = await hass.config_entries.flow.async_init(
@@ -225,7 +245,12 @@ async def test_config_flow_concurrent_duplicate_aliases(
         (FlowResultType.ABORT, "already_configured"),
         (FlowResultType.CREATE_ENTRY, None),
     ]
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    alias_entries = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.unique_id in (first_identifier, second_identifier)
+    ]
+    assert len(alias_entries) == 1
 
 
 async def test_config_flow_already_configured_by_alias(
