@@ -298,3 +298,44 @@ async def test_doorbell_with_generic_switch_device_type(
         for entry in entity_registry.entities.values()
         if entry.domain == Platform.EVENT
     ] == ["event.mock_multi_press_doorbell_doorbell"]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_doorbell"])
+@pytest.mark.parametrize(
+    ("attributes", "entity_ids"),
+    [
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}, {"0": 328, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell_and_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}, {"0": 15, "1": 3}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell_and_generic_switch",
+        ),
+        pytest.param(
+            # LatchingSwitch only, so no InitialPress to ring on
+            {"1/29/0": [{"0": 321, "1": 1}], "1/59/65532": 1},
+            [],
+            id="audio_doorbell_latching_switch",
+        ),
+    ],
+)
+async def test_audio_doorbell(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+    entity_ids: list[str],
+) -> None:
+    """Test an Audio Doorbell gets the doorbell entity if it has a momentary switch."""
+    assert [
+        entry.entity_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == Platform.EVENT
+    ] == entity_ids
