@@ -40,7 +40,7 @@ SHOT_TIMER_RETRY_DELAYS = (
     timedelta(minutes=5),
     timedelta(minutes=15),
 )
-SHOT_TIMER_STANDBY_DELAY = timedelta(minutes=15)
+SHOT_TIMER_STANDBY_DELAY = timedelta(minutes=60)
 _LOGGER = logging.getLogger(__name__)
 
 
