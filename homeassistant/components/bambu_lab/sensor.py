@@ -212,6 +212,10 @@ async def async_setup_entry(
             for description in AMS_SENSORS
             if description.feature in features
         )
+        if AmsFeature.DRYING in features:
+            entities.append(
+                BambuLabAmsDryingFinishSensor(client, printer_device_id, ams)
+            )
     async_add_entities(entities)
 
 
@@ -295,3 +299,28 @@ class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
         """Return the value of the sensor."""
         ams = self._ams
         return None if ams is None else self.entity_description.value_fn(ams)
+
+
+class BambuLabAmsDryingFinishSensor(BambuLabAmsEntity, SensorEntity):
+    """The moment an AMS finishes drying its filament."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_translation_key = "drying_finish"
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, ams: Ams
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, ams)
+        self._attr_unique_id = f"{self._ams_key}_drying_finish"
+        self._finish = _finish_filter()
+
+    @override
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the moment the AMS finishes drying its filament."""
+        if (ams := self._ams) is None or not ams.drying_remaining_minutes:
+            # The next drying must not start from the estimate of this one.
+            self._finish = _finish_filter()
+            return None
+        return self._finish(ams.drying_remaining_minutes)

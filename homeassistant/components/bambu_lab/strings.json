@@ -27,6 +27,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "drying": {
+        "name": "Drying"
+      },
       "top_cover": {
         "name": "Top cover"
       }
@@ -68,6 +71,9 @@
       },
       "current_layer": {
         "name": "Current layer"
+      },
+      "drying_finish": {
+        "name": "Drying finish"
       },
       "left_nozzle_temperature": {
         "name": "Left nozzle temperature"
