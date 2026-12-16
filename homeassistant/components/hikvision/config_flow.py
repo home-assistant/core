@@ -61,7 +61,7 @@ class HikvisionConfigFlow(ConfigFlow, domain=DOMAIN):
                 if device_id is None:
                     errors["base"] = "cannot_connect"
                 else:
-                    await self.async_set_unique_id(device_id)
+                    await self.async_set_unique_id(str(device_id))
                     self._abort_if_unique_id_configured()
 
                     return self.async_create_entry(

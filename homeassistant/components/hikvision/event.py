@@ -1,7 +1,7 @@
 """Support for Hikvision smart events represented as event entities."""
 
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from aiohikvision.shim.pyhik.constants import SENSOR_MAP
 
@@ -131,9 +131,12 @@ class HikvisionEvent(HikvisionEntity, EventEntity):
         # An event already active at startup must not be replayed as new.
         self._is_on = self._get_sensor_attributes()[0]
 
-    def _get_sensor_attributes(self) -> tuple[bool, Any, Any, Any, str | None]:
+    def _get_sensor_attributes(self) -> list[Any]:
         """Get sensor attributes from camera."""
-        return self._camera.fetch_attributes(self._sensor_type, self._channel)
+        attributes = self._camera.fetch_attributes(self._sensor_type, self._channel)
+        if TYPE_CHECKING:
+            assert attributes is not None
+        return attributes
 
     @override
     def _update_callback(self, msg: str) -> None:
@@ -146,9 +149,7 @@ class HikvisionEvent(HikvisionEntity, EventEntity):
         )
 
     @callback
-    def _async_handle_update(
-        self, attributes: tuple[bool, Any, Any, Any, str | None]
-    ) -> None:
+    def _async_handle_update(self, attributes: list[Any]) -> None:
         """Trigger an event when the underlying event has turned on."""
         if not self._stream_updates_wanted:
             return

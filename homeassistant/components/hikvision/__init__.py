@@ -71,9 +71,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
     except requests.exceptions.RequestException as err:
         raise ConfigEntryNotReady(f"Unable to connect to {host}") from err
 
-    device_id = camera.get_id
-    if device_id is None:
+    if camera.get_id is None:
         raise ConfigEntryNotReady(f"Unable to get device ID from {host}")
+    # An ID made up for a device without one is a UUID
+    device_id = str(camera.get_id)
 
     device_name = camera.get_name or host
     device_type = camera.get_type or "Camera"

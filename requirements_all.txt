@@ -314,7 +314,7 @@ aioharmony==1.0.10
 aiohasupervisor==0.11.0
 
 # homeassistant.components.hikvision
-aiohikvision[shim]==0.3.0b4
+aiohikvision[shim]==0.3.0b5
 
 # homeassistant.components.home_connect
 aiohomeconnect==0.43.0

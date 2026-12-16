@@ -1,7 +1,7 @@
 """Support for Hikvision event stream events represented as binary sensors."""
 
 import logging
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from aiohikvision.shim.pyhik.constants import SENSOR_MAP
 
@@ -224,15 +224,18 @@ class HikvisionBinarySensor(HikvisionEntity, BinarySensorEntity):
         # Callback ID for pyhik
         self._callback_id = f"{self._data.device_id}.{sensor_type}.{channel}"
 
-    def _get_sensor_attributes(self) -> tuple[bool, Any, Any, Any]:
+    def _get_sensor_attributes(self) -> list[Any]:
         """Get sensor attributes from camera."""
-        return self._camera.fetch_attributes(self._sensor_type, self._channel)
+        attributes = self._camera.fetch_attributes(self._sensor_type, self._channel)
+        if TYPE_CHECKING:
+            assert attributes is not None
+        return attributes
 
     @property
     @override
     def is_on(self) -> bool:
         """Return true if sensor is on."""
-        return self._get_sensor_attributes()[0]
+        return bool(self._get_sensor_attributes()[0])
 
     @property
     @override

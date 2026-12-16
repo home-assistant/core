@@ -9,5 +9,5 @@
   "integration_type": "device",
   "iot_class": "local_push",
   "loggers": ["aiohikvision"],
-  "requirements": ["aiohikvision[shim]==0.3.0b4"]
+  "requirements": ["aiohikvision[shim]==0.3.0b5"]
 }
