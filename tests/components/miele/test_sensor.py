@@ -662,35 +662,144 @@ async def test_laundry_wash_scenario(
     )
 
 
-@pytest.mark.parametrize("load_device_file", ["laundry.json"])
+@pytest.mark.parametrize("load_device_file", ["oven.json"])
 @pytest.mark.parametrize(
-    ("model", "program_id", "expected"),
+    ("appliance", "model", "version", "program_id", "expected"),
     [
-        pytest.param("TXI680WP", 2, "cottons", id="normal"),
-        pytest.param("TXI680WP", 20, "large_pillows", id="txi680wp-pillows"),
-        pytest.param("TCR790WP", 20, "large_pillows", id="tcr790wp-pillows"),
-        pytest.param("TXI680WP", 6, "warm_air", id="time-dry"),
-        pytest.param("TXI680WP", 60, "dry_fresh", id="dry-fresh"),
+        pytest.param(12, "H6860-60BP", 2, 7, "fan_plus", id="legacy-oven"),
+        pytest.param(12, "H 6260 B", 2, 7, "conventional_heat", id="class-1-oven"),
+        pytest.param(12, "H7660BP", 4, 7, "auto_roast", id="new-oven"),
+        pytest.param(13, "H6800BMX", 2, 7, "bottom_heat", id="microwave-oven"),
+        pytest.param(13, "H6800BMX", 2, 15, "browning", id="microwave-browning"),
+        pytest.param(15, "DG6600", 2, 1, "steam_cooking", id="steam-oven"),
+        pytest.param(31, "DGC 6860 D", 2, 1, "fan_plus", id="combi-fan"),
+        pytest.param(31, "DGC 6860 D", 2, 3, "conventional_heat", id="combi-heat"),
+        pytest.param(31, "DGC6400", 2, 1, "combination_mode", id="class-2-combi"),
+        pytest.param(31, "DGC7460", 4, 2078, "potato_wedges", id="new-combi"),
+        pytest.param(45, "DGM6800", 2, 2, "microwave", id="steam-microwave"),
+        pytest.param(1, "WMG823", 2, 2, "cottons", id="legacy-washer"),
+        pytest.param(1, "WWH860", 4, 2, "normal", id="new-washer"),
+        pytest.param(24, "WTR870", 4, 61, "down_duvets", id="washer-dryer"),
+        pytest.param(2, "TMV840WP", 2, 24, "cottons_hygiene", id="dryer-hygiene"),
+        pytest.param(2, "TSL783WP", 4, 24, "steam_care", id="dryer-steam-care"),
+        pytest.param(2, "TCR790WP", 4, 40, "minimum_iron_hygiene", id="dryer-iron"),
+        pytest.param(7, "G6865-W", 2, 28, "eco", id="legacy-dishwasher"),
+        pytest.param(7, "G6865-W", 2, 44, "glasses_warm", id="legacy-glasses"),
+        pytest.param(7, "G7310", 4, 28, "intensive", id="new-dishwasher"),
+        pytest.param(7, "G7196", 4, 216, "quick_intense", id="quick-intense"),
+        pytest.param(17, "CM6160", 4, 24054, "japanese_tea", id="second-profile"),
     ],
 )
-async def test_dryer_program(
+async def test_program_by_appliance(
     hass: HomeAssistant,
     mock_miele_client: MagicMock,
     mock_config_entry: MockConfigEntry,
+    appliance: int,
     model: str,
+    version: int,
     program_id: int,
     expected: str,
 ) -> None:
-    """Test that Pillows and DryFresh are distinct from Cottons and Warm air."""
-    dryer = mock_miele_client.get_devices.return_value["DummyDryer"]
-    dryer["ident"]["deviceIdentLabel"]["techType"] = model
-    dryer["state"]["ProgramID"]["value_raw"] = program_id
+    """Test that appliance type, protocol and oven family disambiguate program IDs."""
+    device = mock_miele_client.get_devices.return_value["DummyOven"]
+    ident = device["ident"]
+    ident["deviceName"] = "Test appliance"
+    ident["type"]["value_raw"] = appliance
+    ident["deviceIdentLabel"]["techType"] = model
+    ident["protocolVersion"] = version
+    device["state"]["ProgramID"]["value_raw"] = program_id
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("sensor.tumble_dryer_program")
+    state = hass.states.get("sensor.test_appliance_program")
     assert state is not None
     assert state.state == expected
     assert expected in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+
+
+@pytest.mark.parametrize("load_device_file", ["oven.json"])
+async def test_legacy_oven_program_options(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Only remove an option when all of its IDs have been reassigned."""
+    oven = mock_miele_client.get_devices.return_value["DummyOven"]
+    oven["ident"]["protocolVersion"] = 2
+    oven["ident"]["deviceIdentLabel"]["techType"] = "H6860-60BP"
+    oven["state"]["ProgramID"]["value_raw"] = 19
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.oven_program")
+    assert state.state == "moisture_plus"
+    options = state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+    assert "microwave" not in options
+    assert "moisture_plus_fan_plus" in options  # ID 40 is reassigned, but 49 remains.
+
+
+@pytest.mark.parametrize("load_device_file", ["laundry.json"])
+@pytest.mark.parametrize(
+    ("protocol", "program_id", "expected"),
+    [
+        pytest.param({"protocolVersion": 4}, 2, "cottons", id="normal"),
+        pytest.param({"protocolVersion": 4}, 6, "warm_air", id="time-dry"),
+        pytest.param({"protocolVersion": 4}, 20, "large_pillows", id="pillows"),
+        pytest.param({"protocolVersion": 4}, 60, "dry_fresh", id="dry-fresh"),
+        pytest.param({"protocolVersion": 3}, 60, "dry_fresh", id="protocol-3"),
+        pytest.param({"protocolVersion": 2}, 20, "cottons", id="legacy-cottons"),
+        pytest.param({"protocolVersion": 2}, 60, "warm_air", id="legacy-warm-air"),
+        pytest.param({"protocolVersion": 2}, 200, "large_pillows", id="legacy-pillows"),
+        pytest.param({"protocolVersion": 7}, 60, "warm_air", id="unsupported-protocol"),
+        pytest.param({"protocolVersion": 7}, 301, "wash2dry", id="wash2dry"),
+        pytest.param({}, 60, "warm_air", id="missing-protocol"),
+    ],
+)
+async def test_dryer_program_update_without_protocol(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    protocol: dict[str, int],
+    program_id: int,
+    expected: str,
+) -> None:
+    """Test an update without a protocol version uses the initial identification."""
+    dryer = mock_miele_client.get_devices.return_value["DummyDryer"]
+    del dryer["ident"]["protocolVersion"]
+    dryer["ident"].update(protocol)
+    await setup_integration(hass, mock_config_entry)
+
+    update = await async_load_json_object_fixture(hass, "laundry.json", DOMAIN)
+    del update["DummyDryer"]["ident"]["protocolVersion"]
+    update["DummyDryer"]["state"]["ProgramID"]["value_raw"] = program_id
+    await get_data_callback(mock_miele_client)(update)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.tumble_dryer_program").state == expected
+
+
+@pytest.mark.parametrize("load_device_file", ["laundry.json"])
+async def test_dryer_protocol_reported_later(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Use the shared mapping until the dryer reports its protocol."""
+    dryer = mock_miele_client.get_devices.return_value["DummyDryer"]
+    del dryer["ident"]["protocolVersion"]
+    dryer["state"]["ProgramID"]["value_raw"] = 60
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.tumble_dryer_program")
+    assert state.state == "warm_air"
+    assert "dry_fresh" not in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+
+    update = await async_load_json_object_fixture(hass, "laundry.json", DOMAIN)
+    update["DummyDryer"]["state"]["ProgramID"]["value_raw"] = 60
+    await get_data_callback(mock_miele_client)(update)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.tumble_dryer_program")
+    assert state.state == "dry_fresh"
+    assert "dry_fresh" in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
 
 
 @pytest.mark.parametrize("load_device_file", ["laundry.json"])

@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
+import re
 from typing import Any, Final, cast, override
 
 from pymiele import MieleDevice, MieleFillingLevel, MieleTemperature
@@ -34,8 +35,12 @@ from .const import (
     COFFEE_SYSTEM_PROFILE,
     DISABLED_TEMP_ENTITIES,
     DOMAIN,
+    DOP1_PROGRAM_IDS,
+    DOP2_PROGRAM_IDS,
     PROGRAM_IDS,
     PROGRAM_PHASE,
+    Dop1OvenClass1ProgramId,
+    Dop1SteamOvenProgramId,
     MieleAppliance,
     PlatePowerStep,
     StateDryingStep,
@@ -1202,26 +1207,80 @@ class MielePhaseSensor(MieleSensor):
         return sorted([PROGRAM_PHASE_TRANSLATION.get(phase, phase) for phase in phases])
 
 
+def _get_program_overrides(device: MieleDevice, version: int | None) -> dict[int, str]:
+    """Select the program IDs that differ by protocol and appliance family."""
+    device_type = device.device_type
+    if version in (3, 4):
+        programs = DOP2_PROGRAM_IDS.get(device_type)
+        return programs.by_id() if programs is not None else {}
+    if version != 2 or device_type not in DOP1_PROGRAM_IDS:
+        return {}
+
+    # The second model digit distinguishes older ovens with different controls.
+    model = device.tech_type.replace(" ", "").upper()
+    if device_type == MieleAppliance.OVEN and re.match(r"H\d[12]\d{2}", model):
+        return Dop1OvenClass1ProgramId.by_id()
+    if device_type == MieleAppliance.STEAM_OVEN_COMBI and re.match(
+        r"DGC\d[34]\d{2}", model
+    ):
+        return Dop1SteamOvenProgramId.by_id() | {1: "combination_mode"}
+
+    overrides = DOP1_PROGRAM_IDS[device_type].by_id()
+    if device_type == MieleAppliance.OVEN_MICROWAVE and model == "H6800BMX":
+        overrides[15] = "browning"
+    if device_type == MieleAppliance.TUMBLE_DRYER and model.startswith("TMV84"):
+        overrides[24] = "cottons_hygiene"
+    return overrides
+
+
 class MieleProgramIdSensor(MieleSensor):
     """Representation of the program id sensor."""
 
     _unrecorded_attributes = frozenset({ATTRIBUTE_PROFILE})
 
+    def __init__(
+        self,
+        coordinator: MieleDataUpdateCoordinator,
+        device_id: str,
+        description: MieleSensorDescription,
+    ) -> None:
+        """Initialize the program sensor."""
+        super().__init__(coordinator, device_id, description)
+        self._default_programs = PROGRAM_IDS.get(self.device.device_type)
+        self._set_programs(self.device.raw["ident"].get("protocolVersion"))
+
+    def _set_programs(self, version: int | None) -> None:
+        """Build the state lookup and options from the same program IDs."""
+        self._protocol_version = version
+        self._overrides = _get_program_overrides(self.device, version)
+        programs = (
+            self._default_programs.by_id() if self._default_programs is not None else {}
+        )
+        programs.update(self._overrides)
+        self._attr_options = sorted(set(programs.values()))
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Keep the last known protocol when an update omits it."""
+        if self.available:
+            version = self.device.raw.get("ident", {}).get("protocolVersion")
+            if version is not None and version != self._protocol_version:
+                self._set_programs(version)
+        super()._handle_coordinator_update()
+
     @property
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
+        program_id = self.device.state_program_id
+        if program := self._overrides.get(program_id):
+            return program
         return (
-            PROGRAM_IDS[self.device.device_type](self.device.state_program_id).name
-            if self.device.device_type in PROGRAM_IDS
+            self._default_programs(program_id).name
+            if self._default_programs is not None
             else None
         )
-
-    @property
-    @override
-    def options(self) -> list[str]:
-        """Return the options list for the actual device type."""
-        return sorted(PROGRAM_IDS.get(self.device.device_type, {}).keys())
 
 
 class MieleTimeSensor(MieleRestorableSensor):

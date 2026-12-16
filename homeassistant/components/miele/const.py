@@ -444,7 +444,25 @@ class StateDryingStep(MieleEnum, missing_to_none=True):
     smoothing = 7
 
 
-class WashingMachineProgramId(MieleEnum, missing_to_none=True):
+class ProgramId(MieleEnum):
+    """Program with one or more IDs that can be overridden independently."""
+
+    def __init__(self, *ids: int) -> None:
+        """Retain aliases, which MieleEnum.keys() does not expose."""
+        self.ids = ids
+
+    @classmethod
+    def by_id(cls) -> dict[int, str]:
+        """Map every ID, including aliases, to its program state."""
+        return {
+            program_id: program.name
+            for program in cls
+            if program.name is not None
+            for program_id in program.ids
+        }
+
+
+class WashingMachineProgramId(ProgramId, missing_to_none=True):
     """Program Id codes for washing machines."""
 
     no_program = 0, -1
@@ -502,7 +520,7 @@ class WashingMachineProgramId(MieleEnum, missing_to_none=True):
     powerfresh = 10075
 
 
-class DishWasherProgramId(MieleEnum, missing_to_none=True):
+class DishWasherProgramId(ProgramId, missing_to_none=True):
     """Program Id codes for dishwashers."""
 
     no_program = 0, -1
@@ -520,7 +538,7 @@ class DishWasherProgramId(MieleEnum, missing_to_none=True):
     tall_items = 17, 42, 211
     glasses_warm = 19
     quick_intense = 21, 46
-    normal = 23, 30, 48, 217
+    normal = 5, 23, 30, 48, 217
     pre_wash = 24
     pot_rests_and_filters = 25
     power_wash = 44, 204
@@ -530,17 +548,17 @@ class DishWasherProgramId(MieleEnum, missing_to_none=True):
     rinse_and_hold = 219
 
 
-class TumbleDryerProgramId(MieleEnum, missing_to_none=True):
+class TumbleDryerProgramId(ProgramId, missing_to_none=True):
     """Program Id codes for tumble dryers."""
 
     no_program = 0, -1
     automatic_plus = 1
-    cottons = 2, 90, 10001
+    cottons = 2, 20, 90, 10001
     minimum_iron = 3, 30, 10016
     woollens_handcare = 4, 40, 10081
     woollens = 10040
     delicates = 5, 50, 10022
-    warm_air = 6, 10025
+    warm_air = 6, 60, 10025
     cool_air = 7, 70, 10027
     express = 8, 80, 10028
     cottons_eco = 9, 99003
@@ -551,17 +569,17 @@ class TumbleDryerProgramId(MieleEnum, missing_to_none=True):
     outerwear = 16, 160, 10049
     silks_handcare = 17, 170, 10082
     standard_pillows = 19, 190
-    large_pillows = 20, 99005
     basket_program = 22, 220, 10072
     cottons_hygiene = 11, 23
     smoothing = 24, 240, 10073
     bed_linen = 31, 99002, 10047
     table_linen = 42
-    dry_fresh = 60
     eco = 66, 10079
     gentle_smoothing = 10, 100
     gentle_denim = 131
+    wash2dry = 301
     steam_smoothing = 99001
+    large_pillows = 99005
     downs_duvets = 10050
     curtains = 10055
     quick_power_dry = 10032
@@ -592,7 +610,7 @@ class TumbleDryerProgramId(MieleEnum, missing_to_none=True):
     custom_program_20 = 13920
 
 
-class OvenProgramId(MieleEnum, missing_to_none=True):
+class OvenProgramId(ProgramId, missing_to_none=True):
     """Program Id codes for ovens."""
 
     no_program = 0, -1, 17003
@@ -836,6 +854,7 @@ class OvenProgramId(MieleEnum, missing_to_none=True):
     fennel_quartered = 2075
     fennel_strips = 2076
     kale_cut = 2077
+    potato_wedges = 2078
     potatoes_in_the_skin_waxy_small_steam_cooking = 2080
     potatoes_in_the_skin_waxy_small_rapid_steam_cooking = 2081
     potatoes_in_the_skin_waxy_medium_steam_cooking = 2083
@@ -1204,7 +1223,7 @@ class OvenProgramId(MieleEnum, missing_to_none=True):
     seed_bread = 15003
 
 
-class DishWarmerProgramId(MieleEnum, missing_to_none=True):
+class DishWarmerProgramId(ProgramId, missing_to_none=True):
     """Program Id codes for dish warmers."""
 
     no_program = 0, -1
@@ -1214,7 +1233,7 @@ class DishWarmerProgramId(MieleEnum, missing_to_none=True):
     slow_roasting = 4
 
 
-class RobotVacuumCleanerProgramId(MieleEnum, missing_to_none=True):
+class RobotVacuumCleanerProgramId(ProgramId, missing_to_none=True):
     """Program Id codes for robot vacuum cleaners."""
 
     no_program = 0, -1
@@ -1224,7 +1243,7 @@ class RobotVacuumCleanerProgramId(MieleEnum, missing_to_none=True):
     silent = 4
 
 
-class CoffeeSystemProgramId(MieleEnum, missing_to_none=True):
+class CoffeeSystemProgramId(ProgramId, missing_to_none=True):
     """Program Id codes for coffee systems."""
 
     no_program = 0, -1
@@ -1254,7 +1273,7 @@ class CoffeeSystemProgramId(MieleEnum, missing_to_none=True):
     fruit_tea = 24019, 24051, 24083, 24115, 24147
     green_tea = 24020, 24052, 24084, 24116, 24148
     white_tea = 24021, 24053, 24085, 24117, 24149
-    japanese_tea = 24022, 29054, 24086, 24118, 24150
+    japanese_tea = 24022, 24054, 24086, 24118, 24150, 29054
     chai_latte = 24023
     # special programs
     coffee_pot = 24400
@@ -1317,7 +1336,7 @@ class CoffeeSystemProgramId(MieleEnum, missing_to_none=True):
     milk_pipework_clean = 24789
 
 
-PROGRAM_IDS: dict[int, type[MieleEnum]] = {
+PROGRAM_IDS: dict[int, type[ProgramId]] = {
     MieleAppliance.WASHING_MACHINE: WashingMachineProgramId,
     MieleAppliance.TUMBLE_DRYER: TumbleDryerProgramId,
     MieleAppliance.DISHWASHER: DishWasherProgramId,
@@ -1331,6 +1350,229 @@ PROGRAM_IDS: dict[int, type[MieleEnum]] = {
     MieleAppliance.WASHER_DRYER: WashingMachineProgramId,
     MieleAppliance.ROBOT_VACUUM_CLEANER: RobotVacuumCleanerProgramId,
     MieleAppliance.COFFEE_SYSTEM: CoffeeSystemProgramId,
+}
+
+
+class Dop1WasherProgramId(ProgramId):
+    """Program IDs specific to older washers and washer-dryers."""
+
+    cottons = 2
+    automatic_plus = 6
+    express_20 = 7
+    trainers = 28
+    baby_towelling = 35, 127
+    gentle_smoothing = 47
+    bed_linen = 61
+    towels = 66
+
+
+class Dop2WasherProgramId(ProgramId):
+    """Program IDs specific to newer washers and washer-dryers."""
+
+    towels = 35
+    down_duvets = 61
+    minimum_iron_hygiene = 70
+    steam_care = 149
+
+
+class Dop1DryerProgramId(ProgramId):
+    """Program IDs specific to older dryers."""
+
+    automatic_plus = 10
+    cottons = 21, 25
+    cottons_eco = 26
+    minimum_iron = 31
+    shirts = 140
+    large_pillows = 200
+    extra_quiet = 250
+
+
+class Dop2DryerProgramId(ProgramId):
+    """Program IDs specific to newer dryers."""
+
+    large_pillows = 20
+    basket_program = 23
+    steam_care = 24, 43
+    extra_quiet = 25
+    gentle_smoothing = 38
+    minimum_iron_hygiene = 40
+    warm_air_hygiene = 41
+    dry_fresh = 60
+
+
+class Dop1DishwasherProgramId(ProgramId):
+    """Program IDs specific to older dishwashers."""
+
+    solar_save = 8
+    automatic = 9, 33
+    glasses_warm = 44
+
+
+class Dop2DishwasherProgramId(ProgramId):
+    """Program IDs specific to newer dishwashers."""
+
+    automatic = 8, 41, 222
+    short = 26
+    universal = 27
+    intensive = 28, 43, 225
+    glasses = 29
+    hygiene = 30
+    eco = 31, 34, 35, 220
+    plastics = 32
+    cold_pre_wash = 33
+    eco_care = 40, 221
+    rice_special = 42, 224
+    quick_intense = 216
+    pot_rests_and_filters = 218
+    quick_power_wash = 223
+    normal = 226
+
+
+class Dop1OvenProgramId(ProgramId):
+    """Heating functions on older ovens."""
+
+    auto_roast = 2, 27
+    gentle_bake = 3, 26
+    full_grill = 4, 30
+    economy_grill = 5, 29
+    fan_plus = 6, 7, 14, 17, 31
+    intensive_bake = 8, 32
+    top_heat = 9, 37
+    conventional_heat = 10, 15, 16, 25, 38, 39
+    pyrolytic = 11
+    bottom_heat = 12, 41
+    fan_grill = 13, 40
+    moisture_plus = 19, 20, 21, 22, 33, 34, 35, 36
+    rotisserie = 23
+    convection_bake = 24, 28
+
+
+class Dop1OvenClass1ProgramId(ProgramId):
+    """Heating functions on older class 1 ovens."""
+
+    auto_roast = 2
+    full_grill = 3
+    economy_grill = 4
+    fan_plus = 5, 16
+    intensive_bake = 6
+    conventional_heat = 7
+    pyrolytic = 8
+    bottom_heat = 9
+    fan_grill = 10, 11
+    rapid_heat_up = 12
+    convection_bake = 13
+    gentle_bake = 14
+
+
+class Dop1OvenMicrowaveProgramId(ProgramId):
+    """Heating functions on older microwave combination ovens."""
+
+    auto_roast = 2
+    grill = 3
+    fan_plus = 4
+    intensive_bake = 5
+    conventional_heat = 6, 20
+    bottom_heat = 7
+    fan_grill = 8
+    rapid_heat_up = 9
+    microwave_auto_roast = 10, 21
+    microwave_grill = 11, 22
+    microwave_fan_plus = 12, 23
+    microwave_fan_grill = 13, 24
+    microwave = 14, 25
+    gentle_bake = 15
+    quick_microwave = 17
+    popcorn = 18
+    convection_bake = 19
+
+
+class Dop1SteamOvenProgramId(ProgramId):
+    """Heating functions on older steam ovens."""
+
+    steam_cooking = 1
+    keeping_warm = 2
+    descale = 3
+    cook_fish = 5
+    cook_vegetables = 6
+    cook_meat = 7
+    reheat = 8
+    defrost = 9
+    prove_dough = 10
+    bottling = 11
+    blanching = 12
+    sterilize_crockery = 13
+    sous_vide = 14
+
+
+class Dop1SteamOvenCombiProgramId(ProgramId):
+    """Heating functions on older steam combination ovens."""
+
+    fan_plus = 1, 10
+    cake_plus = 2
+    conventional_heat = 3, 11
+    top_heat = 4
+    bottom_heat = 5
+    full_grill = 6, 12
+    economy_grill = 7
+    fan_grill = 8
+    intensive_bake = 9
+    steam_cooking = 13
+    keeping_warm = 14
+    descale = 15
+    rinse = 16
+    gentle_bake = 17
+    reheat = 19
+    defrost = 20
+    prove_dough = 21
+    bottling = 22
+    blanching = 23
+    drying = 24, 28
+    pizza = 25
+    sterilize_crockery = 26
+    soak = 27
+    sous_vide = 29
+    combination_mode = 61
+
+
+class Dop1SteamOvenMicroProgramId(ProgramId):
+    """Heating functions on older steam ovens with microwave."""
+
+    steam_cooking = 1
+    microwave = 2
+    keeping_warm = 3
+    descale = 4
+    cook_fish = 6
+    cook_vegetables = 7
+    cook_meat = 8
+    reheat = 9, 10
+    defrost = 11, 12
+    quick_microwave = 13
+    popcorn = 14
+    prove_dough = 15
+    sous_vide = 16
+    blanching = 17
+    sterilize_crockery = 18
+    soak = 19
+    bottling = 20
+
+
+DOP1_PROGRAM_IDS: dict[int, type[ProgramId]] = {
+    MieleAppliance.WASHING_MACHINE: Dop1WasherProgramId,
+    MieleAppliance.WASHER_DRYER: Dop1WasherProgramId,
+    MieleAppliance.TUMBLE_DRYER: Dop1DryerProgramId,
+    MieleAppliance.DISHWASHER: Dop1DishwasherProgramId,
+    MieleAppliance.OVEN: Dop1OvenProgramId,
+    MieleAppliance.OVEN_MICROWAVE: Dop1OvenMicrowaveProgramId,
+    MieleAppliance.STEAM_OVEN: Dop1SteamOvenProgramId,
+    MieleAppliance.STEAM_OVEN_COMBI: Dop1SteamOvenCombiProgramId,
+    MieleAppliance.STEAM_OVEN_MICRO: Dop1SteamOvenMicroProgramId,
+}
+
+DOP2_PROGRAM_IDS: dict[int, type[ProgramId]] = {
+    MieleAppliance.WASHING_MACHINE: Dop2WasherProgramId,
+    MieleAppliance.WASHER_DRYER: Dop2WasherProgramId,
+    MieleAppliance.TUMBLE_DRYER: Dop2DryerProgramId,
+    MieleAppliance.DISHWASHER: Dop2DishwasherProgramId,
 }
 
 COFFEE_SYSTEM_PROFILE: dict[range, str] = {
