@@ -70,16 +70,35 @@ async def test_state_update(
     hass: HomeAssistant,
     mock_request_status: AsyncMock,
 ) -> None:
-    """Test that load and output power update together."""
+    """Ensure the sensor state changes after updating the data."""
+    device_slug = slugify(mock_request_status.return_value["UPSNAME"])
+    state = hass.states.get(f"sensor.{device_slug}_load")
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+    assert state.state == "14.0"
+
+    state = hass.states.get(f"sensor.{device_slug}_output_power")
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+    assert state.state == "46.2"
+
     mock_request_status.return_value = MOCK_STATUS | {
         "LOADPCT": "15.0 Percent",
         "DERIVED_POWER": "49.5 Watts",
     }
-    async_fire_time_changed(hass, utcnow() + timedelta(minutes=2))
+    future = utcnow() + timedelta(minutes=2)
+    async_fire_time_changed(hass, future)
     await hass.async_block_till_done()
 
-    assert hass.states.is_state("sensor.myups_load", "15.0")
-    assert hass.states.is_state("sensor.myups_output_power", "49.5")
+    state = hass.states.get(f"sensor.{device_slug}_load")
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+    assert state.state == "15.0"
+
+    state = hass.states.get(f"sensor.{device_slug}_output_power")
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+    assert state.state == "49.5"
 
 
 async def test_manual_update_entity(
