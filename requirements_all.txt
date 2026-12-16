@@ -2435,7 +2435,7 @@ pyitachip2ir2==0.0.8
 pyituran==0.1.6
 
 # homeassistant.components.jvc_projector
-pyjvcprojector==2.1.2
+pyjvcprojector==2.2.0
 
 # homeassistant.components.kaleidescape
 pykaleidescape==1.2.0
@@ -3440,7 +3440,7 @@ uasiren==0.0.1
 uhooapi==1.2.8
 
 # homeassistant.components.unifiprotect
-uiprotect==25.8.2
+uiprotect==25.8.3
 
 # homeassistant.components.landisgyr_heat_meter
 ultraheat-api==0.6.1
@@ -3640,7 +3640,7 @@ yt-dlp[default]==2026.07.04
 zabbix-utils==2.0.5
 
 # homeassistant.components.zamg
-zamg==0.6.1
+zamg==0.8.0
 
 # homeassistant.components.zimi
 zcc-helper==3.8
