@@ -897,6 +897,9 @@ class MQTT:
             if await self.hass.async_add_executor_job(
                 socket_path.is_socket
             ) and await self.hass.async_add_executor_job(try_connection, probe_conf):
+                _LOGGER.info(
+                    "The MQTT unix socket is available again, switching back to it"
+                )
                 self.hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
                 self.hass.config_entries.async_schedule_reload(
                     self.config_entry.entry_id

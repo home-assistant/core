@@ -3024,6 +3024,7 @@ async def test_unix_socket_restored_after_fallback(
     hass: HomeAssistant,
     setup_with_birth_msg_client_mock: MqttMockPahoClient,
     issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
     socket_exists: bool,
     socket_connectable: bool,
     restored: bool,
@@ -3060,6 +3061,7 @@ async def test_unix_socket_restored_after_fallback(
         await hass.async_block_till_done()
     assert (DATA_MQTT_SOCKET_FALLBACK not in hass.data) is restored
     assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is restored
+    assert ("The MQTT unix socket is available again" in caplog.text) is restored
 
     mqtt_client_mock.on_connect(None, None, None, MockMqttReasonCode(), None)
     await hass.async_block_till_done()
