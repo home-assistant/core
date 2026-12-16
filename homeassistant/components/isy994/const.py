@@ -345,6 +345,8 @@ NODE_FILTERS: dict[Platform, dict[str, list[str]]] = {
             "RelayLampSwitch_ADV",
             "RelaySwitchOnlyPlusQuery",
             "RelaySwitchOnlyPlusQuery_ADV",
+            "RemoteLinc2",
+            "RemoteLinc2_ADV",
         ],
         # Type prefixes derived from observed eisy node families
         # (SwitchLinc / KeypadLinc / InLineLinc / BallastLinc) — catches

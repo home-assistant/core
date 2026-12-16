@@ -30,6 +30,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_PASSWORD: TEST_PASSWORD,
         },
         unique_id="USER-UUID",
+        minor_version=2,
     )
 
 

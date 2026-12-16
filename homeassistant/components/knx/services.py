@@ -12,7 +12,7 @@ from xknx.telegram import Telegram
 from xknx.telegram.address import parse_device_group_address
 from xknx.telegram.apci import GroupValueRead, GroupValueResponse, GroupValueWrite
 
-from homeassistant.const import SERVICE_RELOAD, Platform
+from homeassistant.const import Platform
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -45,6 +45,7 @@ class KnxService(StrEnum):
     EVENT_REGISTER = "event_register"
     EXPOSURE_REGISTER = "exposure_register"
     READ = "read"
+    RELOAD = "reload"
     SAVE_SCENE = "save_scene"
     SEND = "send"
 
@@ -107,7 +108,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async_register_admin_service(
         hass,
         DOMAIN,
-        SERVICE_RELOAD,
+        KnxService.RELOAD,
         service_reload_integration,
     )
 

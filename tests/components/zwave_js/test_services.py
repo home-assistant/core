@@ -16,7 +16,7 @@ from homeassistant.components.zwave_js.const import (
     ZWaveJSService,
     ZWaveJSServiceArgument,
 )
-from homeassistant.components.zwave_js.helpers import get_device_id
+from homeassistant.components.zwave_js.helpers import get_device_id, get_unique_id
 from homeassistant.const import (
     ATTR_AREA_ID,
     ATTR_DEVICE_ID,
@@ -2082,6 +2082,70 @@ async def test_invoke_cc_api(
     assert exc_info.value.translation_key == "no_nodes_found"
     assert len(client.async_send_command.call_args_list) == 0
     assert len(client.async_send_command_no_wait.call_args_list) == 0
+
+
+@pytest.mark.parametrize(
+    "value_id_suffix",
+    [
+        pytest.param("112-0-999", id="removed_value"),
+        pytest.param("112-00-1-00-00", id="legacy_2021_3_0_format"),
+    ],
+)
+async def test_invoke_cc_api_entity_with_missing_value(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_different_endpoints: Node,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    value_id_suffix: str,
+) -> None:
+    """Test invoke_cc_api skips an entity whose value is missing on the node."""
+    node = climate_radio_thermostat_ct100_plus_different_endpoints
+    device = device_registry.async_get_device_by_identifier(
+        identifier=get_device_id(driver=client.driver, node=node),
+        config_entry_id=integration.entry_id,
+    )
+    assert device
+    value_id = f"{node.node_id}-{value_id_suffix}"
+    assert value_id not in node.values
+    orphaned_entry = entity_registry.async_get_or_create(
+        domain="sensor",
+        platform=DOMAIN,
+        unique_id=get_unique_id(driver=client.driver, value_id=value_id),
+        config_entry=integration,
+        device_id=device.id,
+    )
+    client.async_send_command.return_value = {"response": True}
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.INVOKE_CC_API,
+        {
+            CommonServiceArgument.DEVICE_ID: [device.id],
+            CommonServiceArgument.ENTITY_ID: [orphaned_entry.entity_id],
+            ZWaveJSServiceArgument.COMMAND_CLASS: 67,
+            ZWaveJSServiceArgument.METHOD_NAME: "someMethod",
+            ZWaveJSServiceArgument.PARAMETERS: [1, 2],
+        },
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    assert client.async_send_command.call_args[0][0] == {
+        "command": "endpoint.invoke_cc_api",
+        "nodeId": node.node_id,
+        "endpoint": 0,
+        "commandClass": 67,
+        "methodName": "someMethod",
+        "args": [1, 2],
+    }
+    assert len(client.async_send_command_no_wait.call_args_list) == 0
+    assert (
+        f"Skipping entity {orphaned_entry.entity_id} as its value {value_id} "
+        f"was not found on node {node.node_id}"
+    ) in caplog.text
 
 
 async def test_refresh_notifications(
