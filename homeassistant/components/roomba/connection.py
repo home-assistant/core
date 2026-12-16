@@ -26,7 +26,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 
-from .const import DOMAIN
+from .const import DISCONNECT_TIMEOUT_SECONDS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ TELEMETRY_QUIET_SECONDS = 2
 TELEMETRY_MAX_SECONDS = 30
 COMMAND_HOLD_SECONDS = 120
 MISSION_CHECK_SECONDS = 60
-# With polling disabled, retry an interrupted mission for 30 minutes.
+# Retry an interrupted mission every minute for up to 30 minutes.
 RECOVERY_ATTEMPTS = 30
 ACTIVE_PHASES = frozenset(
     {"run", "hmMidMsn", "hmPostMsn", "hmUsrDock", "evac", "refill", "spot"}
@@ -89,6 +89,7 @@ class RoombaConnection:
         self._recovery_attempts = 0
         self._unsub_recovery: CALLBACK_TYPE | None = None
         self._fresh = asyncio.Event()
+        self._mission_seen = asyncio.Event()
         self._closed = False
         self._unreachable = False
         self._quiet_until: float | None = None
@@ -127,7 +128,7 @@ class RoombaConnection:
         if _is_telemetry(reported):
             self._last_message = self._session_start
         mission = reported.get("cleanMissionStatus") or {}
-        self._mission_fields.update(MISSION_FIELDS.intersection(mission))
+        self._update_mission_fields(mission)
         self._schedule_settle()
 
     async def async_stop(self) -> None:
@@ -149,6 +150,7 @@ class RoombaConnection:
                 self._unsub_state = None
             # Do not leave anyone waiting for state that will not come.
             self._fresh.set()
+            self._mission_seen.set()
             await self._disconnect(self.hass, self.roomba)
 
     @callback
@@ -158,11 +160,22 @@ class RoombaConnection:
         if _is_telemetry(reported):
             self._last_message = time.monotonic()
         mission = reported.get("cleanMissionStatus") or {}
-        self._mission_fields.update(MISSION_FIELDS.intersection(mission))
+        self._update_mission_fields(mission)
         if self._interrupted and (self._mission_fresh or self._mission_active):
             self._interrupted = False
             self._recovery_attempts = 0
             self._cancel_recovery()
+
+    @callback
+    def _update_mission_fields(self, mission: dict[str, object]) -> None:
+        self._mission_fields.update(MISSION_FIELDS.intersection(mission))
+        if self._mission_fresh:
+            self._mission_seen.set()
+
+    @callback
+    def _clear_mission_fields(self) -> None:
+        self._mission_fields.clear()
+        self._mission_seen.clear()
 
     @property
     def _mission_fresh(self) -> bool:
@@ -185,7 +198,7 @@ class RoombaConnection:
         if state == "disconnected":
             if self._mission_active:
                 self._interrupted = True
-            self._mission_fields.clear()
+            self._clear_mission_fields()
         elif not self._opening and not self._closed:
             # Collect the recovered session's state before trusting it.
             self._fresh.clear()
@@ -214,6 +227,7 @@ class RoombaConnection:
             self._schedule_release(COMMAND_HOLD_SECONDS)
         if wait:
             await self._async_wait_fresh()
+            await self._async_wait_mission()
             if not self._mission_fresh:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="no_mission_state"
@@ -267,13 +281,13 @@ class RoombaConnection:
         await self._disconnect(self.hass, self.roomba)
         self._fresh.clear()
         self._last_message = None
-        self._mission_fields.clear()
+        self._clear_mission_fields()
         self._opening = True
         try:
             await self._connect(self.hass, self.roomba)
         except HomeAssistantError:
-            # Keep retrying an interrupted mission when nothing else will.
-            if self._interrupted and not self.polling:
+            # Retry an interrupted mission sooner than the next poll.
+            if self._interrupted:
                 self._schedule_recovery()
             raise
         finally:
@@ -286,10 +300,24 @@ class RoombaConnection:
         if self._fresh.is_set():
             return
         try:
-            async with asyncio.timeout(TELEMETRY_MAX_SECONDS + 1):
+            # Releasing an idle session may take up to the disconnect timeout.
+            async with asyncio.timeout(
+                TELEMETRY_MAX_SECONDS + DISCONNECT_TIMEOUT_SECONDS + 1
+            ):
                 await self._fresh.wait()
         except TimeoutError:
             _LOGGER.debug("Timed out waiting for state from %s", self.host)
+
+    async def _async_wait_mission(self) -> None:
+        """Give the robot until the session deadline to report its mission."""
+        remaining = self._session_start + TELEMETRY_MAX_SECONDS - time.monotonic()
+        if self._mission_seen.is_set() or remaining <= 0:
+            return
+        try:
+            async with asyncio.timeout(remaining):
+                await self._mission_seen.wait()
+        except TimeoutError:
+            _LOGGER.debug("No mission state from %s", self.host)
 
     @callback
     def _mark_reachable(self) -> None:
@@ -386,7 +414,7 @@ class RoombaConnection:
             # A dropped session is torn down too, so it stops reconnecting.
             _LOGGER.debug("Robot idle, closing the session so it can sleep")
             await self._disconnect(self.hass, self.roomba)
-            if self._interrupted and not self.polling:
+            if self._interrupted:
                 self._schedule_recovery()
 
     @callback

@@ -27,6 +27,7 @@ from .const import (
     CONF_BLID,
     CONF_CONTINUOUS,
     DEFAULT_CONTINUOUS,
+    DISCONNECT_TIMEOUT_SECONDS,
     DOMAIN,
     PLATFORMS,
     ROOMBA_SESSION,
@@ -139,7 +140,7 @@ async def async_disconnect_or_timeout(
     """Disconnect to vacuum."""
     _LOGGER.debug("Disconnect vacuum")
     with contextlib.suppress(TimeoutError):
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(DISCONNECT_TIMEOUT_SECONDS):
             await roomba.disconnect()
 
 

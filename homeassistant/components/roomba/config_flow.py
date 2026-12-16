@@ -344,6 +344,11 @@ class RoombaOptionsFlowHandler(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Manage the options."""
         if user_input is not None:
+            # A not yet migrated entry would otherwise lose these options.
+            if self.config_entry.minor_version < 2:
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, minor_version=2
+                )
             return self.async_create_entry(data=user_input)
 
         return self.async_show_form(

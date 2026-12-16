@@ -19,13 +19,18 @@ from homeassistant.components.roomba.connection import (
     TELEMETRY_MAX_SECONDS,
     TELEMETRY_QUIET_SECONDS,
 )
-from homeassistant.components.roomba.const import CONF_BLID, CONF_CONTINUOUS, DOMAIN
+from homeassistant.components.roomba.const import (
+    CONF_BLID,
+    CONF_CONTINUOUS,
+    DISCONNECT_TIMEOUT_SECONDS,
+    DOMAIN,
+)
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
     VacuumService,
     VacuumServiceArgument,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -1374,3 +1379,118 @@ async def test_release_after_mission_is_bounded(
         await _advance(hass, freezer, timedelta(seconds=1))
 
     assert not periodic_roomba.connected
+
+
+async def test_options_saved_before_migration_are_kept(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test options saved on a disabled, not yet migrated entry survive enabling it."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: "192.168.0.30", CONF_BLID: "blid123", CONF_PASSWORD: "pw"},
+        options={CONF_CONTINUOUS: True, "delay": 1},
+        unique_id="blid123",
+        minor_version=1,
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={CONF_CONTINUOUS: False}
+    )
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+
+    assert entry.options == {CONF_CONTINUOUS: False}
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    assert not periodic_roomba.connected
+
+
+async def test_start_waits_for_late_mission_state(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test start waits for mission state sent after the other telemetry went quiet."""
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    status = periodic_roomba.master_state["state"]["reported"]["cleanMissionStatus"]
+    task = _call(hass, VACUUM_DOMAIN, VacuumService.START)
+    # Battery data arrives on connect; the mission state only after 5 s.
+    for _ in range(TELEMETRY_QUIET_SECONDS + 3):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+    status.update(phase="pause", cycle="clean")
+    _publish(periodic_roomba, {"cleanMissionStatus": status})
+    await _tick_until_done(hass, freezer, task)
+
+    periodic_roomba.send_command.assert_awaited_once_with("resume", None)
+
+
+async def test_refresh_waits_for_slow_release_after_full_window(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test update_entity waits for a slow release after the full telemetry window."""
+    assert await async_setup_component(hass, HA_DOMAIN, {})
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    released = asyncio.Event()
+
+    async def _silent_connect() -> None:
+        periodic_roomba.connected = True
+
+    async def _slow_disconnect() -> None:
+        if periodic_roomba.connected:
+            await released.wait()
+        periodic_roomba.connected = False
+
+    periodic_roomba.connect.side_effect = _silent_connect
+    periodic_roomba.disconnect.side_effect = _slow_disconnect
+    task = _call(hass, HA_DOMAIN, HomeAssistantService.UPDATE_ENTITY)
+    # The robot stays silent for the whole window, then the release takes
+    # almost the full disconnect timeout.
+    for _ in range(TELEMETRY_MAX_SECONDS + DISCONNECT_TIMEOUT_SECONDS - 1):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    returned_before_release = task.done()
+
+    released.set()
+    await task
+
+    assert not returned_before_release
+    assert not periodic_roomba.connected
+
+
+async def test_interrupted_mission_recovers_with_polling(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
+    periodic_roomba: AsyncMock,
+) -> None:
+    """Test an outage during a mission is retried before the next poll."""
+    _set_phase(periodic_roomba, "run")
+    await _setup(hass, mock_config_entry, continuous=False)
+    await _advance(hass, freezer, timedelta(seconds=TELEMETRY_QUIET_SECONDS))
+    on_state = periodic_roomba.register_on_connection_state_callback.call_args.args[0]
+    periodic_roomba.connected = False
+    on_state("disconnected", "Wi-Fi outage")
+    connects = periodic_roomba.connect.await_count
+
+    # The mission check tears the session down, then recovery reconnects.
+    await _advance(hass, freezer, timedelta(seconds=MISSION_CHECK_SECONDS))
+    await _advance(hass, freezer, timedelta(seconds=MISSION_CHECK_SECONDS))
+
+    assert periodic_roomba.connect.await_count == connects + 1

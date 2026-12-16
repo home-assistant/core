@@ -10,3 +10,4 @@ DEFAULT_CERT = "/etc/ssl/certs/ca-certificates.crt"
 ROOMBA_SESSION = "roomba_session"
 CONF_CONTINUOUS = "continuous"
 DEFAULT_CONTINUOUS = True
+DISCONNECT_TIMEOUT_SECONDS = 3
