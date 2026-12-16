@@ -15,7 +15,6 @@ from .const import RADAR_FORECAST
 
 
 @pytest.mark.usefixtures("mock_get_forecasts_coord")
-@pytest.mark.parametrize("forecast_fixture", ["forecast.json"])
 async def test_radar_forecast_in_millimeters_per_hour(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
