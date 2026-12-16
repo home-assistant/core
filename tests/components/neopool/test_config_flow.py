@@ -224,7 +224,7 @@ async def test_user_flow_device_in_use(
 
 
 @pytest.mark.usefixtures("mock_neopool_client")
-async def test_user_flow_unrelated_error_is_not_cannot_connect(
+async def test_user_flow_unrelated_error_is_not_device_in_use(
     hass: HomeAssistant,
 ) -> None:
     """Only the dedicated error stands for a device held on other link settings."""
@@ -520,6 +520,7 @@ async def test_reconfigure_flow_relink_restores_on_mismatch(
     [
         (NeoPoolTimeoutError("timeout"), "cannot_connect"),
         (NeoPoolModbusError("bad payload"), "cannot_read_modbus"),
+        (ModbusDeviceInUseError("in use"), "device_in_use"),
     ],
 )
 @pytest.mark.usefixtures("mock_neopool_client")
