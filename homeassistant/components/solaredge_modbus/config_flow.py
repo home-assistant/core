@@ -306,9 +306,9 @@ class SolarEdgeModbusFlowHandler(ConfigFlow, domain=DOMAIN):
                 solaredge = await SolarEdge.async_probe(unit)
                 # Identity (serial number, model name) is read on the first refresh.
                 report = await solaredge.async_update()
-        except ModbusDeviceInUseError, SolarEdgeConnectionError:
-            # ModbusDeviceInUseError: the device is already in use over different
-            # link settings, which one connection cannot honour.
+        except ModbusDeviceInUseError:
+            return {"base": "device_in_use"}, None
+        except SolarEdgeConnectionError:
             return {"base": "cannot_connect"}, None
         except SolarEdgeError:
             return {"base": "no_solaredge_device"}, None
