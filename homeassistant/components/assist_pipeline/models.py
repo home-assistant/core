@@ -149,6 +149,10 @@ class AudioSettings:
     silence_seconds: float = 0.7
     """Seconds of silence after voice command has ended."""
 
+    is_pause_prompt_enabled: bool = True
+    """True if the satellite may be asked for the command when nobody speaks
+    after the wake word. If not, it listens on through the pause."""
+
     def __post_init__(self) -> None:
         """Verify settings post-initialization."""
         if (self.noise_suppression_level < 0) or (self.noise_suppression_level > 4):

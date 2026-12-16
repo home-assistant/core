@@ -18,6 +18,8 @@ from aioesphomeapi import (
     MediaPlayerFormatPurpose,
     MediaPlayerInfo,
     MediaPlayerSupportedFormat,
+    SwitchInfo,
+    SwitchState,
     VoiceAssistantAnnounceFinished,
     VoiceAssistantAudioSettings,
     VoiceAssistantCommandFlag,
@@ -1249,6 +1251,80 @@ async def test_pipeline_audio_settings(
     )
 
 
+@pytest.mark.parametrize(
+    ("entity_info", "states", "is_pause_prompt_enabled"),
+    [
+        # Wake sound off: nothing is said after a pause
+        (
+            [SwitchInfo(object_id="wake_sound", key=1, name="Wake sound")],
+            [SwitchState(key=1, state=False)],
+            False,
+        ),
+        (
+            [SwitchInfo(object_id="wake_sound", key=1, name="Wake sound")],
+            [SwitchState(key=1, state=True)],
+            True,
+        ),
+        # Known by its name alone
+        (
+            [SwitchInfo(key=1, name="Wake sound")],
+            [SwitchState(key=1, state=False)],
+            False,
+        ),
+        # Not known yet
+        (
+            [SwitchInfo(object_id="wake_sound", key=1, name="Wake sound")],
+            [SwitchState(key=1, state=False, missing_state=True)],
+            True,
+        ),
+        # Another switch
+        (
+            [SwitchInfo(object_id="mute", key=2, name="Mute")],
+            [SwitchState(key=2, state=False)],
+            True,
+        ),
+        # No switches
+        ([], [], True),
+    ],
+)
+async def test_wake_sound_switch_says_whether_to_ask_after_a_pause(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    entity_info: list[SwitchInfo],
+    states: list[SwitchState],
+    is_pause_prompt_enabled: bool,
+) -> None:
+    """Test the device's wake sound switch turns the pause prompt on and off."""
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        entity_info=entity_info,
+        states=states,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+        },
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+    ) as mock_pipeline_from_audio_stream:
+        await satellite.handle_pipeline_start(
+            conversation_id="",
+            flags=0,
+            audio_settings=VoiceAssistantAudioSettings(),
+            wake_word_phrase=None,
+        )
+        await hass.async_block_till_done()
+
+    mock_pipeline_from_audio_stream.assert_called_once()
+    audio_settings = mock_pipeline_from_audio_stream.call_args.kwargs["audio_settings"]
+    assert audio_settings.is_pause_prompt_enabled is is_pause_prompt_enabled
+
+
 async def test_announce_message(
     hass: HomeAssistant,
     mock_client: APIClient,
@@ -2312,6 +2388,27 @@ async def test_secondary_pipeline(
     # An unknown model ID is passed on as the phrase
     assert (await get_pipeline(None, wake_word_audio("unknown"))) == "Primary Pipeline"
     assert pipeline_kwargs["wake_word_phrase"] == "unknown"
+
+    # A run that answers the satellite's question keeps the pipeline of the
+    # wake word it repeats, but is no wake-up of its own
+    satellite.on_pipeline_event(
+        PipelineEvent(
+            type=PipelineEventType.INTENT_END,
+            data={
+                "intent_output": {
+                    "conversation_id": "conversation",
+                    "continue_conversation": True,
+                    "response": {"speech": {}},
+                }
+            },
+        )
+    )
+    assert (await get_pipeline("Hey Jarvis")) == "Secondary Pipeline"
+    assert pipeline_kwargs["wake_word_phrase"] is None
+
+    # Only the run right after
+    assert (await get_pipeline("Hey Jarvis")) == "Secondary Pipeline"
+    assert pipeline_kwargs["wake_word_phrase"] == "Hey Jarvis"
 
 
 @pytest.mark.timeout(5)

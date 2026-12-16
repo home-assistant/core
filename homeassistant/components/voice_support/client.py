@@ -48,6 +48,7 @@ EVENT_SCHEMAS = {
             "wake_word_output": {probatio.Optional("reason"): probatio.Any(str, None)}
         },
         "stt-vad-start": {"timestamp": TIMESTAMP_SCHEMA},
+        "stt-vad-waiting": {"timestamp": TIMESTAMP_SCHEMA},
         "stt-vad-end": {"timestamp": TIMESTAMP_SCHEMA},
         "error": {"code": str, "message": str},
     }.items()
@@ -153,6 +154,8 @@ class AudioRun:
         self.wake_word_timed_out = False
         self.speech_started_ms: int | None = None
         """Milliseconds from the first audio of the run."""
+        self.speech_waiting_ms: int | None = None
+        """Nobody has spoken since the wake word: the pipeline may ask for the command."""
         self.speech_ended_ms: int | None = None
         """End of the command, measured from the first audio byte."""
         self.listening = True
@@ -270,6 +273,8 @@ class AudioRun:
             self._wake_word_known.set()
         elif event_type == "stt-vad-start":
             self.speech_started_ms = event["timestamp"]
+        elif event_type == "stt-vad-waiting":
+            self.speech_waiting_ms = event["timestamp"]
         elif event_type == "stt-vad-end":
             self.speech_ended_ms = event["timestamp"]
             self._finished.set()

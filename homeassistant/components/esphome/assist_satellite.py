@@ -14,6 +14,8 @@ from typing import Any, cast, override
 from aioesphomeapi import (
     MediaPlayerFormatPurpose,
     MediaPlayerSupportedFormat,
+    SwitchInfo,
+    SwitchState,
     VoiceAssistantAnnounceFinished,
     VoiceAssistantAudioSettings,
     VoiceAssistantCommandFlag,
@@ -107,6 +109,11 @@ _VOICE_ASSISTANT_EVENT_TYPES: EsphomeEnumMapper[
 
 _ANNOUNCEMENT_TIMEOUT_SEC = 5 * 60  # 5 minutes
 _AUDIO_BYTES_PER_MS = 32  # 16Khz 16-bit mono
+
+WAKE_SOUND_SWITCH_OBJECT_ID = "wake_sound"
+WAKE_SOUND_SWITCH_NAME = "Wake sound"
+"""The Home Assistant Voice PE's switch for the sound it makes on waking.
+Newer devices send its name alone."""
 _CONFIG_TIMEOUT_SEC = 5
 _WAKE_WORD_CONFIG_SCHEMA = probatio.Schema(
     {
@@ -173,6 +180,7 @@ class EsphomeAssistSatellite(
         self._active_audio_channel = 0
         self._audio_channel_fixed = False
         self._has_multi_channel_audio = False
+        self._continues_conversation = False
 
     def _get_entity_id(
         self, suffix: str, platform: Platform = Platform.SELECT
@@ -457,6 +465,7 @@ class EsphomeAssistSatellite(
         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_END:
             assert event.data is not None
             intent_output = event.data["intent_output"]
+            self._continues_conversation = bool(intent_output["continue_conversation"])
             data_to_send = {
                 "conversation_id": intent_output["conversation_id"],
                 "continue_conversation": str(
@@ -654,6 +663,18 @@ class EsphomeAssistSatellite(
             # Try next wake word select
             maybe_pipeline_index += 1
 
+        # A run that answers the satellite's question repeats the wake word
+        # of the conversation. It keeps that wake word's pipeline, but nobody
+        # said it again, so it is no wake-up of its own: one within the
+        # duplicate wake-up cooldown would be refused.
+        if (
+            self._continues_conversation
+            and (start_stage == PipelineStage.STT)
+            and (wake_word_audio is None)
+        ):
+            wake_word_phrase = None
+        self._continues_conversation = False
+
         # A run starting at speech-to-text streams before STT_START, so it
         # picks its channel now; after a wake word stage, STT_START picks.
         self._active_audio_channel = 0
@@ -688,6 +709,7 @@ class EsphomeAssistSatellite(
             if audio_settings.volume_multiplier > 0
             else 1.0
         )
+        is_pause_prompt_enabled = self._is_wake_sound_on()
 
         async def run_pipeline() -> None:
             task = asyncio.current_task()
@@ -705,6 +727,7 @@ class EsphomeAssistSatellite(
                             noise_suppression_level=audio_settings.noise_suppression_level,
                             auto_gain_dbfs=audio_settings.auto_gain,
                             volume_multiplier=volume_multiplier,
+                            is_pause_prompt_enabled=is_pause_prompt_enabled,
                         ),
                     )
                     # A legacy speaker receives the reply on the microphone's UDP socket.
@@ -727,6 +750,26 @@ class EsphomeAssistSatellite(
         )
 
         return port
+
+    def _is_wake_sound_on(self) -> bool:
+        """Return False if the device's wake sound switch is off.
+
+        Prototype: the Home Assistant Voice PE's "Wake sound" switch also
+        says whether the assistant asks for the command when nobody speaks
+        after the wake word. Devices without the switch are asked.
+        """
+        for info in self._entry_data.info.get(SwitchInfo, {}).values():
+            if (info.object_id != WAKE_SOUND_SWITCH_OBJECT_ID) and (
+                info.name != WAKE_SOUND_SWITCH_NAME
+            ):
+                continue
+            state = self._entry_data.state.get(SwitchState, {}).get(
+                (info.device_id, info.key)
+            )
+            if isinstance(state, SwitchState) and not state.missing_state:
+                return state.state
+
+        return True
 
     def _stt_prefers_unprocessed_audio(self) -> bool:
         """Return True if the pipeline's speech-to-text prefers unprocessed audio."""

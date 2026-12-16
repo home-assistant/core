@@ -28,3 +28,9 @@ BYTES_PER_CHUNK = SAMPLES_PER_CHUNK * SAMPLE_WIDTH * SAMPLE_CHANNELS  # 16-bit
 OPTION_PREFERRED = "preferred"
 
 ACKNOWLEDGE_PATH = Path(__file__).parent / "acknowledge.mp3"
+PAUSE_PROMPT_PATH = Path(__file__).parent / "pause_prompt.flac"
+"""Played to ask for the command when nobody speaks after the wake word.
+
+The sound is followed by 250 ms of silence: a satellite hears a reply as done
+once it is decoded, a little before it has played, and listens again as soon
+as it is. Without the silence, it would hear the end of its own prompt."""

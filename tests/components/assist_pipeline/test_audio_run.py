@@ -8,7 +8,11 @@ import pytest
 
 from homeassistant.components import assist_pipeline, stt
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
-from homeassistant.components.assist_pipeline.const import MS_PER_CHUNK, SATELLITE_ABORT
+from homeassistant.components.assist_pipeline.const import (
+    MS_PER_CHUNK,
+    PAUSE_PROMPT_PATH,
+    SATELLITE_ABORT,
+)
 from homeassistant.components.voice_support import AudioRun, AudioRunRequest
 from homeassistant.core import Context, HomeAssistant
 
@@ -26,6 +30,7 @@ from tests.components.voice_support.common import (
     rejected,
     speech_ended,
     speech_started,
+    speech_waiting,
 )
 
 WAKE = make_10ms_chunk(b"wake")
@@ -88,6 +93,7 @@ async def _async_run_pipeline(
     pipeline_id: str | None = None,
     end_stage: assist_pipeline.PipelineStage = assist_pipeline.PipelineStage.STT,
     events: list[PipelineEvent] | None = None,
+    is_pause_prompt_enabled: bool = True,
 ) -> list[PipelineEvent]:
     """Run a pipeline with ``client`` answering voice_support's one call."""
     if events is None:
@@ -119,7 +125,10 @@ async def _async_run_pipeline(
             stt_stream=audio_stream,
             wake_word_phrase=wake_word_phrase,
             wake_word_audio_ms=wake_word_audio_ms,
-            audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=is_vad_enabled),
+            audio_settings=assist_pipeline.AudioSettings(
+                is_vad_enabled=is_vad_enabled,
+                is_pause_prompt_enabled=is_pause_prompt_enabled,
+            ),
             start_stage=assist_pipeline.PipelineStage.STT,
             end_stage=end_stage,
             pipeline_id=pipeline_id,
@@ -370,6 +379,168 @@ async def test_the_provider_says_where_the_command_begins_and_ends(
     assert events[4].data == {"timestamp": 40}
     # Speech-to-text hears up to where the command ended, nothing after
     assert b"".join(mock_stt_provider_entity.received) == COMMAND * 3
+
+
+PAUSE_ANSWERS: list[tuple[int, Answer]] = [
+    (0, accepted(MS_PER_CHUNK)),
+    (2, speech_waiting(20)),
+    (3, speech_started(30)),
+    (5, speech_ended(50)),
+]
+"""Nobody speaks after the wake word, then somebody does."""
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_a_pause_after_the_wake_word_asks_for_the_command(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test the reply to a pause asks for the command and keeps listening."""
+    with patch(
+        "homeassistant.components.tts.ResultStream.async_override_result",
+        autospec=True,
+    ) as override:
+        events = await _async_run_pipeline(
+            hass,
+            _audio_stream(WAKE, *([COMMAND] * 6)),
+            is_vad_enabled=True,
+            client=MockClient(PAUSE_ANSWERS),
+            end_stage=assist_pipeline.PipelineStage.TTS,
+        )
+
+    types = [event.type for event in events]
+    assert types == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.WAKE_WORD_END,
+        PipelineEventType.STT_START,
+        PipelineEventType.STT_VAD_END,
+        PipelineEventType.STT_END,
+        PipelineEventType.INTENT_START,
+        PipelineEventType.INTENT_END,
+        PipelineEventType.TTS_START,
+        PipelineEventType.TTS_END,
+        PipelineEventType.RUN_END,
+    ]
+    # The satellite stops streaming at the pause
+    assert events[3].data == {"timestamp": 20}
+    # What the provider would have made of the silence is not waited for
+    assert events[4].data == {"stt_output": {"text": ""}}
+
+    intent_output = events[types.index(PipelineEventType.INTENT_END)].data[
+        "intent_output"
+    ]
+    # The satellite listens again once it has asked, as after a question
+    assert intent_output["continue_conversation"] is True
+    assert intent_output["response"]["speech"] == {}
+    # It asks with a sound, the same in every language
+    tts_start = events[types.index(PipelineEventType.TTS_START)].data
+    assert tts_start["tts_input"] == ""
+    assert tts_start["acknowledge_override"] is True
+    override.assert_called_once()
+    assert override.call_args.args[1] == PAUSE_PROMPT_PATH
+    assert PAUSE_PROMPT_PATH.is_file()
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    ("end_stage", "is_pause_prompt_enabled"),
+    [
+        # No text-to-speech to send the sound with
+        (assist_pipeline.PipelineStage.STT, True),
+        (assist_pipeline.PipelineStage.INTENT, True),
+        # The satellite does not want to be asked
+        (assist_pipeline.PipelineStage.TTS, False),
+    ],
+)
+async def test_a_run_that_cannot_ask_listens_through_the_pause(
+    hass: HomeAssistant,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    end_stage: assist_pipeline.PipelineStage,
+    is_pause_prompt_enabled: bool,
+) -> None:
+    """Test a run that cannot ask for the command waits for it."""
+    events = await _async_run_pipeline(
+        hass,
+        _audio_stream(WAKE, *([COMMAND] * 6)),
+        is_vad_enabled=True,
+        client=MockClient(PAUSE_ANSWERS),
+        end_stage=end_stage,
+        is_pause_prompt_enabled=is_pause_prompt_enabled,
+    )
+
+    types = [event.type for event in events]
+    # The command is heard to its end
+    vad_start = events[types.index(PipelineEventType.STT_VAD_START)]
+    vad_end = events[types.index(PipelineEventType.STT_VAD_END)]
+    assert vad_start.data == {"timestamp": 30}
+    assert vad_end.data == {"timestamp": 50}
+    stt_end = events[types.index(PipelineEventType.STT_END)]
+    assert stt_end.data["stt_output"]["text"] == "test transcript"
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_a_pause_after_the_command_began_does_not_ask(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test the command is not asked for once it has begun."""
+    events = await _async_run_pipeline(
+        hass,
+        _audio_stream(WAKE, *([COMMAND] * 6)),
+        is_vad_enabled=True,
+        client=MockClient(
+            [
+                (0, accepted(MS_PER_CHUNK)),
+                (2, speech_started(20)),
+                (3, speech_waiting(30)),
+                (5, speech_ended(50)),
+            ]
+        ),
+        end_stage=assist_pipeline.PipelineStage.TTS,
+    )
+
+    types = [event.type for event in events]
+    # The command is heard to its end
+    vad_end = events[types.index(PipelineEventType.STT_VAD_END)]
+    assert vad_end.data == {"timestamp": 50}
+    stt_end = events[types.index(PipelineEventType.STT_END)]
+    assert stt_end.data["stt_output"]["text"] == "test transcript"
+    # and answered, not asked for
+    assert types.count(PipelineEventType.TTS_START) == 1
+    assert events[types.index(PipelineEventType.TTS_START)].data["tts_input"]
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    ("answers", "code"),
+    [
+        # Nobody answered: nothing was said, whatever the provider made of it
+        ([(4, speech_ended(40))], "stt-no-text-recognized"),
+        # The run had not caught up when the audio ended
+        ([], "stt-no-text-recognized"),
+        # Somebody spoke, and the provider failed on it
+        ([(1, speech_started(10)), (4, speech_ended(40))], "stt-stream-failed"),
+    ],
+)
+async def test_a_failed_transcript_of_a_run_nobody_spoke_in(
+    hass: HomeAssistant,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    answers: list[tuple[int, Answer]],
+    code: str,
+) -> None:
+    """Test a provider failing on a run without speech says nothing was said."""
+    mock_stt_provider_entity.fail_process_audio = True
+    events = await _async_run_pipeline(
+        hass,
+        _audio_stream(*([COMMAND] * 6)),
+        # As after a question: no wake word
+        wake_word_audio_ms=None,
+        wake_word_phrase=None,
+        is_vad_enabled=True,
+        client=MockClient(answers),
+    )
+
+    errors = [event for event in events if event.type == PipelineEventType.ERROR]
+    assert len(errors) == 1
+    assert errors[0].data["code"] == code
 
 
 @pytest.mark.usefixtures("init_components")
