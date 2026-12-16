@@ -25,10 +25,9 @@ class _CacheableFileResponse(FileResponse):
     """FileResponse that sends the cache header only for successful responses.
 
     The header is attached in _start(), which runs after FileResponse.prepare()
-    has stat'ed the file in the executor. If the file was deleted between the
-    preflight existence check and preparation, prepare() converts the response
-    to a 404/403 before _start() runs, so the error response goes out without
-    a cache header and clients never cache it.
+    has stat'ed the file in the executor. If the file is gone by then,
+    prepare() converts the response to a 404/403 before _start() runs, so the
+    error response goes out without a cache header and clients never cache it.
     """
 
     @override
@@ -46,25 +45,19 @@ class CachingStaticResource(StaticResource):
         """Wrap base handler to cache file path resolution and content type guess."""
         rel_url = request.match_info["filename"]
         key = (rel_url, self._directory)
-        hass = request.app[KEY_HASS]
         response: StreamResponse
 
         if key in RESPONSE_CACHE:
+            # Hot path: no extra stat here. If the cached file is gone,
+            # FileResponse.prepare() answers 404 and _start() keeps the
+            # cache header off it. A stale entry is harmless, the file is
+            # served again once it is back.
             file_path, content_type = RESPONSE_CACHE[key]
-            if not await hass.async_add_executor_job(file_path.is_file):
-                # The cached file was deleted after it was cached. Forget the
-                # stale entry and resolve again below so the resulting 404
-                # goes out without a cache header. pop() is used instead of
-                # del so concurrent requests racing to invalidate the same
-                # entry don't trip over each other with a KeyError.
-                RESPONSE_CACHE.pop(key, None)
-            else:
-                response = _CacheableFileResponse(
-                    file_path, chunk_size=self._chunk_size
-                )
-                response.headers[CONTENT_TYPE] = content_type
-                return response
+            response = _CacheableFileResponse(file_path, chunk_size=self._chunk_size)
+            response.headers[CONTENT_TYPE] = content_type
+            return response
 
+        hass = request.app[KEY_HASS]
         response = await super()._handle(request)
         if not isinstance(response, FileResponse):
             # Must be directory index; ignore caching

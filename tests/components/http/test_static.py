@@ -68,17 +68,20 @@ async def test_async_register_static_paths(
     assert resp.status == HTTPStatus.OK
 
 
+@pytest.fixture
+def static_dir(hass: HomeAssistant, tmp_path: Path) -> Path:
+    """Register a caching static resource rooted at tmp_path."""
+    resource = CachingStaticResource("/static", tmp_path)
+    hass.http.app.router.register_resource(resource)
+    hass.http.app[KEY_ALLOW_CONFIGURED_CORS](resource)
+    return tmp_path
+
+
 async def test_caching_static_resource_no_cache_header_on_404(
-    hass: HomeAssistant, mock_http_client: TestClient, tmp_path: Path
+    mock_http_client: TestClient, static_dir: Path
 ) -> None:
     """Test the caching static resource sends no cache header on a 404."""
-    app = hass.http.app
-
-    resource = CachingStaticResource("/static", tmp_path)
-    app.router.register_resource(resource)
-    app[KEY_ALLOW_CONFIGURED_CORS](resource)
-
-    (tmp_path / "exists.js").write_text("console.log('hi');", encoding="utf-8")
+    (static_dir / "exists.js").write_text("console.log('hi');", encoding="utf-8")
 
     resp = await mock_http_client.get("/static/exists.js")
     assert resp.status == HTTPStatus.OK
@@ -96,7 +99,7 @@ async def test_caching_static_resource_no_cache_header_on_404(
 
     # A file created at the same path after the 404 is served normally,
     # proving the miss was not retained in the response cache.
-    (tmp_path / "does-not-exist.js").write_text(
+    (static_dir / "does-not-exist.js").write_text(
         "console.log('late');", encoding="utf-8"
     )
     resp = await mock_http_client.get("/static/does-not-exist.js")
@@ -104,26 +107,23 @@ async def test_caching_static_resource_no_cache_header_on_404(
     assert resp.headers[CACHE_CONTROL] == CACHE_HEADER
 
 
-async def test_caching_static_resource_concurrent_invalidation(
-    hass: HomeAssistant, mock_http_client: TestClient, tmp_path: Path
+async def test_caching_static_resource_deleted_cached_file(
+    mock_http_client: TestClient, static_dir: Path
 ) -> None:
-    """Test concurrent requests racing to invalidate the same stale cache entry."""
-    app = hass.http.app
+    """Test a deleted cached file answers 404 without a cache header.
 
-    resource = CachingStaticResource("/static", tmp_path)
-    app.router.register_resource(resource)
-    app[KEY_ALLOW_CONFIGURED_CORS](resource)
-
-    (tmp_path / "race.js").write_text("console.log('race');", encoding="utf-8")
+    The cache-hit path does no existence check of its own, so this relies on
+    FileResponse.prepare() answering 404 and the header staying off it, even
+    under concurrent requests. The stale cache entry is harmless: once the
+    file is back it is served again.
+    """
+    (static_dir / "race.js").write_text("console.log('race');", encoding="utf-8")
 
     resp = await mock_http_client.get("/static/race.js")
     assert resp.status == HTTPStatus.OK
     assert resp.headers[CACHE_CONTROL] == CACHE_HEADER
 
-    # Delete the cached file, then hammer the endpoint concurrently. Every
-    # request must answer 404 without a cache header; invalidating the same
-    # entry twice must not raise KeyError and turn into a 500.
-    (tmp_path / "race.js").unlink()
+    (static_dir / "race.js").unlink()
     resps = await asyncio.gather(
         *(mock_http_client.get("/static/race.js") for _ in range(10))
     )
@@ -132,37 +132,22 @@ async def test_caching_static_resource_concurrent_invalidation(
         assert resp.status == HTTPStatus.NOT_FOUND
         assert CACHE_CONTROL not in resp.headers
 
-
-async def test_caching_static_resource_no_cache_header_when_deleted_after_check(
-    hass: HomeAssistant, mock_http_client: TestClient, tmp_path: Path
-) -> None:
-    """Test no cache header when the file vanishes after the existence check.
-
-    Simulates the file being deleted between the preflight is_file() check
-    and FileResponse.prepare() by forcing the check to pass while the file
-    is actually gone. prepare() still answers 404, and the 404 must not
-    carry the cache header.
-    """
-    app = hass.http.app
-
-    resource = CachingStaticResource("/static", tmp_path)
-    app.router.register_resource(resource)
-    app[KEY_ALLOW_CONFIGURED_CORS](resource)
-
-    (tmp_path / "vanish.js").write_text("console.log('vanish');", encoding="utf-8")
-
-    resp = await mock_http_client.get("/static/vanish.js")
+    (static_dir / "race.js").write_text("console.log('back');", encoding="utf-8")
+    resp = await mock_http_client.get("/static/race.js")
     assert resp.status == HTTPStatus.OK
     assert resp.headers[CACHE_CONTROL] == CACHE_HEADER
 
-    # Cached path: entry exists, file really gone, check forced to pass.
-    (tmp_path / "vanish.js").unlink()
-    with patch.object(Path, "is_file", return_value=True):
-        resp = await mock_http_client.get("/static/vanish.js")
-    assert resp.status == HTTPStatus.NOT_FOUND
-    assert CACHE_CONTROL not in resp.headers
 
-    # Uncached path: file never existed, check forced to pass.
+async def test_caching_static_resource_no_cache_header_when_deleted_after_check(
+    mock_http_client: TestClient, static_dir: Path
+) -> None:
+    """Test no cache header when the file vanishes after the existence check.
+
+    Simulates the file being deleted between the miss-path is_file() check
+    and FileResponse.prepare() by forcing the check to pass while the file
+    does not exist. prepare() still answers 404, and the 404 must not carry
+    the cache header.
+    """
     with patch.object(Path, "is_file", return_value=True):
         resp = await mock_http_client.get("/static/ghost.js")
     assert resp.status == HTTPStatus.NOT_FOUND
