@@ -3,7 +3,7 @@
 import asyncio
 from collections import defaultdict
 import logging
-from typing import override
+from typing import TypedDict, override
 
 from openrgb import OpenRGBClient
 from openrgb.orgb import Device
@@ -28,8 +28,16 @@ _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
 
+
+class StoredSlot(TypedDict):
+    """Persisted raw path and controller name for a device slot."""
+
+    location: str
+    name: str | None
+
+
 type OpenRGBConfigEntry = ConfigEntry[OpenRGBCoordinator]
-type SlotStorageData = dict[str, dict[str, dict[str, str | None]]]
+type SlotStorageData = dict[str, dict[str, StoredSlot]]
 
 
 def create_slot_store(hass: HomeAssistant, entry_id: str) -> Store[SlotStorageData]:
