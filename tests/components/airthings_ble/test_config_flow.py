@@ -1,8 +1,14 @@
 """Test the Airthings BLE config flow."""
 
+import struct
 from unittest.mock import patch
 
-from airthings_ble import AirthingsDevice, AirthingsDeviceType, UnsupportedDeviceError
+from airthings_ble import (
+    AirthingsDevice,
+    AirthingsDeviceType,
+    DisconnectedError,
+    UnsupportedDeviceError,
+)
 from bleak import BleakError
 from home_assistant_bluetooth import BluetoothServiceInfoBleak
 import pytest
@@ -120,7 +126,9 @@ async def test_bluetooth_discovery_no_BLEDevice(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     ("exc", "reason"),
     [
-        (Exception(), "unknown"),
+        (ValueError("bad data"), "unknown"),
+        (TimeoutError(), "cannot_connect"),
+        (DisconnectedError(), "cannot_connect"),
         (BleakError(), "cannot_connect"),
         (UnsupportedDeviceError(), "unsupported_device"),
     ],
@@ -293,7 +301,7 @@ async def test_user_setup_existing_and_unknown_device(hass: HomeAssistant) -> No
 @pytest.mark.parametrize(
     ("exc", "reason", "service_info"),
     [
-        (Exception(), "unknown", WAVE_SERVICE_INFO),
+        (struct.error("bad data"), "unknown", WAVE_SERVICE_INFO),
         (UnsupportedDeviceError(), "no_devices_found", UNKNOWN_AIRTHINGS_SERVICE_INFO),
     ],
 )
@@ -320,7 +328,12 @@ async def test_user_setup_unknown_error(
     assert result["reason"] == reason
 
 
-async def test_user_setup_unable_to_connect(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    "exc", [BleakError("An error"), TimeoutError(), DisconnectedError()]
+)
+async def test_user_setup_unable_to_connect(
+    hass: HomeAssistant, exc: Exception
+) -> None:
     """Test the user initiated form with a device that's failing connection."""
     with (
         patch(
@@ -328,7 +341,7 @@ async def test_user_setup_unable_to_connect(hass: HomeAssistant) -> None:
             return_value=[WAVE_SERVICE_INFO],
         ),
         patch_async_ble_device_from_address(WAVE_SERVICE_INFO),
-        patch_airthings_ble(side_effect=BleakError("An error")),
+        patch_airthings_ble(side_effect=exc),
     ):
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_USER}

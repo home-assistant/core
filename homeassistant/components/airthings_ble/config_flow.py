@@ -2,11 +2,13 @@
 
 import dataclasses
 import logging
+import struct
 from typing import Any, override
 
 from airthings_ble import (
     AirthingsBluetoothDeviceData,
     AirthingsDevice,
+    DisconnectedError,
     UnsupportedDeviceError,
 )
 from bleak import BleakError
@@ -80,20 +82,10 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
 
         try:
             device = await data.update_device(ble_device)
-        except BleakError as err:
-            _LOGGER.error(
-                "Error connecting to and getting data from %s: %s",
-                discovery_info.address,
-                err,
-            )
+        except (BleakError, DisconnectedError, OSError) as err:
             raise AirthingsDeviceUpdateError("Failed getting device data") from err
         except UnsupportedDeviceError:
             _LOGGER.debug("Skipping unsupported device: %s", discovery_info.name)
-            raise
-        except Exception as err:
-            _LOGGER.error(
-                "Unknown error occurred from %s: %s", discovery_info.address, err
-            )
             raise
         return device
 
@@ -114,8 +106,8 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         except UnsupportedDeviceError:
             return self.async_abort(reason="unsupported_device")
-        except Exception:
-            _LOGGER.exception("Unknown error occurred")
+        except (ValueError, struct.error) as err:
+            _LOGGER.error("Invalid Airthings data (%s)", type(err).__name__)
             return self.async_abort(reason="unknown")
 
         name = get_name(device)
@@ -203,8 +195,8 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
                     discovery_info.address,
                 )
                 continue
-            except Exception:
-                _LOGGER.exception("Unknown error occurred")
+            except (ValueError, struct.error) as err:
+                _LOGGER.error("Invalid Airthings data (%s)", type(err).__name__)
                 return self.async_abort(reason="unknown")
             name = get_name(device)
             _LOGGER.debug("Discovered Airthings device: %s (%s)", name, address)

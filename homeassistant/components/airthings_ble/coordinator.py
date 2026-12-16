@@ -2,9 +2,16 @@
 
 from datetime import timedelta
 import logging
+import struct
 from typing import override
 
-from airthings_ble import AirthingsBluetoothDeviceData, AirthingsDevice
+from airthings_ble import (
+    AirthingsBluetoothDeviceData,
+    AirthingsDevice,
+    DisconnectedError,
+    UnsupportedDeviceError,
+)
+from bleak import BleakError
 from bleak.backends.device import BLEDevice
 from bleak_retry_connector import close_stale_connections_by_address
 
@@ -28,6 +35,15 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_READ_ERRORS = (
+    BleakError,
+    DisconnectedError,
+    OSError,
+    UnsupportedDeviceError,
+    ValueError,
+    struct.error,
+)
 
 type AirthingsBLEConfigEntry = ConfigEntry[AirthingsBLEDataUpdateCoordinator]
 
@@ -85,7 +101,7 @@ class AirthingsBLEDataUpdateCoordinator(DataUpdateCoordinator[AirthingsDevice]):
             _LOGGER.debug("Fetching device info for migration")
             try:
                 data = await self.airthings.update_device(self.ble_device)
-            except Exception as err:
+            except _READ_ERRORS as err:
                 raise UpdateFailed(
                     f"Unable to fetch data for migration: {err}"
                 ) from err
@@ -105,7 +121,7 @@ class AirthingsBLEDataUpdateCoordinator(DataUpdateCoordinator[AirthingsDevice]):
         """Get data from Airthings BLE."""
         try:
             data = await self.airthings.update_device(self.ble_device)
-        except Exception as err:
+        except _READ_ERRORS as err:
             raise UpdateFailed(f"Unable to fetch data: {err}") from err
 
         if not data.address:
