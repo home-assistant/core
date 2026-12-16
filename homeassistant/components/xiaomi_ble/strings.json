@@ -42,7 +42,7 @@
       },
       "get_encryption_key_legacy": {
         "data": {
-          "bindkey": "Bindkey"
+          "bindkey": "[%key:component::xiaomi_ble::config::step::get_encryption_key_4_5::data::bindkey%]"
         },
         "description": "The sensor data broadcast by the sensor is encrypted. In order to decrypt it we need a 24 character hexadecimal bindkey."
       },

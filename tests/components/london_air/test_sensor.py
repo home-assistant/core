@@ -11,6 +11,7 @@ from pylondonair import (
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.london_air.const import (
     CONF_LOCATIONS,
@@ -20,6 +21,7 @@ from homeassistant.components.london_air.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 API_ERRORS = [
@@ -35,15 +37,25 @@ API_ERRORS = [
 
 
 @pytest.mark.usefixtures("setup_entry")
-async def test_valid_state(hass: HomeAssistant) -> None:
+async def test_valid_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test for operational london_air sensor with proper attributes."""
-    state = hass.states.get("sensor.merton")
+    state = hass.states.get("sensor.merton_air_quality")
     assert state is not None
     assert state.state == "Low"
     assert state.attributes["icon"] == "mdi:cloud-outline"
     assert state.attributes["updated"] == "2017-08-03 03:00:00"
     assert state.attributes["sites"] == 2
-    assert state.attributes["friendly_name"] == "Merton"
+    assert state.attributes["friendly_name"] == "Merton Air Quality"
+
+    entity_entry = entity_registry.async_get("sensor.merton_air_quality")
+    assert entity_entry is not None
+    assert entity_entry == snapshot(name="entity")
+    assert device_registry.async_get(entity_entry.device_id) == snapshot(name="device")
 
     sites = state.attributes["data"]
     assert sites is not None
@@ -81,7 +93,7 @@ async def test_api_failure(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert hass.states.get("sensor.merton") is None
+    assert hass.states.get("sensor.merton_air_quality") is None
 
 
 @pytest.mark.parametrize("error", API_ERRORS)
@@ -93,7 +105,7 @@ async def test_update_failure_keeps_last_data(
     mock_london_air_client: AsyncMock,
 ) -> None:
     """Test that a failed update keeps the last good data."""
-    state = hass.states.get("sensor.merton")
+    state = hass.states.get("sensor.merton_air_quality")
     assert state is not None
     assert state.state == "Low"
 
@@ -105,7 +117,7 @@ async def test_update_failure_keeps_last_data(
     await hass.async_block_till_done()
 
     # A failed update marks the entity unavailable but keeps the last good data
-    state = hass.states.get("sensor.merton")
+    state = hass.states.get("sensor.merton_air_quality")
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
     assert setup_entry.runtime_data.data is data_before
@@ -116,12 +128,12 @@ async def test_update_failure_keeps_last_data(
     [
         pytest.param(
             ["City of London"],
-            "sensor.city_of_london",
+            "sensor.city_of_london_air_quality",
             id="authority-without-sites",
         ),
         pytest.param(
             ["Barking and Dagenham"],
-            "sensor.barking_and_dagenham",
+            "sensor.barking_and_dagenham_air_quality",
             id="authority-not-in-data",
         ),
     ],
@@ -140,7 +152,7 @@ async def test_authority_without_site_data(hass: HomeAssistant, entity_id: str) 
 @pytest.mark.usefixtures("setup_entry")
 async def test_site_without_pollutants(hass: HomeAssistant) -> None:
     """Test a site that reports no pollutant data."""
-    state = hass.states.get("sensor.barnet")
+    state = hass.states.get("sensor.barnet_air_quality")
     assert state is not None
     assert state.state == "Low"
     site = state.attributes["data"][0]
@@ -186,5 +198,5 @@ async def test_multiple_yaml_blocks_merge_locations(
     assert len(entries) == 1
     assert set(entries[0].data[CONF_LOCATIONS]) == {"Merton", "Barnet"}
 
-    assert hass.states.get("sensor.merton") is not None
-    assert hass.states.get("sensor.barnet") is not None
+    assert hass.states.get("sensor.merton_air_quality") is not None
+    assert hass.states.get("sensor.barnet_air_quality") is not None
