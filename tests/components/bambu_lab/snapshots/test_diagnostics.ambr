@@ -29,6 +29,7 @@
       'chamber_light_on': True,
       'chamber_temperature': 38,
       'current_layer': 96,
+      'door_open': None,
       'errors': list([
       ]),
       'external_spools': list([
@@ -58,7 +59,9 @@
       'speed_profile': 'standard',
       'stage': None,
       'timelapse_enabled': None,
+      'top_cover_open': None,
       'total_layers': 240,
+      'upgrade_kit_installed': None,
       'wifi_signal': -58,
     }),
   })

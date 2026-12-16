@@ -1021,7 +1021,16 @@ async def _async_invoke_cc_api(call: ServiceCall) -> None:
             _LOGGER.warning("Skipping entity %s as it has no value ID", entity_id)
             continue
 
-        endpoint_idx = node.values[value_id].endpoint
+        if (value := node.values.get(value_id)) is None:
+            _LOGGER.warning(
+                "Skipping entity %s as its value %s was not found on node %s",
+                entity_id,
+                value_id,
+                node.node_id,
+            )
+            continue
+
+        endpoint_idx = value.endpoint
         endpoints.add(node.endpoints[endpoint_idx if endpoint_idx is not None else 0])
 
     await _async_call_cc_api(endpoints, command_class, method_name, *parameters)
