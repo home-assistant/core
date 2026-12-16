@@ -75,6 +75,37 @@ async def test_report_state(
             }
         }
 
+    # Test that multiple changes of the same entity are coalesced into the last one
+    with patch.object(
+        BASIC_CONFIG, "async_report_state_all", AsyncMock()
+    ) as mock_report:
+        hass.states.async_set("light.living_room", "on")
+        await hass.async_block_till_done()
+
+        hass.states.async_set("light.kitchen_2", "off")
+        await hass.async_block_till_done()
+
+        hass.states.async_set("light.living_room", "off")
+        await hass.async_block_till_done()
+
+        hass.states.async_set("light.living_room", "on")
+        await hass.async_block_till_done()
+
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=report_state.REPORT_STATE_WINDOW)
+        )
+        await hass.async_block_till_done()
+
+        assert len(mock_report.mock_calls) == 1
+        assert mock_report.mock_calls[0][1][0] == {
+            "devices": {
+                "states": {
+                    "light.living_room": {"on": True, "online": True},
+                    "light.kitchen_2": {"on": False, "online": True},
+                },
+            }
+        }
+
     # Test that if serialize returns same value, we don't send
     with (
         patch(
