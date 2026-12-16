@@ -65,8 +65,8 @@ class NeoPoolSwitchEntityDescription(SwitchEntityDescription):
     """Describes a NeoPool switch entity."""
 
     supported_fn: Callable[[dict[str, Any]], bool] | None = None
-    write_fn: _WriteFn
-    is_on_fn: _IsOnFn
+    write_fn: _WriteFn | None = None
+    is_on_fn: _IsOnFn | None = None
     translation_placeholders: dict[str, str] | None = None
 
 
@@ -357,10 +357,13 @@ class NeoPoolSwitch(NeoPoolEntity, SwitchEntity):
 
     async def _async_set_state(self, state: bool) -> None:
         """Dispatch turn_on / turn_off via the description callables."""
+        desc = self.entity_description
+
+        if desc.write_fn is None:  # pragma: no cover - all switches wire write_fn
+            return
+
         try:
-            overrides = await self.entity_description.write_fn(
-                self, self.coordinator.client, state
-            )
+            overrides = await desc.write_fn(self, self.coordinator.client, state)
         except NeoPoolInvalidStateError as err:
             translation_key = (
                 _INVALID_STATE_TRANSLATION_KEY.get(err.reason, "relay_in_auto_mode")
@@ -396,4 +399,7 @@ class NeoPoolSwitch(NeoPoolEntity, SwitchEntity):
     @override
     def is_on(self) -> bool:
         """Return True if the switch is on."""
-        return self.entity_description.is_on_fn(self.coordinator.data)
+        desc = self.entity_description
+        if desc.is_on_fn is not None:
+            return desc.is_on_fn(self.coordinator.data)
+        return False  # pragma: no cover
