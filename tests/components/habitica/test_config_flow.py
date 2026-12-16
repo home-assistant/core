@@ -28,7 +28,7 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .conftest import ERROR_BAD_REQUEST, ERROR_NOT_AUTHORIZED
@@ -656,4 +656,5 @@ async def test_add_party_member_entry_disabled(hass: HomeAssistant) -> None:
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "config_entry_disabled"
+    assert result["reason"] == "entry_disabled"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
