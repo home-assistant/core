@@ -1800,6 +1800,17 @@ def _matter_epoch(hours: int, minutes: int, seconds: int = 0) -> int:
         pytest.param(
             [
                 (
+                    "14:16",
+                    {"0": 2000, "1": 0, "3": 508920000, "4": 509820000},
+                    "0.002",
+                    "14:01:00",
+                ),
+            ],
+            id="zero-timestamp-ignored",
+        ),
+        pytest.param(
+            [
+                (
                     "14:05",
                     {"0": 1000, "3": 508920000, "4": 509213257},
                     "0.001",

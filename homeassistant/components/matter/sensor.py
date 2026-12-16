@@ -611,13 +611,20 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
     def _update_from_device(self) -> None:
         """Update from device."""
         value = self.get_matter_attribute_value(self._entity_info.primary_attribute)
-        if value in (None, NullValue) or (
-            value.startTimestamp is None and value.startSystime is None
-        ):
+        if value in (None, NullValue):
+            self._attr_native_value = None
+            return
+        # Matter epoch 0 or less means no timestamp (as in matter_epoch_seconds_to_utc)
+        start_timestamp = (
+            value.startTimestamp
+            if value.startTimestamp is not None and value.startTimestamp > 0
+            else None
+        )
+        if start_timestamp is None and value.startSystime is None:
             self._attr_native_value = None
             return
         period_start = PeriodStart(
-            value.startTimestamp,
+            start_timestamp,
             value.startSystime,
             self._endpoint.node.get_attribute_value(
                 0,
