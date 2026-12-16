@@ -241,7 +241,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) ->
                 raise ConfigEntryNotReady(
                     translation_domain=DOMAIN,
                     translation_key="migration_storage_error",
-                    translation_placeholders={"error": str(err)},
                 ) from err
         await _async_apply_key_migrations(hass, entry, v2_map)
         hass.config_entries.async_update_entry(entry, version=3)

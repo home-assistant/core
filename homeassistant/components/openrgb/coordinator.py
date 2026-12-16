@@ -55,6 +55,20 @@ def normalize_serial(serial: str | None) -> str:
     return "" if normalized == "none" else normalized
 
 
+def _names_match(saved_name: str | None, device_name: str) -> bool:
+    """Return True if a stored slot name matches the live controller name.
+
+    Migration seeds names from the device registry, where get_device_name()
+    may have appended a numeric suffix (e.g. "ENE DRAM 1") for controllers
+    that share a raw name. Accept that suffixed form so migrated slots match
+    the live controller without confusing differently named models.
+    """
+    if saved_name is None or saved_name == device_name:
+        return True
+    prefix = f"{device_name} "
+    return saved_name.startswith(prefix) and saved_name.removeprefix(prefix).isdigit()
+
+
 def stable_location(location: str, index: int = 0) -> str:
     """Return the location with any unstable part replaced.
 
@@ -207,6 +221,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         never take over each other's slot when their paths change.
         """
         grouped: dict[str, list[tuple[str, Device]]] = defaultdict(list)
+        serialized_counts: dict[str, int] = defaultdict(int)
+        device_map: dict[str, Device] = {}
 
         for device in devices:
             serial = normalize_serial(device.metadata.serial)
@@ -222,9 +238,16 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     base_location,
                 )
             )
-            grouped[group_key].append((raw_location, device))
+            if serial:
+                # Serialized devices already have a stable hardware identifier;
+                # bypass slot storage and name matching so controller renames
+                # always keep their v2 index-0 key.
+                slot_index = serialized_counts[group_key]
+                serialized_counts[group_key] = slot_index + 1
+                device_map[self._get_device_key(device, index=slot_index)] = device
+                continue
 
-        device_map: dict[str, Device] = {}
+            grouped[group_key].append((raw_location, device))
 
         for group_key, items in grouped.items():
             slots = self._location_slots.setdefault(group_key, {})
@@ -237,11 +260,11 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     if (
                         item_idx not in matched_items
                         and raw_location == saved_location
-                        and saved_name in (None, device.name)
+                        and _names_match(saved_name, device.name)
                     ):
                         matched_items.add(item_idx)
                         active_slots.add(slot_index)
-                        if saved_name is None:
+                        if saved_name != device.name:
                             slots[slot_index] = (saved_location, device.name)
                             self._slots_dirty = True
                         device_map[self._get_device_key(device, index=slot_index)] = (
@@ -258,7 +281,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 same_name = [
                     idx
                     for idx, (_, name) in slots.items()
-                    if idx not in active_slots and name == device.name
+                    if idx not in active_slots
+                    and name is not None
+                    and _names_match(name, device.name)
                 ]
                 if same_name:
                     slot_index = min(same_name)

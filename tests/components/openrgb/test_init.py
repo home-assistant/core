@@ -1422,3 +1422,95 @@ async def test_device_key_matches_reused_slots_by_device_name(
     )
     assert model_b.set_color.called
     assert not model_a.set_color.called
+
+
+async def test_migrate_v2_to_v3_preserves_suffixed_dram_names(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test migrating two DRAM sticks whose registry names carry numeric suffixes."""
+    stick_1 = _device_at(mock_openrgb_device, "", "I2C: PIIX4, address 0x71")
+    stick_1.id = 0
+    stick_1.name = "ENE DRAM"
+    stick_2 = _device_at(mock_openrgb_device, "", "I2C: i2c-3, address 0x72")
+    stick_2.id = 1
+    stick_2.name = "ENE DRAM"
+    mock_openrgb_client.devices = [stick_1, stick_2]
+
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_1 = _key(mock_config_entry, "none", "I2C: PIIX4, address 0x71")
+    legacy_2 = _key(mock_config_entry, "none", "I2C: PIIX4, address 0x72")
+    entity_1 = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_1, config_entry=mock_config_entry
+    )
+    entity_2 = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_2, config_entry=mock_config_entry
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_1)},
+        name="ENE DRAM 1",
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_2)},
+        name="ENE DRAM 2",
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    expected_1 = _key(mock_config_entry, "none", "i2c_0, address 0x71")
+    expected_2 = _key(mock_config_entry, "none", "i2c_0, address 0x72")
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {
+        expected_1,
+        expected_2,
+    }
+    state_1 = hass.states.get(entity_1.entity_id)
+    state_2 = hass.states.get(entity_2.entity_id)
+    assert state_1 and state_1.state == STATE_ON
+    assert state_2 and state_2.state == STATE_ON
+
+
+async def test_serialized_device_keeps_key_when_name_changes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a serialized device keeps its index-0 key if its name changes."""
+    device = _device_at(mock_openrgb_device, "IO2105F28204577", "HID: /dev/hidraw14")
+    device.name = "Razer Mouse"
+    mock_openrgb_client.devices = [device]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    expected = {_key(mock_config_entry, "IO2105F28204577", "hid_0")}
+    assert _light_unique_ids(entity_registry, mock_config_entry) == expected
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, next(iter(expected))
+    )
+    assert entity_id is not None
+
+    # Controller name changes across a refresh and reload
+    device.name = "Razer Mouse (Wireless)"
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _light_unique_ids(entity_registry, mock_config_entry) == expected
+    state = hass.states.get(entity_id)
+    assert state and state.state == STATE_ON
