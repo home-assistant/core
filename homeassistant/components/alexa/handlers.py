@@ -123,7 +123,6 @@ from homeassistant.components.water_heater import (
 )
 from homeassistant.const import (
     ATTR_CODE,
-    ATTR_TEMPERATURE,
     EntityStateAttribute,
     TargetKey,
     UnitOfTemperature,
@@ -200,6 +199,11 @@ MIN_MAX_TEMP: dict[str, dict[str, str]] = {
 SERVICE_SET_TEMPERATURE: dict[str, str] = {
     CLIMATE_DOMAIN: ClimateService.SET_TEMPERATURE,
     WATER_HEATER_DOMAIN: WaterHeaterService.SET_TEMPERATURE,
+}
+
+SET_TEMPERATURE_FIELD: dict[str, str] = {
+    CLIMATE_DOMAIN: ClimateServiceArgument.TEMPERATURE,
+    WATER_HEATER_DOMAIN: WaterHeaterServiceArgument.TEMPERATURE,
 }
 
 # Groups are switched through the homeassistant domain
@@ -1096,7 +1100,7 @@ async def async_api_set_target_temp(
         temp = temperature_from_object(payload["targetSetpoint"], unit)
         if temp < min_temp or temp > max_temp:
             raise AlexaTempRangeError(unit, temp, min_temp, max_temp)
-        data[ATTR_TEMPERATURE] = temp
+        data[SET_TEMPERATURE_FIELD[domain]] = temp
         response.add_context_property(
             {
                 "name": "targetSetpoint",
@@ -1214,7 +1218,10 @@ async def async_api_adjust_target_temp(
         if target_temp < min_temp or target_temp > max_temp:
             raise AlexaTempRangeError(unit, target_temp, min_temp, max_temp)
 
-        data = {TargetKey.ENTITY_ID: entity.entity_id, ATTR_TEMPERATURE: target_temp}
+        data = {
+            TargetKey.ENTITY_ID: entity.entity_id,
+            SET_TEMPERATURE_FIELD[domain]: target_temp,
+        }
         response.add_context_property(
             {
                 "name": "targetSetpoint",
