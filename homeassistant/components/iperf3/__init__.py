@@ -5,12 +5,7 @@ import logging
 import iperf3
 import probatio
 
-from homeassistant.components.sensor import (
-    DOMAIN as SENSOR_DOMAIN,
-    SensorDeviceClass,
-    SensorEntityDescription,
-    SensorStateClass,
-)
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
     CONF_HOST,
     CONF_HOSTS,
@@ -19,7 +14,6 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_PROTOCOL,
     CONF_SCAN_INTERVAL,
-    UnitOfDataRate,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
@@ -47,25 +41,7 @@ from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
-SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
-    SensorEntityDescription(
-        key=ATTR_DOWNLOAD,
-        name=ATTR_DOWNLOAD.capitalize(),
-        icon="mdi:download",
-        state_class=SensorStateClass.MEASUREMENT,
-        device_class=SensorDeviceClass.DATA_RATE,
-        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
-    ),
-    SensorEntityDescription(
-        key=ATTR_UPLOAD,
-        name=ATTR_UPLOAD.capitalize(),
-        icon="mdi:upload",
-        state_class=SensorStateClass.MEASUREMENT,
-        device_class=SensorDeviceClass.DATA_RATE,
-        native_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
-    ),
-)
-SENSOR_KEYS: list[str] = [desc.key for desc in SENSOR_TYPES]
+SENSOR_KEYS: list[str] = [ATTR_DOWNLOAD, ATTR_UPLOAD]
 
 HOST_CONFIG_SCHEMA = probatio.Schema(
     {

@@ -1,6 +1,7 @@
 """The tests for the lawn mower integration."""
 
 from collections.abc import Generator
+from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
@@ -8,16 +9,19 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
     MockPlatform,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
 )
 
+from homeassistant.components import lawn_mower
 from homeassistant.components.lawn_mower import (
     DOMAIN,
     LawnMowerActivity,
     LawnMowerEntity,
     LawnMowerEntityFeature,
+    LawnMowerService,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
 from homeassistant.const import STATE_UNAVAILABLE, Platform
@@ -185,3 +189,30 @@ async def test_lawn_mower_state(hass: HomeAssistant) -> None:
     lawn_mower.start_mowing()
 
     assert lawn_mower.state == LawnMowerActivity.MOWING
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(lawn_mower, id="lawn_mower"),
+        pytest.param(lawn_mower.const, id="lawn_mower.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(LawnMowerService.DOCK, id="SERVICE_DOCK"),
+        pytest.param(LawnMowerService.PAUSE, id="SERVICE_PAUSE"),
+        pytest.param(LawnMowerService.START_MOWING, id="SERVICE_START_MOWING"),
+        pytest.param(LawnMowerService.STOP, id="SERVICE_STOP"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: LawnMowerService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )

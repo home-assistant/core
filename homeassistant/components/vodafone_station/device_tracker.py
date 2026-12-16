@@ -78,7 +78,6 @@ class VodafoneStationTracker(CoordinatorEntity[VodafoneStationRouter], ScannerEn
     ) -> None:
         """Initialize a Vodafone Station device."""
         super().__init__(coordinator)
-        self._coordinator = coordinator
         mac = device_info.device.mac
         self._attr_mac_address = mac
         self._attr_unique_id = mac

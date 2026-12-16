@@ -1,0 +1,91 @@
+# serializer version: 1
+# name: test_ams_device[19C0000000001]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': 'N3F05',
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'bambu_lab',
+        '19C0000000001',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Bambu Lab',
+    'model': 'AMS 2 Pro',
+    'model_id': None,
+    'name': 'AMS-A',
+    'name_by_user': None,
+    'serial_number': '19C0000000001',
+    'sw_version': '04.00.22.04',
+    'via_device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+  })
+# ---
+# name: test_ams_device[19F0000000001]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': 'N3S05',
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'bambu_lab',
+        '19F0000000001',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Bambu Lab',
+    'model': 'AMS HT',
+    'model_id': None,
+    'name': 'HT-A',
+    'name_by_user': None,
+    'serial_number': '19F0000000001',
+    'sw_version': '04.00.21.94',
+    'via_device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+  })
+# ---
+# name: test_device
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': 'AP05',
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'bambu_lab',
+        '01P00A000000001',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Bambu Lab',
+    'model': 'X1 Carbon',
+    'model_id': None,
+    'name': 'X1 Carbon',
+    'name_by_user': None,
+    'serial_number': '01P00A000000001',
+    'sw_version': '01.08.02.00',
+    'via_device_id': None,
+  })
+# ---

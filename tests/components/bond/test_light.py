@@ -10,21 +10,14 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant.components.bond.const import DOMAIN
 from homeassistant.components.bond.services import BondService, BondServiceArgument
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    TargetKey,
-)
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -275,7 +268,7 @@ async def test_sbb_trust_state(hass: HomeAssistant) -> None:
     )
 
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is not True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is not True
 
 
 async def test_trust_state_not_specified(hass: HomeAssistant) -> None:
@@ -283,7 +276,7 @@ async def test_trust_state_not_specified(hass: HomeAssistant) -> None:
     await setup_platform(hass, LIGHT_DOMAIN, ceiling_fan("name-1"))
 
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
 
 async def test_trust_state(hass: HomeAssistant) -> None:
@@ -293,7 +286,7 @@ async def test_trust_state(hass: HomeAssistant) -> None:
     )
 
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is True
 
 
 async def test_no_trust_state(hass: HomeAssistant) -> None:
@@ -302,7 +295,7 @@ async def test_no_trust_state(hass: HomeAssistant) -> None:
         hass, LIGHT_DOMAIN, ceiling_fan("name-1"), props={"trust_state": True}
     )
     device = hass.states.get("light.name_1")
-    assert device.attributes.get(ATTR_ASSUMED_STATE) is not True
+    assert device.attributes.get(EntityStateAttribute.ASSUMED_STATE) is not True
 
 
 async def test_light_set_brightness_belief_full(hass: HomeAssistant) -> None:
@@ -744,9 +737,11 @@ async def test_brightness_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.BRIGHTNESS
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     with patch_bond_device_state(return_value={"light": 1, "brightness": 50}):
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
@@ -754,9 +749,13 @@ async def test_brightness_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "on"
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.BRIGHTNESS
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_brightness_not_supported(hass: HomeAssistant) -> None:
@@ -770,9 +769,11 @@ async def test_brightness_not_supported(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     with patch_bond_device_state(return_value={"light": 1}):
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
@@ -780,9 +781,11 @@ async def test_brightness_not_supported(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "on"
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.ONOFF
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.ONOFF
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
 
 async def test_turn_on_light_with_brightness(hass: HomeAssistant) -> None:
@@ -820,9 +823,11 @@ async def test_color_temp_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "off"
-    assert state.attributes[ATTR_COLOR_MODE] is None
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     with patch_bond_device_state(
         return_value={"light": 1, "brightness": 50, "color_temp": 3000}
@@ -832,10 +837,14 @@ async def test_color_temp_support(hass: HomeAssistant) -> None:
 
     state = hass.states.get("light.name_1")
     assert state.state == "on"
-    assert state.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
-    assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.COLOR_TEMP]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert state.attributes[ATTR_COLOR_TEMP_KELVIN] == 3000
+    assert (
+        state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
+    assert state.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.COLOR_TEMP
+    ]
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3000
 
 
 async def test_turn_on_light_with_color(hass: HomeAssistant) -> None:
@@ -1088,7 +1097,10 @@ async def test_flame_converted_to_brightness(hass: HomeAssistant) -> None:
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
         await hass.async_block_till_done()
 
-    assert hass.states.get("light.name_1").attributes[ATTR_BRIGHTNESS] == 128
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 128
+    )
 
 
 async def test_light_available(hass: HomeAssistant) -> None:
@@ -1106,7 +1118,10 @@ async def test_parse_brightness(hass: HomeAssistant) -> None:
         async_fire_time_changed(hass, utcnow() + timedelta(seconds=30))
         await hass.async_block_till_done()
 
-    assert hass.states.get("light.name_1").attributes[ATTR_BRIGHTNESS] == 128
+    assert (
+        hass.states.get("light.name_1").attributes[LightEntityStateAttribute.BRIGHTNESS]
+        == 128
+    )
 
 
 async def test_parse_color_temp(hass: HomeAssistant) -> None:

@@ -7,9 +7,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -52,7 +52,7 @@ async def test_dimmer_state(
     state = hass.states.get("light.dimmer")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 255
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
 
 
@@ -128,7 +128,7 @@ async def test_motion_light_state(
     state = hass.states.get("light.motion_detector_orientation_light")
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] == 128
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
     assert state.attributes["supported_color_modes"] == [ColorMode.BRIGHTNESS]
 
 
