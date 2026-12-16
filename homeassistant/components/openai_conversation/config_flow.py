@@ -102,11 +102,10 @@ from .const import (
     SUPPORTED_FLEX_SERVICE_TIERS_MODELS,
     ULTRAFAST_SERVICE_TIERS_MODELS,
     UNSUPPORTED_IMAGE_MODELS,
+    UNSUPPORTED_MODELS,
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-UNSUPPORTED_MODELS: list[str] = ["chat-latest"]
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -546,7 +545,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         )
 
         if self._subentry_type == "ai_task_data" and not model.startswith(
-            UNSUPPORTED_IMAGE_MODELS
+            tuple(UNSUPPORTED_IMAGE_MODELS)
         ):
             step_schema[
                 probatio.Optional(CONF_IMAGE_MODEL, default=RECOMMENDED_IMAGE_MODEL)

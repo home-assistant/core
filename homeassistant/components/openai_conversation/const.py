@@ -61,7 +61,8 @@ DEFAULT_STT_PROMPT = (
     "The following conversation is a smart home user talking to Home Assistant."
 )
 
-UNSUPPORTED_IMAGE_MODELS = ("gpt-5.3-codex",)
+UNSUPPORTED_MODELS: list[str] = ["chat-latest"]
+UNSUPPORTED_IMAGE_MODELS: list[str] = ["gpt-5.3-codex"]
 
 RECOMMENDED_CONVERSATION_OPTIONS = {
     CONF_RECOMMENDED: True,
