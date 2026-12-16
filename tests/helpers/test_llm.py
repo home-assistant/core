@@ -158,13 +158,13 @@ async def test_get_api_with_api_objects(
 
 
 async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> None:
-    """Test an API made from a prompt and tools."""
+    """Test an API made from a prompt and tools, named by their integration."""
 
     class MyTool(llm.Tool):
         name = "test_tool"
         description = "Test tool"
         parameters = probatio.Schema({})
-        integration = "test"
+        integration = "test_domain"
 
         async def async_call(
             self,
@@ -175,15 +175,19 @@ async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> N
             return llm.ToolResult(data={"called": True})
 
     api = llm.StaticAPI(
-        hass=hass, id="test", name="Test", api_prompt="Test prompt", tools=[MyTool()]
+        hass=hass,
+        id="test-api",
+        name="Test",
+        api_prompt="Test prompt",
+        tools=[MyTool()],
     )
     instance = await llm.async_get_api(hass, [api], llm_context)
 
     assert instance.api is api
     assert instance.api_prompt == "Test prompt"
-    assert [tool.name for tool in instance.tools] == ["test__test_tool"]
+    assert [tool.name for tool in instance.tools] == ["test_domain__test_tool"]
     result = await instance.async_call_tool(
-        llm.ToolInput(tool_name="test__test_tool", tool_args={})
+        llm.ToolInput(tool_name="test_domain__test_tool", tool_args={})
     )
     assert result.data == {"called": True}
 
@@ -191,11 +195,11 @@ async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> N
 async def test_static_api_keeps_prefixed_tool_names(
     hass: HomeAssistant, llm_context: llm.LLMContext
 ) -> None:
-    """A tool name that carries the API ID is not prefixed again."""
+    """A tool name that carries the integration domain is not prefixed again."""
 
     class MyTool(llm.Tool):
-        name = "test__test_tool"
-        integration = "test"
+        name = "test_domain__test_tool"
+        integration = "test_domain"
 
         async def async_call(
             self,
@@ -207,7 +211,7 @@ async def test_static_api_keeps_prefixed_tool_names(
 
     tool = MyTool()
     api = llm.StaticAPI(
-        hass=hass, id="test", name="Test", api_prompt="Test prompt", tools=[tool]
+        hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
     )
     instance = await llm.async_get_api(hass, [api], llm_context)
 

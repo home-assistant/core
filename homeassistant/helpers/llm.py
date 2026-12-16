@@ -352,8 +352,9 @@ class API(ABC):
 class StaticAPI(API):
     """An API with a prompt and tools that do not depend on the LLM context.
 
-    Tool names are prefixed with the API ID, as in "<api_id>__<tool_name>",
-    unless they already are. The prompt has to use the prefixed names.
+    Tool names are prefixed with the domain of the integration providing the
+    tool, as in "<domain>__<tool_name>", unless they already are. The prompt
+    has to use the prefixed names.
     """
 
     api_prompt: str
@@ -362,19 +363,20 @@ class StaticAPI(API):
     @override
     async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:
         """Return the instance of the API."""
-        namespace = unicode_slug.slugify(self.id)
-        prefix = f"{namespace}__"
         return APIInstance(
             api=self,
             api_prompt=self.api_prompt,
             llm_context=llm_context,
-            tools=[
-                tool
-                if tool.name.startswith(prefix)
-                else NamespacedTool(namespace, tool)
-                for tool in self.tools
-            ],
+            tools=[_domain_prefixed_tool(tool) for tool in self.tools],
         )
+
+
+def _domain_prefixed_tool(tool: Tool) -> Tool:
+    """Return the tool named with the domain of the integration providing it."""
+    domain = tool.integration or _tool_integration_domain(tool)
+    if domain is None or tool.name.startswith(f"{domain}__"):
+        return tool
+    return NamespacedTool(domain, tool)
 
 
 @callback
