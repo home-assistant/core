@@ -7055,7 +7055,7 @@ async def test_reauth_probe_transport_during_socket_fallback(
     assert config_entry.data[CONF_PASSWORD] == "new-pass"
 
 
-@pytest.mark.usefixtures("mqtt_client_mock")
+@pytest.mark.usefixtures("mock_reload_after_entry_update")
 async def test_reconfigure_unix_socket_errors(
     hass: HomeAssistant, mock_try_connection: MagicMock
 ) -> None:
@@ -7103,5 +7103,3 @@ async def test_reconfigure_unix_socket_errors(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data[CONF_USE_UNIX_SOCKET] is True
-
-    await hass.config_entries.async_unload(config_entry.entry_id)
