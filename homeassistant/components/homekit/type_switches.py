@@ -490,8 +490,8 @@ class ValveSwitch(ValveBase):
         super().__init__(
             config[CONF_TYPE],
             {STATE_ON},
-            SERVICE_TURN_ON,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_ON,
+            SwitchService.TURN_OFF,
             hass,
             driver,
             name,
