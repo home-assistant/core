@@ -1,6 +1,6 @@
 """Test the Grandstream Home __init__ module."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -103,20 +103,53 @@ async def test_setup_api_account_locked(
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError("Connection refused"),
+        TimeoutError("Connection timed out"),
+        RuntimeError("Login failed"),
+    ],
+)
 async def test_setup_api_exception(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, error: Exception
 ) -> None:
     """Test setup retries when API raises exception."""
     mock_config_entry.add_to_hass(hass)
 
     with patch(
         "homeassistant.components.grandstream_home.attempt_login",
-        side_effect=OSError("Connection refused"),
+        side_effect=error,
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("mock_gds_api")
+async def test_setup_releases_the_webhook_on_failure(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test a failed setup releases the webhook so the retry can register it again."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
+        side_effect=Exception("Platform setup failed"),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
 async def test_setup_with_product_model(
@@ -154,15 +187,24 @@ async def test_setup_api_invalid_auth_error(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("Connection error"),
+        TimeoutError("Connection timed out"),
+        OSError("Connection refused"),
+    ],
+)
 async def test_coordinator_update_failed_exception(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    error: Exception,
 ) -> None:
     """Test coordinator handles exception during update."""
     with patch(
         "homeassistant.components.grandstream_home.coordinator.fetch_gds_status",
-        side_effect=RuntimeError("Connection error"),
+        side_effect=error,
     ):
         freezer.tick(COORDINATOR_UPDATE_INTERVAL)
         async_fire_time_changed(hass)
@@ -208,3 +250,88 @@ async def test_coordinator_null_result(
         await hass.async_block_till_done()
 
     assert init_integration.runtime_data.coordinator.last_update_success is False
+
+
+async def test_push_url_registered_on_setup(
+    hass: HomeAssistant, init_integration: MockConfigEntry, mock_gds_api: MagicMock
+) -> None:
+    """Test the device is pointed at the webhook URL on setup."""
+    mock_gds_api.register_ha_urls.assert_called_once()
+    status_url, command_url, instance_id = mock_gds_api.register_ha_urls.call_args.args
+    assert status_url.endswith("/api/webhook/test-webhook-id")
+    # an empty command URL keeps the device from pushing events at all
+    assert command_url == status_url
+    assert instance_id == init_integration.entry_id
+
+
+async def test_push_url_registered_for_gsc(
+    hass: HomeAssistant,
+    mock_gds_api: MagicMock,
+) -> None:
+    """Test GSC entries also get their push URL registered."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="GSC3560",
+        unique_id="aa:bb:cc:dd:ee:ff",
+        data={
+            "host": "192.168.1.100",
+            "username": "gdsha",
+            "password": "password",
+            "type": "GSC",
+            "model": "GSC3560",
+            "port": 443,
+            "verify_ssl": False,
+            "webhook_id": "test-webhook-id",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    mock_gds_api.register_ha_urls.assert_called_once()
+
+
+async def test_push_url_failure_does_not_block_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_gds_api: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an unreachable device does not block setup, triggers stay manual."""
+    mock_gds_api.register_ha_urls.side_effect = OSError("Connection refused")
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Failed to update the device push URLs" in caplog.text
+
+
+async def test_push_url_rejected_by_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_gds_api: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a firmware without push support only warns."""
+    mock_gds_api.register_ha_urls.return_value = {"response": "error"}
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Device rejected the push URL update" in caplog.text
+
+
+async def test_push_urls_cleared_on_unload(
+    hass: HomeAssistant, init_integration: MockConfigEntry, mock_gds_api: MagicMock
+) -> None:
+    """Test the device push URLs are cleared again on unload."""
+    assert await hass.config_entries.async_unload(init_integration.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_gds_api.register_ha_urls.call_args_list[-1] == call("", "", None)

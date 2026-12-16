@@ -16,6 +16,7 @@ from grandstream_home_api import (
 import probatio
 
 from homeassistant import config_entries
+from homeassistant.components.webhook import async_generate_id
 from homeassistant.config_entries import ConfigFlow
 from homeassistant.const import (
     CONF_HOST,
@@ -30,7 +31,7 @@ from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import CONF_SW_VERSION, DOMAIN
+from .const import CONF_SW_VERSION, CONF_WEBHOOK_ID, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -240,6 +241,7 @@ class GrandstreamConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_TYPE: self._device_model,
                 CONF_MODEL: self._product_model,
                 CONF_SW_VERSION: self._firmware_version,
+                CONF_WEBHOOK_ID: async_generate_id(),
             },
         )
 

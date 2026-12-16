@@ -24,6 +24,7 @@ def mock_config_entry() -> MockConfigEntry:
             "type": "GDS",
             "port": 443,
             "verify_ssl": False,
+            "webhook_id": "test-webhook-id",
         },
     )
 
@@ -43,6 +44,7 @@ async def mock_config_entry_with_product_model(hass: HomeAssistant) -> MockConfi
             "model": "GDS3710",
             "port": 443,
             "verify_ssl": False,
+            "webhook_id": "test-webhook-id",
         },
     )
 
@@ -55,6 +57,7 @@ def mock_gds_api() -> Generator[MagicMock]:
     api_instance.version = "1.0.0"
     api_instance.host = "192.168.1.100"
     api_instance.product_model = "GDS3710"
+    api_instance.register_ha_urls.return_value = {"response": "success"}
 
     with (
         patch(
