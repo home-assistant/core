@@ -50,6 +50,10 @@ _LOGGER = logging.getLogger(__name__)
 _STATES: EsphomeEnumMapper[EspMediaPlayerState, MediaPlayerState] = EsphomeEnumMapper(
     {
         EspMediaPlayerState.IDLE: MediaPlayerState.IDLE,
+        # ESPHome firmware reports an announcement as PLAYING, but other native
+        # API devices send ANNOUNCING. Listed before PLAYING, so that
+        # from_hass(PLAYING) still returns PLAYING.
+        EspMediaPlayerState.ANNOUNCING: MediaPlayerState.PLAYING,
         EspMediaPlayerState.PLAYING: MediaPlayerState.PLAYING,
         EspMediaPlayerState.PAUSED: MediaPlayerState.PAUSED,
         EspMediaPlayerState.OFF: MediaPlayerState.OFF,
