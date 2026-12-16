@@ -770,6 +770,14 @@ async def test_migrate_entity_id_zoom(
         (TEST_UID_CAM, True),
     ],
 )
+@pytest.mark.parametrize(
+    ("domain", "key", "migrated_capability", "sub_ch"),
+    [
+        (Platform.BINARY_SENSOR, "motion", "motion_detection", 1),
+        (Platform.BINARY_SENSOR, "crossline_person_1", "ai_crossline", 0),
+        (Platform.NUMBER, "crossline_sensitivity_1", "ai_crossline", 0),
+    ],
+)
 async def test_migrate_entity_id_sub_channel(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -777,22 +785,27 @@ async def test_migrate_entity_id_sub_channel(
     entity_registry: er.EntityRegistry,
     ch_id: str,
     is_nvr: bool,
+    domain: Platform,
+    key: str,
+    migrated_capability: str,
+    sub_ch: int,
 ) -> None:
-    """Test motion entity ids that need to be migrated to sub channel 1."""
-    domain = Platform.BINARY_SENSOR
-    original_id = f"{TEST_UID}_{ch_id}_motion"
-    new_id = f"{TEST_UID}_{ch_id}_sub01_motion"
+    """Test entity ids that need to be migrated to a sub channel."""
+    original_id = f"{TEST_UID}_{ch_id}_{key}"
+    new_id = f"{TEST_UID}_{ch_id}_sub{sub_ch:02d}_{key}"
     unchanged_id = f"{TEST_UID}_{ch_id}_person"
 
-    def mock_supported(ch, capability, sub_channel=None):
+    def mock_supported(ch, capability, sub_channel=None, any_sub=False):
         if capability == "UID" and ch is not None:
             return is_nvr
-        if capability == "motion_detection":
-            return sub_channel == 1
+        if any_sub:
+            return True
+        if capability == migrated_capability:
+            return sub_channel == sub_ch
         return sub_channel is None
 
     reolink_host.is_nvr = is_nvr
-    reolink_host.sub_channels.return_value = {None, 1}
+    reolink_host.sub_channels.return_value = {None, sub_ch}
     reolink_host.supported = mock_supported
 
     entity_registry.async_get_or_create(

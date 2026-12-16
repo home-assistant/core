@@ -89,6 +89,16 @@ SUB_CHANNEL_MIGRATION = {
     "package": "ai_package",
 }
 
+# Smart AI binary sensor and number key prefixes with the corresponding
+# capability, the keys are followed by the type and/or the index of the zone
+SMART_AI_SUB_CHANNEL_MIGRATION = {
+    "crossline": "ai_crossline",
+    "intrusion": "ai_intrusion",
+    "linger": "ai_linger",
+    "forgotten_item": "ai_forgotten_item",
+    "taken_item": "ai_taken_item",
+}
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Reolink shared code."""
@@ -476,27 +486,46 @@ async def async_remove_config_entry_device(
 def _migrate_sub_channel_entity(
     entity_reg: er.EntityRegistry, entity: er.RegistryEntry, host: ReolinkHost
 ) -> er.RegistryEntry:
-    """Migrate motion and AI event entities to sub channel 1 if needed.
+    """Migrate motion, AI and smart AI entities to a sub channel if needed.
 
-    These moved from the channel as a whole to sub channel 1 of the camera.
+    These moved from the channel as a whole to a sub channel of the camera:
+    motion and AI entities to sub channel 1, smart AI entities to sub channel 0.
     Can be removed in HA 2027.7
     """
     id_parts = entity.unique_id.split("_", 2)
-    if (
-        entity.domain != Platform.BINARY_SENSOR
-        or len(id_parts) < 3
-        or (capability := SUB_CHANNEL_MIGRATION.get(id_parts[2])) is None
+    if len(id_parts) < 3:
+        return entity
+
+    capability: str | None = None
+    sub_ch = 1
+    if entity.domain == Platform.BINARY_SENSOR:
+        capability = SUB_CHANNEL_MIGRATION.get(id_parts[2])
+    if capability is None and entity.domain in (
+        Platform.BINARY_SENSOR,
+        Platform.NUMBER,
     ):
+        sub_ch = 0
+        capability = next(
+            (
+                cap
+                for key, cap in SMART_AI_SUB_CHANNEL_MIGRATION.items()
+                if id_parts[2].startswith(f"{key}_")
+            ),
+            None,
+        )
+    if capability is None:
         return entity
 
     if id_parts[1].isdigit():
         ch = int(id_parts[1])
     else:
         ch = host.api.channel_for_uid(id_parts[1])
-    if not host.api.supported(ch, capability, 1) or host.api.supported(ch, capability):
+    if not host.api.supported(ch, capability, sub_ch) or host.api.supported(
+        ch, capability
+    ):
         return entity
 
-    new_id = f"{id_parts[0]}_{id_parts[1]}_sub01_{id_parts[2]}"
+    new_id = f"{id_parts[0]}_{id_parts[1]}_sub{sub_ch:02d}_{id_parts[2]}"
     _LOGGER.debug(
         "Updating Reolink entity unique_id from %s to %s", entity.unique_id, new_id
     )
