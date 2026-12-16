@@ -12,6 +12,7 @@ from matter_server.common.errors import MatterError
 from matter_server.common.models import EventType, MatterNodeEvent
 import probatio
 import pytest
+from pytest_homeassistant.common import MockUser
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import (
@@ -31,8 +32,12 @@ from homeassistant.const import (
     CommonServiceArgument,
     Platform,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -4114,3 +4119,88 @@ async def test_schedule_services_on_lock_with_schedules_fixture(
         command=expected_command,
         timed_request_timeout_ms=10000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    "attributes",
+    [{"1/257/65532": _FEATURE_USR_WDSCH | _FEATURE_YDSCH | _FEATURE_HDSCH}],
+)
+@pytest.mark.parametrize(
+    ("service", "service_data"),
+    [
+        pytest.param(
+            "set_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.DAYS: ["monday"],
+                MatterServiceArgument.START_TIME: "08:00:00",
+                MatterServiceArgument.END_TIME: "17:30:00",
+            },
+            id="set_week_day_schedule",
+        ),
+        pytest.param(
+            "clear_week_day_schedule",
+            {
+                MatterServiceArgument.WEEK_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            id="clear_week_day_schedule",
+        ),
+        pytest.param(
+            "set_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+            },
+            id="set_year_day_schedule",
+        ),
+        pytest.param(
+            "clear_year_day_schedule",
+            {
+                MatterServiceArgument.YEAR_DAY_INDEX: 1,
+                MatterServiceArgument.USER_INDEX: 2,
+            },
+            id="clear_year_day_schedule",
+        ),
+        pytest.param(
+            "set_holiday_schedule",
+            {
+                MatterServiceArgument.HOLIDAY_INDEX: 1,
+                MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
+                MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
+                MatterServiceArgument.OPERATING_MODE: "vacation",
+            },
+            id="set_holiday_schedule",
+        ),
+        pytest.param(
+            "clear_holiday_schedule",
+            {MatterServiceArgument.HOLIDAY_INDEX: 1},
+            id="clear_holiday_schedule",
+        ),
+    ],
+)
+async def test_schedule_services_require_admin(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    hass_read_only_user: MockUser,
+    service: str,
+    service_data: dict[str, Any],
+) -> None:
+    """Test schedule set and clear services require an admin user."""
+    matter_client.send_device_command = AsyncMock(return_value=None)
+
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
+            context=Context(user_id=hass_read_only_user.id),
+            blocking=True,
+        )
+
+    matter_client.send_device_command.assert_not_called()

@@ -184,6 +184,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Required(MatterServiceArgument.END_TIME): cv.time,
         },
         func="async_set_week_day_schedule",
+        admin_only=True,
     )
 
     service.async_register_platform_entity_service(
@@ -219,6 +220,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
         },
         func="async_clear_week_day_schedule",
+        admin_only=True,
     )
 
     # Lock services - Year day schedule management
@@ -238,6 +240,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Required(MatterServiceArgument.END_DATE_TIME): cv.datetime,
         },
         func="async_set_year_day_schedule",
+        admin_only=True,
     )
 
     service.async_register_platform_entity_service(
@@ -273,6 +276,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
         },
         func="async_clear_year_day_schedule",
+        admin_only=True,
     )
 
     # Lock services - Holiday schedule management (lock-wide, no user_index)
@@ -292,6 +296,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
         },
         func="async_set_holiday_schedule",
+        admin_only=True,
     )
 
     service.async_register_platform_entity_service(
@@ -320,4 +325,5 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
         },
         func="async_clear_holiday_schedule",
+        admin_only=True,
     )
