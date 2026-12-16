@@ -1355,6 +1355,7 @@ async def test_error_history_no_longer_supported(
     [
         OAuth2TokenRequestConnectionError(domain=DOMAIN),
         PyViCareDeviceCommunicationError({"extendedPayload": {"reason": "x"}}),
+        TimeoutError(),
     ],
 )
 async def test_error_history_transient_failures_keep_the_gateway(

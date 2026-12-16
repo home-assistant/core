@@ -251,6 +251,8 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
             PyViCareInvalidDataError,
             PyViCareRateLimitError,
             requests.RequestException,
+            # A token renewal that times out raises it bare.
+            TimeoutError,
         ) as err:
             # Keep the last page read until the next fetch.
             _LOGGER.debug(
