@@ -609,7 +609,7 @@ async def test_script_switch(
 )
 async def test_input_select_switch(
     hass: HomeAssistant,
-    hk_driver,
+    hk_driver: HomeDriver,
     events: list[Event],
     domain: str,
     service: str,
