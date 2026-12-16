@@ -58,16 +58,16 @@
         "name": "Completed"
       },
       "strands_found_theme_words": {
-        "name": "Found Theme Words"
+        "name": "Found theme words"
       },
       "strands_no_hints": {
-        "name": "No Hints Used"
+        "name": "No hints used"
       },
       "strands_played": {
         "name": "[%key:component::nyt_games::entity::sensor::wordles_played::name%]"
       },
       "strands_spangram_first": {
-        "name": "Spangram First"
+        "name": "Spangram first"
       },
       "streak": {
         "name": "Current streak"
