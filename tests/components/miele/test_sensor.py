@@ -19,7 +19,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.miele.const import DOMAIN
 from homeassistant.components.miele.sensor import _convert_temperature, _get_plate_count
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
+    SensorEntityCapabilityAttribute,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
@@ -657,6 +660,38 @@ async def test_laundry_wash_scenario(
     check_sensor_state(
         hass, "sensor.washing_machine_finish", "2025-05-31T16:31:00+00:00", step
     )
+
+
+@pytest.mark.parametrize("load_device_file", ["laundry.json"])
+@pytest.mark.parametrize(
+    ("model", "program_id", "expected"),
+    [
+        pytest.param("TXI680WP", 2, "cottons", id="normal"),
+        pytest.param("TXI680WP", 20, "large_pillows", id="pillows"),
+        pytest.param("TXI680WP", 6, "warm_air", id="time-dry"),
+        pytest.param("TXI680WP", 60, "dry_fresh", id="dry-fresh"),
+        pytest.param("TCJ690WP", 20, "cottons", id="other-dryer-cottons"),
+        pytest.param("TCJ690WP", 60, "warm_air", id="other-dryer-warm-air"),
+    ],
+)
+async def test_dryer_program(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    model: str,
+    program_id: int,
+    expected: str,
+) -> None:
+    """Test dryer programs whose IDs have different meanings across models."""
+    dryer = mock_miele_client.get_devices.return_value["DummyDryer"]
+    dryer["ident"]["deviceIdentLabel"]["techType"] = model
+    dryer["state"]["ProgramID"]["value_raw"] = program_id
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("sensor.tumble_dryer_program")
+    assert state is not None
+    assert state.state == expected
+    assert expected in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
 
 
 @pytest.mark.parametrize("load_device_file", ["laundry.json"])

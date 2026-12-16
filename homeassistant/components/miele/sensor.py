@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any, Final, cast, override
 
+from propcache.api import cached_property
 from pymiele import MieleDevice, MieleFillingLevel, MieleTemperature
 
 from homeassistant.components.sensor import (
@@ -1207,21 +1208,33 @@ class MieleProgramIdSensor(MieleSensor):
 
     _unrecorded_attributes = frozenset({ATTRIBUTE_PROFILE})
 
+    @cached_property
+    def _program_overrides(self) -> dict[int, str]:
+        """Return program IDs that differ from the appliance type defaults."""
+        if (
+            self.device.device_type == MieleAppliance.TUMBLE_DRYER
+            and self.device.tech_type == "TXI680WP"
+        ):
+            return {20: "large_pillows", 60: "dry_fresh"}
+        return {}
+
     @property
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
-        return (
-            PROGRAM_IDS[self.device.device_type](self.device.state_program_id).name
-            if self.device.device_type in PROGRAM_IDS
-            else None
-        )
+        program_id = self.device.state_program_id
+        if program := self._program_overrides.get(program_id):
+            return program
+        programs = PROGRAM_IDS.get(self.device.device_type)
+        return programs(program_id).name if programs is not None else None
 
     @property
     @override
     def options(self) -> list[str]:
         """Return the options list for the actual device type."""
-        return sorted(PROGRAM_IDS.get(self.device.device_type, {}).keys())
+        if (programs := PROGRAM_IDS.get(self.device.device_type)) is None:
+            return []
+        return sorted({*programs.keys(), *self._program_overrides.values()})
 
 
 class MieleTimeSensor(MieleRestorableSensor):
