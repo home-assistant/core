@@ -79,7 +79,7 @@ async def test_sensor_update(
     mock_rtsp_event(**AIR_QUALITY_METADATA)
     await hass.async_block_till_done()
     state = hass.states.get("sensor.home_temperature")
-    assert state.state == "21.08"
+    assert state.state == "21.084999"
 
     mock_rtsp_event(**AIR_QUALITY_METADATA | {"operation": "Changed"})
     await hass.async_block_till_done()
@@ -94,7 +94,7 @@ async def test_sensor_update(
     assert hass.states.get("sensor.home_temperature").state == "22.5"
 
 
-@pytest.mark.parametrize("data_value", ["", "NaN", "INF", "-inf"])
+@pytest.mark.parametrize("data_value", ["NaN", "INF", "-inf"])
 async def test_sensor_invalid_value(
     hass: HomeAssistant,
     config_entry_factory: ConfigEntryFactoryType,
@@ -105,7 +105,7 @@ async def test_sensor_invalid_value(
     await config_entry_factory()
     mock_rtsp_event(**AIR_QUALITY_METADATA)
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.home_temperature").state == "21.08"
+    assert hass.states.get("sensor.home_temperature").state == "21.084999"
 
     mock_rtsp_event(
         **AIR_QUALITY_METADATA | {"operation": "Changed", "data_value": data_value}

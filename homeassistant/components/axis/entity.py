@@ -114,8 +114,6 @@ class AxisEventEntity(AxisEntity):
             self._attr_name = (
                 description.name_fn(hub, event) or f"{event_type} {event.id}"
             )
-        else:
-            self._attr_translation_placeholders = {"event_id": event.id}
 
         self._attr_unique_id = f"{hub.unique_id}-{event.topic}-{event.id}"
 

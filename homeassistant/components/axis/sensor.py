@@ -31,8 +31,6 @@ from .hub import AxisHub
 class AxisSensorDescription(AxisEventDescription, SensorEntityDescription):
     """Axis sensor entity description."""
 
-    state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
-
 
 def _has_value(key: str) -> Callable[[AxisHub, Event], bool]:
     """Return a check for the value being reported by the event."""
@@ -151,6 +149,7 @@ class AxisSensor(AxisEventEntity, SensorEntity):
     """Representation of a value reported by an Axis event."""
 
     entity_description: AxisSensorDescription
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(
         self, hub: AxisHub, description: AxisSensorDescription, event: Event
@@ -161,12 +160,9 @@ class AxisSensor(AxisEventEntity, SensorEntity):
         self._attr_native_value = self._value(event)
 
     def _value(self, event: Event) -> float | None:
-        """Return the value, rounded as the device reports float noise."""
-        try:
-            value = float(event.values.get(self.entity_description.key, ""))
-        except ValueError:
-            return None
-        return round(value, 2) if math.isfinite(value) else None
+        """Return the value reported by the event."""
+        value = float(event.values[self.entity_description.key])
+        return value if math.isfinite(value) else None
 
     @callback
     @override
