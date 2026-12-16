@@ -358,8 +358,9 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
                     self.hass, timedelta(days=1), self._async_update
                 )
 
-        # Drop the result if an install started during the request
-        if self.in_progress:
+        # Drop the result if the entity was removed or an install started
+        # during the request
+        if self._removed or self.in_progress:
             return
 
         if all_updates is None:
@@ -386,14 +387,17 @@ class ZWaveFirmwareUpdateEntity(ZWaveNodeBaseEntity, UpdateEntity):
             self._latest_version_firmware = latest_firmware
             self._attr_latest_version = latest_firmware.version
             self.async_write_ha_state()
-        elif self._attr_latest_version != self._attr_installed_version:
+        else:
             self._latest_version_firmware = None
-            self._attr_latest_version = self._attr_installed_version
-            self.async_write_ha_state()
+            if self._attr_latest_version != self._attr_installed_version:
+                self._attr_latest_version = self._attr_installed_version
+                self.async_write_ha_state()
 
     @callback
     def _async_drop_beta_firmware(self) -> None:
         """Stop offering beta firmware unless the beta firmware switch is on."""
+        # The entity then shows no update until the next successful check, even
+        # when an older stable update exists
         if (
             self.node.node_id not in self._beta_firmware_node_ids
             and self._latest_version_firmware is not None
