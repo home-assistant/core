@@ -503,7 +503,7 @@ DISCOVERY_SCHEMAS = [
             on_command=lambda: clusters.EnergyEvse.Commands.EnableCharging(
                 chargingEnabledUntil=NullValue,
                 minimumChargeCurrent=0,
-                maximumChargeCurrent=0,
+                maximumChargeCurrent=100_000,
             ),
             off_command=clusters.EnergyEvse.Commands.Disable,
             command_timeout=3000,
