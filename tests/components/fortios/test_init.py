@@ -131,6 +131,7 @@ async def test_legacy_platform_setup(
     assert issue_registry.async_get_issue(DOMAIN, "legacy_migration") is not None
 
 
+@pytest.mark.usefixtures("mock_device_tracker_conf")
 async def test_config_entry_does_not_load_legacy_devices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -138,6 +139,8 @@ async def test_config_entry_does_not_load_legacy_devices(
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Config entry setup does not load the legacy known-devices file."""
+    assert await async_setup_component(hass, "device_tracker", {})
+    await hass.async_block_till_done()
     with patch(
         "homeassistant.components.device_tracker.legacy.async_load_config"
     ) as load_config:
