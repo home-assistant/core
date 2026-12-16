@@ -37,6 +37,7 @@ from .helpers import (
     set_log_levels,
 )
 from .services import async_setup_services
+
 type LogFilter = Callable[[logging.LogRecord], bool]
 
 FILTER_SCHEMA = probatio.Any(
@@ -156,6 +157,7 @@ def _async_check_renamed_loggers(
             )
         },
     )
+
 
 def _create_log_filter(patterns: list[re.Pattern]) -> LogFilter:
     """Create a filter that drops records whose message matches a pattern."""

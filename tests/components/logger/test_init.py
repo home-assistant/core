@@ -103,6 +103,7 @@ async def test_log_filtering(
             "this line containing otherfilterer SHOULD be filtered",
         )
 
+
 async def test_log_filtering_list_does_not_filter_children(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -183,6 +184,7 @@ async def test_invalid_filter_config(
 ) -> None:
     """Test invalid filter configurations are rejected."""
     assert not await async_setup_component(hass, DOMAIN, {DOMAIN: {"filters": filters}})
+
 
 async def test_setting_level(hass: HomeAssistant) -> None:
     """Test we set log levels."""
