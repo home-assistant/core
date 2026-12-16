@@ -798,6 +798,14 @@ class ColorSettingTrait(_Trait):
             )
 
 
+_SCENE_SERVICES: dict[str, str] = {
+    BUTTON_DOMAIN: ButtonService.PRESS,
+    INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
+    SCENE_DOMAIN: SceneService.TURN_ON,
+    SCRIPT_DOMAIN: ScriptService.TURN_ON,
+}
+
+
 @register_trait
 class SceneTrait(_Trait):
     """Trait to offer scene functionality.
@@ -812,12 +820,7 @@ class SceneTrait(_Trait):
     @override
     def supported(domain, features, device_class, _):
         """Test if state is supported."""
-        return domain in (
-            BUTTON_DOMAIN,
-            INPUT_BUTTON_DOMAIN,
-            SCENE_DOMAIN,
-            SCRIPT_DOMAIN,
-        )
+        return domain in _SCENE_SERVICES
 
     @override
     def sync_attributes(self) -> dict[str, Any]:
@@ -833,18 +836,10 @@ class SceneTrait(_Trait):
     @override
     async def execute(self, command, data, params, challenge):
         """Execute a scene command."""
-        service: str = SceneService.TURN_ON
-        if self.state.domain == BUTTON_DOMAIN:
-            service = ButtonService.PRESS
-        elif self.state.domain == INPUT_BUTTON_DOMAIN:
-            service = InputButtonService.PRESS
-        elif self.state.domain == SCRIPT_DOMAIN:
-            service = ScriptService.TURN_ON
-
         # Don't block for scripts or buttons, as they can be slow.
         await self.hass.services.async_call(
             self.state.domain,
-            service,
+            _SCENE_SERVICES[self.state.domain],
             {TargetKey.ENTITY_ID: self.state.entity_id},
             blocking=(not self.config.should_report_state)
             and self.state.domain
