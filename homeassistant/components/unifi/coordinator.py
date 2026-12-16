@@ -11,6 +11,7 @@ import aiounifi
 from aiounifi import EndpointNotFound
 from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.interfaces.devices import Devices
+from aiounifi.interfaces.wlans import Wlans
 
 from homeassistant.core import CALLBACK_TYPE, async_noop, callback
 from homeassistant.helpers import device_registry as dr
@@ -151,7 +152,10 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         update_generation = self._update_generation
         try:
             async with self._fetch_lock(), asyncio.timeout(UPDATE_TIMEOUT):
-                await self._handler.update()
+                if initial_refresh:
+                    await self._async_initial_update()
+                else:
+                    await self._handler.update()
         except EndpointNotFound as err:
             if (
                 self._disable_polling_on_endpoint_not_found
@@ -191,6 +195,10 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
             ):
                 raise UpdateFailed(str(err)) from err
             self.logger.warning("Error fetching %s data: %s", self.name, err)
+
+    async def _async_initial_update(self) -> None:
+        """Fetch the initial inventory before entity discovery."""
+        await self._handler.update()
 
     def _fetch_lock(self) -> AbstractAsyncContextManager[object]:
         """Return the lock a fetch holds: update_lock for a polled handler."""
@@ -286,6 +294,35 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
                     id(update_callback),
                     self.name,
                 )
+
+
+class UnifiWlanDataUpdateCoordinator(UnifiDataUpdateCoordinator[Wlans]):
+    """Validate the startup inventory before pruning WLAN services."""
+
+    initial_inventory_complete = False
+
+    @override
+    async def _async_initial_update(self) -> None:
+        """Load usable WLANs without treating malformed rows as deletions."""
+        wlans = self.handler
+        response = await wlans.controller.request(wlans.api_request)
+        rows = response.get("data")
+        if not isinstance(rows, list) or not rows:
+            return
+
+        complete = True
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or not isinstance(wlan_id := row.get("_id"), str)
+                or not wlan_id.strip()
+                or not isinstance(row.get("name"), str)
+                or not isinstance(row.get("enabled"), bool)
+            ):
+                complete = False
+                continue
+            wlans.process_item(row)
+        self.initial_inventory_complete = complete
 
 
 class UnifiDeviceDataUpdateCoordinator(UnifiDataUpdateCoordinator[Devices]):

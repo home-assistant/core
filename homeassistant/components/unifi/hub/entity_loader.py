@@ -23,12 +23,19 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from ..const import CLIENT_RESTORE_MAX_AGE, LOGGER, UNIFI_WIRELESS_CLIENTS
+from ..const import (
+    CLIENT_RESTORE_MAX_AGE,
+    DOMAIN,
+    LOGGER,
+    UNIFI_WIRELESS_CLIENTS,
+    WLAN_MODEL,
+)
 from ..coordinator import (
     FIREWALL_POLICY_POLL_INTERVAL,
     UPDATE_TIMEOUT,
     UnifiDataUpdateCoordinator,
     UnifiDeviceDataUpdateCoordinator,
+    UnifiWlanDataUpdateCoordinator,
 )
 from ..entity import (
     UnifiEntity,
@@ -52,6 +59,7 @@ class UnifiEntityLoader:
         self._startup_only_api_updaters = (self._async_update_clients_all,)
         self.wireless_clients = hub.hass.data[UNIFI_WIRELESS_CLIENTS]
 
+        self._wlan_coordinator = UnifiWlanDataUpdateCoordinator(hub, hub.api.wlans)
         self._data_coordinators: dict[int, UnifiDataUpdateCoordinator[Any]] = {
             id(hub.api.clients): UnifiDataUpdateCoordinator(hub, hub.api.clients),
             id(hub.api.devices): UnifiDeviceDataUpdateCoordinator(hub),
@@ -81,7 +89,7 @@ class UnifiEntityLoader:
                 hub.api.traffic_routes,
                 disable_polling_on_endpoint_not_found=True,
             ),
-            id(hub.api.wlans): UnifiDataUpdateCoordinator(hub, hub.api.wlans),
+            id(hub.api.wlans): self._wlan_coordinator,
         }
         self._data_coordinator_aliases: dict[int, int] = {
             id(hub.api.outlets): id(hub.api.devices),
@@ -167,6 +175,7 @@ class UnifiEntityLoader:
         self._prune_entities_of_unlisted_clients()
         self._prune_entities_of_unlisted_devices()
         self._prune_devices_of_unlisted_firewall_policies()
+        self._prune_devices_of_unlisted_wlans()
         self.wireless_clients.update_clients(set(self.hub.api.clients.values()))
 
     async def _async_update_clients_all(self) -> None:
@@ -318,6 +327,28 @@ class UnifiEntityLoader:
             LOGGER.debug(
                 "Pruned %s UniFi device registry entries no longer listed", pruned
             )
+
+    @callback
+    def _prune_devices_of_unlisted_wlans(self) -> None:
+        """Remove WLAN services deleted while the integration was offline."""
+        wlans = self.hub.api.wlans
+        # WebSocket updates can leave a nonempty cache even if the fetch failed.
+        if not self._wlan_coordinator.initial_inventory_complete:
+            return
+
+        registry = dr.async_get(self.hub.hass)
+        for device in dr.async_entries_for_config_entry(
+            registry, self.hub.config.entry.entry_id
+        ):
+            if (
+                device.entry_type is not dr.DeviceEntryType.SERVICE
+                or device.model != WLAN_MODEL
+                or len(device.identifiers) != 1
+            ):
+                continue
+            domain, wlan_id = next(iter(device.identifiers))
+            if domain == DOMAIN and wlan_id not in wlans:
+                registry.async_remove_device(device.id)
 
     @callback
     def _prune_devices_of_unlisted_firewall_policies(self) -> None:
