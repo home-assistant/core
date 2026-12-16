@@ -41,17 +41,19 @@ def decide_skip(
     or when it is too large to review reliably. Test snapshots do not count
     towards the size limits.
     """
-    too_long = (
-        pr.reviewed_lines > max_changed_lines or pr.reviewed_files > max_changed_files
-    )
     # A longer file list is truncated, so it can miss a domain.
-    if not domains and not (too_long and pr.changed_files > MAX_LISTED_FILES):
+    truncated = pr.changed_files > MAX_LISTED_FILES
+    if not domains and not truncated:
         return SkipDecision(
             skip=True,
             too_long=False,
             reason="touches no integration with a quality_scale.yaml",
         )
-    if too_long:
+    if (
+        truncated
+        or pr.reviewed_lines > max_changed_lines
+        or pr.reviewed_files > max_changed_files
+    ):
         return SkipDecision(
             skip=True,
             too_long=True,

@@ -130,15 +130,28 @@ def test_limits_can_be_overridden() -> None:
 
 
 @pytest.mark.parametrize(
-    ("files", "too_long"),
+    ("additions", "files", "snapshot_files", "too_long"),
     [
-        pytest.param(1, False, id="complete-file-list"),
-        pytest.param(MAX_LISTED_FILES + 1, True, id="truncated-file-list"),
+        pytest.param(MAX_CHANGED_LINES + 1, 1, 0, False, id="too-long"),
+        pytest.param(
+            MAX_CHANGED_LINES + 1, MAX_LISTED_FILES + 1, 0, True, id="truncated"
+        ),
+        pytest.param(
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES + 1,
+            MAX_LISTED_FILES,
+            True,
+            id="truncated-snapshots",
+        ),
     ],
 )
-def test_too_long_pull_request_without_a_domain(files: int, too_long: bool) -> None:
+def test_pull_request_without_a_domain(
+    additions: int, files: int, snapshot_files: int, too_long: bool
+) -> None:
     """It is out of scope, unless its truncated file list can miss a domain."""
-    decision = decide_skip(_pull_request(MAX_CHANGED_LINES + 1, 0, files), [])
+    decision = decide_skip(
+        _pull_request(additions, 0, files, snapshot_files, snapshot_files), []
+    )
     assert (decision.skip, decision.too_long) == (True, too_long)
 
 
