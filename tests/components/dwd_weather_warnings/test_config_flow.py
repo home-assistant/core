@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import Final
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -173,10 +173,30 @@ async def test_config_flow_already_configured(
     assert result["reason"] == "already_configured"
 
 
-async def test_config_flow_concurrent_duplicate(
-    hass: HomeAssistant, mock_dwdwfsapi: MagicMock
+async def test_config_flow_concurrent_duplicate_aliases(
+    hass: HomeAssistant,
 ) -> None:
-    """Test concurrent duplicate config flows create one entry."""
+    """Test concurrent aliases for the same warncell create one entry."""
+    first_identifier = "807111000"
+    second_identifier = "Stadt Koblenz"
+    initial_api_calls = 0
+    initial_api_calls_started = asyncio.Event()
+
+    apis = {
+        first_identifier: MagicMock(warncell_id=807111000),
+        second_identifier: MagicMock(warncell_id=807111000),
+    }
+
+    async def add_executor_job(_target: object, identifier: str) -> MagicMock:
+        nonlocal initial_api_calls
+        if identifier in apis:
+            initial_api_calls += 1
+            if initial_api_calls <= 2:
+                if initial_api_calls == 2:
+                    initial_api_calls_started.set()
+                await initial_api_calls_started.wait()
+        return apis[identifier]
+
     first_result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -184,14 +204,21 @@ async def test_config_flow_concurrent_duplicate(
         DOMAIN, context={"source": SOURCE_USER}
     )
 
-    results = await asyncio.gather(
-        hass.config_entries.flow.async_configure(
-            first_result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
-        ),
-        hass.config_entries.flow.async_configure(
-            second_result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
-        ),
-    )
+    with patch.object(
+        hass,
+        "async_add_executor_job",
+        side_effect=add_executor_job,
+    ):
+        results = await asyncio.gather(
+            hass.config_entries.flow.async_configure(
+                first_result["flow_id"],
+                user_input={CONF_REGION_IDENTIFIER: first_identifier},
+            ),
+            hass.config_entries.flow.async_configure(
+                second_result["flow_id"],
+                user_input={CONF_REGION_IDENTIFIER: second_identifier},
+            ),
+        )
 
     await hass.async_block_till_done()
     assert sorted((result["type"], result.get("reason")) for result in results) == [
