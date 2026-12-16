@@ -18,8 +18,6 @@ NOT_SO_PRIVATE_KEY = "PHES7U2RADREWAFEBUSTUBAWRASWUTUS"
 
 SCAN_INTERVAL = timedelta(minutes=1)
 
-ATTR_LAST_UPDATED = "time_last_updated"
-
 TELLDUS_DISCOVERY_NEW = "telldus_new_{}_{}"
 
 CLOUD_NAME = "Cloud API"

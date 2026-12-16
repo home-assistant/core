@@ -12,6 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.sofar.config_flow import (
     STEP_RECONFIGURE_SERIAL,
     STEP_RECONFIGURE_TCP,
@@ -255,7 +256,7 @@ async def test_user_step_link_settings_conflict(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
     """Test a shared-connection link-settings clash surfaces its own message."""
-    error = HomeAssistantError(
+    error = ModbusDeviceInUseError(
         "Modbus device ('192.168.1.100', 502) is already in use with different "
         "link settings"
     )
@@ -278,6 +279,22 @@ async def test_user_step_link_settings_conflict(
         result = await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_step_unrelated_error_is_not_cannot_connect(
+    hass: HomeAssistant,
+) -> None:
+    """Test only the dedicated error stands for a link-settings clash."""
+    flow_id = await _start_flow(hass, TYPE_TCP)
+
+    with (
+        patch(
+            "homeassistant.components.sofar.config_flow.async_get_temporary_unit",
+            return_value=_RaisingTemporaryUnit(HomeAssistantError("other")),
+        ),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
 
 
 async def test_user_step_already_configured(hass: HomeAssistant) -> None:
