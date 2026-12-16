@@ -9,7 +9,8 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "device_in_use": "This connection is already in use with other link settings. All devices on one line must use the same framing and link settings. On a serial port, this gateway always uses 8 data bits, no parity and 2 stop bits.",
       "gateway_starting": "The gateway is still starting up and does not report its values yet. Wait a few minutes and try again.",
-      "unsupported_device": "The device at this unit ID did not identify itself as a supported Intesis gateway. Check the Modbus unit ID."
+      "unsupported_device": "The device at this unit ID did not identify itself as a supported Intesis gateway. Check the Modbus unit ID.",
+      "wrong_model": "The gateway found is not the model this entry was set up as. To use another gateway, remove this entry and add the gateway again."
     },
     "step": {
       "features": {
