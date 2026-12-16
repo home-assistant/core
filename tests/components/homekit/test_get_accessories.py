@@ -22,6 +22,9 @@ from homeassistant.components.homekit.const import (
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_LIGHT,
+    TYPE_MULTI_OUTLET,
+    TYPE_MULTI_SWITCH,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -48,10 +51,12 @@ from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.const import (
     ATTR_CODE,
+    ATTR_ENTITY_ID,
     CONF_NAME,
     CONF_TYPE,
     LIGHT_LUX,
     PERCENTAGE,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
     UnitOfTemperature,
@@ -129,6 +134,21 @@ def test_customize_options(config, name) -> None:
     [
         ("Fan", "fan.test", "on", {}, {}),
         ("Light", "light.test", "on", {}, {}),
+        ("Light", "light.test", "on", {}, {CONF_TYPE: TYPE_MULTI_LIGHT}),
+        (
+            "MultiLight",
+            "light.test",
+            STATE_UNAVAILABLE,
+            {},
+            {CONF_TYPE: TYPE_MULTI_LIGHT},
+        ),
+        (
+            "MultiLight",
+            "light.test",
+            "on",
+            {ATTR_ENTITY_ID: ["light.a", "light.b"]},
+            {CONF_TYPE: TYPE_MULTI_LIGHT},
+        ),
         ("Lock", "lock.test", "locked", {}, {ATTR_CODE: "1234"}),
         (
             "SecuritySystem",
@@ -452,6 +472,29 @@ def test_type_sensors(type_name, entity_id, state, attrs) -> None:
     ("type_name", "entity_id", "state", "attrs", "config"),
     [
         ("Outlet", "switch.test", "on", {}, {CONF_TYPE: TYPE_OUTLET}),
+        (
+            "MultiOutlet",
+            "switch.test",
+            "on",
+            {ATTR_ENTITY_ID: ["switch.a", "switch.b"]},
+            {CONF_TYPE: TYPE_MULTI_OUTLET},
+        ),
+        ("Outlet", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_OUTLET}),
+        (
+            "MultiOutlet",
+            "switch.test",
+            STATE_UNAVAILABLE,
+            {},
+            {CONF_TYPE: TYPE_MULTI_OUTLET},
+        ),
+        (
+            "MultiSwitch",
+            "switch.test",
+            "on",
+            {ATTR_ENTITY_ID: ["switch.a", "switch.b"]},
+            {CONF_TYPE: TYPE_MULTI_SWITCH},
+        ),
+        ("Switch", "switch.test", "on", {}, {CONF_TYPE: TYPE_MULTI_SWITCH}),
         (
             "Outlet",
             "switch.test",

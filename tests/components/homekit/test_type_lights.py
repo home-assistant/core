@@ -2,19 +2,25 @@
 
 from datetime import timedelta
 import sys
+from unittest.mock import patch
 
 from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
+from homeassistant.components.homekit.accessories import HomeDriver
 from homeassistant.components.homekit.const import (
     ATTR_VALUE,
+    CHAR_CONFIGURED_NAME,
+    CHAR_NAME,
     PROP_MAX_VALUE,
     PROP_MIN_VALUE,
+    SERV_LIGHTBULB,
 )
 from homeassistant.components.homekit.type_lights import (
     CHANGE_COALESCE_TIME_WINDOW,
     Light,
+    MultiLight,
 )
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
@@ -24,15 +30,18 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_START,
     PERCENTAGE,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import CoreState, Event, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -115,6 +124,339 @@ async def test_light_basic(hass: HomeAssistant, hk_driver, events: list[Event]) 
     assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] == "Set state to 0"
+
+
+async def test_multi_light(
+    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event]
+) -> None:
+    """Test a light group shows one lightbulb per member and none for itself."""
+    entity_id = "light.bar"
+    front_attrs = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.COLOR_TEMP],
+        LightEntityStateAttribute.COLOR_MODE: ColorMode.COLOR_TEMP,
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+        LightEntityStateAttribute.COLOR_TEMP_KELVIN: 4000,
+        "friendly_name": "Bar",
+    }
+    back_attrs = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS],
+        LightEntityStateAttribute.COLOR_MODE: ColorMode.HS,
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+        LightEntityStateAttribute.HS_COLOR: (120, 50),
+        "friendly_name": "Bar Ambilight",
+    }
+    hass.states.async_set("light.bar_front", STATE_ON, front_attrs)
+    hass.states.async_set("light.bar_back", STATE_OFF, back_attrs)
+    hass.states.async_set(
+        entity_id,
+        STATE_ON,
+        {
+            ATTR_ENTITY_ID: [
+                "light.bar_front",
+                "light.bar_back",
+                "light.missing",
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    lightbulbs = [serv for serv in acc.services if serv.display_name == SERV_LIGHTBULB]
+    assert [serv.get_characteristic(CHAR_NAME).value for serv in lightbulbs] == [
+        "Bar",
+        "Bar Ambilight",
+    ]
+    front = acc.lightbulbs["light.bar_front"]
+    back = acc.lightbulbs["light.bar_back"]
+    assert (front.char_on.value, back.char_on.value) == (1, 0)
+    assert back.char_hue.value == 120
+
+    hass.states.async_set(
+        "light.bar_back",
+        STATE_ON,
+        {**back_attrs, LightEntityStateAttribute.HS_COLOR: (240, 50)},
+    )
+    await hass.async_block_till_done()
+    assert (front.char_on.value, back.char_on.value) == (1, 1)
+    assert back.char_hue.value == 240
+
+    # Changes to both lightbulbs in one write still reach each light on its own
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: front.char_brightness.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 20,
+                },
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: back.char_hue.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 30,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+    assert {call.data[TargetKey.ENTITY_ID]: call.data for call in call_turn_on} == {
+        "light.bar_front": {
+            TargetKey.ENTITY_ID: "light.bar_front",
+            LightServiceArgument.BRIGHTNESS_PCT: 20,
+        },
+        "light.bar_back": {
+            TargetKey.ENTITY_ID: "light.bar_back",
+            LightServiceArgument.HS_COLOR: (30, 50),
+        },
+    }
+    assert len(events) == 2
+
+    # Renaming a lightbulb in Apple Home does not call a light service
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: back.char_on.service.get_characteristic(
+                        CHAR_CONFIGURED_NAME
+                    ).to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: "Ambilight",
+                }
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+    assert len(call_turn_on) == 2
+    assert len(events) == 2
+
+    # A failed command puts the lightbulb back to the state of its light
+    async_mock_service(
+        hass, LIGHT_DOMAIN, "turn_on", raise_exception=HomeAssistantError("nope")
+    )
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: back.char_hue.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 60,
+                }
+            ]
+        },
+        "mock_addr",
+    )
+    await _wait_for_light_coalesce(hass)
+    assert back.char_hue.value == 240
+
+    # A member without a state at startup reloads the accessory once it has one
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set("light.missing", STATE_ON, front_attrs)
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+
+    # Editing the group makes it unavailable before it comes back with its new members
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set(entity_id, STATE_UNAVAILABLE)
+        await hass.async_block_till_done()
+        hass.states.async_set(
+            entity_id, STATE_ON, {ATTR_ENTITY_ID: ["light.bar_front", "light.bar_back"]}
+        )
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+
+
+async def test_multi_light_members_without_valid_names(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test members whose names are only invalid characters still get a lightbulb."""
+    attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, {**attrs, "friendly_name": "---"})
+    hass.states.async_set("light.back", STATE_ON, {**attrs, "friendly_name": "!!!"})
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+
+    lightbulbs = [serv for serv in acc.services if serv.display_name == SERV_LIGHTBULB]
+    assert [serv.get_characteristic(CHAR_NAME).value for serv in lightbulbs] == [
+        "light.front",
+        "light.back",
+    ]
+
+
+async def test_multi_light_member_recovers_with_new_capabilities(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a member unavailable at startup reloads once it reports its color modes."""
+    attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set("light.back", STATE_UNAVAILABLE)
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    # A light that comes back the way it was built does not reload the accessory
+    with patch.object(acc, "async_reload") as mock_reload:
+        for state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            hass.states.async_set("light.front", state)
+            await hass.async_block_till_done()
+        hass.states.async_set("light.front", STATE_OFF, attrs)
+        await hass.async_block_till_done()
+        mock_reload.assert_not_called()
+
+        hass.states.async_set(
+            "light.back",
+            STATE_ON,
+            {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.HS]},
+        )
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+
+
+async def test_multi_light_member_changes_before_run(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a member that gets its state before the accessory runs reloads it."""
+    hass.states.async_set("light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front"]})
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    assert acc.lightbulbs == {}
+
+    hass.states.async_set(
+        "light.front",
+        STATE_ON,
+        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]},
+    )
+    await hass.async_block_till_done()
+    # The real reload stops the accessory before async_reload returns
+    with patch.object(acc, "async_reload", side_effect=acc.async_stop) as mock_reload:
+        acc.run()
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+    assert acc._subscriptions == []
+
+
+async def test_multi_light_unknown_group_syncs_members(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a group that is unknown when the accessory runs still syncs its members."""
+    attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set("light.bar", STATE_UNKNOWN, {ATTR_ENTITY_ID: ["light.front"]})
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+
+    hass.states.async_set("light.front", STATE_OFF, attrs)
+    await hass.async_block_till_done()
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.lightbulbs["light.front"].char_on.value == 0
+
+
+async def test_multi_light_built_while_unavailable(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a multi light built while unavailable reloads once it comes back."""
+    hass.states.async_set("light.bar", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.lightbulbs == {}
+
+    # A light group comes back with its members, and any other light without them
+    # A group in all mode comes back unknown while one of its members is unavailable
+    for state in (STATE_ON, STATE_UNKNOWN):
+        for attrs in ({ATTR_ENTITY_ID: ["light.front"]}, {}):
+            with patch.object(acc, "async_reload") as mock_reload:
+                hass.states.async_set("light.bar", STATE_UNAVAILABLE)
+                await hass.async_block_till_done()
+                hass.states.async_set("light.bar", state, attrs)
+                await hass.async_block_till_done()
+            mock_reload.assert_called_once()
+
+
+async def test_multi_light_write_to_unavailable_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a write to an unavailable member shows its last values again."""
+    attrs = {
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS],
+        LightEntityStateAttribute.BRIGHTNESS: 255,
+    }
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set("light.back", STATE_ON, attrs)
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    front = acc.lightbulbs["light.front"]
+    call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
+
+    # A light that is off has no brightness, so it keeps the one it had while on
+    hass.states.async_set(
+        "light.front",
+        STATE_OFF,
+        {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS]},
+    )
+    await hass.async_block_till_done()
+    hk_driver.set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: front.char_brightness.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: 20,
+                },
+            ]
+        },
+        "mock_addr",
+    )
+    # A group update syncs every lightbulb before the light service is called
+    hass.states.async_set(
+        "light.bar", STATE_OFF, {ATTR_ENTITY_ID: ["light.front", "light.back"]}
+    )
+    hass.states.async_set("light.front", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    await _wait_for_light_coalesce(hass)
+    assert call_turn_on == []
+    assert (front.char_on.value, front.char_brightness.value) == (0, 100)
+
+
+async def test_multi_light_repeated_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a member listed twice in a light group gets one lightbulb."""
+    attrs = {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.ONOFF]}
+    hass.states.async_set("light.front", STATE_ON, attrs)
+    hass.states.async_set(
+        "light.bar", STATE_ON, {ATTR_ENTITY_ID: ["light.front", "light.front"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiLight(hass, hk_driver, "MultiLight", "light.bar", 1, None)
+    hk_driver.add_accessory(acc)
+
+    assert acc.member_ids == ["light.front"]
+    assert [serv for serv in acc.services if serv.display_name == SERV_LIGHTBULB] == [
+        acc.lightbulbs["light.front"].char_on.service
+    ]
 
 
 @pytest.mark.parametrize(

@@ -25,6 +25,7 @@ from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.humidifier import DOMAIN as HUMIDIFIER_DOMAIN
 from homeassistant.components.input_number import DOMAIN as INPUT_NUMBER_DOMAIN
+from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -39,6 +40,7 @@ from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     ATTR_CODE,
+    ATTR_ENTITY_ID,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
@@ -119,6 +121,9 @@ from .const import (
     TYPE_FAN,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_LIGHT,
+    TYPE_MULTI_OUTLET,
+    TYPE_MULTI_SWITCH,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -236,6 +241,14 @@ HUMIDIFIER_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {probatio.Optional(CONF_LINKED_HUMIDITY_SENSOR): cv.entity_domain(SENSOR_DOMAIN)}
 )
 
+LIGHT_SCHEMA = BASIC_INFO_SCHEMA.extend(
+    {
+        probatio.Optional(CONF_TYPE): probatio.All(
+            cv.string, probatio.In((TYPE_MULTI_LIGHT,))
+        ),
+    }
+)
+
 FAN_SCHEMA = BASIC_INFO_SCHEMA.extend(
     {
         probatio.Optional(CONF_TYPE, default=TYPE_FAN): probatio.All(
@@ -319,6 +332,8 @@ SWITCH_TYPE_SCHEMA = BASIC_INFO_SCHEMA.extend(
             probatio.In(
                 (
                     TYPE_FAUCET,
+                    TYPE_MULTI_OUTLET,
+                    TYPE_MULTI_SWITCH,
                     TYPE_OUTLET,
                     TYPE_SHOWER,
                     TYPE_SPRINKLER,
@@ -440,6 +455,9 @@ def validate_entity_config(values: dict) -> dict[str, dict]:
         elif domain == FAN_DOMAIN:
             config = FAN_SCHEMA(config)
 
+        elif domain == LIGHT_DOMAIN:
+            config = LIGHT_SCHEMA(config)
+
         elif domain == SENSOR_DOMAIN:
             config = SENSOR_SCHEMA(config)
 
@@ -552,6 +570,18 @@ def cleanup_name_for_homekit(name: str | None) -> str:
         name.translate(HOMEKIT_CHAR_TRANSLATIONS)
         .lstrip(INVALID_END_CHARS)[:MAX_NAME_LENGTH]
         .rstrip(INVALID_END_CHARS)
+    )
+
+
+def group_member_ids(state: State) -> list[str]:
+    """Return the members of a group once each, since a group can list one twice."""
+    return list(dict.fromkeys(state.attributes.get(ATTR_ENTITY_ID, [])))
+
+
+def cleanup_member_name_for_homekit(name: str | None, entity_id: str) -> str:
+    """Return the name of a group member, or its entity id when no name is left."""
+    return (name and cleanup_name_for_homekit(name)) or cleanup_name_for_homekit(
+        entity_id
     )
 
 

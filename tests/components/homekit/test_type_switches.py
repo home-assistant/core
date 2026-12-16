@@ -1,6 +1,7 @@
 """Test different accessory types: Switches."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from freezegun import freeze_time
 import pytest
@@ -12,6 +13,7 @@ from homeassistant.components.homekit.const import (
     CHAR_CONFIGURED_NAME,
     CHAR_NAME,
     SERV_OUTLET,
+    SERV_SWITCH,
     TYPE_FAUCET,
     TYPE_SHOWER,
     TYPE_SPRINKLER,
@@ -19,6 +21,8 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.type_switches import (
     LawnMower,
+    MultiOutlet,
+    MultiSwitch,
     Outlet,
     SelectSwitch,
     Switch,
@@ -47,17 +51,21 @@ from homeassistant.components.vacuum import (
 )
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_TYPE,
     SERVICE_SELECT_OPTION,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
     STATE_OPEN,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     CommonServiceArgument,
     EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Event, HomeAssistant, split_entity_id
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 
@@ -104,6 +112,224 @@ async def test_outlet_set_state(
     assert call_turn_off[0].data[TargetKey.ENTITY_ID] == entity_id
     assert len(events) == 2
     assert events[-1].data[ATTR_VALUE] is None
+
+
+@pytest.mark.parametrize(
+    ("accessory_type", "category", "service"),
+    [(MultiOutlet, 7, SERV_OUTLET), (MultiSwitch, 8, SERV_SWITCH)],
+)
+async def test_multi_outlet(
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    accessory_type: type[MultiOutlet],
+    category: int,
+    service: str,
+) -> None:
+    """Test a switch group shows one service per member and none for itself."""
+    entity_id = "switch.strip"
+    members = ["switch.outlet_1", "switch.outlet_2", "switch.usb_1"]
+
+    hass.states.async_set("switch.outlet_1", STATE_ON, {"friendly_name": "Outlet 1"})
+    hass.states.async_set("switch.outlet_2", STATE_OFF, {"friendly_name": "Outlet 2"})
+    hass.states.async_set(entity_id, STATE_ON, {ATTR_ENTITY_ID: members})
+    await hass.async_block_till_done()
+    acc = accessory_type(hass, hk_driver, "MultiOutlet", entity_id, 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+
+    assert acc.category == category
+    outlets = [serv for serv in acc.services if serv.display_name == service]
+    assert [serv.get_characteristic(CHAR_NAME).value for serv in outlets] == [
+        "Outlet 1",
+        "Outlet 2",
+        "switch.usb 1",
+    ]
+    assert {member: char.value for member, char in acc.member_chars.items()} == {
+        "switch.outlet_1": True,
+        "switch.outlet_2": False,
+        "switch.usb_1": False,
+    }
+
+    # A member without a state at startup syncs once its state shows up
+    hass.states.async_set("switch.usb_1", STATE_ON)
+    hass.states.async_set("switch.outlet_1", STATE_OFF)
+    await hass.async_block_till_done()
+    assert {member: char.value for member, char in acc.member_chars.items()} == {
+        "switch.outlet_1": False,
+        "switch.outlet_2": False,
+        "switch.usb_1": True,
+    }
+
+    call_turn_on = async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_ON)
+    call_turn_off = async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
+
+    acc.member_chars["switch.outlet_2"].client_update_value(True)
+    await hass.async_block_till_done()
+    assert [call.data[TargetKey.ENTITY_ID] for call in call_turn_on] == [
+        "switch.outlet_2"
+    ]
+
+    acc.member_chars["switch.usb_1"].client_update_value(False)
+    await hass.async_block_till_done()
+    assert [call.data[TargetKey.ENTITY_ID] for call in call_turn_off] == [
+        "switch.usb_1"
+    ]
+    assert len(events) == 2
+
+    # A failed toggle puts the service back to the state of its member
+    async_mock_service(
+        hass,
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        raise_exception=HomeAssistantError("nope"),
+    )
+    acc.member_chars["switch.outlet_1"].client_update_value(True)
+    await hass.async_block_till_done()
+    assert acc.member_chars["switch.outlet_1"].value is False
+
+    # Editing the group makes it unavailable before it comes back with its new members
+    with patch.object(acc, "async_reload") as mock_reload:
+        hass.states.async_set(entity_id, STATE_UNAVAILABLE)
+        await hass.async_block_till_done()
+        hass.states.async_set(entity_id, STATE_ON, {ATTR_ENTITY_ID: members[:2]})
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+
+
+async def test_multi_outlet_built_while_unavailable(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a multi outlet built while unavailable reloads once it comes back."""
+    hass.states.async_set("switch.strip", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 2, None)
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.member_chars == {}
+
+    # A switch group comes back with its members, and any other switch without them
+    # A group in all mode comes back unknown while one of its members is unavailable
+    for state in (STATE_ON, STATE_UNKNOWN):
+        for attrs in ({ATTR_ENTITY_ID: ["switch.outlet_1"]}, {}):
+            with patch.object(acc, "async_reload") as mock_reload:
+                hass.states.async_set("switch.strip", STATE_UNAVAILABLE)
+                await hass.async_block_till_done()
+                hass.states.async_set("switch.strip", state, attrs)
+                await hass.async_block_till_done()
+            mock_reload.assert_called_once()
+
+
+async def test_multi_outlet_member_unavailable(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a member keeps its last value while unavailable or unknown."""
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set(
+        "switch.strip", STATE_ON, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+
+    for state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        hass.states.async_set("switch.outlet_1", state)
+        await hass.async_block_till_done()
+        assert acc.member_chars["switch.outlet_1"].value is True
+
+    # The group update syncs every member, which skips them the same way
+    hass.states.async_set(
+        "switch.strip", STATE_OFF, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    assert acc.member_chars["switch.outlet_1"].value is True
+
+
+async def test_multi_outlet_members_change_before_run(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a group whose members change before the accessory runs reloads it."""
+    hass.states.async_set(
+        "switch.strip", STATE_ON, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+
+    hass.states.async_set(
+        "switch.strip",
+        STATE_ON,
+        {ATTR_ENTITY_ID: ["switch.outlet_1", "switch.outlet_2"]},
+    )
+    await hass.async_block_till_done()
+    # The real reload stops the accessory before async_reload returns
+    with patch.object(acc, "async_reload", side_effect=acc.async_stop) as mock_reload:
+        acc.run()
+        await hass.async_block_till_done()
+    mock_reload.assert_called_once()
+    assert acc._subscriptions == []
+
+
+async def test_multi_outlet_unknown_group_syncs_members(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a group that is unknown when the accessory runs still syncs its members."""
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set(
+        "switch.strip", STATE_UNKNOWN, {ATTR_ENTITY_ID: ["switch.outlet_1"]}
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+
+    hass.states.async_set("switch.outlet_1", STATE_OFF)
+    await hass.async_block_till_done()
+    acc.run()
+    await hass.async_block_till_done()
+    assert acc.member_chars["switch.outlet_1"].value is False
+
+
+async def test_multi_outlet_write_to_unavailable_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a write to an unavailable member shows its last value again."""
+    members = ["switch.outlet_1", "switch.outlet_2"]
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set("switch.outlet_2", STATE_ON)
+    hass.states.async_set("switch.strip", STATE_ON, {ATTR_ENTITY_ID: members})
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    call_turn_off = async_mock_service(hass, SWITCH_DOMAIN, SwitchService.TURN_OFF)
+
+    hass.states.async_set("switch.outlet_1", STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    acc.member_chars["switch.outlet_1"].client_update_value(False)
+    await hass.async_block_till_done()
+    assert call_turn_off == []
+    assert acc.member_chars["switch.outlet_1"].value is True
+
+
+async def test_multi_outlet_repeated_member(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a member listed twice in a switch group gets one outlet."""
+    hass.states.async_set("switch.outlet_1", STATE_ON)
+    hass.states.async_set(
+        "switch.strip",
+        STATE_ON,
+        {ATTR_ENTITY_ID: ["switch.outlet_1", "switch.outlet_1"]},
+    )
+    await hass.async_block_till_done()
+    acc = MultiOutlet(hass, hk_driver, "MultiOutlet", "switch.strip", 1, None)
+    hk_driver.add_accessory(acc)
+
+    assert [serv for serv in acc.services if serv.display_name == SERV_OUTLET] == [
+        acc.member_chars["switch.outlet_1"].service
+    ]
 
 
 @pytest.mark.parametrize(

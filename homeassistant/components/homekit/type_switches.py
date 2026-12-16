@@ -11,6 +11,7 @@ from pyhap.const import (
     CATEGORY_SPRINKLER,
     CATEGORY_SWITCH,
 )
+from pyhap.util import callback as pyhap_callback
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.input_button import (
@@ -49,11 +50,21 @@ from homeassistant.const import (
     STATE_ON,
     STATE_OPEN,
     STATE_OPENING,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityStateAttribute,
     TargetKey,
 )
-from homeassistant.core import HomeAssistant, State, callback, split_entity_id
-from homeassistant.helpers.event import async_call_later
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HassJobType,
+    HomeAssistant,
+    State,
+    callback,
+    split_entity_id,
+)
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
 from .accessories import TYPES, HomeAccessory, HomeDriver
@@ -80,7 +91,11 @@ from .const import (
     TYPE_SPRINKLER,
     TYPE_VALVE,
 )
-from .util import cleanup_name_for_homekit
+from .util import (
+    cleanup_member_name_for_homekit,
+    cleanup_name_for_homekit,
+    group_member_ids,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,6 +168,132 @@ class Outlet(HomeAccessory):
         current_state = new_state.state == STATE_ON
         _LOGGER.debug("%s: Set current state to %s", self.entity_id, current_state)
         self.char_on.set_value(current_state)
+
+
+@TYPES.register("MultiOutlet")
+class MultiOutlet(HomeAccessory):
+    """Generate an Outlet accessory with one outlet per switch group member."""
+
+    def __init__(
+        self, *args: Any, category: int = CATEGORY_OUTLET, service: str = SERV_OUTLET
+    ) -> None:
+        """Initialize a MultiOutlet accessory object."""
+        super().__init__(*args, category=category)
+        state = self.hass.states.get(self.entity_id)
+        assert state
+
+        self.member_chars: dict[str, Characteristic] = {}
+        self.last_member_values: dict[str, bool] = {}
+        for member_id in group_member_ids(state):
+            member_state = self.hass.states.get(member_id)
+            serv_member = self.add_preload_service(
+                service, [CHAR_NAME, CHAR_CONFIGURED_NAME], unique_id=member_id
+            )
+            name = cleanup_member_name_for_homekit(
+                member_state.name if member_state else None, member_id
+            )
+            serv_member.configure_char(CHAR_NAME, value=name)
+            serv_member.configure_char(CHAR_CONFIGURED_NAME, value=name)
+            if service == SERV_OUTLET:
+                serv_member.configure_char(CHAR_OUTLET_IN_USE, value=True)
+            value = member_state is not None and member_state.state == STATE_ON
+            self.last_member_values[member_id] = value
+            self.member_chars[member_id] = serv_member.configure_char(
+                CHAR_ON,
+                value=value,
+                setter_callback=lambda value, member_id=member_id: self.set_state(
+                    member_id, value
+                ),
+            )
+
+    def set_state(self, member_id: str, value: bool) -> None:
+        """Move member switch state to value if call came from HomeKit."""
+        _LOGGER.debug("%s: Set %s state to %s", self.entity_id, member_id, value)
+        member_state = self.hass.states.get(member_id)
+        if member_state is not None and member_state.state == STATE_UNAVAILABLE:
+            # The switch service skips unavailable entities, so we show the last value again
+            self.member_chars[member_id].set_value(self.last_member_values[member_id])
+            return
+        params: dict[str, Any] = {TargetKey.ENTITY_ID: member_id}
+        service = SwitchService.TURN_ON if value else SwitchService.TURN_OFF
+        self.async_call_service(SWITCH_DOMAIN, service, params)
+
+    @callback
+    @pyhap_callback  # type: ignore[untyped-decorator]
+    @override
+    def run(self) -> None:
+        """Handle accessory driver started event.
+
+        Run inside the Home Assistant event loop.
+        """
+        # The reload replaces this accessory before it returns, so we skip subscribing
+        if self._members_changed(self.hass.states.get(self.entity_id)):
+            self.async_reload()
+            return
+        self._subscriptions.append(
+            async_track_state_change_event(
+                self.hass,
+                list(self.member_chars),
+                self._async_update_member_event,
+                job_type=HassJobType.Callback,
+            )
+        )
+        super().run()
+
+    @callback
+    def _async_update_member_event(self, event: Event[EventStateChangedData]) -> None:
+        """Handle state change event listener callback."""
+        self._async_update_member(event.data["entity_id"], event.data["new_state"])
+
+    @callback
+    @override
+    def async_update_state_callback(self, new_state: State | None) -> None:
+        """Reload when the group members change, before unknown states are skipped."""
+        if self._members_changed(new_state):
+            self.async_reload()
+            return
+        if new_state is not None and new_state.state == STATE_UNKNOWN:
+            # The base callback skips unknown states, but members have states of their own
+            self.async_update_state(new_state)
+            return
+        super().async_update_state_callback(new_state)
+
+    def _members_changed(self, state: State | None) -> bool:
+        """Return if the group lists other members than the accessory was built with."""
+        # Editing a group helper makes it unavailable, which the base reload check skips,
+        # and a group in all mode comes back unknown while a member is unavailable.
+        # Without members, it was built while unavailable or is not a group at all.
+        return (
+            state is not None
+            and state.state != STATE_UNAVAILABLE
+            and (
+                not self.member_chars
+                or group_member_ids(state) != list(self.member_chars)
+            )
+        )
+
+    @callback
+    @override
+    def async_update_state(self, new_state: State) -> None:
+        """Sync every member, since the group state only says if any is on."""
+        for member_id in self.member_chars:
+            self._async_update_member(member_id, self.hass.states.get(member_id))
+
+    @callback
+    def _async_update_member(self, member_id: str, state: State | None) -> None:
+        """Sync a member, keeping its last value while unavailable like a single outlet."""
+        if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            self.last_member_values[member_id] = state.state == STATE_ON
+            self.member_chars[member_id].set_value(state.state == STATE_ON)
+
+
+@TYPES.register("MultiSwitch")
+class MultiSwitch(MultiOutlet):
+    """Generate a Switch accessory with one switch per switch group member."""
+
+    def __init__(self, *args: Any) -> None:
+        """Initialize a MultiSwitch accessory object."""
+        super().__init__(*args, category=CATEGORY_SWITCH, service=SERV_SWITCH)
 
 
 @TYPES.register("Switch")
