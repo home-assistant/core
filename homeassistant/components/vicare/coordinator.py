@@ -145,6 +145,10 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
 
     def _refresh(self) -> None:
         """Force a fresh fetch from the Viessmann API."""
+        # Read the history before the features, so the time it takes does not
+        # eat into the feature cache, which must last until the next refresh.
+        if self._error_history_device_ids is not None:
+            self._refresh_error_history()
         try:
             self._device.service.clear_cache()
             self._device.service.fetch_all_features(self._accessor)
@@ -200,12 +204,13 @@ class ViCareCoordinator(DataUpdateCoordinator[None]):
         else:
             self._consecutive_offline_failures = 0
             if self._error_history_device_ids is None:
+                # Known only once the features are loaded.
                 self._error_history_device_ids = frozenset(
                     device.accessor.device_id
                     for device in self._devices
                     if reads_error_history(device)
                 )
-            self._refresh_error_history()
+                self._refresh_error_history()
             # Only after a successful fetch: the cache was emptied above, and a
             # reader must not be the one to refill it from the event loop.
             # Iterate a copy, entities deregister from the event loop thread.

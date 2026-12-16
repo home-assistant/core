@@ -1219,7 +1219,8 @@ async def test_coordinator_backs_off_on_gateway_offline(
     assert service.fetch_all_features.call_count == calls + 1
 
 
-ERROR_HISTORY_INTERVAL = timedelta(seconds=feature_interval(1, error_history=True))
+# One feature fetch a minute, stretched by a tenth to make room for the history.
+ERROR_HISTORY_INTERVAL = timedelta(seconds=66)
 
 
 async def test_error_history_every_tenth_refresh(
@@ -1248,6 +1249,30 @@ async def test_error_history_every_tenth_refresh(
     assert mock_vicare_error_events.fetch_events.call_count == 2
 
 
+async def test_error_history_before_the_features(
+    hass: HomeAssistant,
+    mock_vicare_error_events: MockViCareService,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a refresh reads the history before it empties and refills the cache.
+
+    The cache then lasts until the next refresh, however long the history took.
+    """
+    calls = Mock()
+    calls.attach_mock(mock_vicare_error_events.fetch_events, "fetch_events")
+    calls.attach_mock(mock_vicare_error_events.clear_cache, "clear_cache")
+    calls.attach_mock(mock_vicare_error_events.fetch_all_features, "fetch_all_features")
+
+    await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
+
+    assert [name for name, _, _ in calls.mock_calls][-3:] == [
+        "fetch_events",
+        "clear_cache",
+        "fetch_all_features",
+    ]
+
+
 async def test_no_error_history_with_errors_raw(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1258,7 +1283,7 @@ async def test_no_error_history_with_errors_raw(
     service = await async_setup_error_events(hass, mock_config_entry, vicare)
 
     coordinator = mock_config_entry.runtime_data.devices[0].coordinator
-    assert coordinator.update_interval == timedelta(seconds=DEFAULT_CACHE_DURATION)
+    assert coordinator.update_interval == timedelta(seconds=60)
     await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY)
     service.fetch_events.assert_not_called()
 
@@ -1268,11 +1293,11 @@ async def test_no_error_history_without_messages(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a gateway whose devices report no messages does not read it."""
-    vicare = MockPyViCare([Fixture({"type:climateSensor"}, "vicare/RoomSensor1.json")])
+    vicare = MockPyViCare([Fixture({"type:boiler"}, "vicare/Vitodens300W.json")])
     service = await async_setup_error_events(hass, mock_config_entry, vicare)
 
     coordinator = mock_config_entry.runtime_data.devices[0].coordinator
-    assert coordinator.update_interval == timedelta(seconds=DEFAULT_CACHE_DURATION)
+    assert coordinator.update_interval == timedelta(seconds=60)
     service.fetch_events.assert_not_called()
 
 
@@ -1326,7 +1351,7 @@ async def test_error_history_not_paid_for(
     assert hass.states.get("binary_sensor.model0_problem") is None
     # The feature interval is not stretched for a history it cannot read.
     coordinator = mock_config_entry.runtime_data.devices[0].coordinator
-    assert coordinator.update_interval == timedelta(seconds=DEFAULT_CACHE_DURATION)
+    assert coordinator.update_interval == timedelta(seconds=60)
 
     await async_poll(hass, freezer, mock_config_entry, ERROR_HISTORY_EVERY * 2)
     assert service.fetch_events.call_count == 1
@@ -1347,7 +1372,7 @@ async def test_error_history_no_longer_supported(
     assert hass.states.get("binary_sensor.model0_problem").state == STATE_UNAVAILABLE
     assert hass.states.get(SENSOR_ID).state != STATE_UNAVAILABLE
     coordinator = mock_config_entry.runtime_data.devices[0].coordinator
-    assert coordinator.update_interval == timedelta(seconds=DEFAULT_CACHE_DURATION)
+    assert coordinator.update_interval == timedelta(seconds=60)
 
 
 @pytest.mark.parametrize(

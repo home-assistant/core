@@ -297,11 +297,8 @@ def _obtain_token_and_remove_token_file(
 def _cache_duration(gateway_count: int) -> int:
     """Return how long PyViCare keeps the features.
 
-    The cache must last as long as a gateway's feature interval, or entities
-    polling it in between would refill it with fetches of their own. It covers
-    a gateway that also reads the error history, which is not known yet. For
-    the other gateways it lasts longer than their interval, which costs
-    nothing: the coordinator empties the cache before each fetch.
+    Which gateways read the error history is not known yet, so it covers their
+    longer interval.
     """
     return feature_interval(gateway_count, error_history=True)
 
