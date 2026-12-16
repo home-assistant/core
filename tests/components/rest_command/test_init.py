@@ -8,9 +8,11 @@ from unittest.mock import patch
 import aiohttp
 from multidict import CIMultiDict
 import pytest
+from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
+from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components.rest_command import DOMAIN
 from homeassistant.components.rest_command.services import RestCommandService
 from homeassistant.const import (
@@ -18,8 +20,8 @@ from homeassistant.const import (
     CONTENT_TYPE_TEXT_PLAIN,
     HTTP_DIGEST_AUTHENTICATION,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.setup import async_setup_component
 
 from .conftest import TEST_URL, ComponentSetup
@@ -43,6 +45,51 @@ async def test_reload(hass: HomeAssistant, setup_component: ComponentSetup) -> N
         return_value=new_config,
     ):
         await hass.services.async_call(DOMAIN, RestCommandService.RELOAD, blocking=True)
+
+    assert hass.services.has_service(DOMAIN, "new_test")
+    assert not hass.services.has_service(DOMAIN, "get_test")
+
+
+async def test_reload_requires_admin(
+    hass: HomeAssistant,
+    setup_component: ComponentSetup,
+    hass_admin_user: MockUser,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Only administrators may reload REST commands as a user."""
+    await setup_component()
+    user_group = await hass.auth.async_get_group(GROUP_ID_USER)
+    assert user_group is not None
+    user = MockUser(groups=[user_group]).add_to_hass(hass)
+    new_config = {DOMAIN: {"new_test": {"url": "https://example.org", "method": "get"}}}
+
+    aioclient_mock.get(TEST_URL, content=b"success")
+    await hass.services.async_call(
+        DOMAIN, "get_test", context=Context(user_id=user.id), blocking=True
+    )
+    assert len(aioclient_mock.mock_calls) == 1
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=new_config,
+    ):
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN,
+                RestCommandService.RELOAD,
+                context=Context(user_id=user.id),
+                blocking=True,
+            )
+        assert hass.services.has_service(DOMAIN, "get_test")
+        assert not hass.services.has_service(DOMAIN, "new_test")
+
+        await hass.services.async_call(
+            DOMAIN,
+            RestCommandService.RELOAD,
+            context=Context(user_id=hass_admin_user.id),
+            blocking=True,
+        )
 
     assert hass.services.has_service(DOMAIN, "new_test")
     assert not hass.services.has_service(DOMAIN, "get_test")
