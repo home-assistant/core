@@ -290,6 +290,27 @@ async def test_filtvalve_interval_current_option_reads_register(
     assert state.state == "200s"
 
 
+async def test_mapped_register_off_map_option_writes_raw_value(
+    hass: HomeAssistant,
+    mock_config_entry_timers: MockConfigEntry,
+    mock_neopool_client: MagicMock,
+) -> None:
+    """Selecting the fallback option of an off-map value writes the raw value."""
+    mock_neopool_client.async_read_all.return_value = {
+        **MOCK_POOL_DATA,
+        "MBF_PAR_FILTVALVE_INTERVAL": 200,
+    }
+    await setup_integration(hass, mock_config_entry_timers)
+    entity_id = _select_entity_id(
+        hass, mock_config_entry_timers, "mbf_par_filtvalve_interval"
+    )
+    mock_neopool_client.async_set_config_option.reset_mock()
+    await _select_option(hass, entity_id, "200s")
+    mock_neopool_client.async_set_config_option.assert_awaited_once_with(
+        ConfigKind.FILTVALVE_INTERVAL, 200
+    )
+
+
 async def test_filtvalve_mode_select_switches_via_lib_api(
     hass: HomeAssistant,
     mock_config_entry_timers: MockConfigEntry,
