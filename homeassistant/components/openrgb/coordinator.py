@@ -26,40 +26,43 @@ _LOGGER = logging.getLogger(__name__)
 type OpenRGBConfigEntry = ConfigEntry[OpenRGBCoordinator]
 
 
-def stable_location(location: str) -> str:
+def normalize_serial(serial: str | None) -> str:
+    """Return a normalized serial string, or empty string when absent.
+
+    Devices that cannot report a serial may return whitespace padding, and
+    "none" is the placeholder written for a serial the device did not report.
+    """
+    normalized = (serial or "").strip()
+    return "" if normalized == "none" else normalized
+
+
+def stable_location(location: str, index: int = 0) -> str:
     """Return the location with any unstable part replaced.
 
     Some locations hold the path the device is currently reached through, which
     the system reassigns when the device reconnects and on every reboot. A HID or
     USB location is entirely such a path, for example "HID: /dev/hidraw14", so it
-    is replaced with a constant naming the bus. An I2C location is
-    "I2C: <bus>, <address>", where Linux renumbers the bus but the address is
-    fixed, so only the bus is replaced.
-
-    The constants carry an index so that a later change can tell two otherwise
-    identical devices apart as "hid_1" without needing a second migration.
+    is replaced with a bus-prefixed constant carrying an index ("hid_0",
+    "hid_1", ...). An I2C location is "I2C: <bus>, <address>", where Linux
+    renumbers the bus but the address is fixed, so only the bus is replaced
+    ("i2c_0, <address>", "i2c_1, <address>", ...).
 
     OpenRGB applies the same reasoning when matching a saved profile to a live
     controller, ignoring a HID location outright and comparing only the text
     after the last ", " of an I2C one:
     https://gitlab.com/CalcProgrammer1/OpenRGB/-/blob/f03b3472ea6291d005fa72fb628cdf411ebe24cd/ProfileManager.cpp#L1318-1347
 
-    It differs in one way that matters here. OpenRGB ignores a HID location for
-    any device, with or without a serial. A profile match can tolerate being
-    ambiguous, but a unique id cannot: two identical devices that both report no
-    serial would collapse onto one entity and one of them would disappear. This
-    is therefore only ever called for a device that reports a serial, and the
-    location of a device without one is left alone so it stays distinct.
+    When multiple otherwise identical devices report no serial and share the
+    same normalized location, the caller passes a sequential index so each
+    device keeps a distinct unique ID instead of collapsing onto one entity.
     """
     if location.startswith("HID: "):
-        return "hid_0"
+        return f"hid_{index}"
     if location.startswith("USB: "):
-        return "usb_0"
+        return f"usb_{index}"
     if location.startswith("I2C: "):
-        # Two devices can share an address on different buses, but this is only
-        # reached when a serial is present, which already tells them apart
         _, separator, address = location.rpartition(", ")
-        return f"i2c_0, {address}" if separator else location
+        return f"i2c_{index}, {address}" if separator else location
     return location
 
 
@@ -128,8 +131,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     },
                 ) from err
 
-        # Return devices indexed by their key
-        return {self._get_device_key(device): device for device in self.client.devices}
+        # Return devices indexed by their stable key
+        return self._build_device_map(self.client.devices)
 
     def _client_update(self) -> None:
         try:
@@ -140,25 +143,44 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.client.connect()
             self.client.update()
 
-    def _get_device_key(self, device: Device) -> str:
+    def _build_device_map(self, devices: list[Device]) -> dict[str, Device]:
+        """Build a mapping of stable device keys to devices.
+
+        Identical devices that share the same normalized location (for example,
+        multiple serial-less peripherals on HID or I2C) are assigned sequential
+        bus indices so each keeps a distinct unique ID.
+        """
+        seen: dict[tuple[str, str, str, str, str], int] = {}
+        device_map: dict[str, Device] = {}
+
+        for device in devices:
+            serial = normalize_serial(device.metadata.serial)
+            raw_location = device.metadata.location or "none"
+            base_location = stable_location(raw_location)
+
+            group = (
+                device.type.name,
+                device.metadata.vendor or "none",
+                device.metadata.description or "none",
+                serial or "none",
+                base_location,
+            )
+            index = seen.get(group, 0)
+            seen[group] = index + 1
+
+            key = self._get_device_key(device, index=index)
+            device_map[key] = device
+
+        return device_map
+
+    def _get_device_key(self, device: Device, index: int = 0) -> str:
         """Build a stable device key.
 
         Note: the OpenRGB device.id is intentionally not used because it is just
         a positional index that can change when devices are added or removed.
-
-        A device that reports a serial is identified by that serial, so any
-        unstable part of its location is replaced; see stable_location.
         """
-        # Devices that cannot report a serial may return padding instead, and
-        # "none" is the value written for a serial the device did not report, so
-        # it cannot also act as one
-        serial = (device.metadata.serial or "").strip()
-        if serial == "none":
-            serial = ""
-        location = device.metadata.location or "none"
-
-        if serial:
-            location = stable_location(location)
+        serial = normalize_serial(device.metadata.serial)
+        location = stable_location(device.metadata.location or "none", index=index)
 
         parts = (
             self.entry_id,

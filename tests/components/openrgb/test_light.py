@@ -79,7 +79,7 @@ async def test_entities(
                     "ENE",
                     "ENE SMBus Device",
                     "none",
-                    "I2C: PIIX4, address 0x70",
+                    "i2c_0, address 0x70",
                 ]
             ),
         ),
@@ -933,11 +933,11 @@ async def test_duplicate_device_names(
     # entry_id||type||vendor||description||serial||location
     device1_key = (
         f"{mock_config_entry.entry_id}||DRAM||ENE||"
-        "ENE SMBus Device||none||I2C: PIIX4, address 0x71"
+        "ENE SMBus Device||none||i2c_0, address 0x71"
     )
     device2_key = (
         f"{mock_config_entry.entry_id}||DRAM||ENE||"
-        "ENE SMBus Device||none||I2C: PIIX4, address 0x72"
+        "ENE SMBus Device||none||i2c_0, address 0x72"
     )
 
     # Verify devices exist with correct names (suffix based on device.id position)
@@ -955,3 +955,47 @@ async def test_duplicate_device_names(
     # device2 has higher device.id, so it gets suffix "2"
     assert device1_entry.name == "ENE DRAM 1"
     assert device2_entry.name == "ENE DRAM 2"
+
+
+@pytest.mark.parametrize(
+    ("raw_serial", "expected_serial"),
+    [
+        ("", None),
+        ("     ", None),
+        ("none", None),
+        ("  ABC123  ", "ABC123"),
+    ],
+)
+async def test_device_info_sanitizes_serial_number(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    raw_serial: str,
+    expected_serial: str | None,
+) -> None:
+    """Test that empty, whitespace, and placeholder serials normalize to None."""
+    device = copy.deepcopy(mock_openrgb_device)
+    device.metadata.serial = raw_serial
+    mock_openrgb_client.devices = [device]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device_key = UID_SEPARATOR.join(
+        [
+            mock_config_entry.entry_id,
+            "DRAM",
+            "ENE",
+            "ENE SMBus Device",
+            expected_serial or "none",
+            "i2c_0, address 0x70",
+        ]
+    )
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, device_key), mock_config_entry.entry_id
+    )
+    assert device_entry
+    assert device_entry.serial_number == expected_serial
