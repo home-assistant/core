@@ -51,6 +51,25 @@ async def _get_forecast(
 
 
 @pytest.mark.usefixtures("mock_get_forecasts_coord")
+@pytest.mark.parametrize("forecast_fixture", ["forecast.json"])
+@pytest.mark.parametrize(
+    "forecast_type",
+    ["daily", "twice_daily", "hourly"],
+)
+@pytest.mark.freeze_time("2026-01-25T15:30:00+01:00")
+async def test_forecast_service(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    mock_config_entry: MockConfigEntry,
+    forecast_type: str,
+) -> None:
+    """Test multiple forecast."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert await _get_forecast(hass, forecast_type) == snapshot
+
+
+@pytest.mark.usefixtures("mock_get_forecasts_coord")
 @pytest.mark.parametrize("forecast_fixture", ["high_low_temp.json"])
 @pytest.mark.freeze_time("2024-01-21T14:15:00+01:00")
 async def test_daily_forecast_night_low_above_day_high(
