@@ -429,7 +429,7 @@ class HassAuthProvider(AuthProvider):
 
         return (
             self.data.async_get_login(credentials.data["username"]) is not None
-            and self._issued_credentials.get(credentials.id) is credentials
+            and credentials.id in self._issued_credentials
         )
 
     @override

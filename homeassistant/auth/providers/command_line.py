@@ -141,7 +141,7 @@ class CommandLineAuthProvider(AuthProvider):
     @override
     def async_login_exists(self, credentials: Credentials) -> bool:
         """Return if no credentials of the username were removed since issuing these."""
-        return self._issued_credentials.get(credentials.id) is credentials
+        return credentials.id in self._issued_credentials
 
     @override
     async def async_will_remove_credentials(self, credentials: Credentials) -> None:
