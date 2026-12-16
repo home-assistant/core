@@ -4,15 +4,14 @@ import logging
 
 from zwave_js_server.const import CommandClass
 from zwave_js_server.model.driver import Driver
-from zwave_js_server.model.node import Node
 from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
-from .helpers import get_unique_id, get_valueless_base_unique_id
+from .helpers import get_unique_id
 from .models import PlatformZwaveDiscoveryInfo
 
 _LOGGER = logging.getLogger(__name__)
@@ -108,24 +107,6 @@ def async_migrate_discovered_value(
             ent_reg, disc_info.platform, old_unique_id, new_unique_id
         )
     registered_unique_ids.add(new_unique_id)
-
-
-@callback
-def async_migrate_statistics_sensors(
-    hass: HomeAssistant, driver: Driver, node: Node, key_map: dict[str, str]
-) -> None:
-    """Migrate statistics sensors to new unique IDs.
-
-    - Migrate camel case keys in unique IDs to snake keys.
-    """
-    ent_reg = er.async_get(hass)
-    base_unique_id = f"{get_valueless_base_unique_id(driver, node)}.statistics"
-    for new_key, old_key in key_map.items():
-        if new_key == old_key:
-            continue
-        old_unique_id = f"{base_unique_id}_{old_key}"
-        new_unique_id = f"{base_unique_id}_{new_key}"
-        async_migrate_unique_id(ent_reg, Platform.SENSOR, old_unique_id, new_unique_id)
 
 
 @callback
