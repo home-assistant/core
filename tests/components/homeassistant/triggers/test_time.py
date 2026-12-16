@@ -13,13 +13,14 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.homeassistant.triggers import time
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.setup import async_setup_component
@@ -278,7 +279,7 @@ async def test_if_fires_using_multiple_at(
     hass.states.async_set(
         "sensor.next_alarm",
         start_dt.isoformat(),
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
 
     time_that_will_not_match_right_away = start_dt - timedelta(minutes=1)
@@ -537,8 +538,8 @@ async def test_untrack_time_change(hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "automation.test"},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "automation.test"},
         blocking=True,
     )
 
@@ -567,7 +568,7 @@ async def test_if_fires_using_at_sensor(
     hass.states.async_set(
         "sensor.next_alarm",
         trigger_dt.isoformat(),
-        {ATTR_DEVICE_CLASS: device_class},
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
     )
 
     time_that_will_not_match_right_away = trigger_dt - timedelta(minutes=1)
@@ -607,7 +608,7 @@ async def test_if_fires_using_at_sensor(
     hass.states.async_set(
         "sensor.next_alarm",
         trigger_dt.isoformat(),
-        {ATTR_DEVICE_CLASS: device_class},
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
     )
     await hass.async_block_till_done()
 
@@ -624,13 +625,13 @@ async def test_if_fires_using_at_sensor(
         hass.states.async_set(
             "sensor.next_alarm",
             trigger_dt.isoformat(),
-            {ATTR_DEVICE_CLASS: device_class},
+            {EntityStateAttribute.DEVICE_CLASS: device_class},
         )
         await hass.async_block_till_done()
         hass.states.async_set(
             "sensor.next_alarm",
             broken,
-            {ATTR_DEVICE_CLASS: device_class},
+            {EntityStateAttribute.DEVICE_CLASS: device_class},
         )
         await hass.async_block_till_done()
 
@@ -644,7 +645,7 @@ async def test_if_fires_using_at_sensor(
     hass.states.async_set(
         "sensor.next_alarm",
         trigger_dt.isoformat(),
-        {ATTR_DEVICE_CLASS: device_class},
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
     )
     await hass.async_block_till_done()
     hass.states.async_set(
@@ -689,7 +690,7 @@ async def test_if_fires_using_at_sensor_with_offset(
     hass.states.async_set(
         "sensor.next_alarm",
         start_dt.isoformat(),
-        {ATTR_DEVICE_CLASS: device_class},
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
     )
 
     time_that_will_not_match_right_away = trigger_dt - timedelta(minutes=1)
@@ -738,7 +739,7 @@ async def test_if_fires_using_at_sensor_with_offset(
     hass.states.async_set(
         "sensor.next_alarm",
         start_dt.isoformat(),
-        {ATTR_DEVICE_CLASS: device_class},
+        {EntityStateAttribute.DEVICE_CLASS: device_class},
     )
     await hass.async_block_till_done()
 
@@ -766,7 +767,7 @@ async def test_if_fires_using_at_sensor_dict_without_offset(
     hass.states.async_set(
         "sensor.next_alarm",
         trigger_dt.isoformat(),
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
 
     time_that_will_not_match_right_away = trigger_dt - timedelta(minutes=1)

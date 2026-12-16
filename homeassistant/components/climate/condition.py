@@ -19,14 +19,13 @@ from homeassistant.helpers.condition import (
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
+    CONF_HVAC_MODE,
     DOMAIN,
     ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
     HVACAction,
     HVACMode,
 )
-
-CONF_HVAC_MODE = "hvac_mode"
 
 _HVAC_MODE_CONDITION_SCHEMA = ENTITY_STATE_CONDITION_SCHEMA_ANY_ALL.extend(
     {

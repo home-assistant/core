@@ -2,6 +2,7 @@
 
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
+    Generic6KeyCode,
     Generic10KeyB708Code,
     Generic10KeyCode,
     Generic13KeyCode,
@@ -18,6 +19,7 @@ from homeassistant.helpers.entity import Entity
 from .const import DOMAIN, LEDIrDeviceType
 
 CODES: dict[LEDIrDeviceType, type[BaseGenericLEDCode]] = {
+    LEDIrDeviceType.GENERIC_6_KEY: Generic6KeyCode,
     LEDIrDeviceType.GENERIC_10_KEY: Generic10KeyCode,
     LEDIrDeviceType.GENERIC_10_KEY_B708: Generic10KeyB708Code,
     LEDIrDeviceType.GENERIC_13_KEY: Generic13KeyCode,

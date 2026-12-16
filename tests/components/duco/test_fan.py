@@ -9,15 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
-    SERVICE_SET_PRESET_MODE,
     FanService,
     FanServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -52,11 +48,11 @@ async def test_fan_entity_state(
 @pytest.mark.parametrize(
     ("service", "service_data", "expected_duco_state"),
     [
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 0}, "AUTO"),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 33}, "CNT1"),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 66}, "CNT2"),
-        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 100}, "CNT3"),
-        (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: "auto"}, "AUTO"),
+        (FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 0}, "AUTO"),
+        (FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 33}, "CNT1"),
+        (FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 66}, "CNT2"),
+        (FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 100}, "CNT3"),
+        (FanService.SET_PRESET_MODE, {FanServiceArgument.PRESET_MODE: "auto"}, "AUTO"),
     ],
 )
 async def test_fan_set_state(
@@ -70,7 +66,7 @@ async def test_fan_set_state(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: _FAN_ENTITY, **service_data},
+        {TargetKey.ENTITY_ID: _FAN_ENTITY, **service_data},
         blocking=True,
     )
 

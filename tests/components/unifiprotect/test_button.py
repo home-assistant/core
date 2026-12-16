@@ -9,7 +9,7 @@ from uiprotect.data.public_devices import SensorFeatureCapability
 
 from homeassistant.components.unifiprotect.button import SENSOR_BUTTONS
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
-from homeassistant.const import ATTR_ATTRIBUTION, ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -71,7 +71,7 @@ async def test_chime_button(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     with patch.object(ufp.api, api_method, AsyncMock()) as mock_api_method:
         await hass.services.async_call(
@@ -116,7 +116,7 @@ async def test_adopt_button(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     await hass.services.async_call(
         "button", "press", {ATTR_ENTITY_ID: entity_id}, blocking=True

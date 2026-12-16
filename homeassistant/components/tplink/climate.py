@@ -9,11 +9,11 @@ from kasa import Device, Module
 from kasa.smart.modules.temperaturecontrol import ThermostatState
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -123,6 +123,7 @@ class TPLinkClimateEntity(CoordinatedTPLinkModuleEntity, ClimateEntity):
         """Initialize the climate entity."""
         super().__init__(device, coordinator, description, parent=parent)
         self._thermostat_module = device.modules[Module.Thermostat]
+        self._humidity_module = device.modules.get(Module.HumiditySensor)
 
         if target_feature := self._thermostat_module.get_feature("target_temperature"):
             self._attr_min_temp = target_feature.minimum_value
@@ -149,7 +150,7 @@ class TPLinkClimateEntity(CoordinatedTPLinkModuleEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
         await self._thermostat_module.set_target_temperature(
-            float(kwargs[ATTR_TEMPERATURE])
+            float(kwargs[ClimateServiceArgument.TEMPERATURE])
         )
 
     @async_refresh_after
@@ -181,6 +182,8 @@ class TPLinkClimateEntity(CoordinatedTPLinkModuleEntity, ClimateEntity):
         self._attr_native_target_temperature = (
             self._thermostat_module.target_temperature
         )
+        if self._humidity_module:
+            self._attr_current_humidity = self._humidity_module.humidity
 
         self._attr_hvac_mode = (
             HVACMode.HEAT if self._thermostat_module.state else HVACMode.OFF

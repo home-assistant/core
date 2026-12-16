@@ -1,6 +1,8 @@
 """Test the Teslemetry services."""
 
+from copy import deepcopy
 from datetime import time
+from typing import Any
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
@@ -8,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from tesla_fleet_api.exceptions import InvalidResource
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallCommandError,
     PowerwallConnectionError,
@@ -35,10 +38,14 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from . import mock_config_entry, setup_platform
-from .const import COMMAND_ERROR, COMMAND_OK
+from .const import COMMAND_ERROR, COMMAND_OK, METADATA, SITE_INFO
 
 lat = -27.9699373
 lon = 153.3726526
@@ -876,3 +883,319 @@ async def test_dispatch_battery_power_out_of_range(
             blocking=True,
         )
     mock_method.assert_not_called()
+
+
+def _metadata_with_paired(paired: bool | None) -> dict[str, Any]:
+    """Return a copy of the metadata with the energy site paired flag set."""
+    metadata = deepcopy(METADATA)
+    metadata["energy_sites"][str(SITE_ID)]["paired"] = paired
+    return metadata
+
+
+@pytest.mark.parametrize(("service", "data", "method"), LOCAL_BATTERY_SERVICES)
+@pytest.mark.parametrize(
+    ("subentries", "paired", "local_calls", "cloud_calls"),
+    [
+        pytest.param([PAIRED_SITE], False, 1, 0, id="local_only"),
+        pytest.param([], True, 0, 1, id="paired_only"),
+        pytest.param([PAIRED_SITE], True, 1, 0, id="local_and_paired"),
+    ],
+)
+async def test_battery_services_signed_command_available(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    service: str,
+    data: dict[str, int],
+    method: str,
+    subentries: list[ConfigSubentryData],
+    paired: bool,
+    local_calls: int,
+    cloud_calls: int,
+) -> None:
+    """Test the battery services send when the site is local or paired with Teslemetry."""
+    with patch(
+        "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+        return_value=_metadata_with_paired(paired),
+    ):
+        entry = await _setup_site(hass, subentries)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+
+    with (
+        patch(
+            f"tesla_fleet_api.tesla.powerwall.PowerwallClient.{method}"
+        ) as mock_local,
+        patch(
+            f"tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.{method}",
+            return_value=COMMAND_OK,
+        ) as mock_cloud,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {CommonServiceArgument.DEVICE_ID: device.id, **data},
+            blocking=True,
+        )
+    assert mock_local.await_count == local_calls
+    assert mock_cloud.await_count == cloud_calls
+
+
+@pytest.mark.parametrize(("service", "data", "method"), LOCAL_BATTERY_SERVICES)
+@pytest.mark.parametrize(
+    "paired", [pytest.param(False, id="not_paired"), pytest.param(None, id="unknown")]
+)
+async def test_battery_services_refused_without_pairing(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    service: str,
+    data: dict[str, int],
+    method: str,
+    paired: bool | None,
+) -> None:
+    """Test the battery services refuse a site neither local nor paired with Teslemetry."""
+    with patch(
+        "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+        return_value=_metadata_with_paired(paired),
+    ):
+        entry = await _setup_site(hass, [])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+
+    with (
+        patch(
+            f"tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.{method}"
+        ) as mock_cloud,
+        pytest.raises(ServiceValidationError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {CommonServiceArgument.DEVICE_ID: device.id, **data},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "energy_site_not_paired"
+    assert str(exc_info.value) == (
+        "Teslemetry is not paired with the Powerwall system for Energy Site, "
+        "pair it in the Teslemetry console, or set up local control if its "
+        "Powerwall gateway runs firmware older than 27.2"
+    )
+    mock_cloud.assert_not_called()
+
+
+def _site_info_with_version(version: str | None) -> dict[str, Any]:
+    """Return a copy of the site info with the gateway firmware version set."""
+    site_info = deepcopy(SITE_INFO)
+    site_info["response"]["version"] = version
+    return site_info
+
+
+@pytest.mark.parametrize(("service", "data", "method"), LOCAL_BATTERY_SERVICES)
+@pytest.mark.parametrize(
+    ("version", "subentries", "local_calls", "cloud_calls"),
+    [
+        pytest.param("27.1.9 abcdef12", [PAIRED_SITE], 1, 0, id="before_27_2_local"),
+        pytest.param("27.1.9 abcdef12", [], 0, 1, id="before_27_2_cloud"),
+        pytest.param("27.2.0 ce38fd36", [PAIRED_SITE], 0, 1, id="27_2_local"),
+        pytest.param("27.2.0 ce38fd36", [], 0, 1, id="27_2_cloud"),
+        pytest.param(None, [PAIRED_SITE], 0, 1, id="unknown_local"),
+    ],
+)
+async def test_battery_services_route_by_firmware(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    service: str,
+    data: dict[str, int],
+    method: str,
+    version: str | None,
+    subentries: list[ConfigSubentryData],
+    local_calls: int,
+    cloud_calls: int,
+) -> None:
+    """Test firmware 27.2 and later sends battery commands through the cloud."""
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+            return_value=_metadata_with_paired(True),
+        ),
+        patch(
+            "tesla_fleet_api.tesla.energysite.EnergySite.site_info",
+            return_value=_site_info_with_version(version),
+        ),
+    ):
+        entry = await _setup_site(hass, subentries)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+
+    with (
+        patch(
+            f"tesla_fleet_api.tesla.powerwall.PowerwallClient.{method}"
+        ) as mock_local,
+        patch(
+            f"tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.{method}",
+            return_value=COMMAND_OK,
+        ) as mock_cloud,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {CommonServiceArgument.DEVICE_ID: device.id, **data},
+            blocking=True,
+        )
+    assert mock_local.await_count == local_calls
+    assert mock_cloud.await_count == cloud_calls
+
+
+@pytest.mark.parametrize(("service", "data", "method"), LOCAL_BATTERY_SERVICES)
+async def test_battery_services_27_2_local_needs_cloud_pairing(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    service: str,
+    data: dict[str, int],
+    method: str,
+) -> None:
+    """Test local pairing alone cannot send battery commands on firmware 27.2."""
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.Teslemetry.metadata",
+            return_value=_metadata_with_paired(False),
+        ),
+        patch(
+            "tesla_fleet_api.tesla.energysite.EnergySite.site_info",
+            return_value=_site_info_with_version("27.2.0 ce38fd36"),
+        ),
+    ):
+        entry = await _setup_site(hass, [PAIRED_SITE])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+
+    with (
+        patch(
+            f"tesla_fleet_api.tesla.powerwall.PowerwallClient.{method}"
+        ) as mock_local,
+        pytest.raises(ServiceValidationError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {CommonServiceArgument.DEVICE_ID: device.id, **data},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "energy_site_not_paired"
+    mock_local.assert_not_called()
+
+
+@pytest.mark.parametrize(("service", "data", "method"), LOCAL_BATTERY_SERVICES)
+async def test_battery_services_remote_services_disabled(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    service: str,
+    data: dict[str, int],
+    method: str,
+) -> None:
+    """Test a Remote Services refusal raises a repair that clears on success."""
+    with patch(
+        "tesla_fleet_api.tesla.energysite.EnergySite.site_info",
+        return_value=_site_info_with_version("27.2.0 ce38fd36"),
+    ):
+        entry = await _setup_site(hass, [PAIRED_SITE])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+    issue_id = f"remote_services_disabled_{entry.entry_id}_{SITE_ID}"
+
+    with (
+        patch(
+            f"tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.{method}",
+            side_effect=InvalidResource(
+                {
+                    "response": None,
+                    "error": "energy_remote_access_disabled",
+                    "error_description": (
+                        "The Powerwall refused this command because Remote "
+                        "Services is off. Turn on Remote Services for this "
+                        "energy site in the Tesla app, then try again."
+                    ),
+                }
+            ),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {CommonServiceArgument.DEVICE_ID: device.id, **data},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "remote_services_disabled"
+    assert str(exc_info.value) == (
+        "The Powerwall system for Energy Site refused the command because "
+        "Remote Services is off, turn on Remote Services for Energy Site in "
+        "the Tesla app and try again"
+    )
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue
+    assert issue.translation_key == "remote_services_disabled"
+    assert issue.is_persistent
+    assert issue.translation_placeholders == {"site": "Energy Site"}
+
+    with patch(
+        f"tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.{method}",
+        return_value=COMMAND_OK,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {CommonServiceArgument.DEVICE_ID: device.id, **data},
+            blocking=True,
+        )
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_battery_services_other_invalid_resource(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test a cloud refusal for another reason raises no Remote Services repair."""
+    entry = await _setup_site(hass, [])
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, str(SITE_ID)), entry.entry_id
+    )
+    assert device
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.dispatch_battery_power",
+            side_effect=InvalidResource(
+                {"response": None, "error": "energy_signed_command_fault"}
+            ),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            TeslemetryService.DISPATCH_BATTERY_POWER,
+            {
+                CommonServiceArgument.DEVICE_ID: device.id,
+                TeslemetryServiceArgument.POWER: 5000,
+                TeslemetryServiceArgument.DURATION: 1800,
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "command_exception"
+    assert (
+        issue_registry.async_get_issue(
+            DOMAIN, f"remote_services_disabled_{entry.entry_id}_{SITE_ID}"
+        )
+        is None
+    )
