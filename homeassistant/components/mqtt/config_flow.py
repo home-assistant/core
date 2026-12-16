@@ -425,12 +425,7 @@ from .const import (
     TRANSPORT_WEBSOCKETS,
     VALUES_ON_COMMAND_TYPE,
 )
-from .models import (
-    DATA_MQTT_SOCKET_FALLBACK,
-    MqttAvailabilityData,
-    MqttDeviceData,
-    MqttSubentryData,
-)
+from .models import DATA_MQTT, MqttAvailabilityData, MqttDeviceData, MqttSubentryData
 from .util import (
     async_create_certificate_temp_files,
     async_hassio_socket_available,
@@ -4320,7 +4315,8 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             new_entry_data = {**reauth_entry.data, **substituted_used_data}
             test_data = (
                 new_entry_data | {CONF_USE_UNIX_SOCKET: False}
-                if self.hass.data.get(DATA_MQTT_SOCKET_FALLBACK)
+                if (mqtt_data := self.hass.data.get(DATA_MQTT))
+                and mqtt_data.socket_fallback
                 else new_entry_data
             )
             try:

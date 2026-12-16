@@ -79,7 +79,6 @@ from .explorer import websocket_explorer_details, websocket_explorer_structure
 from .models import (
     DATA_MQTT,
     DATA_MQTT_AVAILABLE,
-    DATA_MQTT_SOCKET_FALLBACK,
     MqttCommandTemplate,
     MqttData,
     MqttValueTemplate,
@@ -235,8 +234,9 @@ async def _async_config_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -
 
     Causes for this is config entry options changing.
     """
-    if hass.data.get(DATA_MQTT_SOCKET_FALLBACK) != dict(entry.data):
-        hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
+    mqtt_data = hass.data[DATA_MQTT]
+    if mqtt_data.socket_fallback != dict(entry.data):
+        mqtt_data.socket_fallback = None
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
@@ -320,7 +320,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Set up the MQTT client."""
         # Fetch configuration
         conf = dict(entry.data | entry.options)
-        if hass.data.get(DATA_MQTT_SOCKET_FALLBACK):
+        if (
+            existing_data := hass.data.get(DATA_MQTT)
+        ) and existing_data.socket_fallback:
             conf[CONF_USE_UNIX_SOCKET] = False
         hass_config = await conf_util.async_hass_config_yaml(hass)
         mqtt_yaml = CONFIG_SCHEMA(hass_config).get(DOMAIN, [])
@@ -489,7 +491,8 @@ async def async_remove_config_entry_device(
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Clear the unix socket fallback when the config entry is removed."""
-    hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
+    if (mqtt_data := hass.data.get(DATA_MQTT)) is not None:
+        mqtt_data.socket_fallback = None
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

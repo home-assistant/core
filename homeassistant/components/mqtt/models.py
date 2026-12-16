@@ -627,6 +627,8 @@ class MqttData:
     subscriptions_to_restore: set[Subscription] = field(default_factory=set)
     tags: dict[str | None, dict[str, MQTTTagScanner]] = field(default_factory=dict)
     subscription_id_generator: SubscriptionID = field(default_factory=SubscriptionID)
+    # Entry data at the time the unix socket was replaced by the network
+    socket_fallback: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -687,4 +689,3 @@ class MqttSubentryData(TypedDict, total=False):
 
 DATA_MQTT: HassKey[MqttData] = HassKey("mqtt")
 DATA_MQTT_AVAILABLE: HassKey[asyncio.Future[bool]] = HassKey("mqtt_client_available")
-DATA_MQTT_SOCKET_FALLBACK: HassKey[dict[str, Any]] = HassKey("mqtt_socket_fallback")

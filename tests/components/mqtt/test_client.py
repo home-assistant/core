@@ -43,7 +43,6 @@ from homeassistant.components.mqtt.const import (
 )
 from homeassistant.components.mqtt.models import (
     DATA_MQTT,
-    DATA_MQTT_SOCKET_FALLBACK,
     MessageCallbackType,
     ReceiveMessage,
 )
@@ -2984,7 +2983,7 @@ async def test_unix_socket_fallback_to_network(
     ):
         await _async_lose_connection(hass, setup_with_birth_msg_client_mock)
 
-    assert (DATA_MQTT_SOCKET_FALLBACK in hass.data) is fallback_active
+    assert (hass.data[DATA_MQTT].socket_fallback is not None) is fallback_active
     assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is not (
         fallback_active
     )
@@ -3008,7 +3007,7 @@ async def test_unix_socket_no_fallback_without_broker(
         await _async_lose_connection(hass, setup_with_birth_msg_client_mock)
 
     mock_try_connection.assert_not_called()
-    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+    assert hass.data[DATA_MQTT].socket_fallback is None
 
 
 @pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
@@ -3059,7 +3058,7 @@ async def test_unix_socket_restored_after_fallback(
             hass, utcnow() + timedelta(seconds=RECONNECT_INTERVAL_SECONDS * 3)
         )
         await hass.async_block_till_done()
-    assert (DATA_MQTT_SOCKET_FALLBACK not in hass.data) is restored
+    assert (hass.data[DATA_MQTT].socket_fallback is None) is restored
     assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is restored
     assert ("The MQTT unix socket is available again" in caplog.text) is restored
 
@@ -3099,7 +3098,7 @@ async def test_unix_socket_fallback_network_probe_error(
         await hass.async_block_till_done()
 
     mock_try_connection.assert_called()
-    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+    assert hass.data[DATA_MQTT].socket_fallback is None
     assert mqtt_client_mock.reconnect.call_count > reconnects
 
 
@@ -3112,7 +3111,7 @@ async def test_unix_socket_restore_probe_uses_other_client_id(
 ) -> None:
     """Test the restore probe does not evict the active client."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = dict(entry.data)
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
     await hass.config_entries.async_reload(entry.entry_id)
 
     with (
@@ -3139,14 +3138,14 @@ async def test_unix_socket_fallback_kept_on_unrelated_update(
 ) -> None:
     """Test the fallback stays when no connection setting is changed."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = dict(entry.data)
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
 
     hass.config_entries.async_update_entry(
         entry, options=entry.options | {CONF_DISCOVERY: False}
     )
     await hass.async_block_till_done()
 
-    assert hass.data[DATA_MQTT_SOCKET_FALLBACK] == dict(entry.data)
+    assert hass.data[DATA_MQTT].socket_fallback == dict(entry.data)
     assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is False
 
 
@@ -3159,14 +3158,14 @@ async def test_unix_socket_fallback_cleared_on_removed_setting(
 ) -> None:
     """Test the fallback is reset when a setting is removed from the entry."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = dict(entry.data)
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
 
     hass.config_entries.async_update_entry(
         entry, data={k: v for k, v in entry.data.items() if k != CONF_CLIENT_ID}
     )
     await hass.async_block_till_done()
 
-    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+    assert hass.data[DATA_MQTT].socket_fallback is None
 
 
 @pytest.mark.parametrize("mqtt_config_entry_data", [SOCKET_ENTRY_DATA])
@@ -3176,14 +3175,14 @@ async def test_unix_socket_fallback_cleared_on_entry_update(
 ) -> None:
     """Test the fallback is reset when the entry is updated."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = dict(entry.data)
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
 
     hass.config_entries.async_update_entry(
         entry, data=entry.data | {CONF_USERNAME: "new-user"}
     )
     await hass.async_block_till_done()
 
-    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+    assert hass.data[DATA_MQTT].socket_fallback is None
     assert hass.data[DATA_MQTT].client.conf[CONF_USE_UNIX_SOCKET] is True
 
 
@@ -3193,11 +3192,11 @@ async def test_unix_socket_fallback_cleared_on_entry_removal(
 ) -> None:
     """Test the fallback is reset when the entry is removed."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = dict(entry.data)
+    hass.data[DATA_MQTT].socket_fallback = dict(entry.data)
 
     await hass.config_entries.async_remove(entry.entry_id)
 
-    assert DATA_MQTT_SOCKET_FALLBACK not in hass.data
+    assert hass.data[DATA_MQTT].socket_fallback is None
 
 
 @pytest.mark.parametrize(
@@ -3224,7 +3223,7 @@ async def test_unix_socket_unavailable_issue_removed_on_socket_connect(
 ) -> None:
     """Test the issue is only kept during a temporary network fallback."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = fallback_state
+    hass.data[DATA_MQTT].socket_fallback = fallback_state
     ir.async_create_issue(
         hass,
         DOMAIN,

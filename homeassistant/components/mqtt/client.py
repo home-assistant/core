@@ -88,7 +88,6 @@ from .const import (
 )
 from .models import (
     DATA_MQTT,
-    DATA_MQTT_SOCKET_FALLBACK,
     LAST_PAYLOAD_JSON,
     MessageCallbackType,
     MqttData,
@@ -797,7 +796,7 @@ class MQTT:
         result: int | None = None
         self._available_future = client_available
         self._should_reconnect = True
-        if self.hass.data.get(DATA_MQTT_SOCKET_FALLBACK):
+        if self._mqtt_data.socket_fallback:
             self.config_entry.async_create_background_task(
                 self.hass, self._async_restore_unix_socket(), "mqtt unix socket restore"
             )
@@ -881,7 +880,7 @@ class MQTT:
             "connection to %s",
             self.conf[CONF_BROKER],
         )
-        self.hass.data[DATA_MQTT_SOCKET_FALLBACK] = dict(self.config_entry.data)
+        self._mqtt_data.socket_fallback = dict(self.config_entry.data)
         async_create_unix_socket_unavailable_issue(
             self.hass, self.config_entry, discovery
         )
@@ -900,7 +899,7 @@ class MQTT:
                 _LOGGER.info(
                     "The MQTT unix socket is available again, switching back to it"
                 )
-                self.hass.data.pop(DATA_MQTT_SOCKET_FALLBACK, None)
+                self._mqtt_data.socket_fallback = None
                 self.hass.config_entries.async_schedule_reload(
                     self.config_entry.entry_id
                 )
@@ -1320,7 +1319,7 @@ class MQTT:
             return
 
         ir.async_delete_issue(self.hass, DOMAIN, UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID)
-        if not self.hass.data.get(DATA_MQTT_SOCKET_FALLBACK):
+        if not self._mqtt_data.socket_fallback:
             ir.async_delete_issue(self.hass, DOMAIN, ISSUE_UNIX_SOCKET_UNAVAILABLE)
         self.connected = True
         async_dispatcher_send(self.hass, MQTT_CONNECTION_STATE, True)

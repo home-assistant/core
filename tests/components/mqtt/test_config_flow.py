@@ -90,7 +90,7 @@ from homeassistant.components.mqtt.const import (
     CONF_USE_UNIX_SOCKET,
     DOMAIN,
 )
-from homeassistant.components.mqtt.models import DATA_MQTT_SOCKET_FALLBACK
+from homeassistant.components.mqtt.models import DATA_MQTT
 from homeassistant.components.mqtt.util import learn_more_url
 from homeassistant.config_entries import (
     ConfigEntryState,
@@ -7039,7 +7039,7 @@ async def test_reauth_probe_transport_during_socket_fallback(
     )
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-    hass.data[DATA_MQTT_SOCKET_FALLBACK] = fallback_state
+    hass.data[DATA_MQTT].socket_fallback = fallback_state
 
     result = await config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(
