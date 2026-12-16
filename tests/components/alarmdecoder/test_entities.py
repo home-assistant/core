@@ -1,8 +1,7 @@
 """Test AlarmDecoder entities with more than one config entry."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from types import SimpleNamespace
-from typing import Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,37 +15,28 @@ from homeassistant.components.alarmdecoder.const import (
     PROTOCOL_SOCKET,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PORT, CONF_PROTOCOL, STATE_OFF, STATE_ON
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PORT,
+    CONF_PROTOCOL,
+    STATE_OFF,
+    STATE_ON,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from . import make_controller
 
 SERIAL = "ffffffff"
 
 
-class Handlers(list):
-    """Stand-in for an alarmdecoder event: `+=` adds a handler."""
-
-    def __iadd__(self, handler: Callable[..., None]) -> Self:
-        """Add a handler."""
-        self.append(handler)
-        return self
-
-
 def _make_controller() -> MagicMock:
     """Return a connected controller that reports the shared serial."""
-    controller = MagicMock()
+    controller = make_controller()
     controller.is_init = AsyncMock(return_value=True)
     controller.serial_number = SERIAL
     controller.version_number = "V2.2a.8.8"
-    for event in (
-        "on_message",
-        "on_rfx_message",
-        "on_zone_fault",
-        "on_zone_restore",
-        "on_close",
-        "on_expander_message",
-    ):
-        setattr(controller, event, Handlers())
     return controller
 
 
@@ -107,7 +97,7 @@ def _panel_message(text: str) -> SimpleNamespace:
 
 
 def _entity_id(
-    entity_registry: er.EntityRegistry, platform: str, unique_id: str
+    entity_registry: er.EntityRegistry, platform: Platform, unique_id: str
 ) -> str:
     """Return the entity ID registered for a unique ID."""
     entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
@@ -160,18 +150,18 @@ async def test_messages_reach_only_their_entry(
 
     def ids(entry: MockConfigEntry) -> tuple[str, str]:
         return (
-            _entity_id(entity_registry, "sensor", f"{entry.entry_id}-display"),
-            _entity_id(entity_registry, "binary_sensor", f"{entry.entry_id}-zone-1"),
+            _entity_id(entity_registry, Platform.SENSOR, f"{entry.entry_id}-display"),
+            _entity_id(
+                entity_registry, Platform.BINARY_SENSOR, f"{entry.entry_id}-zone-1"
+            ),
         )
 
     first_display, first_zone = ids(first)
     second_display, second_zone = ids(second)
 
     controller = controllers["first"]
-    for handler in controller.on_message:
-        handler(controller, _panel_message("FIRST READY"))
-    for handler in controller.on_zone_fault:
-        handler(controller, 1)
+    controller.on_message.fire(controller, message=_panel_message("FIRST READY"))
+    controller.on_zone_fault.fire(controller, zone=1)
     await hass.async_block_till_done()
 
     assert hass.states.get(first_display).state == "FIRST READY"
@@ -191,32 +181,32 @@ async def test_migrate_unique_ids(
     device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id, identifiers={(DOMAIN, SERIAL)}
     )
-    old = {
-        "alarm_control_panel": f"{SERIAL}-panel",
-        "sensor": f"{SERIAL}-display",
-        "binary_sensor": f"{SERIAL}-zone-1",
-    }
-    entity_ids = {
-        platform: entity_registry.async_get_or_create(
+    old = [
+        (Platform.ALARM_CONTROL_PANEL, f"{SERIAL}-panel"),
+        (Platform.SENSOR, f"{SERIAL}-display"),
+        (Platform.BINARY_SENSOR, f"{SERIAL}-zone-1"),
+        # The options flow accepts negative zone numbers.
+        (Platform.BINARY_SENSOR, f"{SERIAL}-zone--1"),
+    ]
+    entity_ids = [
+        entity_registry.async_get_or_create(
             platform,
             DOMAIN,
             unique_id,
             config_entry=entry,
             device_id=device.id,
-            suggested_object_id=f"kept_{platform}",
+            suggested_object_id=f"kept_{unique_id}",
         ).entity_id
-        for platform, unique_id in old.items()
-    }
+        for platform, unique_id in old
+    ]
 
     await _async_setup(hass, entry)
 
     assert entry.minor_version == 2
-    for platform, unique_id in old.items():
+    for (platform, unique_id), entity_id in zip(old, entity_ids, strict=True):
         new_unique_id = unique_id.replace(SERIAL, entry.entry_id)
-        assert (
-            _entity_id(entity_registry, platform, new_unique_id) == entity_ids[platform]
-        )
-        assert entity_registry.async_get(entity_ids[platform]).device_id == device.id
+        assert _entity_id(entity_registry, platform, new_unique_id) == entity_id
+        assert entity_registry.async_get(entity_id).device_id == device.id
 
 
 async def test_migrate_shared_device(
@@ -234,7 +224,7 @@ async def test_migrate_shared_device(
         config_entry_id=second.entry_id, identifiers={(DOMAIN, SERIAL)}
     )
     first_panel = entity_registry.async_get_or_create(
-        "alarm_control_panel",
+        Platform.ALARM_CONTROL_PANEL,
         DOMAIN,
         f"{SERIAL}-panel",
         config_entry=first,
@@ -244,7 +234,9 @@ async def test_migrate_shared_device(
     await _async_setup(hass, first, second)
 
     assert (
-        _entity_id(entity_registry, "alarm_control_panel", f"{first.entry_id}-panel")
+        _entity_id(
+            entity_registry, Platform.ALARM_CONTROL_PANEL, f"{first.entry_id}-panel"
+        )
         == first_panel
     )
     for entry in (first, second):
@@ -254,7 +246,7 @@ async def test_migrate_shared_device(
         assert own_device is not None
         panel = entity_registry.async_get(
             _entity_id(
-                entity_registry, "alarm_control_panel", f"{entry.entry_id}-panel"
+                entity_registry, Platform.ALARM_CONTROL_PANEL, f"{entry.entry_id}-panel"
             )
         )
         assert panel.device_id == own_device.id

@@ -20,7 +20,6 @@ from .const import (
     DEFAULT_ARM_OPTIONS,
     OPTIONS_ARM,
     SIGNAL_PANEL_MESSAGE,
-    entry_signal,
 )
 from .entity import AlarmDecoderEntity
 
@@ -72,7 +71,7 @@ class AlarmDecoderAlarmPanel(AlarmDecoderEntity, AlarmControlPanelEntity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                entry_signal(SIGNAL_PANEL_MESSAGE, self._entry_id),
+                SIGNAL_PANEL_MESSAGE.format(self._entry_id),
                 self._message_callback,
             )
         )

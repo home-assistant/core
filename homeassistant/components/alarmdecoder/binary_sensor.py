@@ -23,7 +23,6 @@ from .const import (
     SIGNAL_RFX_MESSAGE,
     SIGNAL_ZONE_FAULT,
     SIGNAL_ZONE_RESTORE,
-    entry_signal,
 )
 from .entity import AlarmDecoderEntity
 
@@ -110,17 +109,37 @@ class AlarmDecoderBinarySensor(AlarmDecoderEntity, BinarySensorEntity):
     @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
-        for signal, target in (
-            (SIGNAL_ZONE_FAULT, self._fault_callback),
-            (SIGNAL_ZONE_RESTORE, self._restore_callback),
-            (SIGNAL_RFX_MESSAGE, self._rfx_message_callback),
-            (SIGNAL_REL_MESSAGE, self._rel_message_callback),
-        ):
-            self.async_on_remove(
-                async_dispatcher_connect(
-                    self.hass, entry_signal(signal, self._entry_id), target
-                )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_ZONE_FAULT.format(self._entry_id),
+                self._fault_callback,
             )
+        )
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_ZONE_RESTORE.format(self._entry_id),
+                self._restore_callback,
+            )
+        )
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_RFX_MESSAGE.format(self._entry_id),
+                self._rfx_message_callback,
+            )
+        )
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_REL_MESSAGE.format(self._entry_id),
+                self._rel_message_callback,
+            )
+        )
 
     def _fault_callback(self, zone):
         """Update the zone's state, if needed."""

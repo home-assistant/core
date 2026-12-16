@@ -1,9 +1,8 @@
 """Test the AlarmDecoder integration setup."""
 
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 import threading
-from typing import Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from alarmdecoder.util import CommError, NoDeviceError
@@ -19,6 +18,8 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import HomeAssistant
+
+from . import make_controller
 
 
 @pytest.fixture
@@ -36,28 +37,10 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
     return entry
 
 
-class Handlers(list):
-    """Stand-in for an alarmdecoder event: `+=` adds a handler."""
-
-    def __iadd__(self, handler: Callable[..., None]) -> Self:
-        """Add a handler."""
-        self.append(handler)
-        return self
-
-
 def _make_controller() -> MagicMock:
     """Return a controller mock that never answers the version request."""
-    controller = MagicMock()
+    controller = make_controller()
     controller.is_init = AsyncMock(side_effect=asyncio.Event().wait)
-    for event in (
-        "on_message",
-        "on_rfx_message",
-        "on_zone_fault",
-        "on_zone_restore",
-        "on_close",
-        "on_expander_message",
-    ):
-        setattr(controller, event, Handlers())
     return controller
 
 

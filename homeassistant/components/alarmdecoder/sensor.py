@@ -8,7 +8,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AlarmDecoderConfigEntry
-from .const import SIGNAL_PANEL_MESSAGE, entry_signal
+from .const import SIGNAL_PANEL_MESSAGE
 from .entity import AlarmDecoderEntity
 
 
@@ -41,7 +41,7 @@ class AlarmDecoderSensor(AlarmDecoderEntity, SensorEntity):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                entry_signal(SIGNAL_PANEL_MESSAGE, self._entry_id),
+                SIGNAL_PANEL_MESSAGE.format(self._entry_id),
                 self._message_callback,
             )
         )

@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
-import re
 import threading
 from typing import Any
 
@@ -25,6 +24,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import dispatcher_send
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.signal_type import SignalTypeFormat
 
 from .const import (
     CONF_DEVICE_BAUD,
@@ -37,7 +37,6 @@ from .const import (
     SIGNAL_RFX_MESSAGE,
     SIGNAL_ZONE_FAULT,
     SIGNAL_ZONE_RESTORE,
-    entry_signal,
 )
 from .services import async_setup_services
 
@@ -72,19 +71,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-# Unique IDs before 1.2 began with the serial number the device reports, which
-# isn't unique: some compatible interfaces all report ffffffff.
-_LEGACY_UNIQUE_ID = re.compile(r"^.+-(?P<key>panel|display|zone-\d+)$")
-
-
 def _forwarder(
-    hass: HomeAssistant, entry: AlarmDecoderConfigEntry, signal: str
-) -> Callable[[Any, Any], None]:
-    """Return an event handler that passes its data on to the entry's entities."""
-    signal = entry_signal(signal, entry.entry_id)
+    hass: HomeAssistant, entry: AlarmDecoderConfigEntry, signal: SignalTypeFormat[Any]
+) -> Callable[..., None]:
+    """Return an event handler that passes its data on to the entry's entities.
 
-    def forward(sender: Any, payload: Any) -> None:
-        dispatcher_send(hass, signal, payload)
+    The library calls handlers with one keyword argument: message= or zone=.
+    """
+    entry_signal = signal.format(entry.entry_id)
+
+    def forward(sender: Any, **kwargs: Any) -> None:
+        (payload,) = kwargs.values()
+        dispatcher_send(hass, entry_signal, payload)
 
     return forward
 
@@ -106,12 +104,16 @@ async def _async_migrate_unique_ids(
 
     @callback
     def migrate_unique_id(entity: er.RegistryEntry) -> dict[str, str] | None:
-        """Return the new unique ID of an entity with a serial-based one."""
-        if entity.unique_id.startswith(f"{entry.entry_id}-") or not (
-            match := _LEGACY_UNIQUE_ID.match(entity.unique_id)
-        ):
+        """Swap the serial prefix of a unique ID for the config entry ID.
+
+        Before minor version 2, unique IDs began with the serial number the
+        interface reports, which isn't unique: some compatible interfaces all
+        report ffffffff. Neither serials nor entry IDs contain a dash.
+        """
+        prefix, _, key = entity.unique_id.partition("-")
+        if not key or prefix == entry.entry_id:
             return None
-        new_unique_id = f"{entry.entry_id}-{match['key']}"
+        new_unique_id = f"{entry.entry_id}-{key}"
         if entity_registry.async_get_entity_id(entity.domain, DOMAIN, new_unique_id):
             return None
         return {"new_unique_id": new_unique_id}
