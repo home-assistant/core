@@ -8,11 +8,11 @@ from matter_server.client.models import device_types
 from matter_server.common.models import EventType, MatterNodeEvent
 
 from homeassistant.components.event import (
-    ATTR_PRESS_COUNT,
     ButtonEventType,
     EventDeviceClass,
     EventEntity,
     EventEntityDescription,
+    EventEntityStateAttribute,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
@@ -179,7 +179,7 @@ class MatterButtonEventEntity(MatterEventEntityBase):
                     event_type = ButtonEventType.SINGLE_PRESS
                 else:
                     event_type = ButtonEventType.MULTI_PRESS
-                    event_data[ATTR_PRESS_COUNT] = presses
+                    event_data[EventEntityStateAttribute.PRESS_COUNT] = presses
             case _:
                 # MultiPressOngoing is not mapped, the result of
                 # a multi-press sequence is reported by MultiPressComplete
@@ -197,7 +197,7 @@ class MatterButtonEventEntity(MatterEventEntityBase):
 class MatterEventEntity(MatterEventEntityBase):
     """Legacy Matter Event entity, replaced by MatterButtonEventEntity.
 
-    Deprecated and disabled by default in HA 2026.12, remove in 2027.6.
+    Deprecated and disabled by default in HA 2027.1, remove in 2027.7.
     Rotary endpoints don't get the replacement, so it stays enabled
     there until a dedicated rotary event entity replaces it.
     """
@@ -299,7 +299,7 @@ DISCOVERY_SCHEMAS = [
             key="GenericSwitch",
             device_class=EventDeviceClass.BUTTON,
             translation_key="button_deprecated",
-            # Deprecated and disabled by default in HA 2026.12, remove in 2027.6,
+            # Deprecated and disabled by default in HA 2027.1, remove in 2027.7,
             # except on rotary endpoints (see MatterEventEntity)
             entity_registry_enabled_default=False,
         ),

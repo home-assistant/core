@@ -9,7 +9,6 @@ import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.event import (
-    ATTR_PRESS_COUNT,
     EventEntityCapabilityAttribute,
     EventEntityStateAttribute,
 )
@@ -229,7 +228,7 @@ async def test_generic_switch_multi_node(
     )
     state = hass.states.get("event.mock_generic_switch_button_1")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press"
-    assert state.attributes[ATTR_PRESS_COUNT] == 3
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 3
 
     # a MultiPressComplete event with a single press is a single_press
     await trigger_switch_event(
@@ -237,7 +236,7 @@ async def test_generic_switch_multi_node(
     )
     state = hass.states.get("event.mock_generic_switch_button_1")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "single_press"
-    assert ATTR_PRESS_COUNT not in state.attributes
+    assert EventEntityStateAttribute.PRESS_COUNT not in state.attributes
     last_changed = state.last_changed
 
     # a MultiPressComplete event for an aborted sequence is ignored
@@ -350,7 +349,7 @@ async def test_action_switch_node(
     )
     state = hass.states.get("event.mock_action_switch_button")
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press"
-    assert state.attributes[ATTR_PRESS_COUNT] == 4
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 4
 
 
 @pytest.mark.parametrize("node_fixture", ["ikea_scroll_wheel"])
@@ -408,4 +407,4 @@ async def test_scroll_wheel_rotary_endpoints(
     )
     state = hass.states.get(entity_id)
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "multi_press"
-    assert state.attributes[ATTR_PRESS_COUNT] == 3
+    assert state.attributes[EventEntityStateAttribute.PRESS_COUNT] == 3
