@@ -875,7 +875,7 @@ class MQTT:
             return
         if not can_connect:
             return
-        _LOGGER.warning(
+        _LOGGER.info(
             "The MQTT unix socket is not available, falling back to the network "
             "connection to %s",
             self.conf[CONF_BROKER],
