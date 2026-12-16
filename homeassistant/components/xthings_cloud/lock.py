@@ -61,13 +61,11 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
     async def _async_send_command(self, *, lock: bool) -> None:
         """Send a lock or unlock command and show the transition."""
         # A command for the state the lock is already in is not reported back,
-        # so only show a transition when the state will change. Either way the
-        # latest command replaces any earlier transition.
-        if self.is_locked is not lock:
+        # so only show a transition when the state will change. While an earlier
+        # command is still unreported, the lock will report both, so the latest
+        # command replaces the earlier transition.
+        if self.is_locked is not lock or self.is_locking or self.is_unlocking:
             self._start_transition(lock=lock)
-        elif self.is_locking or self.is_unlocking:
-            self._end_transition()
-            self.async_write_ha_state()
         transition = self._transition
         try:
             if lock:

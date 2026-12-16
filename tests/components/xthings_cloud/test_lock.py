@@ -247,8 +247,9 @@ async def test_lock_before_unlock_reported(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_api_client: AsyncMock,
+    mock_websocket: AsyncMock,
 ) -> None:
-    """Test a lock sent before an unlock is reported ends the unlocking."""
+    """Test a lock sent before an unlock is reported shows locking until reported."""
     with patch("homeassistant.components.xthings_cloud.PLATFORMS", [Platform.LOCK]):
         await setup_integration(hass, mock_config_entry)
 
@@ -259,6 +260,18 @@ async def test_lock_before_unlock_reported(
             {TargetKey.ENTITY_ID: "lock.front_door_lock"},
             blocking=True,
         )
+    assert hass.states.get("lock.front_door_lock").state == LockState.LOCKING
+
+    mock_websocket.call_args[1]["on_device_status"](
+        "dev_lock_001", {"locked": False, "jammed": False}
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.front_door_lock").state == LockState.LOCKING
+
+    mock_websocket.call_args[1]["on_device_status"](
+        "dev_lock_001", {"locked": True, "jammed": False}
+    )
+    await hass.async_block_till_done()
     assert hass.states.get("lock.front_door_lock").state == LockState.LOCKED
 
 
