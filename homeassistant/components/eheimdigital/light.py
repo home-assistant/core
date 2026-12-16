@@ -7,12 +7,11 @@ from eheimdigital.device import EheimDigitalDevice
 from eheimdigital.types import LightMode
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -92,12 +91,18 @@ class EheimDigitalClassicLEDControlLight(
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        if ATTR_EFFECT in kwargs:
-            await self._device.set_light_mode(EFFECT_TO_LIGHT_MODE[kwargs[ATTR_EFFECT]])
+        if LightServiceArgument.EFFECT in kwargs:
+            await self._device.set_light_mode(
+                EFFECT_TO_LIGHT_MODE[kwargs[LightServiceArgument.EFFECT]]
+            )
             return
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._device.turn_on(
-                int(brightness_to_value(BRIGHTNESS_SCALE, kwargs[ATTR_BRIGHTNESS])),
+                int(
+                    brightness_to_value(
+                        BRIGHTNESS_SCALE, kwargs[LightServiceArgument.BRIGHTNESS]
+                    )
+                ),
                 self._channel,
             )
 

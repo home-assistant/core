@@ -4,15 +4,18 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import override
 
-from sofar_modbus.modern.device import SofarInverter
+from modbus_connection import ModbusError
+from sofar_modbus import SofarInverter
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
-from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EntityCategory, Platform
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import SofarConfigEntry
-from .entity import SofarEntity, SofarEntityDescription
+from .entity import SofarEntity, SofarEntityDescription, async_remove_unserved_entities
 
 PARALLEL_UPDATES = 1
 
@@ -53,12 +56,29 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Sofar button platform."""
+    async_remove_unserved_entities(hass, entry, Platform.BUTTON, BUTTON_DESCRIPTIONS)
     runtime_data = entry.runtime_data
-    device = runtime_data.readings.device
-    async_add_entities(
-        SofarButton(runtime_data, description)
-        for description in BUTTON_DESCRIPTIONS
-        if description.supported_fn(device)
+    added: set[str] = set()
+
+    @callback
+    def _async_add_supported() -> None:
+        """Add a button the first time the inverter's type supports it."""
+        new = [
+            description
+            for description in BUTTON_DESCRIPTIONS
+            if description.key not in added
+            and description.supported_fn(runtime_data.readings.device)
+        ]
+        if not new:
+            return
+        added.update(description.key for description in new)
+        async_add_entities(
+            SofarButton(runtime_data, description) for description in new
+        )
+
+    _async_add_supported()
+    entry.async_on_unload(
+        runtime_data.readings.async_add_listener(_async_add_supported)
     )
 
 
@@ -70,6 +90,12 @@ class SofarButton(SofarEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Press the button."""
-        await self.entity_description.press_fn(self.coordinator.device)
+        try:
+            await self.entity_description.press_fn(self.coordinator.device)
+        except ModbusError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+            ) from err
         if self.entity_description.refresh_after:
             await self.coordinator.async_request_refresh()

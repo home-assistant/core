@@ -53,6 +53,7 @@ from aioesphomeapi import (
 from aioesphomeapi.model import ButtonInfo, SerialProxyIdentity
 from aioesphomeapi.model_conversions import STATE_TYPE_TO_INFO_TYPE
 from bleak_esphome.backend.device import ESPHomeBluetoothDevice
+from typing_extensions import Sentinel as sentinel
 
 from homeassistant import config_entries
 from homeassistant.components import usb
@@ -87,7 +88,7 @@ COMPONENT_TYPE_TO_STATE_TYPE: Final[dict[str, type[EntityState]]] = {
     for state_type, component_type in STATE_TYPE_TO_COMPONENT_TYPE.items()
 }
 
-_SENTINEL = object()
+_SENTINEL = sentinel("_SENTINEL")
 SAVE_DELAY = 120
 _LOGGER = logging.getLogger(__name__)
 
@@ -220,8 +221,6 @@ class RuntimeEntryData:
     _storage_contents: StoreData | None = None
     _pending_storage: Callable[[], StoreData] | None = None
     _cleaned_up: bool = False
-    assist_pipeline_update_callbacks: list[CALLBACK_TYPE] = field(default_factory=list)
-    assist_pipeline_state: bool = False
     entity_info_callbacks: dict[
         type[EntityInfo], list[Callable[[list[EntityInfo]], None]]
     ] = field(default_factory=dict)
@@ -281,21 +280,6 @@ class RuntimeEntryData:
         callbacks = self.entity_info_key_updated_callbacks.setdefault(callback_key, [])
         callbacks.append(callback_)
         return partial(callbacks.remove, callback_)
-
-    @callback
-    def async_set_assist_pipeline_state(self, state: bool) -> None:
-        """Set the assist pipeline state."""
-        self.assist_pipeline_state = state
-        for update_callback in self.assist_pipeline_update_callbacks:
-            update_callback()
-
-    @callback
-    def async_subscribe_assist_pipeline_update(
-        self, update_callback: CALLBACK_TYPE
-    ) -> CALLBACK_TYPE:
-        """Subscribe to assist pipeline updates."""
-        self.assist_pipeline_update_callbacks.append(update_callback)
-        return partial(self.assist_pipeline_update_callbacks.remove, update_callback)
 
     @callback
     def async_remove_entities(

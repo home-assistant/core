@@ -4,7 +4,6 @@ from copy import deepcopy
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from aiopowerwall import PowerwallConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -13,24 +12,30 @@ from pytest_homeassistant.common import (
     mock_restore_cache_with_extra_data,
 )
 from syrupy.assertion import SnapshotAssertion
+from tesla_fleet_api.tesla.powerwall import PowerwallConnectionError
 from teslemetry_stream import Signal
 from teslemetry_stream.const import EnergyHistoryTotals
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
-from homeassistant.components.teslemetry.const import DOMAIN, ENERGY_HISTORY_FIELDS
+from homeassistant.components.teslemetry.const import (
+    DOMAIN,
+    ENERGY_HISTORY_FIELDS,
+    STREAM_DISCONNECT_GRACE,
+)
 from homeassistant.components.teslemetry.coordinator import (
     LOCAL_COMPONENTS_INTERVAL,
+    LOCAL_STATUS_INTERVAL,
     VEHICLE_INTERVAL,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     EntityCategory,
     Platform,
 )
@@ -51,6 +56,7 @@ from .const import (
     LIVE_STATUS,
     METADATA,
     POWERWALL_COMPONENTS,
+    POWERWALL_STATUS,
     PRODUCTS,
     SITE_INFO,
     VEHICLE_DATA_ALT,
@@ -59,6 +65,7 @@ from .const import (
 # VIN used across the Teslemetry test fixtures.
 VEHICLE_VIN = "LRW3F7EK4NC700000"
 
+AC_CHARGING_ENERGY_IN_ENTITY = "sensor.test_ac_charging_energy_in"
 CHARGE_ENERGY_ADDED_ENTITY = "sensor.test_charge_energy_added"
 CHARGER_POWER_ENTITY = "sensor.test_charger_power"
 ENERGY_HISTORY_ENTITY = "sensor.energy_site_battery_discharged"
@@ -178,6 +185,34 @@ async def test_energy_percentage_charged_requires_battery(
     assert (state and state.state) == expected
 
 
+@pytest.mark.parametrize(
+    ("grid_services_enabled", "expected"),
+    [
+        pytest.param(True, "0.0", id="grid_services"),
+        pytest.param(False, None, id="no_grid_services"),
+    ],
+)
+async def test_energy_grid_services_power_requires_grid_services(
+    hass: HomeAssistant,
+    mock_live_status: AsyncMock,
+    mock_site_info: AsyncMock,
+    grid_services_enabled: bool,
+    expected: str | None,
+) -> None:
+    """The grid services power sensor is created for enrolled sites even when Tesla omits it outside an event."""
+    live_status = deepcopy(LIVE_STATUS)
+    del live_status["response"]["grid_services_power"]
+    mock_live_status.side_effect = lambda: deepcopy(live_status)
+    site_info = deepcopy(SITE_INFO)
+    site_info["response"]["components"]["grid_services_enabled"] = grid_services_enabled
+    mock_site_info.side_effect = lambda: deepcopy(site_info)
+
+    await setup_platform(hass, [Platform.SENSOR])
+
+    state = hass.states.get("sensor.energy_site_grid_services_power")
+    assert (state and state.state) == expected
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_sensors(
     hass: HomeAssistant,
@@ -239,6 +274,7 @@ async def test_sensors_streaming(
                 Signal.DETAILED_CHARGE_STATE: "DetailedChargeStateCharging",
                 Signal.BATTERY_LEVEL: 90,
                 Signal.DC_CHARGING_ENERGY_IN: 10,
+                Signal.AC_CHARGING_ENERGY_IN: 10.543,
                 Signal.AC_CHARGING_POWER: 2,
                 Signal.CHARGING_CABLE_TYPE: None,
                 Signal.TIME_TO_FULL_CHARGE: 0.166666667,
@@ -287,6 +323,7 @@ async def test_sensors_streaming(
     assert hass.states.get("sensor.test_battery_level").state == "90"
     assert hass.states.get(CHARGE_ENERGY_ADDED_ENTITY).state == "10"
     assert hass.states.get(CHARGER_POWER_ENTITY).state == "2"
+    assert hass.states.get(AC_CHARGING_ENERGY_IN_ENTITY).state == "10.543"
     assert hass.states.get("sensor.test_charge_cable").state == "unknown"
     assert hass.states.get("sensor.test_time_to_full_charge").state == "unknown"
     assert hass.states.get("sensor.test_time_to_arrival").state == "unknown"
@@ -317,6 +354,7 @@ async def test_sensors_streaming(
     assert [
         entity_registry.async_get(entity_id)
         for entity_id in (
+            AC_CHARGING_ENERGY_IN_ENTITY,
             "sensor.test_lifetime_energy_gained_regen",
             "sensor.test_miles_since_reset",
             "sensor.test_self_driving_miles_since_reset",
@@ -327,6 +365,7 @@ async def test_sensors_streaming(
 @pytest.mark.parametrize(
     "entity_id",
     [
+        pytest.param(AC_CHARGING_ENERGY_IN_ENTITY, id="ac_charging_energy_in"),
         pytest.param(
             "sensor.test_lifetime_energy_gained_regen",
             id="lifetime_energy_gained_regen",
@@ -345,7 +384,7 @@ async def test_new_streaming_sensors_disabled_by_default(
     mock_add_listener: AsyncMock,
     entity_id: str,
 ) -> None:
-    """Test the new firmware-2025.44 streaming sensors are disabled-by-default diagnostics."""
+    """Test the newer streaming sensors are disabled-by-default diagnostics."""
 
     # miles_since_reset and self_driving_miles_since_reset are HW4-only fields.
     mock_metadata.return_value = _metadata_with_driver_assist("TeslaAP4")
@@ -1237,6 +1276,7 @@ async def test_energy_history_time_zone_fallback(
 async def test_energy_history_update_entity_service(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
     mock_add_connection_listener: MagicMock,
     mock_energy_totals_stream: MagicMock,
     mock_wall_connector_totals_stream: MagicMock,
@@ -1256,12 +1296,14 @@ async def test_energy_history_update_entity_service(
     mock_wall_connector_totals_stream.send()
     await hass.async_block_till_done()
     mock_add_connection_listener.send(connected)
-    await hass.async_block_till_done()
+    freezer.tick(STREAM_DISCONNECT_GRACE)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -1272,6 +1314,7 @@ async def test_energy_history_update_entity_service(
 
 async def test_energy_history_unavailable_while_stream_disconnected(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_add_connection_listener: MagicMock,
     mock_energy_totals_stream: MagicMock,
 ) -> None:
@@ -1283,7 +1326,9 @@ async def test_energy_history_unavailable_while_stream_disconnected(
     assert hass.states.get(ENERGY_HISTORY_ENTITY).state == "0.036"
 
     mock_add_connection_listener.send(False)
-    await hass.async_block_till_done()
+    freezer.tick(STREAM_DISCONNECT_GRACE)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(ENERGY_HISTORY_ENTITY).state == STATE_UNAVAILABLE
 
     mock_energy_totals_stream.send(is_cache=True)
@@ -1427,6 +1472,7 @@ async def test_wall_connector_totals_stream_updates(
 
 async def test_wall_connector_totals_unavailable_while_stream_disconnected(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_add_connection_listener: MagicMock,
     mock_wall_connector_totals_stream: MagicMock,
 ) -> None:
@@ -1438,7 +1484,9 @@ async def test_wall_connector_totals_unavailable_while_stream_disconnected(
     assert hass.states.get(WALL_CONNECTOR_ENERGY_ENTITY).state == "7.25"
 
     mock_add_connection_listener.send(False)
-    await hass.async_block_till_done()
+    freezer.tick(STREAM_DISCONNECT_GRACE)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get(WALL_CONNECTOR_ENERGY_ENTITY).state == STATE_UNAVAILABLE
 
     mock_wall_connector_totals_stream.send(is_cache=True)
@@ -1577,3 +1625,166 @@ async def test_local_sensors_poll_failure(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNKNOWN
+
+
+LOCAL_STATUS_KEYS = ("conductor_power", "solar_rgm_power")
+
+
+def _local_status_entity_ids(entity_registry: er.EntityRegistry) -> dict[str, str]:
+    """Return the entity ids of the local status sensors by key."""
+    return {
+        key: entity_id
+        for key in LOCAL_STATUS_KEYS
+        if (
+            entity_id := entity_registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, f"{SITE_ID}-{key}"
+            )
+        )
+    }
+
+
+def _without_meter(location: str) -> dict[str, Any]:
+    """Return the gateway status without a meter aggregate location."""
+    data = deepcopy(POWERWALL_STATUS)
+    data["control"]["meterAggregates"] = [
+        meter
+        for meter in data["control"]["meterAggregates"]
+        if meter["location"] != location
+    ]
+    return data
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_local_status_sensors(
+    hass: HomeAssistant,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a paired energy site creates the local status sensors."""
+    await setup_paired_platform(hass, [Platform.SENSOR])
+
+    entity_ids = _local_status_entity_ids(entity_registry)
+    assert entity_ids.keys() == set(LOCAL_STATUS_KEYS)
+    for entity_id in entity_ids.values():
+        assert entity_registry.async_get(entity_id) == snapshot(
+            name=f"{entity_id}-entry"
+        )
+        assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
+
+
+async def test_local_status_sensors_disabled_by_default(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the local status sensors are disabled by default."""
+    await setup_paired_platform(hass, [Platform.SENSOR])
+
+    entity_ids = _local_status_entity_ids(entity_registry)
+    assert entity_ids.keys() == set(LOCAL_STATUS_KEYS)
+    for entity_id in entity_ids.values():
+        assert (entry := entity_registry.async_get(entity_id))
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+async def test_local_status_sensors_unpaired(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_powerwall_status: AsyncMock,
+) -> None:
+    """Test an energy site without local pairing creates no local sensors."""
+    await setup_platform(hass, [Platform.SENSOR])
+
+    mock_powerwall_status.assert_not_called()
+    assert not _local_status_entity_ids(entity_registry)
+
+
+@pytest.mark.parametrize(
+    ("location", "missing"),
+    [
+        pytest.param("SOLAR_RGM", "solar_rgm_power", id="solar_rgm"),
+        pytest.param("CONDUCTOR", "conductor_power", id="conductor"),
+    ],
+)
+async def test_local_status_sensors_missing_signal(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_powerwall_status: AsyncMock,
+    location: str,
+    missing: str,
+) -> None:
+    """Test a meter absent from the first refresh skips its sensor."""
+    mock_powerwall_status.side_effect = None
+    mock_powerwall_status.return_value = _without_meter(location)
+
+    await setup_paired_platform(hass, [Platform.SENSOR])
+
+    assert _local_status_entity_ids(entity_registry).keys() == set(
+        LOCAL_STATUS_KEYS
+    ) - {missing}
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_local_status_sensors_first_refresh_failure(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_powerwall_status: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensors from a failed first local refresh recover without a reload."""
+    mock_powerwall_status.side_effect = PowerwallConnectionError("offline")
+
+    entry = await setup_paired_platform(hass, [Platform.SENSOR])
+
+    assert entry.state is ConfigEntryState.LOADED
+    entity_ids = _local_status_entity_ids(entity_registry)
+    assert entity_ids.keys() == set(LOCAL_STATUS_KEYS)
+    for entity_id in entity_ids.values():
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNAVAILABLE
+
+    mock_powerwall_status.side_effect = None
+    mock_powerwall_status.return_value = POWERWALL_STATUS
+    freezer.tick(LOCAL_STATUS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_ids["solar_rgm_power"]))
+    assert state.state == "2.84"
+    assert (state := hass.states.get(entity_ids["conductor_power"]))
+    assert state.state == "0.0"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_local_status_sensors_poll_failure(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_powerwall_status: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed local poll makes the sensors unavailable until it recovers."""
+    await setup_paired_platform(hass, [Platform.SENSOR])
+    entity_ids = _local_status_entity_ids(entity_registry)
+    assert entity_ids.keys() == set(LOCAL_STATUS_KEYS)
+    entity_id = entity_ids["solar_rgm_power"]
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "2.84"
+
+    mock_powerwall_status.side_effect = PowerwallConnectionError("offline")
+    freezer.tick(LOCAL_STATUS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for entity_id in entity_ids.values():
+        assert (state := hass.states.get(entity_id))
+        assert state.state == STATE_UNAVAILABLE
+
+    status = deepcopy(POWERWALL_STATUS)
+    status["control"]["meterAggregates"][4]["realPowerW"] = 1500
+    mock_powerwall_status.side_effect = None
+    mock_powerwall_status.return_value = status
+    freezer.tick(LOCAL_STATUS_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_ids["solar_rgm_power"]))
+    assert state.state == "1.5"

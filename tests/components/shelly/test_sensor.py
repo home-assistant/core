@@ -17,25 +17,22 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.sensor import (
-    ATTR_OPTIONS,
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.components.shelly.const import DOMAIN, UPDATE_PERIOD_MULTIPLIER
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
@@ -48,7 +45,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.device_registry import DeviceRegistry
-from homeassistant.helpers.entity_registry import EntityRegistry
+from homeassistant.helpers.entity_registry import EntityRegistry, RegistryEntryDisabler
 from homeassistant.setup import async_setup_component
 
 from . import (
@@ -143,7 +140,7 @@ async def test_block_sensor_em3(
     monkeypatch.setattr(mock_block_device, "blocks", blocks)
     await init_integration(hass, 1, model=MODEL_EM3)
 
-    assert hass.states.get(f"{SENSOR_DOMAIN}.grid_l1_power")
+    assert hass.states.get(f"{SENSOR_DOMAIN}.test_name_grid_l1_power")
     assert hass.states.get(f"{SENSOR_DOMAIN}.test_name_phase_b_power")
     assert hass.states.get(f"{SENSOR_DOMAIN}.test_name_phase_c_power")
 
@@ -160,7 +157,10 @@ async def test_energy_sensor(
     # 1234567.89 Wmin / 60 / 1000 = 20.5761315 kWh
     assert state.state == "20.5761315"
     # suggested unit is KWh
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-relay_0-energy"
@@ -184,7 +184,7 @@ async def test_power_factory_unit_migration(
     assert (state := hass.states.get(entity_id))
     # Value of 0.98 is converted to 98.0%
     assert state.state == "98.0"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-emeter_0-powerFactor"
@@ -199,7 +199,7 @@ async def test_power_factory_without_unit_migration(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "0.98"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-emeter_0-powerFactor"
@@ -284,8 +284,14 @@ async def test_block_restored_sleeping_sensor(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "20.4"
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TEMPERATURE
+    )
 
     # Make device online
     monkeypatch.setattr(mock_block_device, "initialized", True)
@@ -565,6 +571,76 @@ async def test_rpc_rssi_sensor_removal(
     assert state.state == "-63"
 
 
+async def test_rpc_wifi_bssid_sensor(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC Wi-Fi BSSID sensor."""
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:01"
+    )
+    entity_id = register_entity(
+        hass, SENSOR_DOMAIN, "test_name_wi_fi_bssid", "wifi-bssid"
+    )
+    await init_integration(hass, 2)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "aa:bb:cc:dd:ee:01"
+
+    # Device roamed to another access point
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:02"
+    )
+    await mock_polling_rpc_update(hass, freezer)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "aa:bb:cc:dd:ee:02"
+
+    # Wi-Fi disconnected, the device drops bssid from its status
+    new_status = deepcopy(mock_rpc_device.status)
+    del new_status["wifi"]["bssid"]
+    monkeypatch.setattr(mock_rpc_device, "status", new_status)
+    await mock_polling_rpc_update(hass, freezer)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNKNOWN
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == "123456789ABC-wifi-bssid"
+
+
+async def test_rpc_wifi_bssid_sensor_disabled_by_default(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC Wi-Fi BSSID sensor is disabled by default."""
+    entity_id = f"{SENSOR_DOMAIN}.test_name_wi_fi_bssid"
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "wifi", "bssid", "aa:bb:cc:dd:ee:01"
+    )
+    await init_integration(hass, 2)
+
+    assert hass.states.get(entity_id) is None
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.disabled_by is RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_rpc_wifi_bssid_sensor_not_reported(
+    hass: HomeAssistant, mock_rpc_device: Mock
+) -> None:
+    """Test no RPC Wi-Fi BSSID sensor if the firmware does not report bssid."""
+    await init_integration(hass, 2)
+
+    assert hass.states.get(f"{SENSOR_DOMAIN}.test_name_signal_strength")
+    assert hass.states.get(f"{SENSOR_DOMAIN}.test_name_wi_fi_bssid") is None
+
+
 async def test_rpc_illuminance_sensor(
     hass: HomeAssistant, mock_rpc_device: Mock, entity_registry: EntityRegistry
 ) -> None:
@@ -683,6 +759,38 @@ async def test_rpc_sleeping_sensor_with_channel_name(
     assert state.state == "23.4"
 
 
+async def test_rpc_restored_sleeping_sensor_legacy_id(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    device_registry: DeviceRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC restored sensor with a unique ID from a merged description."""
+    entry = await init_integration(hass, 2, sleep_period=1000, skip_setup=True)
+    device = register_device(device_registry, entry)
+    entity_id = register_entity(
+        hass,
+        SENSOR_DOMAIN,
+        "test_name_pm1_0_power",
+        "pm1:0-power_pm1",
+        entry,
+        device_id=device.id,
+    )
+    extra_data = {"native_value": "12.5", "native_unit_of_measurement": "W"}
+
+    mock_restore_cache_with_extra_data(hass, ((State(entity_id, ""), extra_data),))
+    type(mock_rpc_device).shelly = PropertyMock(side_effect=NotInitialized())
+    type(mock_rpc_device).config = PropertyMock(side_effect=NotInitialized())
+    type(mock_rpc_device).status = PropertyMock(side_effect=NotInitialized())
+    monkeypatch.setattr(mock_rpc_device, "initialized", False)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "12.5"
+
+
 async def test_rpc_restored_sleeping_sensor(
     hass: HomeAssistant,
     mock_rpc_device: Mock,
@@ -784,7 +892,10 @@ async def test_rpc_sleeping_last_seen_sensor(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.TIMESTAMP
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-sys-last_seen"
@@ -892,6 +1003,42 @@ async def test_rpc_restored_sleeping_last_seen_sensor(
     assert state.state == "2026-10-08T10:00:00+00:00"
 
 
+async def test_rpc_restored_sleeping_device_adds_new_sensor(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    device_registry: DeviceRegistry,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a sensor missing from the registry is added once a restored device wakes."""
+    entry = await init_integration(hass, 2, sleep_period=1000, skip_setup=True)
+    device = register_device(device_registry, entry)
+    register_entity(
+        hass,
+        SENSOR_DOMAIN,
+        "test_name_temperature",
+        "temperature:0-temperature_tc",
+        entry,
+        device_id=device.id,
+    )
+    entity_id = f"{SENSOR_DOMAIN}.test_name_last_seen"
+    monkeypatch.setitem(mock_rpc_device.status["sys"], "wakeup_period", 1000)
+    monkeypatch.setattr(mock_rpc_device, "initialized", False)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Entities can only be restored from the registry while the device sleeps
+    assert hass.states.get(entity_id) is None
+
+    monkeypatch.setattr(mock_rpc_device, "initialized", True)
+    mock_rpc_device.mock_initialized()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id)
+    assert entity_registry.async_get(entity_id)
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_rpc_energy_meter_1_sensors(
     hass: HomeAssistant, entity_registry: EntityRegistry, mock_rpc_device: Mock
@@ -952,8 +1099,8 @@ async def test_rpc_sleeping_update_entity_service(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -1000,8 +1147,8 @@ async def test_block_sleeping_update_entity_service(
 
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        service_data={ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        service_data={CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -1051,7 +1198,9 @@ async def test_rpc_analog_input_sensors(
     entity_id = f"{SENSOR_DOMAIN}.test_name_input_1_analog_value"
     assert (state := hass.states.get(entity_id))
     assert state.state == "8.9"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-input:1-analoginput_xpercent"
@@ -1121,8 +1270,11 @@ async def test_rpc_pulse_counter_sensors(
     entity_id = f"{SENSOR_DOMAIN}.test_name_gas_pulse_counter"
     assert (state := hass.states.get(entity_id))
     assert state.state == "56174"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "pulse"
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.TOTAL
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "pulse"
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.TOTAL
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-input:2-pulse_counter"
@@ -1130,7 +1282,9 @@ async def test_rpc_pulse_counter_sensors(
     entity_id = f"{SENSOR_DOMAIN}.test_name_gas_pulse_counter_value"
     assert (state := hass.states.get(entity_id))
     assert state.state == "561.74"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-input:2-counter_value"
@@ -1200,8 +1354,14 @@ async def test_rpc_pulse_counter_frequency_sensors(
     entity_id = f"{SENSOR_DOMAIN}.test_name_gas_pulse_counter_frequency"
     assert (state := hass.states.get(entity_id))
     assert state.state == "208.0"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfFrequency.HERTZ
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfFrequency.HERTZ
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.MEASUREMENT
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-input:2-counter_frequency"
@@ -1209,7 +1369,9 @@ async def test_rpc_pulse_counter_frequency_sensors(
     entity_id = f"{SENSOR_DOMAIN}.test_name_gas_pulse_counter_frequency_value"
     assert (state := hass.states.get(entity_id))
     assert state.state == "6.11"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-input:2-counter_frequency_value"
@@ -1477,7 +1639,9 @@ async def test_rpc_device_virtual_number_sensor(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "34.5"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == expected_unit
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == expected_unit
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-number:203-number_generic"
@@ -1511,7 +1675,7 @@ async def test_rpc_device_virtual_number_sensor_no_unit(
 
     assert (state := hass.states.get("sensor.test_name_virtual_number_sensor"))
     assert state.state == "34.5"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
 
 @pytest.mark.usefixtures("disable_async_remove_shelly_rpc_entities")
@@ -1616,8 +1780,15 @@ async def test_rpc_device_virtual_enum_sensor(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == expected_state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENUM
-    assert state.attributes.get(ATTR_OPTIONS) == ["Title 1", "two", "three"]
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.ENUM
+    )
+    assert state.attributes.get(SensorEntityCapabilityAttribute.OPTIONS) == [
+        "Title 1",
+        "two",
+        "three",
+    ]
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-enum:203-enum_generic"
@@ -1725,7 +1896,10 @@ async def test_rpc_rgbw_sensors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "12.2"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.WATT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfPower.WATT
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == f"123456789ABC-{light_type}:0-power_{light_type}"
@@ -1734,7 +1908,10 @@ async def test_rpc_rgbw_sensors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "0.045141"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == f"123456789ABC-{light_type}:0-energy_{light_type}"
@@ -1744,7 +1921,8 @@ async def test_rpc_rgbw_sensors(
     assert (state := hass.states.get(entity_id))
     assert state.state == "0.23"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfElectricCurrent.AMPERE
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfElectricCurrent.AMPERE
     )
 
     assert (entry := entity_registry.async_get(entity_id))
@@ -1755,7 +1933,8 @@ async def test_rpc_rgbw_sensors(
     assert (state := hass.states.get(entity_id))
     assert state.state == "12.4"
     assert (
-        state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfElectricPotential.VOLT
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfElectricPotential.VOLT
     )
 
     assert (entry := entity_registry.async_get(entity_id))
@@ -1765,7 +1944,10 @@ async def test_rpc_rgbw_sensors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "54.3"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfTemperature.CELSIUS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfTemperature.CELSIUS
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == f"123456789ABC-{light_type}:0-temperature_{light_type}"
@@ -1818,7 +2000,7 @@ async def test_rpc_voltmeter_value(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "12.34"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "ppm"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "ppm"
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-voltmeter:100-voltmeter_value"
@@ -1873,8 +2055,11 @@ async def test_rpc_device_virtual_number_sensor_with_device_class(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "34"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.HUMIDITY
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == PERCENTAGE
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.HUMIDITY
+    )
 
 
 async def test_rpc_object_role_sensor(
@@ -1900,8 +2085,14 @@ async def test_rpc_object_role_sensor(
 
     assert (state := hass.states.get("sensor.test_name_water_consumption"))
     assert state.state == "5.4"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfVolume.CUBIC_METERS
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfVolume.CUBIC_METERS
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.WATER
+    )
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -1957,6 +2148,98 @@ async def test_rpc_switch_no_energy_returned_sensor(
 
     assert hass.states.get("sensor.test_name_test_switch_0_energy_returned") is None
     assert hass.states.get("sensor.test_name_test_switch_0_energy_consumed") is None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_rpc_switch_counters_sensors(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test usage counters sensors for switch component."""
+    status = {
+        "sys": {},
+        "switch:0": {
+            "id": 0,
+            "output": True,
+            "counts": {
+                "on_time": 7200,
+                "on_time_rst_ts": 1654512115,
+                "switch_on": 10,
+                "switch_on_rst_ts": 1654513510,
+                "on_above_thr": 5400,
+                "on_above_thr_rst_ts": 1654514611,
+            },
+        },
+    }
+    monkeypatch.setattr(mock_rpc_device, "status", status)
+    await init_integration(hass, 4)
+
+    for entity in (
+        "total_runtime",
+        "switching_cycles",
+        "runtime_above_power_threshold",
+    ):
+        entity_id = f"{SENSOR_DOMAIN}.test_name_test_switch_0_{entity}"
+
+        state = hass.states.get(entity_id)
+        assert state == snapshot(name=f"{entity_id}-state")
+
+        entry = entity_registry.async_get(entity_id)
+        assert entry == snapshot(name=f"{entity_id}-entry")
+
+    mutate_rpc_device_status(
+        monkeypatch,
+        mock_rpc_device,
+        "switch:0",
+        "counts",
+        {"on_time": 0, "switch_on": 0, "on_above_thr": 0},
+    )
+    mock_rpc_device.mock_update()
+
+    assert (
+        state := hass.states.get(
+            f"{SENSOR_DOMAIN}.test_name_test_switch_0_total_runtime"
+        )
+    )
+    assert state.state == "0.0"
+
+
+@pytest.mark.parametrize(
+    ("switch_status", "missing_entities"),
+    [
+        pytest.param(
+            {"id": 0, "output": True},
+            ("total_runtime", "switching_cycles", "runtime_above_power_threshold"),
+            id="counts_disabled",
+        ),
+        pytest.param(
+            {"id": 0, "output": True, "counts": {"on_time": 7200, "switch_on": 10}},
+            ("runtime_above_power_threshold",),
+            id="no_power_threshold_counter",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_rpc_switch_no_counters_sensors(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    switch_status: dict[str, Any],
+    missing_entities: tuple[str, ...],
+) -> None:
+    """Test switch component without some or all usage counters."""
+    monkeypatch.setattr(
+        mock_rpc_device, "status", {"sys": {}, "switch:0": switch_status}
+    )
+    await init_integration(hass, 4)
+
+    for entity in missing_entities:
+        assert (
+            hass.states.get(f"{SENSOR_DOMAIN}.test_name_test_switch_0_{entity}") is None
+        )
 
 
 async def test_rpc_shelly_ev_sensors(
@@ -2079,7 +2362,9 @@ async def test_block_friendly_name_sleeping_sensor(
     assert (state := hass.states.get(entity.entity_id))
 
     # New name, the word "temperature" starts with a capital letter
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Test name Temperature"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test name Temperature"
+    )
 
     # Make device online
     monkeypatch.setattr(mock_block_device, "initialized", True)
@@ -2087,7 +2372,9 @@ async def test_block_friendly_name_sleeping_sensor(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert (state := hass.states.get(entity.entity_id))
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Test name Temperature"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "Test name Temperature"
+    )
 
 
 async def test_rpc_presence_component(
@@ -2352,7 +2639,10 @@ async def test_rpc_rgbcct_sensors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "12.2"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.WATT
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfPower.WATT
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-rgbcct:0-power_rgbcct"
@@ -2363,12 +2653,45 @@ async def test_rpc_rgbcct_sensors(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "0.045141"
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-rgbcct:0-energy_rgbcct"
     assert entry.name is None
     assert entry.translation_key is None  # entity with device class and no channel name
+
+
+async def test_rpc_fan_energy_sensor(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test energy sensor for fan component."""
+    config = deepcopy(mock_rpc_device.config)
+    config["fan:0"] = {"id": 0}
+    monkeypatch.setattr(mock_rpc_device, "config", config)
+
+    status = deepcopy(mock_rpc_device.status)
+    status["fan:0"] = {"id": 0, "aenergy": {"total": 12.828}}
+    monkeypatch.setattr(mock_rpc_device, "status", status)
+
+    await init_integration(hass, 2)
+
+    entity_id = "sensor.test_name_energy"
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "0.012828"
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == "123456789ABC-fan:0-energy"
 
 
 async def test_rpc_sensor_driver_missing_error(
@@ -2444,9 +2767,18 @@ async def test_rpc_storage_fs_free_sensor(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == "1.048576"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfInformation.GIGABYTES
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.DATA_SIZE
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfInformation.GIGABYTES
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.DATA_SIZE
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == "123456789ABC-storage:0-storage_fs_free"
@@ -2526,8 +2858,74 @@ async def test_rpc_last_command_source_sensor(
 
     assert (state := hass.states.get(entity_id))
     assert state.state == expected_state
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
 
     assert (entry := entity_registry.async_get(entity_id))
     assert entry.unique_id == f"123456789ABC-{component}:0-{component}_source"
     assert entry.entity_category == EntityCategory.DIAGNOSTIC
+
+
+async def test_rpc_fan_light_sensor(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC fan light level sensor."""
+    monkeypatch.setattr(mock_rpc_device, "config", {"fan:0": {"id": 0}})
+    monkeypatch.setattr(
+        mock_rpc_device,
+        "status",
+        {"fan:0": {"id": 0, "light": {"active": False, "level": "twilight"}}},
+    )
+    entity_id = f"{SENSOR_DOMAIN}.test_name_illuminance_level"
+    await init_integration(hass, 4)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "twilight"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes["options"] == ["dark", "twilight", "bright"]
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == "123456789ABC-fan:0-fan_light"
+
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "fan:0", "light", {"level": "bright"}
+    )
+    mock_rpc_device.mock_update()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "bright"
+
+
+async def test_rpc_fan_hum_sensor(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC fan humidity level sensor."""
+    monkeypatch.setattr(mock_rpc_device, "config", {"fan:0": {"id": 0}})
+    monkeypatch.setattr(
+        mock_rpc_device,
+        "status",
+        {"fan:0": {"id": 0, "hum": {"active": False, "level": "low"}}},
+    )
+    entity_id = f"{SENSOR_DOMAIN}.test_name_humidity_level"
+    await init_integration(hass, 4)
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "low"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes["options"] == ["low", "medium", "high", "very_high"]
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.unique_id == "123456789ABC-fan:0-fan_hum"
+
+    mutate_rpc_device_status(
+        monkeypatch, mock_rpc_device, "fan:0", "hum", {"level": "very_high"}
+    )
+    mock_rpc_device.mock_update()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "very_high"

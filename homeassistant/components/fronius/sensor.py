@@ -3,16 +3,21 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
-from typing import TYPE_CHECKING, Any, Final, cast, override
+from typing import Any, Final, cast, override
 
 from fronius_solarapi import (
+    BatteryMode,
     CommonInverterData,
     DeviceDetails,
     DeviceStatus,
+    InverterState,
     LoggerInfo,
     MeterData,
+    MeterLocation,
     OhmpilotData,
+    OhmpilotState,
     PowerFlow,
+    PowerFlowInverter,
     StorageController,
 )
 
@@ -45,14 +50,10 @@ from homeassistant.helpers.typing import StateType
 from .const import (
     DOMAIN,
     INVERTER_ERROR_CODES,
+    SOLAR_NET_ID_POWER_FLOW,
     FroniusDeviceInfo,
-    InverterStatusCodeOption,
-    MeterLocationCodeOption,
-    OhmPilotStateCodeOption,
+    SolarNetId,
     discovery_signal,
-    get_inverter_status_message,
-    get_meter_location_description,
-    get_ohmpilot_state_message,
 )
 from .coordinator import (
     FroniusCoordinatorBase,
@@ -60,6 +61,7 @@ from .coordinator import (
     FroniusLoggerUpdateCoordinator,
     FroniusMeterUpdateCoordinator,
     FroniusModbusInverterUpdateCoordinator,
+    FroniusModbusSettingsUpdateCoordinator,
     FroniusOhmpilotUpdateCoordinator,
     FroniusPowerFlowUpdateCoordinator,
     FroniusStorageUpdateCoordinator,
@@ -70,9 +72,7 @@ from .entity import (
     ModbusValues,
     async_add_entities_for_seen_keys,
 )
-
-if TYPE_CHECKING:
-    from . import FroniusConfigEntry
+from .solar_net import FroniusConfigEntry
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -134,6 +134,13 @@ async def async_setup_entry(
                     ModbusInverterSensor,
                     async_add_entities,
                 )
+            case FroniusModbusSettingsUpdateCoordinator():
+                async_add_entities_for_seen_keys(
+                    coordinator,
+                    MODBUS_SETTINGS_ENTITY_DESCRIPTIONS,
+                    ModbusInverterSensor,
+                    async_add_entities,
+                )
             case FroniusLoggerUpdateCoordinator():
                 async_add_entities_for_seen_keys(
                     coordinator,
@@ -162,6 +169,7 @@ async def async_setup_entry(
                     PowerFlowSensor,
                     async_add_entities,
                 )
+                _async_add_power_flow_inverter_entities(coordinator, async_add_entities)
             case FroniusStorageUpdateCoordinator():
                 async_add_entities_for_seen_keys(
                     coordinator,
@@ -212,6 +220,58 @@ _NO_DEVICE_STATUS: Final = DeviceStatus(
 def _device_status(data: CommonInverterData) -> DeviceStatus:
     """Return the status of an inverter, empty when it reported none."""
     return data.device_status or _NO_DEVICE_STATUS
+
+
+def _inverter_state(data: CommonInverterData) -> InverterState | None:
+    """Return the operational state of an inverter, `None` when unknown."""
+    if (state := _device_status(data).state) is InverterState.UNKNOWN:
+        return None
+    return state
+
+
+# the entity states and their translations use these, not the library's names
+_BATTERY_MODE_OPTIONS: Final[dict[BatteryMode, str]] = {
+    BatteryMode.DISABLED: "disabled",
+    BatteryMode.NORMAL: "normal",
+    BatteryMode.SERVICE: "service",
+    BatteryMode.CHARGE_BOOST: "charge_boost",
+    BatteryMode.NEARLY_DEPLETED: "nearly_depleted",
+    BatteryMode.SUSPENDED: "suspended",
+    BatteryMode.CALIBRATE: "calibrate",
+    BatteryMode.GRID_SUPPORT: "grid_support",
+    BatteryMode.DEPLETE_RECOVERY: "deplete_recovery",
+    BatteryMode.NON_OPERABLE_VOLTAGE: "non_operable_voltage",
+    BatteryMode.NON_OPERABLE_TEMPERATURE: "non_operable_temperature",
+    BatteryMode.PREHEATING: "preheating",
+    BatteryMode.STARTUP: "startup",
+    BatteryMode.STOPPED_TEMPERATURE: "stopped_temperature",
+    BatteryMode.BATTERY_FULL: "battery_full",
+}
+_METER_LOCATION_OPTIONS: Final[dict[MeterLocation, str]] = {
+    MeterLocation.GRID: "feed_in",
+    MeterLocation.LOAD: "consumption_path",
+    MeterLocation.EXTERNAL_GENERATOR: "external_generator",
+    MeterLocation.EXTERNAL_GENERATOR_WITH_BATTERY: "external_battery",
+    MeterLocation.SUBLOAD: "subload",
+}
+_OHMPILOT_STATE_OPTIONS: Final[dict[OhmpilotState, str]] = {
+    OhmpilotState.UP_AND_RUNNING: "up_and_running",
+    OhmpilotState.KEEP_MINIMUM_TEMPERATURE: "keep_minimum_temperature",
+    OhmpilotState.LEGIONELLA_PROTECTION: "legionella_protection",
+    OhmpilotState.CRITICAL_FAULT: "critical_fault",
+    OhmpilotState.FAULT: "fault",
+    OhmpilotState.BOOST_MODE: "boost_mode",
+}
+
+
+def _battery_mode_option(data: PowerFlowInverter) -> str | None:
+    """Return the battery mode as entity state, `None` when undocumented."""
+    if (mode := data.battery_mode) is None:
+        return None
+    try:
+        return _BATTERY_MODE_OPTIONS[BatteryMode(mode)]
+    except ValueError:
+        return None
 
 
 def _positive(value: float | None) -> float | None:
@@ -398,13 +458,13 @@ INVERTER_ENTITY_DESCRIPTIONS: list[
     ),
     FroniusSensorEntityDescription(
         key="status_message",
-        value_fn=lambda data: get_inverter_status_message(
-            _device_status(data).status_code
-        ),
+        value_fn=_inverter_state,
         exists_fn=lambda data: _device_status(data).status_code is not None,
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
-        options=[opt.value for opt in InverterStatusCodeOption],
+        options=[
+            state.value for state in InverterState if state is not InverterState.UNKNOWN
+        ],
     ),
     FroniusSensorEntityDescription(
         key="led_state",
@@ -500,6 +560,30 @@ MODBUS_INVERTER_ENTITY_DESCRIPTIONS: list[
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         invalid_when_falsy=True,
+    ),
+]
+
+# Read with the settings they belong to, so only where the device accepts
+# control via Modbus.
+MODBUS_SETTINGS_ENTITY_DESCRIPTIONS: list[
+    FroniusSensorEntityDescription[ModbusValues]
+] = [
+    # The powers the limits are a percentage of: WMax for the AC power limit,
+    # WChaMax for the battery charge and discharge limits. Fixed values of the
+    # inverter and the storage, so no state class.
+    FroniusSensorEntityDescription(
+        key="ac_power_limit_reference",
+        value_fn=_modbus_value("ac_power_limit_reference"),
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    FroniusSensorEntityDescription(
+        key="battery_power_limit_reference",
+        value_fn=_modbus_value("battery_power_limit_reference"),
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
 ]
 
@@ -619,13 +703,13 @@ METER_ENTITY_DESCRIPTIONS: list[FroniusSensorEntityDescription[MeterData]] = [
         key="meter_location_description",
         value_fn=lambda data: (
             None
-            if (code := data.meter_location_code) is None
-            else get_meter_location_description(code)
+            if (location := data.meter_location) is None
+            else _METER_LOCATION_OPTIONS[location]
         ),
         exists_fn=lambda data: data.meter_location_code is not None,
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
-        options=[opt.value for opt in MeterLocationCodeOption],
+        options=list(_METER_LOCATION_OPTIONS.values()),
     ),
     FroniusSensorEntityDescription(
         key="power_apparent_phase_1",
@@ -834,11 +918,28 @@ OHMPILOT_ENTITY_DESCRIPTIONS: list[FroniusSensorEntityDescription[OhmpilotData]]
     ),
     FroniusSensorEntityDescription(
         key="state_message",
-        value_fn=lambda data: get_ohmpilot_state_message(data.state_code),
+        value_fn=lambda data: (
+            None if (state := data.state) is None else _OHMPILOT_STATE_OPTIONS[state]
+        ),
         exists_fn=lambda data: data.state_code is not None,
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
-        options=[opt.value for opt in OhmPilotStateCodeOption],
+        options=list(_OHMPILOT_STATE_OPTIONS.values()),
+    ),
+]
+
+# values the power flow reports per inverter, added to the inverter devices
+POWER_FLOW_INVERTER_ENTITY_DESCRIPTIONS: list[
+    FroniusSensorEntityDescription[PowerFlowInverter]
+] = [
+    FroniusSensorEntityDescription(
+        key="battery_mode",
+        value_fn=_battery_mode_option,
+        exists_fn=lambda data: data.battery_mode is not None,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=list(_BATTERY_MODE_OPTIONS.values()),
+        entity_registry_enabled_default=False,
     ),
 ]
 
@@ -1135,7 +1236,10 @@ class ModbusInverterSensor(_FroniusSensorEntity):
 
     def __init__(
         self,
-        coordinator: FroniusModbusInverterUpdateCoordinator,
+        coordinator: (
+            FroniusModbusInverterUpdateCoordinator
+            | FroniusModbusSettingsUpdateCoordinator
+        ),
         description: FroniusSensorEntityDescription[ModbusValues],
         solar_net_id: str,
     ) -> None:
@@ -1230,6 +1334,77 @@ class PowerFlowSensor(_FroniusSensorEntity):
         self._attr_unique_id = (
             f"{coordinator.solar_net.solar_net_device_id}-power_flow-{description.key}"
         )
+
+
+@callback
+def _async_add_power_flow_inverter_entities(
+    coordinator: FroniusPowerFlowUpdateCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Add entities for the values the power flow reports per inverter.
+
+    An entity is added once the power flow reports its value for an inverter
+    that has a device, on this update or any later one - an inverter may only
+    be found by a re-scan.
+    """
+    pending: dict[
+        SolarNetId, list[FroniusSensorEntityDescription[PowerFlowInverter]]
+    ] = {}
+
+    @callback
+    def _async_add_new_entities() -> None:
+        """Add entities for values reported for the first time."""
+        power_flow = coordinator.data[SOLAR_NET_ID_POWER_FLOW]
+        inverter_infos = {
+            inverter.inverter_info.solar_net_id: inverter.inverter_info
+            for inverter in coordinator.solar_net.inverter_coordinators
+        }
+        new_entities: list[PowerFlowInverterSensor] = []
+        for inverter_id, inverter in power_flow.inverters.items():
+            if (inverter_info := inverter_infos.get(inverter_id)) is None:
+                continue
+            remaining: list[FroniusSensorEntityDescription[PowerFlowInverter]] = []
+            for description in pending.setdefault(
+                inverter_id, list(POWER_FLOW_INVERTER_ENTITY_DESCRIPTIONS)
+            ):
+                if description.exists(inverter):
+                    new_entities.append(
+                        PowerFlowInverterSensor(coordinator, description, inverter_info)
+                    )
+                else:
+                    remaining.append(description)
+            pending[inverter_id] = remaining
+        async_add_entities(new_entities)
+
+    _async_add_new_entities()
+    coordinator.config_entry.async_on_unload(
+        coordinator.async_add_listener(_async_add_new_entities)
+    )
+
+
+class PowerFlowInverterSensor(_FroniusSensorEntity):
+    """Defines a sensor entity for an inverter value of the power flow."""
+
+    def __init__(
+        self,
+        coordinator: FroniusPowerFlowUpdateCoordinator,
+        description: FroniusSensorEntityDescription[PowerFlowInverter],
+        inverter_info: FroniusDeviceInfo,
+    ) -> None:
+        """Set up an individual Fronius power flow inverter sensor."""
+        self._inverter_id = inverter_info.solar_net_id
+        super().__init__(coordinator, description, SOLAR_NET_ID_POWER_FLOW)
+        self._attr_device_info = inverter_info.device_info
+        self._attr_unique_id = f"{inverter_info.unique_id}-{description.key}"
+
+    @override
+    def _device_data(self) -> PowerFlowInverter:
+        """Return the data of this entity's inverter.
+
+        Raises KeyError when the inverter was not in the latest update.
+        """
+        power_flow: PowerFlow = super()._device_data()
+        return power_flow.inverters[self._inverter_id]
 
 
 class StorageSensor(_FroniusSensorEntity):

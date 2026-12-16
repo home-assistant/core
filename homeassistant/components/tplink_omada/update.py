@@ -131,10 +131,31 @@ class OmadaControllerUpdate(OmadaControllerEntity, UpdateEntity):
             self._attr_supported_features |= UpdateEntityFeature.INSTALL
 
     @override
+    def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        """Use explicit software update availability without changing versions."""
+        if (
+            (update := self._update_data) is not None
+            and update.hardware is None
+            and (software := update.software) is not None
+            and isinstance(upgrade := software.raw_data.get("upgrade"), bool)
+        ):
+            return upgrade
+        return super().version_is_newer(latest_version, installed_version)
+
+    @override
     def release_notes(self) -> str | None:
         """Return the release notes for the latest controller update."""
         if (update := self._update_data) is None:
             return None
+        if (
+            update.hardware is None
+            and update.software is not None
+            and (download_link := update.software.download_link)
+        ):
+            download_text = f"Download controller software:  \n{download_link}"
+            if notes := update.release_notes:
+                return f"{download_text}\n\n{notes}"
+            return download_text
         return update.release_notes
 
     @property

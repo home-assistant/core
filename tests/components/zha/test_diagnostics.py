@@ -12,8 +12,7 @@ from pytest_homeassistant.components.diagnostics import (
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
-from zigpy.application import ControllerApplication
-from zigpy.device import Device
+from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.types import EUI64, NWK
 from zigpy.zcl.clusters import security
@@ -53,12 +52,13 @@ async def test_diagnostics_for_config_entry(
     hass_client: ClientSessionGenerator,
     config_entry: MockConfigEntry,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test diagnostics for config entry."""
 
-    await setup_zha()
+    # Blocked devices are IEEE addresses, so they're redacted
+    await setup_zha({"zigpy_config": {"blocked_devices": ["aa:bb:cc:dd:ee:ff:00:11"]}})
     gateway = get_zha_gateway(hass)
 
     zigpy_device = zigpy_device_mock(
@@ -101,7 +101,7 @@ async def test_diagnostics_for_device(
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test diagnostics for device."""
@@ -148,13 +148,13 @@ async def test_diagnostics_for_device(
     assert diagnostics_data == snapshot(exclude=props("device_reg_id", "last_seen"))
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_diagnostics_for_group_device(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     device_registry: dr.DeviceRegistry,
     config_entry: MockConfigEntry,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller_with_group: ControllerApplication,
 ) -> None:
     """Test diagnostics for a ZHA group device."""
     await setup_zha()

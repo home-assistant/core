@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_get_device_automa
 from zha.application.const import ATTR_ENDPOINT_ID, RadioType
 from zha.quirks import DEVICE_REGISTRY
 from zigpy.application import ControllerApplication
-from zigpy.device import Device as ZigpyDevice
+from zigpy.device import ZigbeeDevice as ZigpyDevice
 import zigpy.profiles.zha
 import zigpy.types
 
@@ -182,10 +182,10 @@ async def test_no_triggers(
     ]
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_get_triggers_group_device(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller_with_group: ControllerApplication,
 ) -> None:
     """Test that ZHA group devices expose no ZHA device triggers."""
     await setup_zha()

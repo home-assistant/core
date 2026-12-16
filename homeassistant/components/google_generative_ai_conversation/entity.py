@@ -286,6 +286,8 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
                 continue
             if schema.get("type") not in ("string", "number", "integer"):
                 continue
+        elif key == "enum":
+            val = [item for item in val if item is not None]
         elif key == "items":
             val = _format_schema(val)
         elif key == "properties":

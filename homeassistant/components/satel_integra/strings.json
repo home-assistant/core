@@ -10,10 +10,22 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "connection_initialization_failed": "Successfully connected, but failed to read data from the panel. Please check the integration encryption key is correct if your panel requires encryption.",
+      "nothing_found": "No partitions, zones, or outputs were found.",
       "panel_busy": "Successfully connected, but alarm panel reports it's busy. Please check no other connections are active.",
+      "scan_failed": "Could not complete the discovery scan.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
+    "progress": {
+      "connecting": "Connecting to the alarm panel",
+      "scanning_outputs": "Scanning outputs",
+      "scanning_partitions": "Scanning partitions",
+      "scanning_zones": "Scanning zones"
+    },
     "step": {
+      "finish_scan": {
+        "description": "Continue to set up the panel without adding discovered resources. You can add them manually later.",
+        "title": "Continue without discovery results"
+      },
       "reconfigure": {
         "data": {
           "encryption_key": "[%key:component::satel_integra::common::encryption_key%]",
@@ -187,6 +199,15 @@
   },
   "entity": {
     "binary_sensor": {
+      "alarm": {
+        "name": "Alarm"
+      },
+      "alarm_memory": {
+        "name": "Alarm memory"
+      },
+      "bypass": {
+        "name": "Bypass"
+      },
       "dt1_trouble": {
         "name": "DT1 trouble"
       },
@@ -264,6 +285,9 @@
     },
     "command_no_access": {
       "message": "The access code does not have permission to perform this action."
+    },
+    "command_not_sent": {
+      "message": "The command was not sent to the alarm panel. Check the connection before trying again."
     },
     "command_outcome_unknown": {
       "message": "The alarm panel did not confirm the command. The requested action may have completed; check the panel state before trying again."

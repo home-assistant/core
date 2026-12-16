@@ -1,13 +1,18 @@
 """Tests for the Marketplace base object."""
 
 from http import HTTPStatus
+import logging
+from pathlib import Path
+import stat
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiogithubapi import GitHubConnectionException, GitHubException
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMockResponse
+from pytest_homeassistant.typing import WebSocketGenerator
 from yarl import URL
 
 from homeassistant.components.marketplace.base import (
@@ -23,14 +28,18 @@ from homeassistant.components.marketplace.const import (
 from homeassistant.components.marketplace.enums import (
     DisabledReason,
     MarketplaceSignal,
+    MarketplaceStage,
     RepositoryCategory,
 )
 from homeassistant.components.marketplace.exceptions import (
     ExecutionInProgressError,
     ExpectedError,
-    MarketplaceError,
 )
-from homeassistant.components.marketplace.repositories.base import Repository
+from homeassistant.components.marketplace.repositories.base import (
+    Repository,
+    RepositoryManifest,
+)
+from homeassistant.components.marketplace.utils.url import github_raw_file
 from homeassistant.core import HomeAssistant
 
 from . import mocked_response
@@ -38,6 +47,9 @@ from .conftest import MarketplaceResponses
 from .const import DEFAULT_CATEGORIES, REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN
 
 DOWNLOAD_URL = "https://raw.githubusercontent.com/owner/repository/main/file.txt"
+DOWNLOAD_FILE = github_raw_file(
+    repository="owner/repository", ref="main", path="file.txt"
+)
 SLEEP = "homeassistant.components.marketplace.base.asyncio.sleep"
 
 
@@ -235,6 +247,223 @@ async def test_catalog_integration_categories(
     assert repository.data.integration_categories == expected
 
 
+@pytest.mark.parametrize(
+    ("connectivity", "expected"),
+    [
+        pytest.param(["zigbee", "cloud"], ["zigbee", "cloud"], id="connectivity"),
+        pytest.param(None, [], id="removed"),
+        pytest.param("zigbee", [], id="not-a-list"),
+        pytest.param([1], [], id="not-strings"),
+    ],
+)
+@pytest.mark.parametrize("newer", [True, False], ids=["newer", "same-entry"])
+async def test_catalog_integration_connectivity(
+    marketplace: MarketplaceManager,
+    connectivity: Any,
+    expected: list[str],
+    newer: bool,
+) -> None:
+    """Test the catalog sets the connectivity of an integration.
+
+    A broken value only loses it. It does not wait for a newer entry: storage
+    from before it existed has none.
+    """
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.connectivity = ["bluetooth"]
+
+    entry = {
+        "domain": repository.data.domain,
+        "full_name": repository.data.full_name,
+        "last_fetched": repository.data.last_fetched.timestamp() + int(newer),
+        "manifest": {},
+        "manifest_name": "Example",
+    }
+    if connectivity is not None:
+        entry["connectivity"] = connectivity
+    feed = {repository.data.id: entry}
+    with patch.object(marketplace.data_client, "async_get_category", return_value=feed):
+        await marketplace.async_get_category_repositories_from_catalog(
+            RepositoryCategory.INTEGRATION
+        )
+
+    assert repository.data.connectivity == expected
+
+
+async def _async_take_over_catalog_name(
+    marketplace: MarketplaceManager,
+    repository: Repository,
+    manifest: dict[str, Any],
+    age: float,
+) -> None:
+    """Take over a catalog entry that is age seconds newer than the repository."""
+    feed = {
+        repository.data.id: {
+            "domain": repository.data.domain,
+            "full_name": repository.data.full_name,
+            "last_fetched": repository.data.last_fetched.timestamp() + age,
+            "manifest": manifest,
+            "manifest_name": "Example",
+        }
+    }
+    with patch.object(marketplace.data_client, "async_get_category", return_value=feed):
+        await marketplace.async_get_category_repositories_from_catalog(
+            RepositoryCategory.INTEGRATION
+        )
+
+
+@pytest.mark.parametrize(
+    ("installed", "manifest", "stored_manifest", "expected"),
+    [
+        pytest.param(False, {}, {}, "Example", id="manifest_name"),
+        pytest.param(
+            False, {"name": "Catalog"}, {"name": "Catalog"}, "Catalog", id="hacs_json"
+        ),
+        pytest.param(False, {"name": ""}, {"name": ""}, "", id="empty_hacs_json"),
+        pytest.param(True, {}, {"name": "Old"}, "Old", id="installed"),
+        pytest.param(
+            True, {"name": "Catalog"}, {"name": "Old"}, "Old", id="installed_named"
+        ),
+    ],
+)
+async def test_catalog_name_survives_a_restart(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    marketplace: MarketplaceManager,
+    installed: bool,
+    manifest: dict[str, Any],
+    stored_manifest: dict[str, Any],
+    expected: str,
+) -> None:
+    """Test the catalog name of a repository that is not installed is stored."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = installed
+    repository.repository_manifest = RepositoryManifest.from_dict({"name": "Old"})
+    await _async_take_over_catalog_name(marketplace, repository, manifest, 1)
+
+    marketplace.data.async_store_repository_data(repository)
+    stored = marketplace.data.content[repository.data.id]
+    assert stored["repository_manifest"] == stored_manifest
+
+    marketplace.data.async_restore_repository(repository.data.id, stored)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "marketplace/repositories/list"})
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert [
+        listed["name"]
+        for listed in response["result"]
+        if listed["id"] == repository.data.id
+    ] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("installed", "name", "manifest_name", "age", "manifest", "expected"),
+    [
+        pytest.param(False, None, None, 0, {}, "Example", id="manifest_name"),
+        pytest.param(
+            False, None, None, 0, {"name": "Catalog"}, "Catalog", id="hacs_json"
+        ),
+        pytest.param(False, None, None, 0, {"name": ""}, "", id="empty_hacs_json"),
+        pytest.param(False, None, "Stored", 0, {}, "Stored", id="keeps_manifest_name"),
+        pytest.param(
+            False,
+            "Stored",
+            None,
+            0,
+            {"name": "Catalog"},
+            "Stored",
+            id="keeps_hacs_json",
+        ),
+        pytest.param(
+            False,
+            None,
+            "Stored",
+            -5e-7,
+            {"name": "Catalog"},
+            "Stored",
+            id="older_entry",
+        ),
+        pytest.param(
+            False, None, None, -1, {}, "Integration Basic", id="older_manifest_name"
+        ),
+        pytest.param(
+            True, None, "Stored", 0, {"name": "Catalog"}, "Stored", id="installed"
+        ),
+    ],
+)
+async def test_catalog_name_fills_in_what_storage_lacks(
+    marketplace: MarketplaceManager,
+    installed: bool,
+    name: str | None,
+    manifest_name: str | None,
+    age: float,
+    manifest: dict[str, Any],
+    expected: str,
+) -> None:
+    """Test a catalog entry that is not newer only adds a missing name."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = installed
+    repository.data.manifest_name = manifest_name
+    repository.repository_manifest.name = name
+    await _async_take_over_catalog_name(marketplace, repository, manifest, age)
+
+    assert repository.display_name == expected
+
+
+OTHER_INTEGRATION_FEED = {
+    "99": {
+        "full_name": "owner/other-integration",
+        "last_fetched": 0,
+        "manifest": {},
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("stage", "feed", "default"),
+    [
+        pytest.param(
+            MarketplaceStage.STARTUP,
+            OTHER_INTEGRATION_FEED,
+            False,
+            id="no_longer_listed",
+        ),
+        pytest.param(MarketplaceStage.STARTUP, {}, True, id="empty_answer"),
+        pytest.param(
+            MarketplaceStage.RUNNING,
+            OTHER_INTEGRATION_FEED,
+            True,
+            id="dropped_while_running",
+        ),
+    ],
+)
+async def test_catalog_unmarks_what_it_no_longer_lists(
+    marketplace: MarketplaceManager,
+    stage: MarketplaceStage,
+    feed: dict[str, Any],
+    default: bool,
+) -> None:
+    """Test a repository the catalog drops stops being default, in its category only.
+
+    Restored from storage, a default would otherwise stay default for good.
+    While running it stays default until a restart, as it stays registered.
+    """
+    integration = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    plugin = marketplace.repositories.get_by_full_name(REPOSITORY_PLUGIN)
+    assert marketplace.repositories.is_default(integration.data.id)
+    assert marketplace.repositories.is_default(plugin.data.id)
+    marketplace.stage = stage
+
+    with patch.object(marketplace.data_client, "async_get_category", return_value=feed):
+        await marketplace.async_get_category_repositories_from_catalog(
+            RepositoryCategory.INTEGRATION
+        )
+
+    assert marketplace.repositories.is_default(integration.data.id) is default
+    assert marketplace.repositories.is_default(plugin.data.id)
+
+
 async def test_custom_repository_listed_by_the_catalog_is_default(
     marketplace: MarketplaceManager,
 ) -> None:
@@ -408,18 +637,41 @@ async def test_rate_limit_decides_how_much_can_update(
     assert marketplace.system.disabled_reason == reason
 
 
+@pytest.mark.parametrize(
+    ("exception", "level", "has_traceback"),
+    [
+        pytest.param(
+            GitHubConnectionException("Timeout while contacting DNS servers"),
+            logging.DEBUG,
+            False,
+            id="connection_error",
+        ),
+        pytest.param(
+            GitHubException("Something broke"),
+            logging.ERROR,
+            True,
+            id="github_error",
+        ),
+    ],
+)
 async def test_rate_limit_that_can_not_be_read_updates_nothing(
     marketplace: MarketplaceManager,
+    caplog: pytest.LogCaptureFixture,
+    exception: GitHubException,
+    level: int,
+    has_traceback: bool,
 ) -> None:
     """Test an unknown rate limit is treated as none left."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.marketplace")
     with patch.object(
-        marketplace,
-        "async_github_api_method",
-        AsyncMock(side_effect=MarketplaceError("no route to host")),
+        marketplace.githubapi, "rate_limit", AsyncMock(side_effect=exception)
     ):
         assert await marketplace.async_can_update() == 0
 
     assert not marketplace.system.disabled
+    [record] = [r for r in caplog.records if "rate limit" in r.getMessage()]
+    assert record.levelno == level
+    assert bool(record.exc_info) is has_traceback
 
 
 @pytest.mark.parametrize(
@@ -533,7 +785,7 @@ async def test_download_gives_up_after_five_timeouts(
     )
 
     with patch(SLEEP) as sleep:
-        assert await marketplace.async_download_file(DOWNLOAD_URL) is None
+        assert await marketplace.async_download_file(DOWNLOAD_FILE) is None
 
     assert sleep.call_count == 5
 
@@ -570,7 +822,7 @@ async def test_download_waits_out_a_rate_limit(
 
     with patch(SLEEP, wait):
         content = await marketplace.async_download_file(
-            DOWNLOAD_URL, handle_rate_limit=True
+            DOWNLOAD_FILE, handle_rate_limit=True
         )
 
     assert content == b"ok"
@@ -598,7 +850,7 @@ async def test_download_that_fails_gives_nothing(
     response_mocker.add(DOWNLOAD_URL, response)
 
     with patch(SLEEP) as sleep:
-        assert await marketplace.async_download_file(DOWNLOAD_URL) is None
+        assert await marketplace.async_download_file(DOWNLOAD_FILE) is None
 
     sleep.assert_not_called()
 
@@ -624,3 +876,16 @@ async def test_register_refuses_an_unknown_category(
         is None
     )
     assert marketplace.repositories.get_by_full_name("owner/unknown") is None
+
+
+async def test_saved_card_and_its_gzip_share_the_file_mode(
+    marketplace: MarketplaceManager, tmp_path: Path
+) -> None:
+    """Test the gzip next to a dashboard card is as readable as the card."""
+    card = tmp_path / "card.js"
+
+    assert await marketplace.async_save_file(str(card), "console.log('card');")
+
+    card_mode = stat.S_IMODE(card.stat().st_mode)
+    assert card_mode != 0o600
+    assert stat.S_IMODE((tmp_path / "card.js.gz").stat().st_mode) == card_mode

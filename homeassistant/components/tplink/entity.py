@@ -21,7 +21,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
-from homeassistant.helpers.typing import UNDEFINED, UndefinedType
+from homeassistant.helpers.typing import Undefined
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import get_device_name, legacy_device_id
@@ -67,7 +67,7 @@ FEATURES_ALLOW_LIST = {
 }
 
 
-# Features excluded due to future platform additions
+# Features not exposed as feature entities
 EXCLUDED_FEATURES = {
     # update
     "current_firmware_version",
@@ -76,6 +76,8 @@ EXCLUDED_FEATURES = {
     "check_latest_firmware",
     # siren
     "alarm",
+    # hub-reported availability
+    "available",
 }
 
 
@@ -283,7 +285,7 @@ class CoordinatedTPLinkEntity(CoordinatorEntity[TPLinkDataUpdateCoordinator], AB
                 )
             self._attr_available = False
         else:
-            self._attr_available = available
+            self._attr_available = available and self._device.is_available
 
     @callback
     @override
@@ -384,7 +386,7 @@ class CoordinatedTPLinkFeatureEntity(CoordinatedTPLinkEntity, ABC):
             # HA logic is to name entities based on the following logic:
             # _attr_name > translation.name > description.name
             # > device_class (if base platform supports).
-            name: str | UndefinedType | None = UNDEFINED
+            name: str | Undefined | None = Undefined
 
             # The state feature gets the device name or the child device
             # name if it's a child device
