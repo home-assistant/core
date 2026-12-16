@@ -56,7 +56,7 @@ async def _get_forecast(
     "forecast_type",
     ["daily", "twice_daily", "hourly"],
 )
-@pytest.mark.freeze_time("2026-01-25T15:30:00+01:00")
+@pytest.mark.freeze_time("2023-12-26T18:30:00+01:00")
 async def test_forecast_service(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
