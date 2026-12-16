@@ -227,13 +227,14 @@ class CameraStreamSignalingView(HomeAssistantView):
     async def post(self, request: web.Request, token: str) -> web.Response:
         """Handle a signaling message."""
         hass = request.app[KEY_HASS]
-        if (session := hass.data[DATA_SIGNALING_SESSIONS].get(token)) is None:
-            return self.json_message("Unknown session", HTTPStatus.NOT_FOUND)
-
         try:
             data = await request.json()
         except ValueError:
             return self.json_message("Invalid JSON", HTTPStatus.BAD_REQUEST)
+
+        # Looked up after reading the body, as the session can end meanwhile
+        if (session := hass.data[DATA_SIGNALING_SESSIONS].get(token)) is None:
+            return self.json_message("Unknown session", HTTPStatus.NOT_FOUND)
 
         match data:
             case {"action": "offer", "sdp": str() as offer}:
