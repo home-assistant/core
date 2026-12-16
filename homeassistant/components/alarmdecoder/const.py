@@ -42,3 +42,8 @@ SIGNAL_REL_MESSAGE = "alarmdecoder.rel_message"
 SIGNAL_RFX_MESSAGE = "alarmdecoder.rfx_message"
 SIGNAL_ZONE_FAULT = "alarmdecoder.zone_fault"
 SIGNAL_ZONE_RESTORE = "alarmdecoder.zone_restore"
+
+
+def entry_signal(signal: str, entry_id: str) -> str:
+    """Return a signal scoped to one config entry."""
+    return f"{signal}_{entry_id}"

@@ -1,9 +1,12 @@
 """Support for AlarmDecoder devices."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
+import re
 import threading
+from typing import Any
 
 from adext import AdExt
 from alarmdecoder.devices import SerialDevice, SocketDevice
@@ -19,7 +22,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
@@ -34,6 +37,7 @@ from .const import (
     SIGNAL_RFX_MESSAGE,
     SIGNAL_ZONE_FAULT,
     SIGNAL_ZONE_RESTORE,
+    entry_signal,
 )
 from .services import async_setup_services
 
@@ -66,6 +70,53 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the component."""
     async_setup_services(hass)
     return True
+
+
+# Unique IDs before 1.2 began with the serial number the device reports, which
+# isn't unique: some compatible interfaces all report ffffffff.
+_LEGACY_UNIQUE_ID = re.compile(r"^.+-(?P<key>panel|display|zone-\d+)$")
+
+
+def _forwarder(
+    hass: HomeAssistant, entry: AlarmDecoderConfigEntry, signal: str
+) -> Callable[[Any, Any], None]:
+    """Return an event handler that passes its data on to the entry's entities."""
+    signal = entry_signal(signal, entry.entry_id)
+
+    def forward(sender: Any, payload: Any) -> None:
+        dispatcher_send(hass, signal, payload)
+
+    return forward
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: AlarmDecoderConfigEntry
+) -> None:
+    """Migrate an AlarmDecoder config entry to the current version."""
+    if entry.minor_version < 2:
+        await _async_migrate_unique_ids(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
+
+
+async def _async_migrate_unique_ids(
+    hass: HomeAssistant, entry: AlarmDecoderConfigEntry
+) -> None:
+    """Key the entities on the config entry instead of the serial."""
+    entity_registry = er.async_get(hass)
+
+    @callback
+    def migrate_unique_id(entity: er.RegistryEntry) -> dict[str, str] | None:
+        """Return the new unique ID of an entity with a serial-based one."""
+        if entity.unique_id.startswith(f"{entry.entry_id}-") or not (
+            match := _LEGACY_UNIQUE_ID.match(entity.unique_id)
+        ):
+            return None
+        new_unique_id = f"{entry.entry_id}-{match['key']}"
+        if entity_registry.async_get_entity_id(entity.domain, DOMAIN, new_unique_id):
+            return None
+        return {"new_unique_id": new_unique_id}
+
+    await er.async_migrate_entries(hass, entry.entry_id, migrate_unique_id)
 
 
 async def async_setup_entry(
@@ -146,26 +197,6 @@ async def async_setup_entry(
         _LOGGER.warning("AlarmDecoder unexpectedly lost connection")
         hass.add_job(start_reconnect)
 
-    def handle_message(sender, message):
-        """Handle message from AlarmDecoder."""
-        dispatcher_send(hass, SIGNAL_PANEL_MESSAGE, message)
-
-    def handle_rfx_message(sender, message):
-        """Handle RFX message from AlarmDecoder."""
-        dispatcher_send(hass, SIGNAL_RFX_MESSAGE, message)
-
-    def zone_fault_callback(sender, zone):
-        """Handle zone fault from AlarmDecoder."""
-        dispatcher_send(hass, SIGNAL_ZONE_FAULT, zone)
-
-    def zone_restore_callback(sender, zone):
-        """Handle zone restore from AlarmDecoder."""
-        dispatcher_send(hass, SIGNAL_ZONE_RESTORE, zone)
-
-    def handle_rel_message(sender, message):
-        """Handle relay or zone expander message from AlarmDecoder."""
-        dispatcher_send(hass, SIGNAL_REL_MESSAGE, message)
-
     baud = ad_connection.get(CONF_DEVICE_BAUD)
     if protocol == PROTOCOL_SOCKET:
         host = ad_connection[CONF_HOST]
@@ -175,12 +206,12 @@ async def async_setup_entry(
         path = ad_connection[CONF_DEVICE_PATH]
         controller = AdExt(SerialDevice(interface=path))
 
-    controller.on_message += handle_message
-    controller.on_rfx_message += handle_rfx_message
-    controller.on_zone_fault += zone_fault_callback
-    controller.on_zone_restore += zone_restore_callback
+    controller.on_message += _forwarder(hass, entry, SIGNAL_PANEL_MESSAGE)
+    controller.on_rfx_message += _forwarder(hass, entry, SIGNAL_RFX_MESSAGE)
+    controller.on_zone_fault += _forwarder(hass, entry, SIGNAL_ZONE_FAULT)
+    controller.on_zone_restore += _forwarder(hass, entry, SIGNAL_ZONE_RESTORE)
     controller.on_close += handle_closed_connection
-    controller.on_expander_message += handle_rel_message
+    controller.on_expander_message += _forwarder(hass, entry, SIGNAL_REL_MESSAGE)
 
     data = entry.runtime_data = AlarmDecoderData(controller)
 

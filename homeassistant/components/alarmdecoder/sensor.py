@@ -8,7 +8,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import AlarmDecoderConfigEntry
-from .const import SIGNAL_PANEL_MESSAGE
+from .const import SIGNAL_PANEL_MESSAGE, entry_signal
 from .entity import AlarmDecoderEntity
 
 
@@ -19,7 +19,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up for AlarmDecoder sensor."""
 
-    entity = AlarmDecoderSensor(client=entry.runtime_data.client)
+    entity = AlarmDecoderSensor(entry, entry.runtime_data.client)
     async_add_entities([entity])
 
 
@@ -30,17 +30,19 @@ class AlarmDecoderSensor(AlarmDecoderEntity, SensorEntity):
     _attr_name = "Alarm Panel Display"
     _attr_should_poll = False
 
-    def __init__(self, client):
+    def __init__(self, entry, client) -> None:
         """Initialize the alarm decoder sensor."""
-        super().__init__(client)
-        self._attr_unique_id = f"{client.serial_number}-display"
+        super().__init__(entry, client)
+        self._attr_unique_id = f"{entry.entry_id}-display"
 
     @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
         self.async_on_remove(
             async_dispatcher_connect(
-                self.hass, SIGNAL_PANEL_MESSAGE, self._message_callback
+                self.hass,
+                entry_signal(SIGNAL_PANEL_MESSAGE, self._entry_id),
+                self._message_callback,
             )
         )
 

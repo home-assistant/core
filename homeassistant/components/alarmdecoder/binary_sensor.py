@@ -23,6 +23,7 @@ from .const import (
     SIGNAL_RFX_MESSAGE,
     SIGNAL_ZONE_FAULT,
     SIGNAL_ZONE_RESTORE,
+    entry_signal,
 )
 from .entity import AlarmDecoderEntity
 
@@ -58,6 +59,7 @@ async def async_setup_entry(
         relay_addr = zone_info.get(CONF_RELAY_ADDR)
         relay_chan = zone_info.get(CONF_RELAY_CHAN)
         entity = AlarmDecoderBinarySensor(
+            entry,
             client,
             zone_num,
             zone_name,
@@ -79,6 +81,7 @@ class AlarmDecoderBinarySensor(AlarmDecoderEntity, BinarySensorEntity):
 
     def __init__(
         self,
+        entry,
         client,
         zone_number,
         zone_name,
@@ -87,10 +90,10 @@ class AlarmDecoderBinarySensor(AlarmDecoderEntity, BinarySensorEntity):
         zone_loop,
         relay_addr,
         relay_chan,
-    ):
+    ) -> None:
         """Initialize the binary_sensor."""
-        super().__init__(client)
-        self._attr_unique_id = f"{client.serial_number}-zone-{zone_number}"
+        super().__init__(entry, client)
+        self._attr_unique_id = f"{entry.entry_id}-zone-{zone_number}"
         self._zone_number = int(zone_number)
         self._zone_type = zone_type
         self._attr_name = zone_name
@@ -107,27 +110,17 @@ class AlarmDecoderBinarySensor(AlarmDecoderEntity, BinarySensorEntity):
     @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
-        self.async_on_remove(
-            async_dispatcher_connect(self.hass, SIGNAL_ZONE_FAULT, self._fault_callback)
-        )
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, SIGNAL_ZONE_RESTORE, self._restore_callback
+        for signal, target in (
+            (SIGNAL_ZONE_FAULT, self._fault_callback),
+            (SIGNAL_ZONE_RESTORE, self._restore_callback),
+            (SIGNAL_RFX_MESSAGE, self._rfx_message_callback),
+            (SIGNAL_REL_MESSAGE, self._rel_message_callback),
+        ):
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass, entry_signal(signal, self._entry_id), target
+                )
             )
-        )
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, SIGNAL_RFX_MESSAGE, self._rfx_message_callback
-            )
-        )
-
-        self.async_on_remove(
-            async_dispatcher_connect(
-                self.hass, SIGNAL_REL_MESSAGE, self._rel_message_callback
-            )
-        )
 
     def _fault_callback(self, zone):
         """Update the zone's state, if needed."""
