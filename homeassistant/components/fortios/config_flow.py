@@ -8,7 +8,6 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_TOKEN, CONF_VERIFY_SSL
-from homeassistant.data_entry_flow import FlowResultType
 
 from .client import FortiOSClient, UnsupportedVersion
 from .const import DOMAIN
@@ -54,16 +53,6 @@ class FortiOSConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
-
-    async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
-        """Import legacy YAML without duplicating existing entries."""
-        self._async_abort_entries_match({CONF_HOST: import_data[CONF_HOST]})
-        result = await self.async_step_user(import_data)
-        if result["type"] is FlowResultType.FORM:
-            errors = result["errors"]
-            assert errors is not None
-            return self.async_abort(reason=errors["base"])
-        return result
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]

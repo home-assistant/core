@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.fortios.client import UnsupportedVersion
 from homeassistant.components.fortios.const import DOMAIN
-from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -75,31 +75,6 @@ async def test_duplicate_user(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-
-
-@pytest.mark.usefixtures("mock_client")
-async def test_duplicate_import(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Repeated YAML imports do not duplicate entries."""
-    mock_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=USER_INPUT
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-
-
-@pytest.mark.usefixtures("mock_setup_entry", "mock_client")
-async def test_import(hass: HomeAssistant) -> None:
-    """Preserve the configured consider-home period on import."""
-    data = USER_INPUT | {"consider_home": 300}
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=data
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == data
-    assert result["result"].unique_id == "FGT123456"
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

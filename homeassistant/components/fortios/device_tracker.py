@@ -1,20 +1,19 @@
-"""FortiOS device tracking and legacy YAML import."""
+"""FortiOS device tracking and legacy YAML migration."""
 
-from typing import override
+import logging
+from typing import Any, override
 
+from aiofortiosapi import FortiOSError
 import probatio
 
 from homeassistant.components.device_tracker import (
-    CONF_CONSIDER_HOME,
+    DOMAIN as DEVICE_TRACKER_DOMAIN,
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
-    AsyncSeeCallback,
+    DeviceScanner,
     ScannerEntity,
 )
-from homeassistant.components.homeassistant import DOMAIN as HOMEASSISTANT_DOMAIN
-from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_HOST, CONF_TOKEN, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     config_validation as cv,
     entity_registry as er,
@@ -22,12 +21,15 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from .client import FortiOSClient, FortiOSDevice, UnsupportedVersion
 from .const import DOMAIN
 from .coordinator import FortiOSConfigEntry, FortiOSCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
@@ -39,45 +41,62 @@ PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
 )
 
 
-async def async_setup_scanner(
-    hass: HomeAssistant,
-    config: ConfigType,
-    async_see: AsyncSeeCallback,
-    discovery_info: DiscoveryInfoType | None = None,
-) -> bool:
-    """Import an existing YAML configuration into a config entry."""
-    data = {key: config[key] for key in (CONF_HOST, CONF_TOKEN, CONF_VERIFY_SSL)}
-    data[CONF_CONSIDER_HOME] = config[CONF_CONSIDER_HOME].total_seconds()
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=data
-    )
-    ir.async_delete_issue(hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}")
-    if (
-        result["type"] is FlowResultType.ABORT
-        and result["reason"] != "already_configured"
-    ):
-        ir.async_delete_issue(hass, DOMAIN, f"yaml_imported_{config[CONF_HOST]}")
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            f"yaml_import_{config[CONF_HOST]}",
-            is_fixable=False,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key="yaml_import_failed",
-            translation_placeholders={"host": config[CONF_HOST]},
-        )
-        return True
-    ir.async_delete_issue(hass, DOMAIN, f"yaml_import_{config[CONF_HOST]}")
+async def async_get_scanner(
+    hass: HomeAssistant, config: ConfigType
+) -> FortiOSLegacyScanner | None:
+    """Keep YAML tracking working until the user migrates manually."""
+    platform_config = config[DEVICE_TRACKER_DOMAIN]
     ir.async_create_issue(
         hass,
         DOMAIN,
-        f"yaml_imported_{config[CONF_HOST]}",
+        "legacy_migration",
+        breaks_in_ha_version="2027.5.0",
         is_fixable=False,
         severity=ir.IssueSeverity.WARNING,
-        translation_key="yaml_imported",
-        translation_placeholders={"host": config[CONF_HOST]},
+        translation_key="legacy_migration",
+        learn_more_url="https://www.home-assistant.io/integrations/fortios/#migrating-an-existing-yaml-configuration",
     )
-    return True
+    try:
+        client = FortiOSClient(hass, platform_config)
+        await client.connect()
+    except UnsupportedVersion:
+        _LOGGER.error("FortiOS 6.4.3 or newer is required")
+        return None
+    except FortiOSError:
+        _LOGGER.error("Failed to connect to FortiOS")
+        return None
+    return FortiOSLegacyScanner(client)
+
+
+class FortiOSLegacyScanner(DeviceScanner):
+    """Continue scanning for clients while the legacy platform is configured."""
+
+    def __init__(self, client: FortiOSClient) -> None:
+        """Initialize the legacy scanner."""
+        self._client = client
+        self._devices: dict[str, FortiOSDevice] = {}
+
+    @override
+    async def async_scan_devices(self) -> list[str]:
+        """Return the currently online clients."""
+        try:
+            self._devices = await self._client.update()
+        except FortiOSError:
+            _LOGGER.warning("Failed to update FortiOS legacy device tracker")
+            return []
+        return [mac for mac, device in self._devices.items() if device.online]
+
+    @override
+    async def async_get_device_name(self, device: str) -> str | None:
+        """Return the latest known client name."""
+        if client := self._devices.get(device):
+            return client.hostname
+        return None
+
+    @override
+    async def async_get_extra_attributes(self, device: str) -> dict[str, Any]:
+        """Return no additional legacy attributes."""
+        return {}
 
 
 async def async_setup_entry(

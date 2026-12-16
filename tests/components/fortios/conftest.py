@@ -31,6 +31,9 @@ def mock_client() -> Generator[MagicMock]:
         patch(
             "homeassistant.components.fortios.config_flow.FortiOSClient", new=factory
         ),
+        patch(
+            "homeassistant.components.fortios.device_tracker.FortiOSClient", new=factory
+        ),
     ):
         client = factory.return_value
         client.serial = SERIAL
