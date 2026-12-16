@@ -294,5 +294,4 @@ class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
     @property
     def native_value(self) -> StateType:
         """Return the value of the sensor."""
-        ams = self._ams
-        return None if ams is None else self.entity_description.value_fn(ams)
+        return self.entity_description.value_fn(self._ams)

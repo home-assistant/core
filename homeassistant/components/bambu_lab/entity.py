@@ -90,12 +90,12 @@ class BambuLabAmsEntity(BambuLabEntity):
         )
 
     @property
-    def _ams(self) -> Ams | None:
-        """Return the state of the AMS, or None if the printer no longer has it."""
-        return self._client.state.ams.get(self._ams_id)
+    def _ams(self) -> Ams:
+        """Return the state of the AMS."""
+        return self._client.state.ams[self._ams_id]
 
     @override
     @property
     def available(self) -> bool:
         """Return whether the printer is available and still has the AMS."""
-        return super().available and self._ams is not None
+        return super().available and self._ams_id in self._client.state.ams
