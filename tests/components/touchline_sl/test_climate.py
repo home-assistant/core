@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.climate import HVACMode
+from homeassistant.components.climate import ATTR_PRESET_MODE, HVACMode
 from homeassistant.components.touchline_sl import DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -33,6 +33,29 @@ async def test_climate_zone_available(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
+
+
+@pytest.mark.parametrize("mode", ["localSchedule", "timeLimit"])
+async def test_climate_zone_mode_without_preset(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchlinesl_client: MagicMock,
+    mode: str,
+) -> None:
+    """Test that a zone in a mode without a matching preset is still created."""
+    zone = make_mock_zone(alarm=None)
+    zone.mode = mode
+    module = make_mock_module([zone])
+    mock_touchlinesl_client.modules = AsyncMock(return_value=[module])
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ATTR_PRESET_MODE] is None
 
 
 @pytest.mark.parametrize("alarm", ["no_communication", "sensor_damaged"])
