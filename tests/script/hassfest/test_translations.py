@@ -3,6 +3,7 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+from typing import Any
 
 from hassfest.model import Config
 import probatio
@@ -729,3 +730,160 @@ def test_homeassistant_schema_invalid_integration_connectivity(
 
     with pytest.raises(probatio.Invalid):
         schema({"integration_connectivity": integration_connectivity})
+
+
+@pytest.mark.parametrize(
+    ("strings", "expected_errors"),
+    [
+        pytest.param(
+            {
+                "config": {
+                    "step": {
+                        "user": {"data_description": {"password": "Your password"}},
+                        "reauth_confirm": {
+                            "data_description": {"password": "Your password"}
+                        },
+                    }
+                }
+            },
+            [
+                "config.step.reauth_confirm.data_description.password duplicates "
+                "config.step.user.data_description.password; use "
+                "[%key:component::test_integration::config::step::user"
+                "::data_description::password%]"
+            ],
+            id="data_description_copy",
+        ),
+        pytest.param(
+            {
+                "config": {
+                    "step": {
+                        "reconfigure": {"description": "Enter the details"},
+                        "credentials": {"description": "Enter the details"},
+                    }
+                }
+            },
+            [
+                "config.step.reconfigure.description duplicates "
+                "config.step.credentials.description; use "
+                "[%key:component::test_integration::config::step::credentials"
+                "::description%]"
+            ],
+            id="description_copy_alphabetical_source",
+        ),
+        pytest.param(
+            {
+                "config": {"step": {"user": {"data": {"interval": "Interval"}}}},
+                "options": {"step": {"init": {"data": {"interval": "Interval"}}}},
+            },
+            [
+                "options.step.init.data.interval duplicates "
+                "config.step.user.data.interval; use "
+                "[%key:component::test_integration::config::step::user"
+                "::data::interval%]"
+            ],
+            id="options_copies_config",
+        ),
+        pytest.param(
+            {
+                "config": {
+                    "error": {"invalid_mac": "Invalid MAC address"},
+                    "abort": {"invalid_mac": "Invalid MAC address"},
+                },
+                "options": {"error": {"invalid_mac": "Invalid MAC address"}},
+            },
+            [
+                "config.error.invalid_mac duplicates config.abort.invalid_mac; use "
+                "[%key:component::test_integration::config::abort::invalid_mac%]",
+                "options.error.invalid_mac duplicates config.abort.invalid_mac; use "
+                "[%key:component::test_integration::config::abort::invalid_mac%]",
+            ],
+            id="abort_error_copy",
+        ),
+        pytest.param(
+            {
+                "config": {
+                    "step": {
+                        "user": {"data_description": {"password": "Your password"}},
+                        "reauth_confirm": {
+                            "data_description": {
+                                "password": "[%key:component::test_integration::"
+                                "config::step::user::data_description::password%]"
+                            }
+                        },
+                    }
+                }
+            },
+            [],
+            id="reference",
+        ),
+        pytest.param(
+            {
+                "config": {
+                    "step": {
+                        "user": {"data_description": {"api_key": "Your secret"}},
+                        "reauth_confirm": {
+                            "data_description": {"token": "Your secret"}
+                        },
+                    },
+                    "error": {"cannot_connect": "Failed"},
+                    "abort": {"connection_failed": "Failed"},
+                }
+            },
+            [],
+            id="different_key",
+        ),
+        pytest.param(
+            {
+                "config": {
+                    "step": {
+                        "user": {"data_description": {"password": "Your password"}},
+                        "reauth_confirm": {
+                            "data_description": {"password": "Your password"}
+                        },
+                        "reconfigure": {
+                            "data_description": {
+                                "password": "[%key:component::test_integration::"
+                                "config::step::reauth_confirm::data_description"
+                                "::password%]"
+                            }
+                        },
+                    }
+                }
+            },
+            [],
+            id="copy_already_referenced",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_core_integration")
+def test_find_duplicate_strings(
+    config: Config, strings: dict[str, Any], expected_errors: list[str]
+) -> None:
+    """Test literal copies of flow strings are flagged."""
+    integration = get_integration("test_integration", config)
+    references: list[dict[str, str]] = []
+    translations.find_references(strings, "strings.json", references)
+
+    translations.find_duplicate_strings(integration, strings, references)
+
+    assert [error.error for error in integration.errors] == expected_errors
+
+
+def test_find_duplicate_strings_custom_integration(config: Config) -> None:
+    """Test copies in custom integrations are only a warning."""
+    integration = get_integration("test_integration", config)
+    strings = {
+        "config": {
+            "error": {"invalid_mac": "Invalid MAC address"},
+            "abort": {"invalid_mac": "Invalid MAC address"},
+        }
+    }
+
+    translations.find_duplicate_strings(integration, strings, [])
+
+    assert integration.errors == []
+    assert [warning.error for warning in integration.warnings] == [
+        "config.error.invalid_mac duplicates config.abort.invalid_mac; use "
+        "[%key:component::test_integration::config::abort::invalid_mac%]"
+    ]

@@ -36,8 +36,8 @@
       },
       "user": {
         "data": {
-          "host": "Host",
-          "port": "Port",
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
           "version": "SNMP version"
         },
         "data_description": {

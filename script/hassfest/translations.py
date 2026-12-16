@@ -115,6 +115,61 @@ def find_references(
             found.append({"source": f"{prefix}::{key}", "ref": match.group(1)})
 
 
+def _literal(value: Any) -> str | None:
+    """Return a string value that is not a reference."""
+    if isinstance(value, str) and value and not re.match(RE_REFERENCE, value):
+        return value
+    return None
+
+
+def find_duplicate_strings(
+    integration: Integration,
+    strings: dict[str, Any],
+    references: list[dict[str, str]],
+) -> None:
+    """Find config and options flow strings that should be references."""
+    referenced = {
+        ref["ref"].removeprefix(f"component::{integration.domain}::")
+        for ref in references
+    }
+    copies: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+
+    for flow in ("config", "options"):
+        if not isinstance(flow_strings := strings.get(flow), dict):
+            continue
+        for step_id, step in flow_strings.get("step", {}).items():
+            if value := _literal(step.get("description")):
+                copies.setdefault(("description", value), []).append(
+                    (flow, "step", step_id, "description")
+                )
+            for kind in ("data", "data_description"):
+                for field, field_value in step.get(kind, {}).items():
+                    if value := _literal(field_value):
+                        copies.setdefault((kind, field, value), []).append(
+                            (flow, "step", step_id, kind, field)
+                        )
+        for kind in ("abort", "error"):
+            for key, message in flow_strings.get(kind, {}).items():
+                if value := _literal(message):
+                    copies.setdefault(("message", key, value), []).append(
+                        (flow, kind, key)
+                    )
+
+    for paths in copies.values():
+        source, *duplicates = sorted(
+            paths, key=lambda path: (path[0] != "config", path[2] != "user", path)
+        )
+        for duplicate in duplicates:
+            if "::".join(duplicate) in referenced:
+                continue
+            integration.add_warning_or_error(
+                not integration.core,
+                "translations",
+                f"{'.'.join(duplicate)} duplicates {'.'.join(source)}; use "
+                f"[%key:component::{integration.domain}::{'::'.join(source)}%]",
+            )
+
+
 def removed_title_validator(value: Any) -> Any:
     """Mark removed title."""
     config, integration = _CURRENT_TRANSLATION.get()
@@ -811,6 +866,7 @@ def validate_translation_file(
         else:
             if strings_file.name == "strings.json":
                 find_references(strings, name, references)
+                find_duplicate_strings(integration, strings, references)
 
                 if (title := strings.get("title")) is not None:
                     integration.translated_name = True
