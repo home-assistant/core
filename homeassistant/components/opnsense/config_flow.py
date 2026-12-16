@@ -126,14 +126,8 @@ class OPNsenseConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
         try:
-            await client.validate()
+            await client.validate(require_device_id=False)
             interfaces_resp = await client.get_interfaces()
-            known_interfaces = [
-                name
-                for ifinfo in interfaces_resp.values()
-                if (name := ifinfo.get("name"))
-            ]
-            self.available_interfaces = list(known_interfaces)
         except OPNsenseInvalidAuth:
             errors["base"] = "invalid_auth"
         except OPNsensePrivilegeMissing:
@@ -152,6 +146,15 @@ class OPNsenseConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
+            if interfaces_resp is None:
+                return await self._show_setup_form(
+                    user_input, {"base": "cannot_connect"}
+                )
+            self.available_interfaces = [
+                name
+                for ifinfo in interfaces_resp.values()
+                if (name := ifinfo.get("name"))
+            ]
             unique_id = await client.get_device_unique_id()
             if not unique_id:
                 return self.async_abort(reason="no_unique_id")

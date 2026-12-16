@@ -5,14 +5,15 @@ from typing import Any
 from unittest.mock import patch
 
 import aiohttp
-from googlewifiapi.exception import GoogleWifiException
+from googlewifiapi.exception import GoogleWifiException, GoogleWifiResponseError
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
-    assert_setup_component,
     async_fire_time_changed,
+    snapshot_platform,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.google_wifi import const
 from homeassistant.config_entries import ConfigEntryState
@@ -65,7 +66,7 @@ async def fire_polling_update(hass: HomeAssistant, seconds: int) -> None:
     await hass.async_block_till_done()
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_setup_minimum(hass: HomeAssistant) -> None:
     """Test setup with the minimum configuration."""
     await setup_sensor_platform(hass)
@@ -74,36 +75,46 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.state == "1.0"
     assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+    assert {
+        entity.entity_id: entity.name for entity in hass.states.async_all("sensor")
+    } == {
+        "sensor.google_wifi_current_version": "Google Wifi Current version",
+        "sensor.google_wifi_last_restart": "Google Wifi Last restart",
+        "sensor.google_wifi_local_ip": "Google Wifi Local IP",
+        "sensor.google_wifi_new_version": "Google Wifi New version",
+        "sensor.google_wifi_status": "Google Wifi Status",
+        "sensor.google_wifi_uptime": "Google Wifi Uptime",
+    }
 
 
-@pytest.mark.usefixtures("mock_success")
-async def test_setup_default_monitored_conditions(hass: HomeAssistant) -> None:
-    """Test YAML without monitored conditions creates all sensors."""
-    assert await async_setup_component(
-        hass, "sensor", {"sensor": {"platform": "google_wifi"}}
-    )
-    await hass.async_block_till_done()
-
-    assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
-
-
-@pytest.mark.usefixtures("mock_success")
-async def test_config_entry_setup(
+@pytest.mark.freeze_time("2026-01-02 00:00:00+00:00")
+@pytest.mark.usefixtures("mock_default_status_response")
+async def test_all_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test config-entry setup creates registry entities for the router."""
+    """Test the sensors created for a config entry."""
     mock_config_entry.add_to_hass(hass)
 
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    entity_entry = entity_registry.async_get("sensor.google_wifi_uptime")
-    assert entity_entry is not None
-    assert entity_entry.config_entry_id == mock_config_entry.entry_id
-    assert entity_entry.unique_id == f"{mock_config_entry.entry_id}_{const.ATTR_UPTIME}"
-    assert entity_entry.device_id is None
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_invalid_host_on_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a host the HTTP client rejects fails setup without retrying."""
+    aioclient_mock.get(RESOURCE_URL, exc=aiohttp.InvalidURL(RESOURCE_URL))
+    mock_config_entry.add_to_hass(hass)
+
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
 
 
 async def test_config_entries_keep_separate_unique_ids(
@@ -138,7 +149,7 @@ async def test_config_entries_keep_separate_unique_ids(
     assert entity_entries[1].device_id is None
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_yaml_import_keeps_entity_namespace(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
@@ -154,7 +165,7 @@ async def test_yaml_import_keeps_entity_namespace(
     assert entity.config_entry_id == entry.entry_id
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_setup_get(hass: HomeAssistant) -> None:
     """Test setup with full configuration."""
     await setup_sensor_platform(
@@ -162,7 +173,6 @@ async def test_setup_get(hass: HomeAssistant) -> None:
         name="Test Wifi",
     )
 
-    assert_setup_component(6, "sensor")
     assert hass.states.get("sensor.test_wifi_current_version") is not None
 
 
@@ -209,7 +219,7 @@ async def test_unreachable_yaml_import_recovers(
     )
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_unload_reload_keeps_entity_ids(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
@@ -255,51 +265,38 @@ async def test_unload_reload_keeps_entity_ids(
     assert "restored" not in restored.attributes
 
 
-@pytest.mark.usefixtures("mock_success")
-async def test_sensor_states_update_from_router_data(hass: HomeAssistant) -> None:
-    """Test the entities expose the current router data through Home Assistant."""
-    await setup_sensor_platform(
-        hass,
-        name="Test Wifi",
-    )
-
-    assert (
-        hass.states.get("sensor.test_wifi_current_version").state == "softwareVersion"
-    )
-    assert hass.states.get("sensor.test_wifi_new_version").state == "Latest"
-    assert hass.states.get("sensor.test_wifi_uptime").state == "1.0"
-    assert hass.states.get("sensor.test_wifi_local_ip").state == "10.0.0.10"
-    assert hass.states.get("sensor.test_wifi_status").state == "Online"
-
-
 @pytest.mark.parametrize(
-    ("device_response", "expected_status", "expected_local_ip"),
-    [
-        pytest.param(LEAF_RESPONSE, "Online", "192.168.86.21", id="mesh-point"),
-        pytest.param(SPEAKER_RESPONSE, "Offline", None, id="speaker"),
-    ],
-    indirect=["device_response"],
+    "device_response",
+    [pytest.param(LEAF_RESPONSE, id="mesh-point")],
+    indirect=True,
 )
 @pytest.mark.usefixtures("mock_device_response")
-async def test_sensor_states_for_limited_device_data(
-    hass: HomeAssistant,
-    expected_status: str,
-    expected_local_ip: str | None,
-) -> None:
-    """Test sensor states with leaf and speaker responses."""
+async def test_leaf_keeps_local_ip_sensor(hass: HomeAssistant) -> None:
+    """Test a mesh point keeps its local IP sensor."""
     await setup_sensor_platform(hass, name="Test Wifi")
 
     status = hass.states.get("sensor.test_wifi_status")
     local_ip = hass.states.get("sensor.test_wifi_local_ip")
     assert status is not None
-    assert status.state == expected_status
-    assert (local_ip is not None) is (expected_local_ip is not None)
-    if expected_local_ip is not None:
-        assert local_ip is not None
-        assert local_ip.state == expected_local_ip
+    assert status.state == "Online"
+    assert local_ip is not None
+    assert local_ip.state == "192.168.86.21"
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.parametrize("device_response", [SPEAKER_RESPONSE], indirect=True)
+@pytest.mark.usefixtures("mock_device_response")
+async def test_speaker_has_no_local_ip_sensor(hass: HomeAssistant) -> None:
+    """Test a speaker does not get a local IP sensor."""
+    await setup_sensor_platform(hass, name="Test Wifi")
+
+    status = hass.states.get("sensor.test_wifi_status")
+    assert status is not None
+    assert status.state == "Offline"
+    assert hass.states.get("sensor.test_wifi_local_ip") is None
+    assert len(hass.states.async_all("sensor")) == SENSOR_COUNT - 1
+
+
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_monitored_conditions_are_ignored(hass: HomeAssistant) -> None:
     """Test a legacy monitored_conditions list still creates every sensor."""
     await setup_sensor_platform(
@@ -356,7 +353,7 @@ async def test_local_ip_sensor_stays_when_wan_address_is_missing(
     assert local_ip.state == "10.0.0.10"
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_sensor_updates_after_failure_and_recovery(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
@@ -386,7 +383,7 @@ async def test_sensor_updates_after_failure_and_recovery(
     assert hass.states.get("sensor.test_wifi_status").state == "Offline"
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_yaml_import_already_configured_creates_deprecation_issue(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -407,13 +404,20 @@ async def test_yaml_import_already_configured_creates_deprecation_issue(
 @pytest.mark.parametrize(
     ("host", "side_effect", "reason"),
     [
-        ("not a host", None, "invalid_host"),
-        (
+        pytest.param("not a host", None, "invalid_host", id="invalid_host"),
+        pytest.param(
+            "192.168.86.1",
+            GoogleWifiResponseError(),
+            "invalid_response",
+            id="invalid_response",
+        ),
+        pytest.param(
             "192.168.86.1",
             GoogleWifiException(
                 "Something went wrong while reading the router status."
             ),
             "unknown",
+            id="unknown",
         ),
     ],
 )

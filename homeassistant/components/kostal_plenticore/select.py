@@ -28,7 +28,7 @@ SELECT_SETTINGS_DATA = [
     PlenticoreSelectEntityDescription(
         module_id="devices:local",
         key="battery_charge",
-        name="Battery Charging / Usage mode",
+        translation_key="battery_charging_usage_mode",
         options=[
             "None",
             "Battery:SmartBatteryControl:Enable",
@@ -69,7 +69,6 @@ async def async_setup_entry(
                 select_data_update_coordinator,
                 description,
                 entry_id=entry.entry_id,
-                platform_name=entry.title,
                 device_info=plenticore.device_info,
             )
         )
@@ -83,6 +82,7 @@ class PlenticoreDataSelect(
     """Representation of a Plenticore Select."""
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
     entity_description: PlenticoreSelectEntityDescription
 
     def __init__(
@@ -90,14 +90,12 @@ class PlenticoreDataSelect(
         coordinator: SelectDataUpdateCoordinator,
         description: PlenticoreSelectEntityDescription,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
     ) -> None:
         """Create a new Select Entity for Plenticore process data."""
         super().__init__(coordinator)
         self.entity_description = description
         self.entry_id = entry_id
-        self.platform_name = platform_name
         self.module_id = description.module_id
         self.data_id = description.key
         self._attr_device_info = device_info

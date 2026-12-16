@@ -45,6 +45,8 @@ from .const import (
 )
 from .coordinator import GoogleWifiCoordinator
 
+PARALLEL_UPDATES = 0  # Coordinator fetches the data
+
 # Speakers report groupRole "none" and have no WAN address. Root and leaf
 # radios keep the local IP sensor even when the address is temporarily missing.
 _WAN_CAPABLE_ROLES = frozenset({"leaf", "root"})
@@ -55,17 +57,20 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
     """Describes GoogleWifi sensor entity."""
 
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
+    name: str
     supported_fn: Callable[[GoogleWifiStatus], bool] = lambda _: True
 
 
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     GoogleWifiSensorEntityDescription(
         key=ATTR_CURRENT_VERSION,
+        name="Current version",
         icon="mdi:checkbox-marked-circle-outline",
         value_fn=lambda status: status.software.software_version,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_NEW_VERSION,
+        name="New version",
         icon="mdi:update",
         value_fn=lambda status: (
             "Latest"
@@ -76,17 +81,20 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     # deprecated: The uptime sensor is deprecated and will be removed in 2027.4.0. Use last_restart instead.
     GoogleWifiSensorEntityDescription(
         key=ATTR_UPTIME,
+        name="Uptime",
         native_unit_of_measurement=UnitOfTime.DAYS,
         icon="mdi:timelapse",
         value_fn=lambda status: round(status.system.uptime / (3600 * 24), 2),
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LAST_RESTART,
+        name="Last restart",
         icon="mdi:restart",
         value_fn=lambda status: status.system.last_restart,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_LOCAL_IP,
+        name="Local IP",
         icon="mdi:access-point-network",
         value_fn=lambda status: (
             str(status.wan.local_ip_address)
@@ -97,6 +105,7 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_STATUS,
+        name="Status",
         icon="mdi:google",
         value_fn=lambda status: "Online" if status.wan.online else "Offline",
     ),
@@ -138,7 +147,7 @@ async def async_setup_platform(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
     )
     if (
-        result.get("type") is FlowResultType.ABORT
+        result["type"] is FlowResultType.ABORT
         and result["reason"] != "already_configured"
     ):
         reason = result["reason"]
@@ -185,10 +194,7 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
         """Initialize a Google Wifi sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_name = (
-            f"{coordinator.config_entry.title} "
-            f"{description.key.replace('_', ' ').title()}"
-        )
+        self._attr_name = f"{coordinator.config_entry.title} {description.name}"
         self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
 
     @property
@@ -201,12 +207,6 @@ class GoogleWifiSensor(CoordinatorEntity[GoogleWifiCoordinator], SensorEntity):
                 f"{self.entity_description.key}"
             )
         return super().suggested_object_id
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Check if the entity is available."""
-        return super().available and self.coordinator.data is not None
 
     @property
     @override

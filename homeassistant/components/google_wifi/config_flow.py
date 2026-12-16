@@ -4,11 +4,12 @@ from typing import Any, override
 
 from googlewifiapi import GoogleWifiAPI
 from googlewifiapi.exception import (
-    GoogleWifiClientError,
+    GoogleWifiConnectionError,
+    GoogleWifiDataValidationError,
     GoogleWifiException,
+    GoogleWifiHttpError,
     GoogleWifiInvalidHostError,
     GoogleWifiResponseError,
-    GoogleWifiSessionError,
     GoogleWifiTimeoutError,
 )
 import probatio
@@ -35,9 +36,9 @@ async def _validate_host(hass: HomeAssistant, host: str) -> dict[str, str]:
         return {CONF_HOST: "invalid_host"}
     except GoogleWifiTimeoutError:
         return {"base": "timeout_connect"}
-    except GoogleWifiResponseError, GoogleWifiSessionError:
-        return {"base": "unknown"}
-    except GoogleWifiClientError:
+    except GoogleWifiResponseError, GoogleWifiDataValidationError:
+        return {"base": "invalid_response"}
+    except GoogleWifiConnectionError, GoogleWifiHttpError:
         return {"base": "cannot_connect"}
     except GoogleWifiException:
         LOGGER.exception("Unexpected exception")
@@ -111,9 +112,8 @@ class GoogleWifiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # YAML platforms are set up concurrently
         self._async_abort_entries_match({CONF_HOST: host})
 
-        data: dict[str, str] = {CONF_HOST: host, CONF_NAME: name}
-        namespace = import_data.get(CONF_ENTITY_NAMESPACE)
-        if isinstance(namespace, str) and namespace:
+        data: dict[str, str] = {CONF_HOST: host}
+        if namespace := import_data.get(CONF_ENTITY_NAMESPACE):
             data[CONF_ENTITY_NAMESPACE] = namespace
 
         return self.async_create_entry(title=name, data=data)
