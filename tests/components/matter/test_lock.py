@@ -4033,7 +4033,7 @@ async def test_clear_schedule_all_indices(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock_with_schedules"])
 @pytest.mark.parametrize(
-    ("service", "service_data"),
+    ("service", "service_data", "expected_command"),
     [
         pytest.param(
             "set_week_day_schedule",
@@ -4044,6 +4044,15 @@ async def test_clear_schedule_all_indices(
                 MatterServiceArgument.START_TIME: "08:00:00",
                 MatterServiceArgument.END_TIME: "17:30:00",
             },
+            clusters.DoorLock.Commands.SetWeekDaySchedule(
+                weekDayIndex=1,
+                userIndex=2,
+                daysMask=2,
+                startHour=8,
+                startMinute=0,
+                endHour=17,
+                endMinute=30,
+            ),
             id="week_day",
         ),
         pytest.param(
@@ -4054,6 +4063,12 @@ async def test_clear_schedule_all_indices(
                 MatterServiceArgument.START_DATE_TIME: "2024-01-01 08:00:00",
                 MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
             },
+            clusters.DoorLock.Commands.SetYearDaySchedule(
+                yearDayIndex=1,
+                userIndex=2,
+                localStartTime=757411200,
+                localEndTime=770580000,
+            ),
             id="year_day",
         ),
         pytest.param(
@@ -4064,6 +4079,12 @@ async def test_clear_schedule_all_indices(
                 MatterServiceArgument.END_DATE_TIME: "2024-06-01 18:00:00",
                 MatterServiceArgument.OPERATING_MODE: "vacation",
             },
+            clusters.DoorLock.Commands.SetHolidaySchedule(
+                holidayIndex=1,
+                localStartTime=757411200,
+                localEndTime=770580000,
+                operatingMode=clusters.DoorLock.Enums.OperatingModeEnum.kVacation,
+            ),
             id="holiday",
         ),
     ],
@@ -4074,6 +4095,7 @@ async def test_schedule_services_on_lock_with_schedules_fixture(
     matter_node: MatterNode,
     service: str,
     service_data: dict[str, Any],
+    expected_command: Any,
 ) -> None:
     """Test the schedule actions on a lock whose fixture advertises all schedule features."""
     matter_client.send_device_command = AsyncMock(return_value=None)
@@ -4086,3 +4108,9 @@ async def test_schedule_services_on_lock_with_schedules_fixture(
     )
 
     assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=expected_command,
+        timed_request_timeout_ms=10000,
+    )

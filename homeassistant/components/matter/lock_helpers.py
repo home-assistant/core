@@ -847,16 +847,18 @@ def _validate_schedule_times(start_time: time, end_time: time) -> None:
     """Validate a week day schedule's start and end time.
 
     The WeekDaySchedule command only carries hour and minute, so a time with
-    seconds would be silently truncated; reject it instead. The Matter spec
-    also does not support schedules that wrap past midnight.
+    seconds would be silently truncated; reject it instead. The times are
+    compared as wall-clock hour and minute, ignoring any tzinfo, as that is
+    what the command sends. The Matter spec also does not support schedules
+    that wrap past midnight.
     Raises ScheduleTimeInvalidError on failure.
     """
-    if start_time.second or end_time.second:
+    if any(value.second or value.microsecond for value in (start_time, end_time)):
         raise ScheduleTimeInvalidError(
             translation_domain="matter",
             translation_key=ERR_SCHEDULE_TIME_HAS_SECONDS,
         )
-    if end_time <= start_time:
+    if (end_time.hour, end_time.minute) <= (start_time.hour, start_time.minute):
         raise ScheduleTimeInvalidError(
             translation_domain="matter",
             translation_key=ERR_INVALID_SCHEDULE_TIME,
