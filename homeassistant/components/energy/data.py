@@ -11,7 +11,7 @@ import math
 import os
 from pathlib import Path
 import stat as stat_util
-from typing import Any, Literal, NotRequired, TypedDict, TypeGuard, override
+from typing import Any, Literal, NoReturn, NotRequired, TypedDict, TypeGuard, override
 from uuid import uuid4
 
 import probatio
@@ -1155,14 +1155,23 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         """Record the snapshot only after the writer succeeds."""
         # A writer can replace the file before reporting a sync failure.
         self.persisted = None
+        candidate = self._removal if data.get("data") is self._removal else None
+        preimage: bytes | None = None
+        preimage_known = False
+        if candidate is not None:
+            try:
+                preimage = await self.hass.async_add_executor_job(self.read_native)
+            except OSError:
+                _LOGGER.debug("Unable to read %s before saving", self.path)
+            else:
+                preimage_known = True
         try:
             await super()._async_write_data(data)
         except (OSError, WriteError) as err:
-            if (
-                data.get("data") is self._removal
-                and (candidate := self._removal) is not None
-            ):
-                await self._async_reconcile_removal(candidate, err)
+            if candidate is not None:
+                await self._async_reconcile_removal(
+                    candidate, preimage, preimage_known, err
+                )
             raise
         self.persisted = data["data"]
 
@@ -1172,37 +1181,58 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         self.async_delay_save(lambda: preferences, 60)
 
     async def _async_reconcile_removal(
-        self, candidate: EnergyPreferences, err: Exception
+        self,
+        candidate: EnergyPreferences,
+        preimage: bytes | None,
+        preimage_known: bool,
+        err: Exception,
     ) -> None:
         """Check the failed removal before a queued writer can replace it."""
         try:
-            landed = await self.hass.async_add_executor_job(self.holds, candidate)
-        except (OSError, SerializationError, RuntimeError) as read_err:
-            # Neither the old nor the new snapshot may be written over unknown bytes.
-            self.make_read_only()
-            self.restart_required = True
-            _LOGGER.warning(
-                "Unable to confirm what was saved to %s; restart Home Assistant "
-                "before editing Energy preferences",
-                self.path,
-                exc_info=read_err,
+            landed, unchanged = await self.hass.async_add_executor_job(
+                self._removal_readback, candidate, preimage
             )
-            raise ThermalSystemError(
-                "storage_unavailable",
-                "Energy preferences may have changed on disk. "
-                "Restart Home Assistant before editing Energy preferences.",
-            ) from err
+        except (OSError, SerializationError, RuntimeError) as read_err:
+            self._fence(err, read_err)
         if landed:
             # Replace any queued snapshot before releasing the write lock.
             self.async_schedule_save(candidate)
             raise _NativeRemovalLandedError from err
+        if not preimage_known or not unchanged:
+            self._fence(err)
 
-    def holds(self, data: EnergyPreferences) -> bool | None:
-        """Check the file holds exactly what saving data writes; None if absent."""
+    def _removal_readback(
+        self, candidate: EnergyPreferences, preimage: bytes | None
+    ) -> tuple[bool, bool]:
+        """Check whether disk matches the removal or the previous bytes."""
+        on_disk = self.read_native()
+        return on_disk == self.encode(candidate), on_disk == preimage
+
+    def _fence(self, err: Exception, read_err: Exception | None = None) -> NoReturn:
+        """Stop every queued write from replacing bytes we cannot account for."""
+        self.make_read_only()
+        self.restart_required = True
+        _LOGGER.warning(
+            "Unable to confirm what was saved to %s; restart Home Assistant "
+            "before editing Energy preferences",
+            self.path,
+            exc_info=read_err or err,
+        )
+        raise ThermalSystemError(
+            "storage_unavailable",
+            "Energy preferences may have changed on disk. "
+            "Restart Home Assistant before editing Energy preferences.",
+        ) from err
+
+    def read_native(self) -> bytes | None:
+        """Read the raw file, or None if it is absent."""
         try:
-            on_disk = Path(self.path).read_bytes()
+            return Path(self.path).read_bytes()
         except FileNotFoundError:
             return None
+
+    def encode(self, data: EnergyPreferences) -> bytes:
+        """Encode data exactly as saving it writes it."""
         _mode, encoded = self._prepare_data(
             {
                 "version": self.version,
@@ -1211,7 +1241,13 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
                 "data": data,
             }
         )
-        return on_disk == (encoded.encode() if isinstance(encoded, str) else encoded)
+        return encoded.encode() if isinstance(encoded, str) else encoded
+
+    def holds(self, data: EnergyPreferences) -> bool | None:
+        """Check the file holds exactly what saving data writes; None if absent."""
+        if (on_disk := self.read_native()) is None:
+            return None
+        return on_disk == self.encode(data)
 
     @override
     async def _async_migrate_func(
@@ -1524,6 +1560,8 @@ class EnergyManager:
             hass, THERMAL_STORAGE_VERSION, THERMAL_STORAGE_KEY, atomic_writes=True
         )
         self._update_lock = asyncio.Lock()
+        # Separate from the update lock so a commit can proceed while listeners run.
+        self._notify_lock = asyncio.Lock()
         self.data: EnergyPreferences | None = None
         self._thermal_systems: dict[str, ThermalSystem] = {}
         self._thermal_storage_available = False
@@ -1828,14 +1866,25 @@ class EnergyManager:
                         reset_orphans=reset_orphans,
                     )
                 except asyncio.CancelledError, ThermalSystemError:
-                    if self.data is data and not self._hass.is_stopping:
-                        self._hass.async_create_task(
-                            self._async_notify_updates(),
-                            "energy preference update listeners",
-                            eager_start=False,
-                        )
+                    if self.data is data:
+                        self._async_schedule_update_notification()
                     raise
-        await self._async_notify_updates()
+        try:
+            await self._async_notify_updates()
+        except asyncio.CancelledError:
+            if (task := asyncio.current_task()) is not None and task.cancelling():
+                self._async_schedule_update_notification()
+            raise
+
+    @callback
+    def _async_schedule_update_notification(self) -> None:
+        """Notify listeners for a committed update without an awaiting caller."""
+        if not self._hass.is_stopping:
+            self._hass.async_create_task(
+                self._async_notify_updates(),
+                "energy preference update listeners",
+                eager_start=False,
+            )
 
     @callback
     def _async_save(self, data: EnergyPreferences) -> None:
@@ -1844,9 +1893,18 @@ class EnergyManager:
         self._store.async_schedule_save(data)
 
     async def _async_notify_updates(self) -> None:
-        """Notify listeners after a preference update."""
-        if self._update_listeners:
-            await asyncio.gather(*(listener() for listener in self._update_listeners))
+        """Notify listeners after a preference update, one batch at a time."""
+        if not self._update_listeners:
+            return
+        async with self._notify_lock:
+            # Let every listener settle before a later batch can start.
+            results = await asyncio.gather(
+                *(listener() for listener in self._update_listeners),
+                return_exceptions=True,
+            )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     @staticmethod
     def _heat_outputs(data: EnergyPreferences) -> set[str]:

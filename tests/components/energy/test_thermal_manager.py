@@ -510,6 +510,85 @@ async def test_partial_save_retries_retirement_before_readd(
     assert err.value.code == "conflict"
 
 
+@pytest.mark.parametrize("cancel_retry", [False, True], ids=["reply", "disconnect"])
+async def test_partial_save_listeners_finish_before_retry_listeners(
+    tmp_path: Path,
+    disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
+    cancel_retry: bool,
+) -> None:
+    """A retry can commit while partial-save listeners run, but notifies after them."""
+    hass, manager = disk_linked_manager
+    thermal = tmp_path / ".storage" / data.THERMAL_STORAGE_KEY
+    thermal_fails = threading.Event()
+    thermal_fails.set()
+    retired = asyncio.Event()
+    running = 0
+    overlaps: list[int] = []
+    gates: list[asyncio.Event] = []
+    entered: asyncio.Queue[asyncio.Event] = asyncio.Queue()
+
+    async def listener() -> None:
+        nonlocal running
+        overlaps.append(running)
+        running += 1
+        gate = asyncio.Event()
+        gates.append(gate)
+        entered.put_nowait(gate)
+        try:
+            await gate.wait()
+        finally:
+            running -= 1
+
+    def write(path: str, *args: Any, **kwargs: Any) -> None:
+        if path == str(thermal) and thermal_fails.is_set():
+            raise WriteError("Retirement write failed")
+        write_utf8_file_atomic(path, *args, **kwargs)
+        if path == str(thermal):
+            hass.loop.call_soon_threadsafe(retired.set)
+
+    manager.async_listen_updates(listener)
+    retry: asyncio.Task[None] | None = None
+    next_entry: asyncio.Task[asyncio.Event] | None = None
+    with patch("homeassistant.helpers.storage.write_utf8_file_atomic", new=write):
+        try:
+            with pytest.raises(data.ThermalSystemError) as err:
+                await manager.async_update({"energy_sources": []})
+            assert err.value.code == "partial_save"
+            first = await asyncio.wait_for(entered.get(), 5)
+
+            thermal_fails.clear()
+            retry = asyncio.create_task(manager.async_update({"energy_sources": []}))
+            # The retry must not wait for listeners before writing its retirement.
+            await asyncio.wait_for(retired.wait(), 5)
+            next_entry = asyncio.create_task(entered.get())
+            await asyncio.wait(
+                (retry, next_entry), timeout=0.1, return_when=asyncio.FIRST_COMPLETED
+            )
+            assert overlaps == [0], "Retry listeners overlapped partial-save listeners"
+
+            if cancel_retry:
+                retry.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await retry
+            first.set()
+            second = await asyncio.wait_for(next_entry, 5)
+            second.set()
+            if not cancel_retry:
+                await asyncio.wait_for(retry, 5)
+        finally:
+            for gate in gates:
+                gate.set()
+            pending = [task for task in (retry, next_entry) if task is not None]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    assert overlaps == [0, 0]
+    stored = load_json(str(thermal))["data"][OUTPUT]
+    assert stored == {"revision": stored["revision"], "retired": True}
+    assert await manager.async_get_thermal_systems() == {}
+
+
 @pytest.mark.usefixtures("thermal_metadata")
 async def test_concurrent_mutations_use_persisted_revision(
     hass: HomeAssistant, hass_storage: dict[str, Any]
