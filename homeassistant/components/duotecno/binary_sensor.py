@@ -2,9 +2,12 @@
 
 from typing import override
 
-from duotecno.unit import ControlUnit, VirtualUnit
+from duotecno.unit import BaseUnit, ControlUnit, VirtualUnit
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -28,6 +31,14 @@ class DuotecnoBinarySensor(DuotecnoEntity, BinarySensorEntity):
     """Representation of a DuotecnoBinarySensor."""
 
     _unit: ControlUnit | VirtualUnit
+
+    def __init__(self, unit: BaseUnit) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(unit)
+        try:
+            self._attr_device_class = BinarySensorDeviceClass(unit.device_class)
+        except ValueError:
+            self._attr_device_class = None
 
     @property
     @override

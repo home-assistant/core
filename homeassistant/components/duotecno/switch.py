@@ -2,9 +2,9 @@
 
 from typing import Any, override
 
-from duotecno.unit import SwitchUnit
+from duotecno.unit import BaseUnit, SwitchUnit
 
-from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -28,6 +28,14 @@ class DuotecnoSwitch(DuotecnoEntity, SwitchEntity):
     """Representation of a switch."""
 
     _unit: SwitchUnit
+
+    def __init__(self, unit: BaseUnit) -> None:
+        """Initialize the switch."""
+        super().__init__(unit)
+        try:
+            self._attr_device_class = SwitchDeviceClass(unit.device_class)
+        except ValueError:
+            self._attr_device_class = None
 
     @property
     @override

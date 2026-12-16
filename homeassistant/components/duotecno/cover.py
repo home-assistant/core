@@ -2,9 +2,13 @@
 
 from typing import Any, override
 
-from duotecno.unit import DuoswitchUnit
+from duotecno.unit import BaseUnit, DuoswitchUnit
 
-from homeassistant.components.cover import CoverEntity, CoverEntityFeature
+from homeassistant.components.cover import (
+    CoverDeviceClass,
+    CoverEntity,
+    CoverEntityFeature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -31,6 +35,14 @@ class DuotecnoCover(DuotecnoEntity, CoverEntity):
     _attr_supported_features = (
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
     )
+
+    def __init__(self, unit: BaseUnit) -> None:
+        """Initialize the cover."""
+        super().__init__(unit)
+        try:
+            self._attr_device_class = CoverDeviceClass(unit.device_class)
+        except ValueError:
+            self._attr_device_class = None
 
     @property
     @override
