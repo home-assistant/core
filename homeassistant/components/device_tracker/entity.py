@@ -10,7 +10,6 @@ from propcache.api import cached_property
 from homeassistant.components import zone
 from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     STATE_HOME,
     STATE_NOT_HOME,
     EntityCategory,
@@ -46,6 +45,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+ATTR_BATTERY_LEVEL = "battery_level"
 
 
 @dataclass(frozen=True, slots=True)
