@@ -1,7 +1,7 @@
 """Config flow for Hot Spring."""
 
 from collections.abc import Mapping
-from typing import Any, override
+from typing import Any, Self, override
 
 from hotspring import (
     HotSpring,
@@ -18,7 +18,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -45,9 +45,17 @@ class HotSpringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Hot Spring."""
 
     VERSION = 1
-    discovered_host: str
+    discovered_host: str | None = None
     discovered_spa: Spa
     discovered_title: str
+
+    @override
+    def is_matching(self, other_flow: Self) -> bool:
+        """Return True if other_flow is matching this flow."""
+        return (
+            self.discovered_host is not None
+            and self.discovered_host == other_flow.discovered_host
+        )
 
     @override
     async def async_step_user(
@@ -105,6 +113,12 @@ class HotSpringConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle zeroconf discovery."""
         self.discovered_host = discovery_info.host
+        self._async_abort_entries_match({CONF_HOST: discovery_info.host})
+        if self.hass.config_entries.flow.async_has_matching_flow(self):
+            return self.async_abort(
+                reason="already_in_progress",
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
         try:
             self.discovered_spa = await validate_input(
                 self.hass, {CONF_HOST: discovery_info.host}
