@@ -22,7 +22,12 @@ from aiohasupervisor.models import (
     StoreAddonUpdate,
 )
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_test_home_assistant,
+    flush_store,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.bootstrap import async_load_base_functionality
@@ -39,7 +44,7 @@ from homeassistant.components.hassio.update import (
 from homeassistant.const import __version__ as HAVERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -171,53 +176,28 @@ async def test_migrate_container_core_update(
 ) -> None:
     """Keep the entity and an existing automation after restoring Container storage."""
     entity_id = f"update.{object_id}"
-    registry_id = uuid4().hex
-    timestamp = dt_util.utcnow().isoformat()
-    hass_storage[er.STORAGE_KEY] = {
-        "version": er.STORAGE_VERSION_MAJOR,
-        "minor_version": er.STORAGE_VERSION_MINOR,
-        "data": {
-            "entities": [
-                {
-                    "aliases": [],
-                    "aliases_v2": [],
-                    "area_id": None,
-                    "categories": {},
-                    "capabilities": None,
-                    "compat_name": "My Core updates",
-                    "config_entry_id": None,
-                    "config_subentry_id": None,
-                    "created_at": timestamp,
-                    "device_class": None,
-                    "device_id": None,
-                    "disabled_by": None,
-                    "entity_category": None,
-                    "entity_id": entity_id,
-                    "has_entity_name": False,
-                    "hidden_by": None,
-                    "icon": "mdi:update",
-                    "id": registry_id,
-                    "labels": [],
-                    "modified_at": timestamp,
-                    "name": "My Core updates",
-                    "object_id_base": "home_assistant_core",
-                    "options": {},
-                    "original_device_class": None,
-                    "original_icon": None,
-                    "original_name": "Home Assistant Core",
-                    "platform": "homeassistant",
-                    "previous_unique_id": None,
-                    "suggested_object_id": "home_assistant_core_update",
-                    "supported_features": 0,
-                    "translation_key": None,
-                    "unique_id": "home_assistant_core_container_update",
-                    "unit_of_measurement": None,
-                }
-            ],
-            "deleted_entities": [],
-            "settings": {"entity_id_parts": None},
-        },
-    }
+    async with async_test_home_assistant(load_registries=False) as container_hass:
+        dr.async_setup(container_hass)
+        await dr.async_load(container_hass)
+        await er.async_load(container_hass)
+        container_registry = er.async_get(container_hass)
+        source = container_registry.async_get_or_create(
+            "update",
+            "homeassistant",
+            "home_assistant_core_container_update",
+            suggested_object_id="home_assistant_core_update",
+            original_name="Home Assistant Core",
+        )
+        source = container_registry.async_update_entity(
+            source.entity_id,
+            new_entity_id=entity_id,
+            name="My Core updates",
+            icon="mdi:update",
+        )
+        await flush_store(container_registry._store)
+        await container_hass.async_stop(force=True)
+
+    assert hass_storage[er.STORAGE_KEY]["data"]["entities"][0]["id"] == source.id
 
     with patch.dict(os.environ, MOCK_ENVIRON):
         assert await async_load_base_functionality(hass)
@@ -241,7 +221,7 @@ async def test_migrate_container_core_update(
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
     await hass.async_block_till_done()
 
-    migrated = entity_registry.async_get(registry_id)
+    migrated = entity_registry.async_get(source.id)
     assert migrated is not None
     assert migrated.entity_id == entity_id
     assert migrated.platform == DOMAIN
