@@ -11,6 +11,7 @@ from pyvesync.utils.errors import (
     VeSyncLoginError,
     VeSyncRateLimitError,
     VeSyncServerError,
+    VeSyncTokenError,
 )
 
 from homeassistant.config_entries import ConfigEntryState
@@ -76,7 +77,12 @@ async def async_setup_entry(
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
         ) from err
-    except (VeSyncAPIStatusCodeError, VeSyncRateLimitError, VeSyncServerError) as err:
+    except (
+        VeSyncAPIStatusCodeError,
+        VeSyncRateLimitError,
+        VeSyncServerError,
+        VeSyncTokenError,
+    ) as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="server_error"
         ) from err

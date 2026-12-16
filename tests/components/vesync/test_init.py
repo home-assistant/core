@@ -15,6 +15,7 @@ from pyvesync.utils.errors import (
     VeSyncLoginError,
     VeSyncRateLimitError,
     VeSyncServerError,
+    VeSyncTokenError,
 )
 
 from homeassistant.components.vesync import async_remove_config_entry_device
@@ -64,6 +65,7 @@ async def test_async_setup_entry_login_errors(
         VeSyncAPIStatusCodeError("503"),
         VeSyncRateLimitError(),
         VeSyncServerError("Mock error"),
+        VeSyncTokenError("Re-authentication failed"),
     ],
 )
 async def test_async_setup_entry_errors_after_login(
