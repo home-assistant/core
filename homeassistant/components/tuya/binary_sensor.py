@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.binary_sensor import (
     BinarySensorDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -588,7 +589,7 @@ class TuyaBinarySensorEntity(TuyaEntity, BinarySensorEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaBinarySensorEntityDescription,
         definition: BinarySensorDefinition,
