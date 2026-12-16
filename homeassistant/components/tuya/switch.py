@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.switch import (
     SwitchDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
@@ -70,7 +71,7 @@ class TuyaDeprecatedSwitchEntityDescription(TuyaSwitchEntityDescription):
     breaks_in_ha_version: str
 
 
-SWITCHES: dict[DeviceCategory, tuple[TuyaSwitchEntityDescription, ...]] = {
+SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
     DeviceCategory.BH: (
         TuyaSwitchEntityDescription(
             key=DPCode.START,
@@ -982,7 +983,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up tuya sensors dynamically through tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
     entity_registry = er.async_get(hass)
 
     @callback
@@ -990,7 +992,7 @@ async def async_setup_entry(
         """Discover and add a discovered tuya sensor."""
         entities: list[TuyaSwitchEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := SWITCHES.get(device.category):
                 parent_device_id = dr.async_get_device_id_by_identifier(
                     hass, (DOMAIN, device.id), config_entry_id=entry.entry_id
@@ -1012,7 +1014,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -1021,7 +1023,7 @@ async def async_setup_entry(
 
 def _check_deprecation(
     hass: HomeAssistant,
-    device: CustomerDevice,
+    device: TuyaDevice,
     description: TuyaSwitchEntityDescription,
     entity_registry: er.EntityRegistry,
 ) -> bool:
@@ -1055,7 +1057,7 @@ def _check_deprecation(
         severity=IssueSeverity.WARNING,
         translation_key=description.deprecated,
         translation_placeholders={
-            "name": f"{device.name} {entity_entry.name or entity_entry.original_name}",
+            "name": f"{device.sdk_device.name} {entity_entry.name or entity_entry.original_name}",
             "entity": entity_id,
         },
     )
@@ -1067,7 +1069,7 @@ class TuyaSwitchEntity(TuyaEntity, SwitchEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSwitchEntityDescription,
         definition: SwitchDefinition,

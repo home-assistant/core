@@ -87,7 +87,7 @@ async def test_update_failed(
     mock_api.sessions.side_effect = HTTPException(status, "error")
     freezer.tick(timedelta(seconds=10))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
     assert ("homeassistant.components.jellyfin", log_level, message) in (
@@ -98,6 +98,6 @@ async def test_update_failed(
     mock_api.sessions.side_effect = None
     freezer.tick(timedelta(seconds=10))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(entity_id).state == "5"
