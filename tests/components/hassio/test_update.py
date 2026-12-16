@@ -25,6 +25,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.backup import BackupManagerError, ManagerBackup
 
 # pylint: disable-next=home-assistant-component-root-import
@@ -153,36 +154,118 @@ async def test_update_entities(
     assert state.attributes["auto_update"] is auto_update
 
 
-@pytest.mark.parametrize("object_id", ["home_assistant_core_update", "my_core_update"])
+@pytest.mark.parametrize("load_registries", [False])
+@pytest.mark.parametrize(
+    ("object_id", "unexpected_entity_id"),
+    [
+        ("home_assistant_core_update", "update.home_assistant_core_update_2"),
+        ("my_core_update", "update.home_assistant_core_update"),
+    ],
+)
 async def test_migrate_container_core_update(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry, object_id: str
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    object_id: str,
+    unexpected_entity_id: str,
 ) -> None:
-    """Keep a restored Container update entity's ID and settings on HA OS."""
-    source = entity_registry.async_get_or_create(
-        "update",
-        "homeassistant",
-        "home_assistant_core_container_update",
-        suggested_object_id=object_id,
-    )
-    entity_registry.async_update_entity(source.entity_id, name="My Core updates")
-    config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
-    config_entry.add_to_hass(hass)
+    """Keep the entity and an existing automation after restoring Container storage."""
+    entity_id = f"update.{object_id}"
+    registry_id = uuid4().hex
+    timestamp = dt_util.utcnow().isoformat()
+    hass_storage[er.STORAGE_KEY] = {
+        "version": er.STORAGE_VERSION_MAJOR,
+        "minor_version": er.STORAGE_VERSION_MINOR,
+        "data": {
+            "entities": [
+                {
+                    "aliases": [],
+                    "aliases_v2": [],
+                    "area_id": None,
+                    "categories": {},
+                    "capabilities": None,
+                    "compat_name": "My Core updates",
+                    "config_entry_id": None,
+                    "config_subentry_id": None,
+                    "created_at": timestamp,
+                    "device_class": None,
+                    "device_id": None,
+                    "disabled_by": None,
+                    "entity_category": None,
+                    "entity_id": entity_id,
+                    "has_entity_name": False,
+                    "hidden_by": None,
+                    "icon": "mdi:update",
+                    "id": registry_id,
+                    "labels": [],
+                    "modified_at": timestamp,
+                    "name": "My Core updates",
+                    "object_id_base": "home_assistant_core",
+                    "options": {},
+                    "original_device_class": None,
+                    "original_icon": None,
+                    "original_name": "Home Assistant Core",
+                    "platform": "homeassistant",
+                    "previous_unique_id": None,
+                    "suggested_object_id": "home_assistant_core_update",
+                    "supported_features": 0,
+                    "translation_key": None,
+                    "unique_id": "home_assistant_core_container_update",
+                    "unit_of_measurement": None,
+                }
+            ],
+            "deleted_entities": [],
+            "settings": {"entity_id_parts": None},
+        },
+    }
 
     with patch.dict(os.environ, MOCK_ENVIRON):
+        assert await async_load_base_functionality(hass)
+        config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+        config_entry.add_to_hass(hass)
+        assert await async_setup_component(
+            hass,
+            "automation",
+            {
+                "automation": {
+                    "id": "skip_core_update",
+                    "alias": "Skip Core update",
+                    "triggers": {"trigger": "event", "event_type": "skip_core_update"},
+                    "actions": {
+                        "action": "update.skip",
+                        "target": {"entity_id": entity_id},
+                    },
+                }
+            },
+        )
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
     await hass.async_block_till_done()
 
-    migrated = entity_registry.async_get(source.entity_id)
-    assert migrated
-    assert migrated.id == source.id
+    migrated = entity_registry.async_get(registry_id)
+    assert migrated is not None
+    assert migrated.entity_id == entity_id
     assert migrated.platform == DOMAIN
     assert migrated.unique_id == "home_assistant_core_version_latest"
     assert migrated.config_entry_id == config_entry.entry_id
+    assert migrated.device_id is not None
     assert migrated.name == "My Core updates"
-    state = hass.states.get(source.entity_id)
+    assert migrated.icon == "mdi:update"
+    assert (
+        entity_registry.async_get_entity_id(
+            "update", "homeassistant", "home_assistant_core_container_update"
+        )
+        is None
+    )
+    assert hass.states.is_state(entity_id, "on")
+    assert entity_registry.async_get(unexpected_entity_id) is None
+    assert hass.states.get(unexpected_entity_id) is None
+
+    hass.bus.async_fire("skip_core_update")
+    await hass.async_block_till_done()
+    assert hass.states.is_state(entity_id, "off")
+    state = hass.states.get(entity_id)
     assert state is not None
-    assert state.state == "on"
-    assert hass.states.get("update.home_assistant_core_update_2") is None
+    assert state.attributes["skipped_version"] == "1.0.0dev222"
 
 
 async def test_keep_existing_supervisor_core_update(
