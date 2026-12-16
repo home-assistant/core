@@ -1,6 +1,7 @@
 """Test the Hikvision config flow."""
 
 from unittest.mock import MagicMock
+from uuid import UUID
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -109,6 +110,30 @@ async def test_form_cannot_connect(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == TEST_DEVICE_ID
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_made_up_id(hass: HomeAssistant, mock_hikcamera: MagicMock) -> None:
+    """Test the UUID of a device without an ID becomes a string unique ID."""
+    made_up_id = UUID("11111111-2222-5333-8444-555555555555")
+    mock_hikcamera.return_value.get_id = made_up_id
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_HOST: TEST_HOST,
+            CONF_PORT: TEST_PORT,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_SSL: False,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == str(made_up_id)
 
 
 @pytest.mark.usefixtures("mock_setup_entry")

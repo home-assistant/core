@@ -1,15 +1,18 @@
 """Test Hikvision integration setup and unload."""
 
 from unittest.mock import MagicMock
+from uuid import UUID
 from xml.etree.ElementTree import ParseError
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 import requests
 
+from homeassistant.components.hikvision.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_SSL, CONF_VERIFY_SSL, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
 from .conftest import TEST_HOST, TEST_PASSWORD, TEST_PORT, TEST_USERNAME
@@ -35,6 +38,24 @@ async def test_setup_and_unload_entry(
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_hikcamera.return_value.disconnect.assert_called_once()
+
+
+async def test_made_up_id(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+) -> None:
+    """Test the UUID of a device without an ID becomes a string identifier."""
+    made_up_id = UUID("11111111-2222-5333-8444-555555555555")
+    mock_hikcamera.return_value.get_id = made_up_id
+
+    await setup_integration(hass, mock_config_entry)
+
+    devices = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert [device.identifiers for device in devices] == [{(DOMAIN, str(made_up_id))}]
 
 
 async def test_stream_stopped_on_shutdown(
