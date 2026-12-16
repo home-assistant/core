@@ -5,6 +5,7 @@
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "device_in_use": "This connection is already in use with different Modbus link settings. All devices on one connection must use the same settings.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
