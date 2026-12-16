@@ -109,7 +109,7 @@ class AirSensor(CoordinatorEntity[LondonAirCoordinator], SensorEntity):
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:cloud-outline"
-    _attr_name = "Air Quality"
+    _attr_translation_key = "air_quality"
 
     def __init__(self, coordinator: LondonAirCoordinator, name: str) -> None:
         """Initialize the sensor."""

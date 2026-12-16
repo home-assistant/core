@@ -11,6 +11,7 @@ from pylondonair import (
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.london_air.const import (
     CONF_LOCATIONS,
@@ -21,7 +22,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.setup import async_setup_component
 
 API_ERRORS = [
@@ -41,6 +41,7 @@ async def test_valid_state(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test for operational london_air sensor with proper attributes."""
     state = hass.states.get("sensor.merton_air_quality")
@@ -53,15 +54,8 @@ async def test_valid_state(
 
     entity_entry = entity_registry.async_get("sensor.merton_air_quality")
     assert entity_entry is not None
-    assert entity_entry.unique_id == "Merton"
-    assert entity_entry.device_id is not None
-
-    device_entry = device_registry.async_get(entity_entry.device_id)
-    assert device_entry is not None
-    assert device_entry.entry_type is DeviceEntryType.SERVICE
-    assert device_entry.name == "Merton"
-    assert device_entry.manufacturer == "Imperial College London"
-    assert (DOMAIN, "Merton") in device_entry.identifiers
+    assert entity_entry == snapshot(name="entity")
+    assert device_registry.async_get(entity_entry.device_id) == snapshot(name="device")
 
     sites = state.attributes["data"]
     assert sites is not None
