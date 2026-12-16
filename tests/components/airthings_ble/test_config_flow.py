@@ -151,6 +151,31 @@ async def test_bluetooth_discovery_airthings_ble_update_failed(
     assert result["reason"] == reason
 
 
+@pytest.mark.parametrize(
+    ("source", "data"),
+    [
+        pytest.param(SOURCE_BLUETOOTH, WAVE_SERVICE_INFO, id="discovery"),
+        pytest.param(SOURCE_USER, None, id="manual"),
+    ],
+)
+async def test_unexpected_device_error(
+    hass: HomeAssistant, source: str, data: BluetoothServiceInfoBleak | None
+) -> None:
+    """Unexpected errors must propagate instead of aborting the flow."""
+    with (
+        patch(
+            "homeassistant.components.airthings_ble.config_flow.async_discovered_service_info",
+            return_value=[WAVE_SERVICE_INFO],
+        ),
+        patch_async_ble_device_from_address(WAVE_SERVICE_INFO),
+        patch_airthings_ble(side_effect=RuntimeError("unexpected device error")),
+        pytest.raises(RuntimeError, match="unexpected device error"),
+    ):
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=data
+        )
+
+
 async def test_bluetooth_discovery_already_setup(hass: HomeAssistant) -> None:
     """Test discovery via bluetooth with a valid device when already setup."""
     entry = MockConfigEntry(
