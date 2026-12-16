@@ -6,7 +6,7 @@ from typing import Any, override
 
 from pyfibaro.fibaro_device import DeviceModel
 
-from homeassistant.const import ATTR_ARMED, ATTR_BATTERY_LEVEL
+from homeassistant.const import ATTR_ARMED
 from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity
 from homeassistant.util import slugify
@@ -130,7 +130,7 @@ class FibaroEntity(Entity):
         attr = {"fibaro_id": self.fibaro_device.fibaro_id}
 
         if self.fibaro_device.has_battery_level:
-            attr[ATTR_BATTERY_LEVEL] = self.fibaro_device.battery_level
+            attr["battery_level"] = self.fibaro_device.battery_level
         if self.fibaro_device.has_armed:
             attr[ATTR_ARMED] = self.fibaro_device.armed
 
