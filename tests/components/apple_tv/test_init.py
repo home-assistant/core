@@ -88,6 +88,12 @@ def _log_records(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
         pytest.param(
             "connection_lost", (ConnectionResetError("lost"),), "lost", id="lost"
         ),
+        pytest.param(
+            "connection_lost",
+            (ConnectionResetError(),),
+            "ConnectionResetError",
+            id="lost_without_message",
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -120,6 +126,30 @@ async def test_reconnect_logs_once_when_unavailable(
         for record in caplog.records
         if record.exc_info
     ] == [(logging.DEBUG, error) for error in connect_errors]
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_every_outage_is_logged(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    mock_atv: AsyncMock,
+) -> None:
+    """Test a new outage is logged again after the connection was re-established."""
+    caplog.clear()
+    scan = AsyncMock(return_value=FOUND)
+    connect = AsyncMock(
+        side_effect=[TimeoutError(), mock_atv, ConnectionRefusedError(), mock_atv]
+    )
+
+    await _reconnect(hass, mock_atv.listener.connection_closed, scan, connect)
+    await _reconnect(hass, mock_atv.listener.connection_closed, scan, connect)
+
+    assert _log_records(caplog) == [
+        (logging.INFO, UNAVAILABLE.format(reason="TimeoutError")),
+        (logging.INFO, RE_ESTABLISHED),
+        (logging.INFO, UNAVAILABLE.format(reason="ConnectionRefusedError")),
+        (logging.INFO, RE_ESTABLISHED),
+    ]
 
 
 @pytest.mark.usefixtures("init_integration")
