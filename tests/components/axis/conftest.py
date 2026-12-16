@@ -148,6 +148,7 @@ def fixture_request(
     param_properties_status_code: int,
     param_ports_payload: str,
     mqtt_status_code: int,
+    user_groups_status_code: int,
     basic_auth_challenge: bool,
 ) -> Callable[[str], None]:
     """Mock default Vapix requests responses."""
@@ -208,6 +209,11 @@ def fixture_request(
                 _url_pattern("/axis-cgi/apidiscovery.cgi"),
                 json=API_DISCOVERY_RESPONSE,
             )
+        aioclient_mock.get(
+            _url_pattern("/axis-cgi/usergroup.cgi"),
+            text="root\nadmin operator viewer ptz",
+            status=user_groups_status_code,
+        )
         aioclient_mock.post(
             _url_pattern("/axis-cgi/basicdeviceinfo.cgi"),
             json=basic_device_info_payload,
@@ -322,6 +328,12 @@ def fixture_param_properties_status_code() -> int:
 def basic_auth_challenge() -> bool:
     """Whether the VAPIX mock challenges once with Basic authentication."""
     return False
+
+
+@pytest.fixture(name="user_groups_status_code")
+def fixture_user_groups_status_code() -> int:
+    """User groups status code."""
+    return 200
 
 
 @pytest.fixture(name="mqtt_status_code")

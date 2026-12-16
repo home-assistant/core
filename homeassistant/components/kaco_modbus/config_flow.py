@@ -12,11 +12,13 @@ from kaco_modbus import (
 from modbus_connection import ModbusError, ModbusTcpParams
 import probatio
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -71,7 +73,7 @@ class KacoModbusConfigFlow(ConfigFlow, domain=DOMAIN):
             return None, {"base": "not_a_kaco_inverter"}
         except KacoError:
             return None, {"base": "not_a_sunspec_inverter"}
-        except ModbusError, HomeAssistantError:
+        except ModbusError, ModbusDeviceInUseError:
             return None, {"base": "cannot_connect"}
         except Exception:
             _LOGGER.exception("Unexpected exception")

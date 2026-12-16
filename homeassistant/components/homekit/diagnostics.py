@@ -6,12 +6,15 @@ from pyhap.accessory_driver import AccessoryDriver
 from pyhap.state import State
 
 from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.const import ATTR_CODE
 from homeassistant.core import HomeAssistant
 
 from .accessories import HomeAccessory, HomeBridge
+from .const import CONF_STREAM_SOURCE
 from .models import HomeKitConfigEntry
 
-TO_REDACT = {"access_token", "entity_picture"}
+# Lock and alarm codes, and camera stream sources that can hold credentials
+TO_REDACT = {"access_token", "entity_picture", ATTR_CODE, CONF_STREAM_SOURCE}
 
 
 async def async_get_config_entry_diagnostics(
@@ -31,7 +34,7 @@ async def async_get_config_entry_diagnostics(
     if homekit.iid_storage:
         data["iid_storage"] = homekit.iid_storage.allocations
     if not homekit.driver:  # not started yet or startup failed
-        return data
+        return async_redact_data(data, TO_REDACT)
     driver: AccessoryDriver = homekit.driver
     if driver.accessory:
         if isinstance(driver.accessory, HomeBridge):
@@ -49,7 +52,7 @@ async def async_get_config_entry_diagnostics(
             "pairing_id": state.mac,
         }
     )
-    return data
+    return async_redact_data(data, TO_REDACT)
 
 
 def _get_bridge_diagnostics(hass: HomeAssistant, bridge: HomeBridge) -> dict[int, Any]:

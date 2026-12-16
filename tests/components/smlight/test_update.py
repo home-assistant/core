@@ -108,6 +108,63 @@ async def test_update_setup(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+@pytest.mark.parametrize(
+    ("entity_id", "catalog_mode", "dev_firmware", "release_firmware"),
+    [
+        pytest.param(
+            "update.mock_title_core_firmware",
+            "esp32",
+            Firmware(ver="v2.8.0-dev", mode="ESP"),
+            Firmware(ver="v2.7.5", mode="ESP"),
+            id="core",
+        ),
+        pytest.param(
+            "update.mock_title_zigbee_firmware",
+            "zigbee",
+            Firmware(ver="20250202", mode="ZB"),
+            Firmware(ver="20250201", mode="ZB"),
+            id="zigbee",
+        ),
+    ],
+)
+async def test_firmware_catalog_channel_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    entity_id: str,
+    catalog_mode: str,
+    dev_firmware: Firmware,
+    release_firmware: Firmware,
+) -> None:
+    """Test the latest firmware version follows the device's channel on refresh."""
+    info = await async_load_json_object_fixture(hass, "info.json", DOMAIN)
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": "dev", "sel_fw_channel": None}
+    )
+    catalogs = {
+        ("dev", catalog_mode): [dev_firmware],
+        ("release", catalog_mode): [release_firmware],
+    }
+    mock_smlight_client.get_firmware_version.side_effect = (
+        lambda channel, *, mode="esp32", **kwargs: catalogs.get((channel, mode), [])
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    latest = UpdateEntityStateAttribute.LATEST_VERSION
+    assert hass.states.get(entity_id).attributes[latest] == dev_firmware.ver
+
+    mock_smlight_client.get_info.return_value = Info.from_dict(
+        {**info, "fw_channel": "dev", "sel_fw_channel": "release"}
+    )
+    freezer.tick(SCAN_FIRMWARE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).attributes[latest] == release_firmware.ver
+
+
 @pytest.mark.parametrize("platforms", [[Platform.SENSOR, Platform.UPDATE]])
 @pytest.mark.parametrize("error", [TimeoutError, ValueError])
 @pytest.mark.parametrize(
