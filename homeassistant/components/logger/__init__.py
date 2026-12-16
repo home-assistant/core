@@ -41,7 +41,13 @@ from .services import async_setup_services
 type LogFilter = Callable[[logging.LogRecord], bool]
 
 FILTER_SCHEMA = probatio.Any(
-    [cv.is_regex],
+    probatio.All(
+        [cv.is_regex],
+        lambda patterns: {
+            LOGGER_FILTER_PATTERNS: patterns,
+            LOGGER_FILTER_INCLUDE_CHILDREN: False,
+        },
+    ),
     probatio.Schema(
         {
             probatio.Required(LOGGER_FILTER_PATTERNS): [cv.is_regex],
@@ -87,7 +93,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     domain_config = hass.data[DATA_LOGGER] = LoggerDomainConfig({}, settings)
     child_filters: dict[str, LogFilter] = {}
-    logging.setLoggerClass(_get_logger_class(domain_config.overrides, child_filters))
+    logger_class = _get_logger_class(domain_config.overrides, child_filters)
+    logging.setLoggerClass(logger_class)
     websocket_api.async_load_websocket_api(hass)
 
     await settings.async_load()
@@ -100,17 +107,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         set_default_log_level(hass, logger_config[LOGGER_DEFAULT])
 
     if LOGGER_FILTERS in logger_config:
-        log_filters: dict[str, list[re.Pattern] | dict[str, Any]] = logger_config[
-            LOGGER_FILTERS
-        ]
+        log_filters: dict[str, dict[str, Any]] = logger_config[LOGGER_FILTERS]
         for key, value in log_filters.items():
-            if isinstance(value, list):
-                _add_log_filter(logging.getLogger(key), value)
-                continue
             log_filter = _create_log_filter(value[LOGGER_FILTER_PATTERNS])
             logging.getLogger(key).addFilter(log_filter)
             if value[LOGGER_FILTER_INCLUDE_CHILDREN]:
-                _add_child_log_filter(child_filters, key, log_filter)
+                child_filters[key] = log_filter
+                _add_filter_to_existing_children(logger_class, key, log_filter)
 
     # Combine log levels configured in configuration.yaml
     # with log levels set by frontend
@@ -175,20 +178,22 @@ def _add_log_filter(logger: logging.Logger, patterns: list[re.Pattern]) -> None:
 
 def _is_child_logger(name: str, parent: str) -> bool:
     """Return True if name is a descendant of the parent logger."""
-    return name.startswith(f"{parent}.")
+    return parent in ("", logging.root.name) or name.startswith(f"{parent}.")
 
 
-def _add_child_log_filter(
-    child_filters: dict[str, LogFilter], key: str, log_filter: LogFilter
+def _add_filter_to_existing_children(
+    logger_class: type[logging.Logger], key: str, log_filter: LogFilter
 ) -> None:
-    """Apply a filter to all existing and future child loggers of key.
+    """Add a filter to child loggers created before the logger class was set.
 
-    The filter is registered first so loggers created while we walk the
-    existing loggers still get it. addFilter ignores duplicates.
+    Loggers of logger_class look up child filters themselves when filtering.
     """
-    child_filters[key] = log_filter
     for name, existing in list(logging.root.manager.loggerDict.items()):
-        if isinstance(existing, logging.Logger) and _is_child_logger(name, key):
+        if (
+            isinstance(existing, logging.Logger)
+            and not isinstance(existing, logger_class)
+            and _is_child_logger(name, key)
+        ):
             existing.addFilter(log_filter)
 
 
@@ -204,12 +209,13 @@ def _get_logger_class(
     class HassLogger(logging.Logger):
         """Home Assistant aware logger class."""
 
-        def __init__(self, name: str, level: int | str = logging.NOTSET) -> None:
-            """Initialize the logger and apply filters of parent loggers."""
-            super().__init__(name, level)
+        @override
+        def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
+            """Apply child filters of parent loggers, then own filters."""
             for key, log_filter in child_filters.items():
-                if _is_child_logger(name, key):
-                    self.addFilter(log_filter)
+                if _is_child_logger(self.name, key) and not log_filter(record):
+                    return False
+            return super().filter(record)
 
         @override
         def setLevel(self, level: int | str) -> None:
