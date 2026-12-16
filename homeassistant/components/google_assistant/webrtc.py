@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from functools import partial
 from http import HTTPStatus
 import logging
 import secrets
@@ -12,7 +13,6 @@ from webrtc_models import RTCIceCandidateInit
 from homeassistant.components import camera
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.http import KEY_HASS, HomeAssistantView
 from homeassistant.util.hass_dict import HassKey
@@ -38,7 +38,7 @@ class _SignalingSession:
 
     entity_id: str
     cancel_expiry: CALLBACK_TYPE
-    session_id: str | None = None
+    close_camera_session: CALLBACK_TYPE | None = None
 
 
 DATA_SIGNALING_SESSIONS: HassKey[dict[str, _SignalingSession]] = HassKey(
@@ -80,8 +80,8 @@ def _async_close_session(hass: HomeAssistant, token: str) -> None:
     if (session := hass.data[DATA_SIGNALING_SESSIONS].pop(token, None)) is None:
         return
     session.cancel_expiry()
-    if session.session_id is not None:
-        _async_close_camera_session(hass, session.entity_id, session.session_id)
+    if session.close_camera_session is not None:
+        session.close_camera_session()
 
 
 def _embed_candidates(sdp: str, candidates: list[RTCIceCandidateInit]) -> str:
@@ -212,17 +212,6 @@ async def _async_get_webrtc_answer(
     return answer
 
 
-@callback
-def _async_close_camera_session(
-    hass: HomeAssistant, entity_id: str, session_id: str
-) -> None:
-    """Close a camera WebRTC session, also when the camera is off."""
-    if (component := hass.data.get(DATA_INSTANCES, {}).get(camera.DOMAIN)) is None:
-        return
-    if isinstance(camera_entity := component.get_entity(entity_id), camera.Camera):
-        camera_entity.close_webrtc_session(session_id)
-
-
 class CameraStreamSignalingView(HomeAssistantView):
     """Exchange the WebRTC offer and answer with a Google device.
 
@@ -264,7 +253,7 @@ class CameraStreamSignalingView(HomeAssistantView):
         offer: str,
     ) -> web.Response:
         """Negotiate the camera WebRTC session and return the answer."""
-        if session.session_id is not None:
+        if session.close_camera_session is not None:
             return self.json_message("Session already started", HTTPStatus.BAD_REQUEST)
 
         try:
@@ -273,7 +262,10 @@ class CameraStreamSignalingView(HomeAssistantView):
             _async_close_session(hass, token)
             return self.json_message(str(err), HTTPStatus.NOT_FOUND)
 
-        session.session_id = session_id = secure_ulid_now()
+        session_id = secure_ulid_now()
+        session.close_camera_session = partial(
+            camera_entity.close_webrtc_session, session_id
+        )
         session.cancel_expiry()
         session.cancel_expiry = _async_schedule_expiry(
             hass, token, RTC_MAX_SESSION_DURATION
@@ -289,7 +281,7 @@ class CameraStreamSignalingView(HomeAssistantView):
         except HomeAssistantError as err:
             _LOGGER.debug("WebRTC session %s failed: %s", session_id, err)
             # The camera session is already closed
-            session.session_id = None
+            session.close_camera_session = None
             _async_close_session(hass, token)
             return self.json_message(str(err), HTTPStatus.INTERNAL_SERVER_ERROR)
         except BaseException:
@@ -299,13 +291,13 @@ class CameraStreamSignalingView(HomeAssistantView):
             else:
                 # Ended during negotiation, before the provider may have
                 # registered the session to close
-                _async_close_camera_session(hass, session.entity_id, session_id)
+                camera_entity.close_webrtc_session(session_id)
             raise
 
         if hass.data[DATA_SIGNALING_SESSIONS].get(token) is not session:
             # Ended or expired during negotiation, before the provider may
             # have registered the session to close
-            _async_close_camera_session(hass, session.entity_id, session_id)
+            camera_entity.close_webrtc_session(session_id)
             return self.json_message("Session ended", HTTPStatus.NOT_FOUND)
 
         return self.json({"action": "answer", "sdp": answer})

@@ -230,20 +230,22 @@ async def test_offer_error_after_answer(
     camera_entity.close_webrtc_session.assert_called_once()
 
 
-async def test_end_after_camera_removed(
+async def test_end_after_camera_renamed(
     hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator
 ) -> None:
-    """Test ending a stream when the camera integration is gone."""
+    """Test ending a stream closes the camera session after a rename."""
     camera_entity, path = await _setup(hass)
     _answer_with_candidates(camera_entity, ANSWER_MESSAGES)
     client = await hass_client_no_auth()
     await client.post(path, json={"action": "offer", "sdp": OFFER})
-    hass.data[DATA_INSTANCES].pop("camera")
+    session_id = camera_entity.async_handle_async_webrtc_offer.call_args.args[1]
+    # The camera is no longer found by its old entity ID
+    hass.data[DATA_INSTANCES]["camera"].get_entity.return_value = None
 
     resp = await client.post(path, json={"action": "end"})
 
     assert resp.status == HTTPStatus.OK
-    camera_entity.close_webrtc_session.assert_not_called()
+    camera_entity.close_webrtc_session.assert_called_once_with(session_id)
 
 
 async def test_cors_preflight(
