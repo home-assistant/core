@@ -72,7 +72,7 @@ class OpenAITaskEntity(
             | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
         )
         model = self.subentry.data.get(CONF_CHAT_MODEL, RECOMMENDED_CHAT_MODEL)
-        if not model.startswith(tuple(UNSUPPORTED_IMAGE_MODELS)):
+        if not model.startswith(UNSUPPORTED_IMAGE_MODELS):
             self._attr_supported_features |= ai_task.AITaskEntityFeature.GENERATE_IMAGE
 
     @override
