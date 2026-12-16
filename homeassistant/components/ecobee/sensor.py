@@ -1,7 +1,7 @@
 """Support for Ecobee sensors."""
 
 from dataclasses import dataclass
-from typing import Any, override
+from typing import override
 
 from pyecobee.const import ECOBEE_STATE_CALIBRATING, ECOBEE_STATE_UNKNOWN
 
@@ -76,7 +76,7 @@ async def async_setup_entry(
     """Set up ecobee sensors."""
     data = config_entry.runtime_data
     entities = [
-        EcobeeSensor(data, sensor, index, description)
+        EcobeeSensor(data, sensor["name"], index, description)
         for index in range(len(data.ecobee.thermostats))
         for sensor in data.ecobee.get_remote_sensors(index)
         for item in sensor["capability"]
@@ -97,22 +97,29 @@ class EcobeeSensor(SensorEntity):
     def __init__(
         self,
         data,
-        sensor: dict[str, Any],
-        sensor_index: int,
+        sensor_name,
+        sensor_index,
         description: EcobeeSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
         self.data = data
-        self.sensor_name = sensor["name"]
+        self.sensor_name = sensor_name
         self.index = sensor_index
         self._state = None
-        suffix = description.unique_id_key or description.device_class
-        if "code" in sensor:
-            self._attr_unique_id = f"{sensor['code']}-{suffix}"
-        else:
-            thermostat = data.ecobee.get_thermostat(sensor_index)
-            self._attr_unique_id = f"{thermostat['identifier']}-{sensor['id']}-{suffix}"
+
+    @property
+    @override
+    def unique_id(self) -> str | None:
+        """Return a unique identifier for this sensor."""
+        suffix = self.entity_description.unique_id_key or self.device_class
+        for sensor in self.data.ecobee.get_remote_sensors(self.index):
+            if sensor["name"] == self.sensor_name:
+                if "code" in sensor:
+                    return f"{sensor['code']}-{suffix}"
+                thermostat = self.data.ecobee.get_thermostat(self.index)
+                return f"{thermostat['identifier']}-{sensor['id']}-{suffix}"
+        return None
 
     @property
     @override
