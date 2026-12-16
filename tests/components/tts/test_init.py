@@ -2815,6 +2815,125 @@ async def test_stream_override(
         )  # 1 second @ 16Khz/mono
 
 
+@pytest.mark.parametrize(
+    ("end_stream", "expected"),
+    [
+        pytest.param(lambda stream, path: stream.delete(), b"", id="delete"),
+        pytest.param(
+            lambda stream, path: stream.async_override_result(path),
+            b"acknowledge",
+            id="override",
+        ),
+    ],
+)
+async def test_stream_ends_without_message(
+    hass: HomeAssistant,
+    mock_tts_entity: MockTTSEntity,
+    tmp_path: Path,
+    end_stream: Callable[[tts.ResultStream, Path], None],
+    expected: bytes,
+) -> None:
+    """Test a consumer that waits for the message is released without one."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    media_path = tmp_path / "acknowledge.mp3"
+    media_path.write_bytes(b"acknowledge")
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    async def read_stream() -> bytes:
+        return b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    consumer = hass.async_create_task(read_stream())
+    await asyncio.sleep(0)
+    end_stream(stream, media_path)
+
+    async with asyncio.timeout(1):
+        assert await consumer == expected
+
+
+@pytest.mark.parametrize(
+    ("end_stream", "expected_status", "expected_body"),
+    [
+        pytest.param(
+            lambda stream, path: stream.delete(),
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            b"",
+            id="delete",
+        ),
+        pytest.param(
+            lambda stream, path: stream.async_override_result(path),
+            HTTPStatus.OK,
+            b"acknowledge",
+            id="override",
+        ),
+    ],
+)
+async def test_waiting_request_ends_without_message(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_tts_entity: MockTTSEntity,
+    tmp_path: Path,
+    end_stream: Callable[[tts.ResultStream, Path], None],
+    expected_status: HTTPStatus,
+    expected_body: bytes,
+) -> None:
+    """Test a request made before the message is set gets a response."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    media_path = tmp_path / "acknowledge.mp3"
+    media_path.write_bytes(b"acknowledge")
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+    client = await hass_client()
+    waiting = asyncio.Event()
+    stream_result = stream.async_stream_result
+
+    def async_stream_result() -> AsyncGenerator[bytes]:
+        waiting.set()
+        return stream_result()
+
+    with patch.object(stream, "async_stream_result", async_stream_result):
+        request = hass.async_create_task(client.get(stream.url))
+        async with asyncio.timeout(5):
+            await waiting.wait()
+            await asyncio.sleep(0)
+            end_stream(stream, media_path)
+            response = await request
+
+    assert response.status == expected_status
+    assert await response.read() == expected_body
+
+
+async def test_stream_override_after_consumer_left(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity, tmp_path: Path
+) -> None:
+    """Test an overridden result is available after a waiting consumer left."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    media_path = tmp_path / "acknowledge.mp3"
+    media_path.write_bytes(b"acknowledge")
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    async def read_stream() -> bytes:
+        return b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    consumer = hass.async_create_task(read_stream())
+    await asyncio.sleep(0)
+    consumer.cancel()
+    await asyncio.sleep(0)
+    stream.async_override_result(media_path)
+
+    assert await read_stream() == b"acknowledge"
+
+
+async def test_deleted_stream_has_no_media_path(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test a stream deleted without a message has no file on disk."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    stream.delete()
+
+    assert stream.async_get_media_path() is None
+
+
 async def test_stream_override_with_conversion(
     hass: HomeAssistant, mock_tts_entity: MockTTSEntity
 ) -> None:

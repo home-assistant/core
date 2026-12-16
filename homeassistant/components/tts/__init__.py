@@ -449,9 +449,15 @@ class ResultStream:
         )
 
     @cached_property
-    def _result_cache(self) -> asyncio.Future[TTSCache]:
-        """Get the future that returns the cache."""
+    def _result_cache(self) -> asyncio.Future[TTSCache | None]:
+        """Get the future that returns the cache, None if nothing is generated."""
         return asyncio.Future()
+
+    @callback
+    def _async_set_no_cache(self) -> None:
+        """Release consumers that wait for a cache that will not come."""
+        if not self._result_cache.done():
+            self._result_cache.set_result(None)
 
     @callback
     def _async_mark_used(self) -> None:
@@ -535,7 +541,11 @@ class ResultStream:
         return self.engine, self.language
 
     async def async_stream_result(self) -> AsyncGenerator[bytes]:
-        """Get the stream of this result."""
+        """Get the stream of this result, empty if deleted without a result."""
+        cache = None
+        if self._override_media_path is None:
+            cache = await self._result_cache
+
         if self._override_media_path is not None:
             # Overridden
             async for chunk in self._async_stream_override_result():
@@ -544,7 +554,9 @@ class ResultStream:
             self.last_used = monotonic()
             return
 
-        cache = await self._result_cache
+        if cache is None:
+            return
+
         async for chunk in cache.async_stream_data():
             yield chunk
 
@@ -554,6 +566,7 @@ class ResultStream:
         """Override the TTS stream with a different media path."""
         self._async_mark_used()
         self._override_media_path = Path(media_path)
+        self._async_set_no_cache()
 
     @property
     def _needs_conversion(self) -> bool:
@@ -579,12 +592,14 @@ class ResultStream:
                 return None
             return self._override_media_path
 
-        if not self.use_file_cache or not self._result_cache.done():
+        if (
+            not self.use_file_cache
+            or not self._result_cache.done()
+            or (cache := self._result_cache.result()) is None
+        ):
             return None
 
-        return self._manager.async_get_cache_file_path(
-            self._result_cache.result().cache_key
-        )
+        return self._manager.async_get_cache_file_path(cache.cache_key)
 
     async def _async_stream_override_result(self) -> AsyncGenerator[bytes]:
         """Get the stream of the overridden result."""
@@ -645,6 +660,7 @@ class ResultStream:
     def delete(self) -> None:
         """Remove the result stream from the manager."""
         self._manager.async_delete_result_stream(self.token)
+        self._async_set_no_cache()
 
 
 def _hash_options(options: dict) -> str:
