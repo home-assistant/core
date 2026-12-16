@@ -77,6 +77,14 @@
           "tuesday": "[%key:common::time::tuesday%]",
           "wednesday": "[%key:common::time::wednesday%]"
         }
+      },
+      "rf_learn_frequency": {
+        "name": "RF learning frequency",
+        "state": {
+          "315": "315 MHz",
+          "433_92": "433.92 MHz",
+          "sweep": "Sweep"
+        }
       }
     },
     "sensor": {

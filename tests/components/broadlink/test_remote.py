@@ -11,6 +11,7 @@ from broadlink_async.exceptions import (
     BroadlinkException,
     CommandNotSupportedError,
     NetworkTimeoutError,
+    StorageError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -20,12 +21,18 @@ from homeassistant.components.broadlink.const import DOMAIN
 from homeassistant.components.broadlink.remote import CODE_SAVE_DELAY, FLAG_SAVE_DELAY
 from homeassistant.components.broadlink.updater import BroadlinkRMUpdateManager
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectService,
+    SelectServiceArgument,
+)
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -629,6 +636,130 @@ async def test_remote_learn_rf_command_cancelled(
     device = get_device("Garage")
     mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
     mock_setup.api.check_frequency.side_effect = asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await _async_call_remote(
+            hass,
+            RemoteService.LEARN_COMMAND,
+            entity_id,
+            command="light",
+            command_type="rf",
+        )
+
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 1
+
+
+async def _async_set_rf_learn_frequency(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, entry_id: str, option: str
+) -> None:
+    """Choose the carrier RF learning listens on."""
+    select = next(
+        entry
+        for entry in er.async_entries_for_config_entry(entity_registry, entry_id)
+        if entry.domain == Platform.SELECT
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: select.entity_id,
+            SelectServiceArgument.OPTION: option,
+        },
+        blocking=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "frequency"),
+    [
+        pytest.param("433_92", 433.92, id="433_92"),
+        pytest.param("315", 315.0, id="315"),
+    ],
+)
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_at_frequency(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+    option: str,
+    frequency: float,
+) -> None:
+    """Test learning an RF command on a chosen frequency skips the sweep."""
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    await _async_set_rf_learn_frequency(
+        hass, entity_registry, mock_setup.entry.entry_id, option
+    )
+    mock_setup.api.check_data.return_value = RF_PACKET
+
+    await _async_call_remote(
+        hass, RemoteService.LEARN_COMMAND, entity_id, command="light", command_type="rf"
+    )
+
+    assert mock_setup.api.sweep_frequency.call_count == 0
+    assert mock_setup.api.check_frequency.call_count == 0
+    assert mock_setup.api.find_rf_packet.call_args_list == [call(frequency)]
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 0
+    codes = hass_storage[f"broadlink_remote_{device.mac}_codes"]["data"]
+    assert codes == {SUBDEVICE: {"light": b64encode(RF_PACKET).decode()}}
+
+
+@pytest.mark.parametrize(
+    ("option", "sweeps"),
+    [
+        pytest.param("sweep", 1, id="after_sweep"),
+        pytest.param("433_92", 0, id="at_frequency"),
+    ],
+)
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_timeout_leaves_learning(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+    option: str,
+    sweeps: int,
+) -> None:
+    """Test a learn that hears nothing takes the device out of learning mode."""
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    await _async_set_rf_learn_frequency(
+        hass, entity_registry, mock_setup.entry.entry_id, option
+    )
+    mock_setup.api.check_frequency.return_value = (True, 433.92)
+    mock_setup.api.check_data.side_effect = StorageError(-5, "Nothing yet")
+
+    with (
+        patch(
+            "homeassistant.components.broadlink.remote.LEARNING_TIMEOUT",
+            timedelta(milliseconds=10),
+        ),
+        pytest.raises(HomeAssistantError, match="Failed to learn command 'light'"),
+    ):
+        await _async_call_remote(
+            hass,
+            RemoteService.LEARN_COMMAND,
+            entity_id,
+            command="light",
+            command_type="rf",
+        )
+
+    assert mock_setup.api.sweep_frequency.call_count == sweeps
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 1
+    assert f"broadlink_remote_{device.mac}_codes" not in hass_storage
+
+
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_cancelled_while_learning(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test cancelling RF learning while waiting for the code ends learning."""
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    await _async_set_rf_learn_frequency(
+        hass, entity_registry, mock_setup.entry.entry_id, "433_92"
+    )
+    mock_setup.api.check_data.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
         await _async_call_remote(

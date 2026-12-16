@@ -47,6 +47,8 @@ class BroadlinkDevice[_ApiT: blk.Device = blk.Device]:
         self.reset_jobs: list[CALLBACK_TYPE] = []
         # Held across read-modify-write requests that resend device settings.
         self.settings_lock = asyncio.Lock()
+        # The carrier RF learning listens on, in MHz. None sweeps for it.
+        self.rf_learn_frequency: float | None = None
 
     @property
     def name(self) -> str:
