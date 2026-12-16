@@ -61,7 +61,7 @@ from homeassistant.components.home_connect.const import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntries, ConfigEntryState
 from homeassistant.const import (
@@ -70,6 +70,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    CommonServiceArgument,
     Platform,
 )
 from homeassistant.core import (
@@ -131,7 +132,10 @@ async def test_coordinator_failure_refresh_and_stream(
 
     # Force a coordinator refresh.
     await hass.services.async_call(
-        HA_DOMAIN, SERVICE_UPDATE_ENTITY, {ATTR_ENTITY_ID: entity_id_1}, blocking=True
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id_1},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -154,7 +158,10 @@ async def test_coordinator_failure_refresh_and_stream(
 
     # Force a coordinator refresh.
     await hass.services.async_call(
-        HA_DOMAIN, SERVICE_UPDATE_ENTITY, {ATTR_ENTITY_ID: entity_id_1}, blocking=True
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id_1},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -177,7 +184,10 @@ async def test_coordinator_failure_refresh_and_stream(
 
     # Force a coordinator refresh
     await hass.services.async_call(
-        HA_DOMAIN, SERVICE_UPDATE_ENTITY, {ATTR_ENTITY_ID: entity_id_1}, blocking=True
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id_1},
+        blocking=True,
     )
     await hass.async_block_till_done()
 
@@ -649,7 +659,6 @@ async def test_event_listener_resilience(
     after_event_expected_state: str,
 ) -> None:
     """Test that the event listener is resilient to interruptions."""
-    caplog.set_level("DEBUG")
     future = hass.loop.create_future()
 
     async def stream_exception():
@@ -1055,8 +1064,8 @@ async def test_auth_error_while_updating_appliance(
     await async_setup_component(hass, HA_DOMAIN, {})
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -1110,8 +1119,8 @@ async def test_other_errors_while_updating_appliance(
     caplog.clear()
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: entity_id},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: entity_id},
         blocking=True,
     )
 

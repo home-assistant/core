@@ -89,7 +89,8 @@
         "name": "Scratch status",
         "state": {
           "infrequent": "Infrequent",
-          "normal": "[%key:common::state::normal%]"
+          "normal": "[%key:common::state::normal%]",
+          "occasional": "Occasional"
         }
       },
       "tracker_state": {

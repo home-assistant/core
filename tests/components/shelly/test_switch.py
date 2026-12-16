@@ -5,7 +5,13 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
-from aioshelly.const import MODEL_1PM, MODEL_CAMERA, MODEL_MOTION, MODEL_WALL_DISPLAY
+from aioshelly.const import (
+    MODEL_1PM,
+    MODEL_CAMERA,
+    MODEL_MOTION,
+    MODEL_PLUS_2PM,
+    MODEL_WALL_DISPLAY,
+)
 from aioshelly.exceptions import DeviceConnectionError, InvalidAuthError, RpcCallError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -16,10 +22,13 @@ from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.shelly.const import (
     DOMAIN,
     ENTRY_RELOAD_COOLDOWN,
-    MODEL_TOP_EV_CHARGER_EVE01,
     MOTION_MODELS,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.components.switch import (
+    DOMAIN as SWITCH_DOMAIN,
+    SwitchDeviceClass,
+    SwitchService,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
@@ -27,6 +36,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -390,6 +400,65 @@ async def test_block_device_app_type_light(
     # Switch entity should be removed and light entity created
     assert hass.states.get(switch_entity_id) is None
     assert hass.states.get(light_entity_id)
+
+
+@pytest.mark.parametrize(
+    ("appliance_type", "device_class"),
+    [
+        pytest.param("Socket", SwitchDeviceClass.OUTLET, id="socket"),
+        pytest.param("Outlet", SwitchDeviceClass.OUTLET, id="outlet"),
+        pytest.param("General", None, id="general"),
+    ],
+)
+async def test_block_relay_device_class(
+    hass: HomeAssistant,
+    mock_block_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    appliance_type: str,
+    device_class: SwitchDeviceClass | None,
+) -> None:
+    """Test block relay device class follows the appliance type."""
+    monkeypatch.setitem(
+        mock_block_device.settings["relays"][RELAY_BLOCK_ID],
+        "appliance_type",
+        appliance_type,
+    )
+    await init_integration(hass, 1)
+
+    assert (state := hass.states.get("switch.test_name_channel_1"))
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
+
+
+@pytest.mark.parametrize(
+    ("consumption_types", "device_class"),
+    [
+        pytest.param(["socket"], SwitchDeviceClass.OUTLET, id="socket"),
+        pytest.param(["outlet"], SwitchDeviceClass.OUTLET, id="outlet"),
+        pytest.param(["Sockets"], SwitchDeviceClass.OUTLET, id="plural_mixed_case"),
+        pytest.param(["OUTLETS"], SwitchDeviceClass.OUTLET, id="plural_upper_case"),
+        pytest.param([""], None, id="general"),
+        pytest.param([], None, id="missing_channel"),
+    ],
+)
+async def test_rpc_relay_device_class(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    consumption_types: list[str],
+    device_class: SwitchDeviceClass | None,
+) -> None:
+    """Test RPC relay device class follows the consumption type."""
+    monkeypatch.delitem(mock_rpc_device.status, "cover:0")
+    monkeypatch.setitem(mock_rpc_device.status["sys"], "relay_in_thermostat", False)
+    monkeypatch.setitem(
+        mock_rpc_device.config["sys"]["ui_data"],
+        "consumption_types",
+        consumption_types,
+    )
+    await init_integration(hass, 2)
+
+    assert (state := hass.states.get("switch.test_name_test_switch_0"))
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
 
 async def test_rpc_device_services(
@@ -779,7 +848,7 @@ async def test_rpc_switch_input_lock(
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-switch:0-in_locked"
+    assert entry.unique_id == "123456789ABC-switch:0-switch_in_locked"
     assert entry.entity_category is EntityCategory.CONFIG
 
     await hass.services.async_call(
@@ -836,7 +905,7 @@ async def test_rpc_cover_input_lock(
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_ON
     assert (entry := entity_registry.async_get(entity_id))
-    assert entry.unique_id == "123456789ABC-cover:0-in_locked"
+    assert entry.unique_id == "123456789ABC-cover:0-cover_in_locked"
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
@@ -1164,7 +1233,7 @@ async def test_rpc_ev_charging_switch(
 
     entity_id = "switch.test_name_charging"
 
-    await init_integration(hass, 3, model=MODEL_TOP_EV_CHARGER_EVE01)
+    await init_integration(hass, 3)
 
     assert (state := hass.states.get(entity_id))
     assert state.state == STATE_OFF
@@ -1418,3 +1487,109 @@ async def test_rpc_ledstrip_reverse_switch_availability(
 
     assert (state := hass.states.get(LEDSTRIP_ENTITY_ID))
     assert state.state == expected_state
+
+
+async def test_rpc_wall_display_auto_brightness_switch(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    entity_registry: EntityRegistry,
+    snapshot: SnapshotAssertion,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test RPC Wall Display auto brightness switch."""
+    entity_id = f"{SWITCH_DOMAIN}.test_name_auto_display_brightness"
+    monkeypatch.setitem(mock_rpc_device.shelly, "ver", "2.8.5")
+    monkeypatch.setitem(
+        mock_rpc_device.config,
+        "ui",
+        {"brightness": {"auto": True, "level": 40, "min_level": 3}},
+    )
+    await init_integration(hass, 2, model=MODEL_WALL_DISPLAY)
+
+    assert (state := hass.states.get(entity_id))
+    assert state == snapshot(name=f"{entity_id}-state")
+
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry == snapshot(name=f"{entity_id}-entry")
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_rpc_device.wall_display_ui_setconfig.assert_called_once_with(
+        {"brightness": {"auto": False}}
+    )
+
+    mock_rpc_device.wall_display_ui_setconfig.reset_mock()
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_rpc_device.wall_display_ui_setconfig.assert_called_once_with(
+        {"brightness": {"auto": True}}
+    )
+
+    # The device reports the change with an event, the new config is then fetched
+    def _update_component_config(key: str) -> set[str]:
+        mock_rpc_device.config[key]["brightness"].update(auto=False)
+        return {"brightness"}
+
+    mock_rpc_device.update_component_config.side_effect = _update_component_config
+    inject_rpc_device_event(
+        monkeypatch,
+        mock_rpc_device,
+        {
+            "events": [
+                {
+                    "component": "ui",
+                    "event": "config_changed",
+                    "restart_required": False,
+                    "ts": 1668522399.2,
+                    "cfg_rev": 16,
+                },
+            ],
+            "ts": 1668522399.2,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("model", "firmware", "ui_config"),
+    [
+        pytest.param(
+            MODEL_WALL_DISPLAY,
+            "2.6.1",
+            {"brightness": {"auto": True, "level": 40}},
+            id="old_firmware",
+        ),
+        pytest.param(MODEL_WALL_DISPLAY, "2.8.5", {}, id="no_brightness_config"),
+        pytest.param(
+            MODEL_PLUS_2PM,
+            "2.8.5",
+            {"brightness": {"auto": True, "level": 40}},
+            id="not_wall_display",
+        ),
+    ],
+)
+async def test_rpc_wall_display_auto_brightness_switch_not_supported(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    firmware: str,
+    ui_config: dict[str, Any],
+) -> None:
+    """Test RPC Wall Display auto brightness switch needs model, firmware and config."""
+    monkeypatch.setitem(mock_rpc_device.shelly, "ver", firmware)
+    monkeypatch.setitem(mock_rpc_device.config, "ui", ui_config)
+    await init_integration(hass, 2, model=model)
+
+    assert hass.states.get(f"{SWITCH_DOMAIN}.test_name_auto_display_brightness") is None

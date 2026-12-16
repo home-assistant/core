@@ -1,7 +1,7 @@
 {
   "domain": "energy",
   "name": "Energy",
-  "codeowners": ["@home-assistant/core"],
+  "codeowners": ["@home-assistant/frontend"],
   "dependencies": ["websocket_api", "history", "recorder"],
   "documentation": "https://www.home-assistant.io/integrations/energy",
   "integration_type": "system",

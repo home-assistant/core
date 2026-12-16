@@ -51,6 +51,7 @@ from .const import TEST_DEVICE_ID
                     ACAttributes.swing_vertical: True,
                     ACAttributes.swing_horizontal: True,
                     ACAttributes.indoor_humidity: 50,
+                    ACAttributes.error_code: 0,
                 },
             ),
             id="ac",
@@ -263,6 +264,7 @@ from .const import TEST_DEVICE_ID
         ),
     ],
 )
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_all_entities(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

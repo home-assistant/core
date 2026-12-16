@@ -35,19 +35,18 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DOMAIN as FAN_DOMAIN,
+    FanEntityCapabilityAttribute,
     FanEntityFeature,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -331,7 +330,7 @@ async def test_speed_percentage_functionality(
     )
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_PERCENTAGE] == 50
+    assert entity_state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_set_speed_raises_home_assistant_error_on_api_errors(
@@ -452,8 +451,14 @@ async def test_preset_mode_functionality(
     assert config_entry.state is ConfigEntryState.LOADED
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_PRESET_MODES] == expected_fan_modes
-    assert entity_state.attributes[ATTR_PRESET_MODE] != expected_fan_modes[0]
+    assert (
+        entity_state.attributes[FanEntityCapabilityAttribute.PRESET_MODES]
+        == expected_fan_modes
+    )
+    assert (
+        entity_state.attributes[FanEntityStateAttribute.PRESET_MODE]
+        != expected_fan_modes[0]
+    )
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -478,7 +483,10 @@ async def test_preset_mode_functionality(
     )
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_PRESET_MODE] == expected_fan_modes[0]
+    assert (
+        entity_state.attributes[FanEntityStateAttribute.PRESET_MODE]
+        == expected_fan_modes[0]
+    )
 
 
 async def test_set_preset_mode_raises_home_assistant_error_on_api_errors(
@@ -547,7 +555,9 @@ async def test_supported_features(
     state = hass.states.get(entity_id)
     assert state
 
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & expected_fan_feature
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & expected_fan_feature
+    )
 
     client.get_available_program = AsyncMock(
         return_value=ProgramDefinition(
@@ -579,7 +589,10 @@ async def test_supported_features(
 
     state = hass.states.get(entity_id)
     assert state
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & expected_fan_feature
+    assert (
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & expected_fan_feature
+    )
 
     client.get_available_program = AsyncMock(
         return_value=ProgramDefinition(
@@ -616,7 +629,9 @@ async def test_supported_features(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & expected_fan_feature
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & expected_fan_feature
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
@@ -727,10 +742,10 @@ async def test_added_entity_automatically(
             FanService.SET_PRESET_MODE,
             {FanServiceArgument.PRESET_MODE: "auto"},
             "HeatingVentilationAirConditioning.AirConditioner.EnumType.FanSpeedMode.Automatic",
-            ATTR_PRESET_MODE,
+            FanEntityStateAttribute.PRESET_MODES,
             "HeatingVentilationAirConditioning.AirConditioner.EnumType.FanSpeedMode.Manual",
             "manual",
-            {ATTR_PRESET_MODES: ["auto"]},
+            {FanEntityStateAttribute.PRESET_MODES: ["auto"]},
         ),
         (
             OptionKey.HEATING_VENTILATION_AIR_CONDITIONING_AIR_CONDITIONER_FAN_SPEED_PERCENTAGE,
@@ -751,7 +766,7 @@ async def test_added_entity_automatically(
             FanService.SET_PERCENTAGE,
             {FanServiceArgument.PERCENTAGE: 50},
             50,
-            ATTR_PERCENTAGE,
+            FanEntityStateAttribute.PERCENTAGE,
             75,
             75,
             {},
@@ -797,7 +812,7 @@ async def test_options_features_available_non_writable(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & feature
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & feature
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -844,7 +859,7 @@ async def test_options_features_available_non_writable(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & feature
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & feature
     assert state.attributes[state_attribute] != expected_state_attribute_value
     for attr, expected_value in attributes_to_check.items():
         assert state.attributes[attr] == expected_value
@@ -929,7 +944,10 @@ async def test_options_features_error_obtaining_available_program(
 
     state = hass.states.get(entity_id)
     assert state
-    assert set(state.attributes[ATTR_PRESET_MODES]) == {"auto", "manual"}
+    assert set(state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]) == {
+        "auto",
+        "manual",
+    }
 
     await hass.services.async_call(
         FAN_DOMAIN,
