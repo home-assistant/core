@@ -2,7 +2,13 @@
 
 from typing import override
 
-from demetriek import Device, LaMetricAuthenticationError, LaMetricDevice, LaMetricError
+from demetriek import (
+    App,
+    Device,
+    LaMetricAuthenticationError,
+    LaMetricDevice,
+    LaMetricError,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_HOST
@@ -28,6 +34,8 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
             api_key=entry.data[CONF_API_KEY],
             session=async_get_clientsession(hass),
         )
+        # The installed apps, keyed by package name.
+        self.apps: dict[str, App] = {}
 
         super().__init__(
             hass, LOGGER, config_entry=entry, name=DOMAIN, update_interval=SCAN_INTERVAL
@@ -37,7 +45,10 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
     async def _async_update_data(self) -> Device:
         """Fetch device information of the LaMetric device."""
         try:
-            return await self.lametric.device()
+            device = await self.lametric.device()
+            # Like its screensaver, the SKY is not known to support apps.
+            if device.model != "sa5":
+                self.apps = await self.lametric.apps()
         except LaMetricAuthenticationError as err:
             raise ConfigEntryAuthFailed from err
         except LaMetricError as ex:
@@ -46,3 +57,5 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
                 translation_key="update_failed",
                 translation_placeholders={"error": str(ex)},
             ) from ex
+
+        return device

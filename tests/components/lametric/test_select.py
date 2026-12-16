@@ -9,6 +9,7 @@ from demetriek import (
     LaMetricConnectionError,
     LaMetricError,
     ScreensaverMode,
+    Widget,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -301,3 +302,206 @@ async def test_no_screensaver_mode_on_sky(hass: HomeAssistant) -> None:
     """Test the SKY gets no screensaver mode select, even when reporting modes."""
     assert hass.states.get("select.spyfly_s_lametric_sky_brightness_mode")
     assert hass.states.get("select.spyfly_s_lametric_sky_screensaver_mode") is None
+
+
+ENTITY_APP = "select.frenck_s_lametric_app"
+
+
+async def test_app(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the app select offers the installed apps, in order."""
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Clock"
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        "Clock",
+        "Weather",
+        "Message Board",
+        "Radio",
+        "Stopwatch",
+        "Timer",
+    ]
+
+    entry = entity_registry.async_get(state.entity_id)
+    assert entry
+    assert entry.entity_category is None
+    assert entry.unique_id == "SA110405124500W00BS9-app"
+
+
+async def test_app_select_option(
+    hass: HomeAssistant,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test selecting a widget brings it on screen right away.
+
+    The device still reports the previous widget for a moment after
+    switching, so the select shows the switch without asking the device again.
+    """
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_APP,
+            SelectServiceArgument.OPTION: "Radio",
+        },
+        blocking=True,
+    )
+
+    mock_lametric.activate_widget.assert_called_once_with(
+        package="com.lametric.radio", widget_id="4_com.lametric.radio"
+    )
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Radio"
+    assert len(mock_lametric.apps.mock_calls) == 1
+
+
+async def test_app_several_widgets(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test each widget of an app is an option, like a second clock."""
+    clock = mock_lametric.apps.return_value["com.lametric.clock"]
+    clock.widgets["7_com.lametric.clock"] = Widget(
+        index=6, package="com.lametric.clock", visible=False
+    )
+    # Without a name of its own, a widget goes by the title of its app.
+    mock_lametric.apps.return_value["com.lametric.weather"].widgets[
+        "2_com.lametric.weather"
+    ].settings = {}
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Clock"
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        "Clock",
+        "Weather",
+        "Message Board",
+        "Radio",
+        "Stopwatch",
+        "Timer",
+        "Clock 2",
+    ]
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_APP,
+            SelectServiceArgument.OPTION: "Clock 2",
+        },
+        blocking=True,
+    )
+
+    mock_lametric.activate_widget.assert_called_once_with(
+        package="com.lametric.clock", widget_id="7_com.lametric.clock"
+    )
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Clock 2"
+
+
+async def test_app_options(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test widgets sharing a name stay apart, numbered in order."""
+    apps = mock_lametric.apps.return_value
+    apps["com.lametric.weather"].widgets["2_com.lametric.weather"].settings = {
+        "_title": "Clock"
+    }
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        "Clock",
+        "Clock 2",
+        "Message Board",
+        "Radio",
+        "Stopwatch",
+        "Timer",
+    ]
+
+
+async def test_app_nothing_visible(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test the app select is unknown when no app reports a visible widget."""
+    clock = mock_lametric.apps.return_value["com.lametric.clock"]
+    clock.widgets["1_com.lametric.clock"].visible = False
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "unknown"
+
+
+async def test_app_select_option_error(
+    hass: HomeAssistant,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test an error from the device while switching apps."""
+    mock_lametric.activate_widget.side_effect = LaMetricError
+
+    with pytest.raises(
+        HomeAssistantError, match="Invalid response from the LaMetric device"
+    ):
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: ENTITY_APP,
+                SelectServiceArgument.OPTION: "Radio",
+            },
+            blocking=True,
+        )
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Clock"
+
+
+@pytest.mark.parametrize("device_fixture", ["device_sa5"])
+async def test_no_app_on_sky(hass: HomeAssistant, mock_lametric: MagicMock) -> None:
+    """Test the SKY gets no app select, and its apps are not fetched."""
+    assert hass.states.get("select.spyfly_s_lametric_sky_brightness_mode")
+    assert hass.states.get("select.spyfly_s_lametric_sky_app") is None
+    mock_lametric.apps.assert_not_called()
+
+
+async def test_app_widget_names(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test widgets go by the name the user gave them."""
+    clock = mock_lametric.apps.return_value["com.lametric.clock"]
+    clock.widgets["b2923b011e244a77b16a1fc1b721f0de"] = Widget(
+        index=6,
+        package="com.lametric.clock",
+        settings={"_title": "An other Clock"},
+        visible=False,
+    )
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS)[-1] == (
+        "An other Clock"
+    )

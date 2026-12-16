@@ -260,3 +260,56 @@ async def test_button_connection_error(
     state = hass.states.get("button.frenck_s_lametric_next_app")
     assert state
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("button", "app"),
+    [
+        ("button.frenck_s_lametric_next_app", "Weather"),
+        # Previous wraps around, from the first app to the last.
+        ("button.frenck_s_lametric_previous_app", "Timer"),
+    ],
+)
+async def test_button_app_step_updates_app_select(
+    hass: HomeAssistant,
+    mock_lametric: MagicMock,
+    button: str,
+    app: str,
+) -> None:
+    """Test the next and previous app buttons show the new app right away.
+
+    The device still reports the previous app for a moment after switching,
+    and does not say which app it switched to.
+    """
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: button},
+        blocking=True,
+    )
+
+    state = hass.states.get("select.frenck_s_lametric_app")
+    assert state
+    assert state.state == app
+    assert len(mock_lametric.apps.mock_calls) == 1
+
+
+async def test_button_app_step_nothing_visible(
+    hass: HomeAssistant,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test the app select waits for the device when no app was on screen."""
+    clock = mock_lametric.apps.return_value["com.lametric.clock"]
+    clock.widgets["1_com.lametric.clock"].visible = False
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.frenck_s_lametric_next_app"},
+        blocking=True,
+    )
+
+    mock_lametric.app_next.assert_called_once_with()
+    state = hass.states.get("select.frenck_s_lametric_app")
+    assert state
+    assert state.state == "unknown"
