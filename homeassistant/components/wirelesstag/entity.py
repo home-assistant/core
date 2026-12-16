@@ -88,5 +88,6 @@ class WirelessTagBaseSensor(Entity):
                 f"{self._tag.signal_strength}{SIGNAL_STRENGTH_DECIBELS_MILLIWATT}"
             ),
             "out_of_range": not self._tag.is_in_range,
+            # Percentage of the maximum power of the tag receiver
             "power_consumption": f"{self._tag.power_consumption:.2f}{PERCENTAGE}",
         }
