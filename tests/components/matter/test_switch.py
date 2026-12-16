@@ -253,7 +253,7 @@ async def test_evse_sensor(
         command=clusters.EnergyEvse.Commands.EnableCharging(
             chargingEnabledUntil=NullValue,
             minimumChargeCurrent=0,
-            maximumChargeCurrent=0,
+            maximumChargeCurrent=100_000,
         ),
         timed_request_timeout_ms=3000,
     )
