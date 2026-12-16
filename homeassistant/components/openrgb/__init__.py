@@ -13,6 +13,8 @@ from .const import DOMAIN, UID_SEPARATOR
 from .coordinator import (
     OpenRGBConfigEntry,
     OpenRGBCoordinator,
+    SlotStorageData,
+    create_slot_store,
     normalize_serial,
     stable_location,
 )
@@ -49,14 +51,16 @@ def _stable_key(old_key: str) -> str | None:
     return new_key if new_key != old_key else None
 
 
-def _build_v3_key_map(keys: set[str]) -> dict[str, str]:
+def _build_v3_key_map(keys: set[str]) -> tuple[dict[str, str], SlotStorageData]:
     """Map unambiguous legacy serial-less device keys to stable keys.
 
     Migration runs before connecting to the OpenRGB SDK server, so groups with
     more than one legacy key (either multiple identical serial-less devices or
     stale paths left by earlier reconnects) cannot be matched to live hardware
     safely and are left untouched rather than risking a stale key taking slot 0
-    or swapping two identical devices.
+    or swapping two identical devices. For unambiguous singleton groups, the
+    legacy raw path is also returned so slot 0 stays bound to that hardware if
+    additional identical devices appear at setup.
     """
     grouped: dict[tuple[str, str, str, str, str, str], list[tuple[str, str]]] = (
         defaultdict(list)
@@ -79,6 +83,7 @@ def _build_v3_key_map(keys: set[str]) -> dict[str, str]:
         grouped[group].append((location, old_key))
 
     key_map: dict[str, str] = {}
+    initial_slots: SlotStorageData = {}
     for (
         entry_id,
         device_type,
@@ -96,14 +101,18 @@ def _build_v3_key_map(keys: set[str]) -> dict[str, str]:
             )
             continue
 
-        _, old_key = items[0]
+        raw_location, old_key = items[0]
         new_key = UID_SEPARATOR.join(
             (entry_id, device_type, vendor, description, serial, base_location)
         )
         if new_key != old_key:
             key_map[old_key] = new_key
+            group_key = UID_SEPARATOR.join(
+                (device_type, vendor, description, serial, base_location)
+            )
+            initial_slots[group_key] = {"0": raw_location}
 
-    return key_map
+    return key_map, initial_slots
 
 
 async def _async_apply_key_migrations(
@@ -213,8 +222,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) ->
                 if domain == DOMAIN:
                     v2_keys.add(identifier)
 
-        v2_map = _build_v3_key_map(v2_keys)
+        v2_map, initial_slots = _build_v3_key_map(v2_keys)
         await _async_apply_key_migrations(hass, entry, v2_map)
+        if initial_slots:
+            await create_slot_store(hass, entry.entry_id).async_save(initial_slots)
         hass.config_entries.async_update_entry(entry, version=3)
 
     _LOGGER.debug("Migration to configuration version %s successful", entry.version)
@@ -255,6 +266,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) -> None:
+    """Remove persistent slot storage when a config entry is deleted."""
+    await create_slot_store(hass, entry.entry_id).async_remove()
 
 
 async def async_remove_config_entry_device(

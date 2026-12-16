@@ -10,10 +10,16 @@ from openrgb.utils import ControllerParsingError, OpenRGBDisconnected, SDKVersio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.light import (
+    DOMAIN as LIGHT_DOMAIN,
+    LightService,
+    LightServiceArgument,
+)
 from homeassistant.components.openrgb import async_remove_config_entry_device
 from homeassistant.components.openrgb.const import DOMAIN, SCAN_INTERVAL, UID_SEPARATOR
+from homeassistant.components.openrgb.coordinator import create_slot_store
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -936,17 +942,18 @@ async def test_device_key_disambiguates_identical_devices_without_serial(
     }
 
 
-async def test_device_key_preserves_slots_on_disconnect_reconnect_and_reorder(
+async def test_device_key_preserves_slots_across_refresh_disconnect_and_reload(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_openrgb_client: MagicMock,
     mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that identical serial-less devices keep their index slots.
+    """Test that identical serial-less devices keep their slots and target hardware.
 
-    Disconnecting or reordering one device must not shift the remaining device
-    onto the missing device's slot, and reconnecting on a new path should
+    Disconnecting, reordering, or reloading must not shift the remaining device
+    onto the missing device's entity, and reconnecting on a new path should
     reclaim the free slot.
     """
     first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
@@ -959,40 +966,137 @@ async def test_device_key_preserves_slots_on_disconnect_reconnect_and_reorder(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    coordinator = mock_config_entry.runtime_data
     key_0 = _key(mock_config_entry, "none", "hid_0")
     key_1 = _key(mock_config_entry, "none", "hid_1")
+    entity_0 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0)
+    entity_1 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_1)
+    assert entity_0 is not None
+    assert entity_1 is not None
 
-    assert coordinator.data[key_0] is first
-    assert coordinator.data[key_1] is second
+    async def _assert_entity_controls_device(
+        target_entity: str, expected_device: MagicMock, other_device: MagicMock
+    ) -> None:
+        freezer.tick(SCAN_INTERVAL * 3)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        first.set_color.reset_mock()
+        second.set_color.reset_mock()
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: target_entity,
+                LightServiceArgument.RGB_COLOR: (0, 255, 0),
+            },
+            blocking=True,
+        )
+        assert expected_device.set_color.called
+        assert not other_device.set_color.called
 
-    # Reordering the device list preserves existing slot assignments
+    # Reordering the device list across both a poll and a reload keeps slot bindings
     mock_openrgb_client.devices = [second, first]
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert coordinator.data[key_0] is first
-    assert coordinator.data[key_1] is second
+    await _assert_entity_controls_device(entity_0, first, second)
+    await _assert_entity_controls_device(entity_1, second, first)
 
-    # Disconnecting the first device leaves the second on hid_1
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await _assert_entity_controls_device(entity_0, first, second)
+    await _assert_entity_controls_device(entity_1, second, first)
+
+    # Disconnecting the first device leaves entity_0 unavailable and entity_1 on second
     mock_openrgb_client.devices = [second]
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert key_0 not in coordinator.data
-    assert coordinator.data[key_1] is second
+    state_0 = hass.states.get(entity_0)
+    state_1 = hass.states.get(entity_1)
+    assert state_0 and state_0.state == STATE_UNAVAILABLE
+    assert state_1 and state_1.state == STATE_ON
+    await _assert_entity_controls_device(entity_1, second, first)
 
-    # Reconnecting the first device on a new HID path reclaims hid_0
+    # Reloading while the first device is disconnected still preserves entity_1 on hid_1
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state_0 = hass.states.get(entity_0)
+    state_1 = hass.states.get(entity_1)
+    assert state_0 and state_0.state == STATE_UNAVAILABLE
+    assert state_1 and state_1.state == STATE_ON
+    await _assert_entity_controls_device(entity_1, second, first)
+
+    # Reconnecting the first device on a new HID path reclaims hid_0 (entity_0)
     first.metadata.location = "HID: /dev/hidraw31"
     mock_openrgb_client.devices = [second, first]
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert coordinator.data[key_0] is first
-    assert coordinator.data[key_1] is second
+    state_0 = hass.states.get(entity_0)
+    state_1 = hass.states.get(entity_1)
+    assert state_0 and state_0.state == STATE_ON
+    assert state_1 and state_1.state == STATE_ON
+    await _assert_entity_controls_device(entity_0, first, second)
+    await _assert_entity_controls_device(entity_1, second, first)
+
+
+async def test_device_key_preserves_duplicate_raw_locations_across_refreshes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test two identical serial-less controllers sharing the same raw location."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    second.id = 1
+    mock_openrgb_client.devices = [first, second]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_0 = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_0")
+    )
+    entity_1 = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_1")
+    )
+    assert entity_0 is not None
+    assert entity_1 is not None
+
+    # Subsequent refreshes and reloads must keep both lights distinct and available
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state_0 = hass.states.get(entity_0)
+    state_1 = hass.states.get(entity_1)
+    assert state_0 and state_0.state == STATE_ON
+    assert state_1 and state_1.state == STATE_ON
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_0,
+            LightServiceArgument.RGB_COLOR: (0, 0, 255),
+        },
+        blocking=True,
+    )
+    assert first.set_color.called
+    assert not second.set_color.called
 
 
 async def test_migrate_v2_to_v3_serial_less_devices(
@@ -1098,3 +1202,67 @@ async def test_migrate_v2_to_v3_skips_ambiguous_serial_less_group(
         (DOMAIN, legacy_second), mock_config_entry.entry_id
     )
     assert mock_config_entry.version == 3
+
+
+async def test_migrate_v2_to_v3_preserves_singleton_path_on_multi_device_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a migrated singleton keeps hid_0 when a second device appears first."""
+    device_a = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    device_a.id = 1
+    device_b = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    device_b.id = 0
+    # Setup discovers device_b before device_a
+    mock_openrgb_client.devices = [device_b, device_a]
+
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_a = _key(mock_config_entry, "none", "HID: /dev/hidraw14")
+    migrated_entity = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_a, config_entry=mock_config_entry
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The migrated entity (hid_0) must still control device_a, not device_b
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: migrated_entity.entity_id,
+            LightServiceArgument.RGB_COLOR: (255, 255, 0),
+        },
+        blocking=True,
+    )
+    assert device_a.set_color.called
+    assert not device_b.set_color.called
+
+    entity_b = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_1")
+    )
+    assert entity_b is not None
+
+
+@pytest.mark.usefixtures("mock_openrgb_client")
+async def test_remove_entry_cleans_up_slot_store(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that removing the config entry deletes the persisted slot store."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    store = create_slot_store(hass, mock_config_entry.entry_id)
+    assert await store.async_load() is not None
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert await store.async_load() is None

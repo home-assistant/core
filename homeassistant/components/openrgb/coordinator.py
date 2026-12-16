@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -24,7 +25,15 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+STORAGE_VERSION = 1
+
 type OpenRGBConfigEntry = ConfigEntry[OpenRGBCoordinator]
+type SlotStorageData = dict[str, dict[str, str]]
+
+
+def create_slot_store(hass: HomeAssistant, entry_id: str) -> Store[SlotStorageData]:
+    """Return the slot-assignment store for a config entry."""
+    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}")
 
 
 def normalize_serial(serial: str | None) -> str:
@@ -93,15 +102,22 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.entry_id = config_entry.entry_id
         self.server_address = f"{self.host}:{self.port}"
         self.client_lock = asyncio.Lock()
-        self._location_indices: dict[
-            tuple[str, str, str, str, str], dict[str, int]
-        ] = {}
+        self._slot_store = create_slot_store(hass, self.entry_id)
+        self._location_slots: dict[str, dict[int, str]] = {}
 
         config_entry.async_on_unload(self.async_client_disconnect)
 
     @override
     async def _async_setup(self) -> None:
-        """Set up the coordinator by connecting to the OpenRGB SDK server."""
+        """Set up the coordinator by loading slot assignments and connecting."""
+        if stored := await self._slot_store.async_load():
+            self._location_slots = {
+                group_key: {
+                    int(slot_idx): raw_loc for slot_idx, raw_loc in slots.items()
+                }
+                for group_key, slots in stored.items()
+            }
+
         try:
             self.client = await self.hass.async_add_executor_job(
                 OpenRGBClient,
@@ -136,7 +152,17 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 ) from err
 
         # Return devices indexed by their stable key
-        return self._build_device_map(self.client.devices)
+        device_map, slots_changed = self._build_device_map(self.client.devices)
+        if slots_changed:
+            await self._slot_store.async_save(
+                {
+                    group_key: {
+                        str(slot_idx): raw_loc for slot_idx, raw_loc in slots.items()
+                    }
+                    for group_key, slots in self._location_slots.items()
+                }
+            )
+        return device_map
 
     def _client_update(self) -> None:
         try:
@@ -147,66 +173,72 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.client.connect()
             self.client.update()
 
-    def _build_device_map(self, devices: list[Device]) -> dict[str, Device]:
+    def _build_device_map(
+        self, devices: list[Device]
+    ) -> tuple[dict[str, Device], bool]:
         """Build a mapping of stable device keys to devices.
 
         Identical devices that share the same normalized location (for example,
         multiple serial-less peripherals on HID or I2C) are assigned sequential
-        bus indices so each keeps a distinct unique ID. Existing raw-location to
-        index assignments are preserved across refreshes so disconnecting or
-        reordering one device does not shift another device onto its slot.
+        bus indices so each keeps a distinct unique ID. Remembered slot-to-path
+        assignments are matched at most once per refresh and persisted so
+        disconnects, duplicate raw paths, or reloads do not shift or collapse
+        remaining devices.
         """
-        grouped: dict[tuple[str, str, str, str, str], list[tuple[str, Device]]] = (
-            defaultdict(list)
-        )
+        grouped: dict[str, list[tuple[str, Device]]] = defaultdict(list)
 
         for device in devices:
             serial = normalize_serial(device.metadata.serial)
             raw_location = device.metadata.location or "none"
             base_location = stable_location(raw_location)
 
-            group = (
-                device.type.name,
-                device.metadata.vendor or "none",
-                device.metadata.description or "none",
-                serial or "none",
-                base_location,
+            group_key = UID_SEPARATOR.join(
+                (
+                    device.type.name,
+                    device.metadata.vendor or "none",
+                    device.metadata.description or "none",
+                    serial or "none",
+                    base_location,
+                )
             )
-            grouped[group].append((raw_location, device))
+            grouped[group_key].append((raw_location, device))
 
         device_map: dict[str, Device] = {}
+        slots_changed = False
 
-        for group, items in grouped.items():
-            known = self._location_indices.setdefault(group, {})
-            active_indices: set[int] = set()
-            unassigned: list[tuple[str, Device]] = []
+        for group_key, items in grouped.items():
+            slots = self._location_slots.setdefault(group_key, {})
+            matched_items: set[int] = set()
+            active_slots: set[int] = set()
 
-            # Pass 1: preserve index for every live device whose path is already known
-            for raw_location, device in items:
-                if raw_location in known:
-                    index = known[raw_location]
-                    active_indices.add(index)
-                    device_map[self._get_device_key(device, index=index)] = device
-                else:
-                    unassigned.append((raw_location, device))
+            # Pass 1: match each remembered slot at most once against live paths
+            for slot_index, saved_location in sorted(slots.items()):
+                for item_idx, (raw_location, device) in enumerate(items):
+                    if item_idx not in matched_items and raw_location == saved_location:
+                        matched_items.add(item_idx)
+                        active_slots.add(slot_index)
+                        device_map[self._get_device_key(device, index=slot_index)] = (
+                            device
+                        )
+                        break
 
-            # Pass 2: assign remaining devices to the lowest unused live index
-            next_index = 0
-            for raw_location, device in unassigned:
-                while next_index in active_indices:
-                    next_index += 1
-                index = next_index
-                active_indices.add(index)
-                next_index += 1
+            # Pass 2: assign unmatched live devices to the lowest unused live slot
+            next_slot = 0
+            for item_idx, (raw_location, device) in enumerate(items):
+                if item_idx in matched_items:
+                    continue
+                while next_slot in active_slots:
+                    next_slot += 1
+                slot_index = next_slot
+                active_slots.add(slot_index)
+                next_slot += 1
 
-                # Replace any stale path that previously held this recycled slot
-                for stale_loc, stale_idx in list(known.items()):
-                    if stale_idx == index:
-                        del known[stale_loc]
-                known[raw_location] = index
-                device_map[self._get_device_key(device, index=index)] = device
+                if slots.get(slot_index) != raw_location:
+                    slots[slot_index] = raw_location
+                    slots_changed = True
+                device_map[self._get_device_key(device, index=slot_index)] = device
 
-        return device_map
+        return device_map, slots_changed
 
     def _get_device_key(self, device: Device, index: int = 0) -> str:
         """Build a stable device key.
