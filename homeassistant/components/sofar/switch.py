@@ -4,13 +4,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, override
 
+from modbus_connection import ModbusError
 from sofar_modbus import RemoteSwitchOnOff, SofarInverter
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import SofarConfigEntry
 from .entity import SofarEntity, SofarEntityDescription, async_remove_unserved_entities
 
@@ -91,7 +94,13 @@ class SofarSwitch(SofarEntity, SwitchEntity):
 
     async def _async_write(self, value: bool) -> None:
         """Write the switch state to the device."""
-        await self.entity_description.write_fn(self.coordinator.device, value)
+        try:
+            await self.entity_description.write_fn(self.coordinator.device, value)
+        except ModbusError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+            ) from err
         await self.coordinator.async_request_refresh()
 
     @override
