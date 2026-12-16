@@ -617,8 +617,12 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
         ):
             # same period: keep the start fields an earlier report gave
             period_start = PeriodStart(
-                period_start.timestamp or self._period_start.timestamp,
-                period_start.systime or self._period_start.systime,
+                self._period_start.timestamp
+                if period_start.timestamp is None
+                else period_start.timestamp,
+                self._period_start.systime
+                if period_start.systime is None
+                else period_start.systime,
             )
         else:
             self._attr_last_reset = _period_start_utc(value)
