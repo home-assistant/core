@@ -1,9 +1,14 @@
 """Common fixtures for the Bambu Lab tests."""
 
 from collections.abc import Generator
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiobambulab import (
+    Ams,
+    AmsFeature,
+    AmsInfo,
+    AmsModel,
     Extruder,
     ExtruderPosition,
     PrinterFeature,
@@ -23,7 +28,7 @@ from homeassistant.components.bambu_lab.const import (
 )
 from homeassistant.const import CONF_HOST
 
-from .const import ACCESS_CODE, HOST, SERIAL_NUMBER
+from .const import ACCESS_CODE, AMS_HT_SERIAL, AMS_SERIAL, HOST, SERIAL_NUMBER
 
 
 @pytest.fixture
@@ -109,3 +114,38 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
         wifi_signal=-58,
     )
     return client
+
+
+@pytest.fixture
+def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
+    """Return the client of a printer with an AMS 2 Pro and an AMS HT."""
+    mock_bambu_lab_client.info = replace(
+        mock_bambu_lab_client.info,
+        ams=(
+            AmsInfo(
+                id=0,
+                model=AmsModel.AMS_2_PRO,
+                serial=AMS_SERIAL,
+                firmware_version="04.00.22.04",
+                hardware_version="N3F05",
+            ),
+            AmsInfo(
+                id=128,
+                model=AmsModel.AMS_HT,
+                serial=AMS_HT_SERIAL,
+                firmware_version="04.00.21.94",
+                hardware_version="N3S05",
+            ),
+        ),
+    )
+    mock_bambu_lab_client.ams_features.return_value = (
+        AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
+    )
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        ams=(
+            Ams(id=0, model=AmsModel.AMS_2_PRO, humidity=17, temperature=20.6),
+            Ams(id=128, model=AmsModel.AMS_HT, humidity=15, temperature=18.5),
+        ),
+    )
+    return mock_bambu_lab_client

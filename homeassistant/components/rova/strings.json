@@ -8,7 +8,7 @@
     "error": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "invalid_rova_area": "Rova does not collect at this address"
+      "invalid_rova_area": "[%key:component::rova::config::abort::invalid_rova_area%]"
     },
     "step": {
       "user": {
