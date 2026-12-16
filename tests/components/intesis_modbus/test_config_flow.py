@@ -21,6 +21,7 @@ from homeassistant.components.climate import HVACMode
 from homeassistant.components.intesis_modbus.const import (
     CONF_BAUDRATE,
     CONF_HAS_VANE,
+    CONF_MODEL,
     CONF_TEMPERATURE_FORMAT,
     CONF_UNIT_ID,
     DOMAIN,
@@ -201,30 +202,44 @@ async def test_vane_at_init_value_defaults_to_no_vane(hass: HomeAssistant) -> No
 
 
 @pytest.mark.parametrize(
-    ("device_id", "brand"),
+    ("device_id", "model"),
     [
-        pytest.param(0x0801, "Daikin", id="daikin"),
-        pytest.param(0x1500, "Panasonic", id="panasonic"),
-        pytest.param(0x1F00, "Toshiba", id="toshiba"),
-        pytest.param(0x1000, "LG", id="lg"),
-        pytest.param(0x1400, "Hitachi", id="hitachi"),
-        pytest.param(0x1200, "Samsung", id="samsung"),
-        pytest.param(0x2B00, "Hisense", id="hisense"),
-        pytest.param(0x0500, "Mitsubishi Electric", id="mitsubishi_electric"),
-        pytest.param(0x0D00, "Fujitsu", id="fujitsu"),
+        pytest.param(0x0801, "INMBSDAI001R000", id="daikin"),
+        pytest.param(0x1400, "INMBSHIT001R000", id="hitachi"),
+        pytest.param(0x1500, "INMBSPAN001R000", id="panasonic"),
+        pytest.param(0x1F00, "INMBSTOS001R000", id="toshiba"),
+        pytest.param(0x1200, "INMBSSAM001R000", id="samsung"),
+        pytest.param(0x2B00, "INMBSHIS001R000", id="hisense"),
+        pytest.param(0x0500, "INMBSMIT001I000", id="mitsubishi_electric"),
+        pytest.param(0x1000, "INMBSLGE001R000", id="lg"),
     ],
 )
-async def test_unsupported_brand_aborts(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, device_id: int, brand: str
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_gateway_of_another_tabled_brand_is_set_up(
+    hass: HomeAssistant, device_id: int, model: str
 ) -> None:
-    """A gateway of a brand the integration does not support is refused by name."""
+    """A gateway of another brand with code tables is set up as its own model."""
     connection = _seeded()
     connection.for_unit(1).holding[49] = device_id
     with _patch_temporary_unit(connection):
         result = await _submit_link(hass)
+    result = await _finish_features(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == model
+    assert result["data"] == {**MOCK_ENTRY_DATA, CONF_MODEL: model}
+
+
+async def test_unsupported_brand_aborts(
+    hass: HomeAssistant, mock_setup_entry: AsyncMock
+) -> None:
+    """A gateway of a brand the integration does not support is refused by name."""
+    connection = _seeded()
+    connection.for_unit(1).holding[49] = 0x0D00
+    with _patch_temporary_unit(connection):
+        result = await _submit_link(hass)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unsupported_brand"
-    assert result["description_placeholders"] == {"brand": brand}
+    assert result["description_placeholders"] == {"brand": "Fujitsu"}
     assert mock_setup_entry.call_count == 0
 
 
@@ -408,6 +423,7 @@ async def test_reconfigure_keeps_the_fields_left_out(hass: HomeAssistant) -> Non
         domain=DOMAIN,
         data={**MOCK_ENTRY_DATA, CONF_BAUDRATE: 19200, CONF_UNIT_ID: 2},
         options=MOCK_ENTRY_OPTIONS,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
     connection = MockModbusConnection()
@@ -709,7 +725,7 @@ async def test_reconfigure_puts_a_loaded_entry_back_on_an_unsupported_brand(
     """A gateway of another brand at the new baud rate leaves the entry running."""
     states: list[ConfigEntryState] = []
     connection = _seeded()
-    connection.for_unit(1).holding[49] = 0x0801
+    connection.for_unit(1).holding[49] = 0x0D00
     result = await _start_reconfigure(hass, init_integration)
     with _patch_temporary_unit(
         connection,
@@ -725,6 +741,33 @@ async def test_reconfigure_puts_a_loaded_entry_back_on_an_unsupported_brand(
     assert result["reason"] == "unsupported_brand"
     assert init_integration.data == MOCK_ENTRY_DATA
     assert init_integration.state is ConfigEntryState.LOADED
+
+
+async def test_reconfigure_refuses_a_gateway_of_another_model(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A gateway of another model is refused, and the right one is then taken."""
+    other = _seeded()
+    other.for_unit(1).holding[49] = 0x0801
+    result = await _start_reconfigure(hass, init_integration)
+    with _patch_temporary_unit(other, baudrate=19200):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], FASTER_INPUT
+        )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "wrong_model"}
+    assert init_integration.data == MOCK_ENTRY_DATA
+    assert init_integration.state is ConfigEntryState.LOADED
+
+    with _patch_temporary_unit(_seeded(), baudrate=19200):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], FASTER_INPUT
+        )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert init_integration.data == {**MOCK_ENTRY_DATA, CONF_BAUDRATE: 19200}
 
 
 async def test_reconfigure_puts_a_loaded_entry_back_when_the_gateway_was_claimed(

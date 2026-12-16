@@ -22,10 +22,10 @@ pydantic==2.14.4
 PyGithub==2.11.0
 pylint==4.1.5
 pylint-per-file-ignores==4.0.0
-pipdeptree==4.2.18
+pipdeptree==4.2.19
 pytest-asyncio==1.5.0
 pytest-aiohttp==1.1.1
-pytest-codspeed==5.0.4
+pytest-codspeed==5.1.0
 pytest-cov==7.1.0
 pytest-freezer==0.4.9
 pytest-github-actions-annotate-failures==0.4.3
