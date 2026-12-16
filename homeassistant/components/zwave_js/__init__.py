@@ -160,7 +160,6 @@ from .helpers import (
     get_unique_id,
     get_valueless_base_unique_id,
 )
-from .migrate import async_migrate_discovered_value
 from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry, ZwaveJSData
 from .services import async_setup_services
 
@@ -617,9 +616,6 @@ class ControllerEvents:
         self.discovered_value_ids: dict[str, set[str]] = defaultdict(set)
         self.driver_events = driver_events
         self.dev_reg = driver_events.dev_reg
-        self.registered_unique_ids: dict[str, dict[Platform, set[str]]] = defaultdict(
-            lambda: defaultdict(set)
-        )
         self.node_events = NodeEvents(hass, self)
 
     @callback
@@ -627,7 +623,6 @@ class ControllerEvents:
         """Remove device from registry."""
         # note: removal of entity registry entry is handled by core
         self.dev_reg.async_remove_device(device.id)
-        self.registered_unique_ids.pop(device.id, None)
         self.discovered_value_ids.pop(device.id, None)
 
     async def async_on_node_added(self, node: ZwaveNode) -> None:
@@ -1098,18 +1093,6 @@ class NodeEvents:
         if disc_info.discovery_suppressed:
             return
         platform = disc_info.platform
-        # This migration logic was added in 2021.3 to handle a breaking change to
-        # the value_id format. Some time in the future, this call (as well as the
-        # helper functions) can be removed.
-        async_migrate_discovered_value(
-            self.hass,
-            self.ent_reg,
-            self.controller_events.registered_unique_ids[device.id][platform],
-            device,
-            self.controller_events.driver_events.driver,
-            disc_info,
-        )
-
         LOGGER.debug("Discovered entity: %s", disc_info)
         async_dispatcher_send(
             self.hass,

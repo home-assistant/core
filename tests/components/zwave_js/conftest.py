@@ -1572,6 +1572,117 @@ def aeotec_smart_switch_7_fixture(
     return node
 
 
+@pytest.fixture(name="aeotec_smart_switch_7_notification_sensors")
+def aeotec_smart_switch_7_notification_sensors_fixture(
+    client: MagicMock, aeotec_smart_switch_7_state: NodeDataType
+) -> Node:
+    """Load Aeotec Smart Switch 7 node with added Notification CC values.
+
+    The added values only get a sensor: a value with one state is an enum
+    sensor, an unknown notification type and an unknown notification variable
+    without states are plain sensors and a value with only the idle state also
+    gets the idle button.
+    """
+    node_state = copy.deepcopy(aeotec_smart_switch_7_state)
+    node_state["values"].extend(
+        [
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "Mains status",
+                "propertyName": "Power Management",
+                "propertyKeyName": "Mains status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Mains status",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"2": "AC mains disconnected"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 2,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "UNKNOWN_0x99",
+                "propertyName": "UNKNOWN_0x99",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Unknown notification (0x99)",
+                    "ccSpecific": {"notificationType": 153},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 5,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "unknown",
+                "propertyName": "Power Management",
+                "propertyKeyName": "unknown",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Power Management: Unknown value",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 99,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Weather Alarm",
+                "propertyKey": "Moisture alarm status",
+                "propertyName": "Weather Alarm",
+                "propertyKeyName": "Moisture alarm status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Moisture alarm status",
+                    "ccSpecific": {"notificationType": 16},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"0": "idle"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 0,
+            },
+        ]
+    )
+    node = Node(client, node_state)
+    node.values[f"{node.node_id}-113-0-alarmType"].update({"value": 22})
+    node.values[f"{node.node_id}-113-0-alarmLevel"].update({"value": 1})
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="zcombo_smoke_co_alarm")
 def zcombo_smoke_co_alarm_fixture(
     client: MagicMock, zcombo_smoke_co_alarm_state: NodeDataType
