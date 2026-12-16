@@ -256,6 +256,45 @@ async def test_subentry_recommended(
 
 
 @pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize("subentry_type", ["conversation", "ai_task_data"])
+async def test_subentry_unsupported_model(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    subentry_type: str,
+) -> None:
+    """Test correcting an unsupported model in the subentry form."""
+    subentry = next(
+        entry
+        for entry in mock_config_entry.subentries.values()
+        if entry.subentry_type == subentry_type
+    )
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
+        hass, subentry.subentry_id
+    )
+    options = {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "chat-latest"}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], options
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert result["errors"] == {CONF_CHAT_MODEL: "model_not_supported"}
+    assert {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key.schema in options
+    } == options
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: RECOMMENDED_CHAT_MODEL},
+    )
+    assert result["step_id"] == "model"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    assert subentry.data[CONF_CHAT_MODEL] == RECOMMENDED_CHAT_MODEL
+
+
+@pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
     ("model", "reasoning_effort_options"),
     [

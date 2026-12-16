@@ -106,6 +106,8 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+UNSUPPORTED_MODELS: list[str] = ["chat-latest"]
+
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
         probatio.Required(probatio.Secret(CONF_API_KEY)): str,
@@ -287,6 +289,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             return self.async_abort(reason="entry_not_loaded")
 
         options = self.options
+        errors: dict[str, str] = {}
 
         hass_apis: list[SelectOptionDict] = [
             SelectOptionDict(
@@ -389,16 +392,21 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     data=user_input,
                 )
 
+            if user_input[CONF_CHAT_MODEL] in UNSUPPORTED_MODELS:
+                errors[CONF_CHAT_MODEL] = "model_not_supported"
+
             options.update(user_input)
             if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
                 options.pop(CONF_LLM_HASS_API)
-            return await self.async_step_model()
+            if not errors:
+                return await self.async_step_model()
 
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(step_schema), options
             ),
+            errors=errors,
         )
 
     async def async_step_model(
