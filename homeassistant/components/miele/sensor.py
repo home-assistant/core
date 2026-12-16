@@ -1221,23 +1221,22 @@ class MieleProgramIdSensor(MieleSensor):
         """Initialize the program sensor."""
         super().__init__(coordinator, device_id, description)
         self._programs = PROGRAM_IDS.get(self.device.device_type)
-        self._dop2_dryer = False
-        self._attr_options = sorted(self._programs.keys()) if self._programs else []
-        self._update_dryer_protocol()
+        self._dop2_dryer: bool | None = None
+        self._update_program_options(self.device)
 
-    def _update_dryer_protocol(self) -> None:
-        """Retain the last known dryer protocol across partial updates."""
-        if self._programs is not TumbleDryerProgramId:
+    def _update_program_options(self, device: MieleDevice) -> None:
+        """Keep the last known dryer protocol when an update omits it."""
+        dop2_dryer = False
+        if self._programs is TumbleDryerProgramId:
+            version = device.raw.get("ident", {}).get("protocolVersion")
+            if version is None and self._dop2_dryer is not None:
+                return
+            dop2_dryer = version in (3, 4)
+        if dop2_dryer == self._dop2_dryer:
             return
-        if (device := self.coordinator.data.devices.get(self._device_id)) is None:
-            return
-        version = device.raw.get("ident", {}).get("protocolVersion")
-        dop2 = version in (3, 4)
-        if version is None or dop2 == self._dop2_dryer:
-            return
-        self._dop2_dryer = dop2
-        options = set(TumbleDryerProgramId.keys())
-        if dop2:
+        self._dop2_dryer = dop2_dryer
+        options = set(self._programs.keys()) if self._programs else set()
+        if dop2_dryer:
             options.update(DOP2_DRYER_PROGRAMS.values())
         self._attr_options = sorted(options)
 
@@ -1245,7 +1244,8 @@ class MieleProgramIdSensor(MieleSensor):
     @override
     def _handle_coordinator_update(self) -> None:
         """Handle a dryer that reports its protocol after setup."""
-        self._update_dryer_protocol()
+        if device := self.coordinator.data.devices.get(self._device_id):
+            self._update_program_options(device)
         super()._handle_coordinator_update()
 
     @property
