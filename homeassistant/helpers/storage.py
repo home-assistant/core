@@ -555,10 +555,11 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         Callers must drain the write during shutdown and serialize their updates.
         A failed write leaves any scheduled save in place.
         """
+        # Only supersede a save queued before this request.
+        pending = self._data
         async with self._write_lock:
             if self._read_only:
                 raise WriteError(f"Storage {self.key} is read-only")
-            pending = self._data
             self._io.async_invalidate_cache()
             await self._async_write_data(
                 {

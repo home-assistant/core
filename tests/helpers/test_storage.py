@@ -1,6 +1,7 @@
 """Tests for the storage helper."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import json
 import os
@@ -741,6 +742,65 @@ async def test_save_immediately_preserves_newer_delayed_save(
     assert hass_storage[store.key]["data"] == MOCK_DATA
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
     await hass.async_block_till_done()
+    assert hass_storage[store.key]["data"] == MOCK_DATA2
+
+
+@pytest.mark.parametrize(
+    "flush",
+    [
+        pytest.param(
+            lambda hass: async_fire_time_changed(
+                hass, dt_util.utcnow() + timedelta(seconds=2)
+            ),
+            id="timer",
+        ),
+        pytest.param(
+            lambda hass: hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE),
+            id="final_write",
+        ),
+    ],
+)
+async def test_save_immediately_waiting_for_lock_preserves_newer_delayed_save(
+    hass: HomeAssistant,
+    store: storage.Store,
+    hass_storage: dict[str, Any],
+    flush: Callable[[HomeAssistant], None],
+) -> None:
+    """Test a delayed save queued while an immediate save waits for the lock."""
+    first_write_started = asyncio.Event()
+    release_first_write = asyncio.Event()
+    written: list[str | bytes] = []
+    async_write = store._io.async_write
+
+    async def gated_write(mode: str, data: str | bytes) -> None:
+        written.append(data)
+        if len(written) == 1:
+            first_write_started.set()
+            await release_first_write.wait()
+        await async_write(mode, data)
+
+    with patch.object(store._io, "async_write", side_effect=gated_write):
+        first = hass.async_create_task(
+            store.async_save({"save": "first"}), eager_start=True
+        )
+        await first_write_started.wait()
+        immediate = hass.async_create_task(
+            store.async_save_immediately(MOCK_DATA), eager_start=True
+        )
+        assert not immediate.done()
+        store.async_delay_save(lambda: MOCK_DATA2, 1)
+        release_first_write.set()
+        await asyncio.gather(first, immediate)
+
+        assert [json.loads(data)["data"] for data in written] == [
+            {"save": "first"},
+            MOCK_DATA,
+        ]
+        assert hass_storage[store.key]["data"] == MOCK_DATA
+
+        flush(hass)
+        await hass.async_block_till_done()
+
     assert hass_storage[store.key]["data"] == MOCK_DATA2
 
 
