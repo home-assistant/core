@@ -93,6 +93,22 @@ async def test_sensor_update(
     await hass.async_block_till_done()
     assert hass.states.get("sensor.home_temperature").state == "22.5"
 
-    mock_rtsp_event(**AIR_QUALITY_METADATA | {"operation": "Changed", "data_value": ""})
+
+@pytest.mark.parametrize("data_value", ["", "NaN", "INF", "-inf"])
+async def test_sensor_invalid_value(
+    hass: HomeAssistant,
+    config_entry_factory: ConfigEntryFactoryType,
+    mock_rtsp_event: RtspEventMock,
+    data_value: str,
+) -> None:
+    """Test that a value that is not a finite number gives an unknown state."""
+    await config_entry_factory()
+    mock_rtsp_event(**AIR_QUALITY_METADATA)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.home_temperature").state == "21.08"
+
+    mock_rtsp_event(
+        **AIR_QUALITY_METADATA | {"operation": "Changed", "data_value": data_value}
+    )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.home_temperature").state == STATE_UNKNOWN

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import math
 from typing import override
 
 from axis.models.event import Event, EventTopic
@@ -162,9 +163,10 @@ class AxisSensor(AxisEventEntity, SensorEntity):
     def _value(self, event: Event) -> float | None:
         """Return the value, rounded as the device reports float noise."""
         try:
-            return round(float(event.values.get(self.entity_description.key, "")), 2)
+            value = float(event.values.get(self.entity_description.key, ""))
         except ValueError:
             return None
+        return round(value, 2) if math.isfinite(value) else None
 
     @callback
     @override
