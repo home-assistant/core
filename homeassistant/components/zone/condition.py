@@ -7,13 +7,13 @@ import probatio
 from homeassistant.components.device_tracker import (
     DOMAIN as DEVICE_TRACKER_DOMAIN,
     DeviceTrackerEntityStateAttribute,
+    TrackerEntityStateAttribute,
 )
 from homeassistant.components.person import (
     DOMAIN as PERSON_DOMAIN,
     PersonEntityStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_GPS_ACCURACY,
     CONF_ENTITY_ID,
     CONF_FOR,
     CONF_OPTIONS,
@@ -112,7 +112,11 @@ def zone(
             "zone", f"entity {entity_id} has no 'longitude' attribute"
         )
 
-    radius = entity.attributes.get(ATTR_GPS_ACCURACY)
+    radius = entity.attributes.get(
+        PersonEntityStateAttribute.GPS_ACCURACY
+        if entity.domain == PERSON_DOMAIN
+        else TrackerEntityStateAttribute.GPS_ACCURACY
+    )
     # Legacy device trackers, which don't report in_zones, don't support
     # improved presence detection
     if (
