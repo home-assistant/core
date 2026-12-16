@@ -1203,10 +1203,6 @@ class MielePhaseSensor(MieleSensor):
         return sorted([PROGRAM_PHASE_TRANSLATION.get(phase, phase) for phase in phases])
 
 
-# On DOP2 dryers these IDs are not aliases for Cottons and Warm air.
-DOP2_DRYER_PROGRAMS = {20: "large_pillows", 60: "dry_fresh"}
-
-
 class MieleProgramIdSensor(MieleSensor):
     """Representation of the program id sensor."""
 
@@ -1231,7 +1227,7 @@ class MieleProgramIdSensor(MieleSensor):
         if self._programs is TumbleDryerProgramId:
             version = device.raw.get("ident", {}).get("protocolVersion")
             if version is not None:
-                overrides = DOP2_DRYER_PROGRAMS if version in (3, 4) else {}
+                overrides = TumbleDryerProgramId.overrides_for_protocol(version)
         if self._attr_options is not None and overrides == self._overrides:
             return
         self._overrides = overrides

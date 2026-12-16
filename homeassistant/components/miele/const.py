@@ -590,6 +590,13 @@ class TumbleDryerProgramId(MieleEnum, missing_to_none=True):
     custom_program_19 = 13919
     custom_program_20 = 13920
 
+    @staticmethod
+    def overrides_for_protocol(version: int) -> dict[int, str]:
+        """Return programs that reuse the legacy Cottons and Warm air IDs."""
+        if version in (3, 4):
+            return {20: "large_pillows", 60: "dry_fresh"}
+        return {}
+
 
 class OvenProgramId(MieleEnum, missing_to_none=True):
     """Program Id codes for ovens."""
