@@ -1,14 +1,17 @@
 """Tests for the Theben Conexa coordinator."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import aiohttp
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from theben_conexa_smgw import UnexpectedReturnCode
 
+from homeassistant.components.theben_conexa.const import DATA_QUERY_LOCKS
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -188,13 +191,34 @@ async def test_setup_entry_initializes_correctly(
     )
 
 
+async def _query_until_cancelled(cancelled: asyncio.Event) -> dict[str, object]:
+    try:
+        await asyncio.Event().wait()
+    except asyncio.CancelledError:
+        cancelled.set()
+        raise
+    return {}
+
+
+async def _query_returning(cancelled: asyncio.Event) -> dict[str, object]:
+    return {}
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(_query_until_cancelled, id="during_query"),
+        pytest.param(_query_returning, id="during_cooldown"),
+    ],
+)
 async def test_unload_cancels_running_scheduled_poll(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_conexa_smgw: SimpleNamespace,
     mock_config_entry: MockConfigEntry,
+    query: Callable[[asyncio.Event], Awaitable[dict[str, object]]],
 ) -> None:
-    """Test unloading cancels a scheduled poll that is still running."""
+    """Test unloading cancels a running scheduled poll, but not its cooldown."""
     freezer.move_to(datetime(2026, 8, 6, 12, 33, 5, tzinfo=UTC))
     mock_config_entry.add_to_hass(hass)
     query_started = asyncio.Event()
@@ -214,34 +238,38 @@ async def test_unload_cancels_running_scheduled_poll(
     await hass.async_block_till_done()
 
     poll_started = asyncio.Event()
-    poll_cancelled = asyncio.Event()
+    cancelled = asyncio.Event()
 
-    async def hanging_get_latest_values() -> dict[str, object]:
+    async def poll() -> dict[str, object]:
         poll_started.set()
+        return await query(cancelled)
+
+    async def cooldown(delay: float) -> None:
         try:
-            await asyncio.Event().wait()
+            await asyncio.sleep(delay)
         except asyncio.CancelledError:
-            poll_cancelled.set()
+            cancelled.set()
             raise
-        return {}
 
-    mock_conexa_smgw.client.getLatestValues.side_effect = hanging_get_latest_values
-    freezer.tick(timedelta(minutes=12, seconds=35))
-    async_fire_time_changed(hass)
-    await poll_started.wait()
+    mock_conexa_smgw.client.getLatestValues.side_effect = poll
+    lock = hass.data[DATA_QUERY_LOCKS][mock_config_entry.data[CONF_HOST]]
+    with patch(
+        "homeassistant.components.theben_conexa.coordinator.async_sleep", cooldown
+    ):
+        freezer.tick(timedelta(minutes=12, seconds=35))
+        async_fire_time_changed(hass)
+        await poll_started.wait()
 
-    unload_task = hass.async_create_task(
-        hass.config_entries.async_unload(mock_config_entry.entry_id)
-    )
-    poll_cancelled_task = hass.async_create_task(poll_cancelled.wait())
-    await asyncio.wait(
-        [unload_task, poll_cancelled_task], return_when=asyncio.FIRST_COMPLETED
-    )
-    assert poll_cancelled.is_set()
+        unload_task = hass.async_create_task(
+            hass.config_entries.async_unload(mock_config_entry.entry_id)
+        )
+        await cancelled.wait()
 
-    # The cancelled poll still sleeps for 0.5 seconds before releasing the lock
-    freezer.tick(1)
-    assert await unload_task
+        # The next request to the same host still waits for the cooldown
+        assert lock.locked()
+        freezer.tick(1)
+        assert await unload_task
+    assert not lock.locked()
 
 
 async def test_setup_entry_not_ready_when_gateway_unreachable(

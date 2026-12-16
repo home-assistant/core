@@ -1,6 +1,6 @@
 """Coordinator for the Theben Conexa Smartmeter gateway integration."""
 
-from asyncio import Lock, sleep as async_sleep
+from asyncio import CancelledError, Lock, sleep as async_sleep
 from datetime import datetime
 import logging
 from typing import override
@@ -100,7 +100,19 @@ class SmgwSensorCoordinator(DataUpdateCoordinator[dict[str, ConexaSMGW.MeterValu
             except ConexaSmgwErr as e:
                 raise UpdateFailed(f"Unexpected reply from gateway: {e}") from e
             finally:
-                await async_sleep(0.5)
+                await self._async_cooldown()
+
+    async def _async_cooldown(self) -> None:
+        """Wait before the next request, also when cancelled meanwhile."""
+        end = self.hass.loop.time() + 0.5
+        cancelled: CancelledError | None = None
+        while (remaining := end - self.hass.loop.time()) > 0:
+            try:
+                await async_sleep(remaining)
+            except CancelledError as err:
+                cancelled = err
+        if cancelled is not None:
+            raise cancelled
 
     @callback
     def _scheduled_update(self, now: datetime) -> None:
