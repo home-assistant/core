@@ -915,7 +915,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterNumber,
         required_attributes=(
-            custom_clusters.AqaraLightingCluster.Attributes.FlowModeSensitivity,
+            custom_clusters.AqaraLightingCluster.Attributes.MusicSyncSensitivity,
         ),
         vendor_id=(4447,),
     ),

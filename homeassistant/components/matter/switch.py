@@ -590,7 +590,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterNumericSwitch,
         required_attributes=(
-            custom_clusters.AqaraLightingCluster.Attributes.EnableFlowMode,
+            custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
         ),
         vendor_id=(4447,),
     ),
