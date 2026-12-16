@@ -49,9 +49,14 @@ def async_enable_report_state(
         nonlocal pending
         nonlocal unsub_pending
 
-        unsub_pending = None
         states, pending = pending, {}
         await google_config.async_report_state_all({"devices": {"states": states}})
+
+        unsub_pending = (
+            async_call_later(hass, REPORT_STATE_WINDOW, report_states_job)
+            if pending
+            else None
+        )
 
     report_states_job = HassJob(report_states)
 
