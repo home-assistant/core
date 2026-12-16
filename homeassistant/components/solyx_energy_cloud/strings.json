@@ -76,6 +76,9 @@
     "authentication_failed": {
       "message": "Authentication with the Solyx Energy Cloud failed."
     },
+    "retrieve_failed": {
+      "message": "Failed to retrieve data from the Solyx Energy Cloud."
+    },
     "write_failed": {
       "message": "Failed to write the value to the Solyx Energy Cloud."
     }

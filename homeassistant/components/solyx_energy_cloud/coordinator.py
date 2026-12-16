@@ -81,15 +81,17 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
     @override
     async def _async_update_data(self) -> dict[str, SolyxEnergyData]:
         """Fetch data with the SolyxEnergyApiClient class and update the device entities accordingly."""
+        _LOGGER.debug("Retrieving data from Solyx Energy API")
         try:
-            _LOGGER.debug("Retrieving data from Solyx Energy API")
             assets = await self.api_client.async_get_assets()
         except SolyxEnergyAuthError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="authentication_failed"
             ) from err
         except (SolyxEnergyTokenError, SolyxEnergyDataError) as err:
-            raise UpdateFailed(f"API error: {err}") from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="retrieve_failed"
+            ) from err
 
         return {
             asset["id"]: SolyxEnergyData(
@@ -120,13 +122,13 @@ class SolyxEnergyCoordinator(DataUpdateCoordinator[dict[str, SolyxEnergyData]]):
         value: object,
     ) -> None:
         """Push data from a device entity to the Solyx cloud platform, then refresh once the change has settled."""
+        _LOGGER.debug(
+            "Updating attribute %s of device %s to %s",
+            attribute_name,
+            device_id,
+            value,
+        )
         try:
-            _LOGGER.debug(
-                "Updating attribute %s of device %s to %s",
-                attribute_name,
-                device_id,
-                value,
-            )
             await self.api_client.async_set_asset_attribute(
                 device_id, attribute_name, value
             )
