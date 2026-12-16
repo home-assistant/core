@@ -211,6 +211,12 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
                         future.set_result(None)
                     resolved = True
                     return
+                if self._abort_if_removing(future):  # pragma: no cover
+                    # Removal cancels every tracked flush task, so a batch
+                    # waiting on the lock unwinds before it writes; this
+                    # post-write removal check is a defensive guard.
+                    resolved = True
+                    return
                 try:
                     # Merge before clearing, else the stale register reading
                     # briefly surfaces as a rollback event.
