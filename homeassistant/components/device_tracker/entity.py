@@ -46,8 +46,6 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-ATTR_BATTERY_LEVEL = "battery_level"
-
 
 @dataclass(frozen=True, slots=True)
 class ConnectedDeviceData:
@@ -140,7 +138,7 @@ class BaseTrackerEntity(Entity):
         }
 
         if self.battery_level is not None:
-            attr[ATTR_BATTERY_LEVEL] = self.battery_level
+            attr["battery_level"] = self.battery_level
 
         return attr
 
