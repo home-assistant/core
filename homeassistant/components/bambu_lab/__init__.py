@@ -57,8 +57,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: BambuLabConfigEntry) -> 
 
     entry.runtime_data = client
     # The devices of the AMS units are connected through the one of the printer.
-    dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **printer_device_info(client).as_dict()
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=printer_device_info(client)
     )
     entry.async_on_unload(client.disconnect)
 
