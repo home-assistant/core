@@ -20,6 +20,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -126,6 +127,7 @@ class FortiOSTracker(CoordinatorEntity[FortiOSCoordinator], ScannerEntity):
         """Initialize the entity."""
         super().__init__(coordinator)
         self._mac = mac
+        self._attr_device_info = DeviceInfo(connections={(CONNECTION_NETWORK_MAC, mac)})
         self._attr_unique_id = f"{coordinator.client.serial}_{mac}"
         device = coordinator.data.get(mac)
         self._attr_name = (
