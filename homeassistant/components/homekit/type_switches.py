@@ -24,6 +24,10 @@ from homeassistant.components.input_number import (
     InputNumberService,
     InputNumberServiceArgument,
 )
+from homeassistant.components.input_select import (
+    DOMAIN as INPUT_SELECT_DOMAIN,
+    InputSelectService,
+)
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
     LawnMowerActivity,
@@ -569,7 +573,12 @@ class SelectSwitch(HomeAccessory):
         """Set option from HomeKit."""
         _LOGGER.debug("%s: Set option to %s", self.entity_id, option)
         params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id, "option": option}
-        self.async_call_service(self.domain, SelectService.SELECT_OPTION, params)
+        service = (
+            InputSelectService.SELECT_OPTION
+            if self.domain == INPUT_SELECT_DOMAIN
+            else SelectService.SELECT_OPTION
+        )
+        self.async_call_service(self.domain, service, params)
 
     @callback
     @override
