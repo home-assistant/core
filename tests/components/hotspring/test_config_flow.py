@@ -1,5 +1,6 @@
 """Tests for the Hot Spring config flow."""
 
+import asyncio
 import dataclasses
 from ipaddress import ip_address
 from unittest.mock import MagicMock
@@ -9,6 +10,7 @@ from hotspring import (
     HotSpringError,
     HotSpringSNADetectedError,
     Spa,
+    SpaInfo,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
@@ -308,23 +310,43 @@ async def test_zeroconf_same_host_already_configured(
 async def test_zeroconf_already_in_progress(
     hass: HomeAssistant,
     mock_hotspring: MagicMock,
+    device_fixture: Spa,
 ) -> None:
-    """Test zeroconf aborts without probing when already in progress."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_ZEROCONF},
-        data=MOCK_ZEROCONF_DATA,
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "zeroconf_confirm"
+    """Test overlapping zeroconf flows for the same host abort without probing."""
+    probe_started = asyncio.Event()
+    allow_finish = asyncio.Event()
 
-    result2 = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_ZEROCONF},
-        data=MOCK_ZEROCONF_DATA,
+    async def _slow_get_device_info() -> SpaInfo:
+        probe_started.set()
+        await allow_finish.wait()
+        return device_fixture.info
+
+    mock_hotspring.get_device_info.side_effect = _slow_get_device_info
+
+    first_task = hass.async_create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_ZEROCONF},
+            data=MOCK_ZEROCONF_DATA,
+        )
     )
+    await probe_started.wait()
+    mock_hotspring.get_device_info.side_effect = None
+
+    try:
+        result2 = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_ZEROCONF},
+            data=MOCK_ZEROCONF_DATA,
+        )
+    finally:
+        allow_finish.set()
+    result = await first_task
+
     assert result2["type"] is FlowResultType.ABORT
     assert result2["reason"] == "already_in_progress"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "zeroconf_confirm"
     mock_hotspring.get_device_info.assert_called_once()
     mock_hotspring.update.assert_not_called()
 
