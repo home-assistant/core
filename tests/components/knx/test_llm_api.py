@@ -43,46 +43,50 @@ from homeassistant.helpers import (
 
 from .conftest import KNXTestKit
 
-_BUS_TOOLS = {"read_group_value", "send_group_value_read", "send_group_value_write"}
+_BUS_TOOLS = {
+    "knx__read_group_value",
+    "knx__send_group_value_read",
+    "knx__send_group_value_write",
+}
 # The complete set, asserted exactly: a subset check cannot notice a tool that
 # silently stops being registered. `list_locations` is deliberately absent - it
 # returns the whole nested tree at once; `list_spaces` is its paginated form.
 _EXPECTED_TOOLS = {
-    "count_telegrams",
-    "create_device",
-    "create_entity",
-    "decode_payload",
-    "delete_device",
-    "delete_entity",
-    "describe_dpt",
-    "describe_channel",
-    "describe_entity_group_addresses",
-    "describe_function",
-    "describe_group_address",
-    "describe_space",
-    "encode_value",
-    "find_similar_channels",
-    "get_connection_status",
-    "get_entity_config",
-    "get_entity_schema",
-    "get_last_values",
-    "get_project_info",
-    "get_store_capabilities",
-    "get_store_stats",
-    "get_topology",
-    "list_channels",
-    "list_communication_objects",
-    "list_devices",
-    "list_dpts",
-    "list_entities",
-    "list_entity_suggestions",
-    "list_functions",
-    "list_group_address_usage",
-    "list_spaces",
-    "list_group_addresses",
-    "query_telegrams",
-    "update_entity",
-    "validate_entity",
+    "knx__count_telegrams",
+    "knx__create_device",
+    "knx__create_entity",
+    "knx__decode_payload",
+    "knx__delete_device",
+    "knx__delete_entity",
+    "knx__describe_dpt",
+    "knx__describe_channel",
+    "knx__describe_entity_group_addresses",
+    "knx__describe_function",
+    "knx__describe_group_address",
+    "knx__describe_space",
+    "knx__encode_value",
+    "knx__find_similar_channels",
+    "knx__get_connection_status",
+    "knx__get_entity_config",
+    "knx__get_entity_schema",
+    "knx__get_last_values",
+    "knx__get_project_info",
+    "knx__get_store_capabilities",
+    "knx__get_store_stats",
+    "knx__get_topology",
+    "knx__list_channels",
+    "knx__list_communication_objects",
+    "knx__list_devices",
+    "knx__list_dpts",
+    "knx__list_entities",
+    "knx__list_entity_suggestions",
+    "knx__list_functions",
+    "knx__list_group_address_usage",
+    "knx__list_spaces",
+    "knx__list_group_addresses",
+    "knx__query_telegrams",
+    "knx__update_entity",
+    "knx__validate_entity",
     *_BUS_TOOLS,
 }
 
@@ -145,9 +149,7 @@ async def test_llm_api_registered_after_setup(
     await knx.setup_integration()
 
     instance = await _api_instance(hass, hass_admin_user)
-    assert {tool.name for tool in instance.tools} == {
-        f"knx__{name}" for name in _EXPECTED_TOOLS
-    }
+    assert {tool.name for tool in instance.tools} == _EXPECTED_TOOLS
 
     await hass.config_entries.async_unload(knx.mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -173,31 +175,48 @@ async def test_llm_api_requires_admin(
 @pytest.mark.parametrize(
     ("tool_name", "read_only", "destructive", "idempotent", "open_world"),
     [
-        pytest.param("query_telegrams", True, False, True, False, id="store_read"),
-        pytest.param("list_dpts", True, False, True, False, id="dpt_lookup"),
-        pytest.param("get_topology", True, False, True, False, id="project_read"),
-        pytest.param("list_spaces", True, False, True, False, id="spaces_read"),
-        pytest.param("describe_space", True, False, True, False, id="space_read"),
+        pytest.param("knx__query_telegrams", True, False, True, False, id="store_read"),
+        pytest.param("knx__list_dpts", True, False, True, False, id="dpt_lookup"),
+        pytest.param("knx__get_topology", True, False, True, False, id="project_read"),
+        pytest.param("knx__list_spaces", True, False, True, False, id="spaces_read"),
+        pytest.param("knx__describe_space", True, False, True, False, id="space_read"),
         pytest.param(
-            "find_similar_channels", True, False, True, False, id="channel_read"
+            "knx__find_similar_channels", True, False, True, False, id="channel_read"
         ),
-        pytest.param("read_group_value", False, False, True, True, id="bus_read"),
+        pytest.param("knx__read_group_value", False, False, True, True, id="bus_read"),
         pytest.param(
-            "send_group_value_read", False, False, True, True, id="bus_read_request"
+            "knx__send_group_value_read",
+            False,
+            False,
+            True,
+            True,
+            id="bus_read_request",
         ),
         pytest.param(
-            "send_group_value_write", False, True, False, True, id="bus_write"
+            "knx__send_group_value_write", False, True, False, True, id="bus_write"
         ),
         pytest.param(
-            "list_entity_suggestions", True, False, True, False, id="suggestions"
+            "knx__list_entity_suggestions", True, False, True, False, id="suggestions"
         ),
-        pytest.param("validate_entity", True, False, True, False, id="validate"),
-        pytest.param("create_entity", False, False, False, False, id="create_entity"),
-        pytest.param("create_device", False, False, False, False, id="create_device"),
-        pytest.param("list_entities", True, False, True, False, id="list_entities"),
-        pytest.param("update_entity", False, True, True, False, id="update_entity"),
-        pytest.param("delete_entity", False, True, False, False, id="delete_entity"),
-        pytest.param("delete_device", False, True, False, False, id="delete_device"),
+        pytest.param("knx__validate_entity", True, False, True, False, id="validate"),
+        pytest.param(
+            "knx__create_entity", False, False, False, False, id="create_entity"
+        ),
+        pytest.param(
+            "knx__create_device", False, False, False, False, id="create_device"
+        ),
+        pytest.param(
+            "knx__list_entities", True, False, True, False, id="list_entities"
+        ),
+        pytest.param(
+            "knx__update_entity", False, True, True, False, id="update_entity"
+        ),
+        pytest.param(
+            "knx__delete_entity", False, True, False, False, id="delete_entity"
+        ),
+        pytest.param(
+            "knx__delete_device", False, True, False, False, id="delete_device"
+        ),
     ],
 )
 async def test_tools_declare_their_safety_hints(
@@ -214,7 +233,7 @@ async def test_tools_declare_their_safety_hints(
     await knx.setup_integration()
     instance = await _api_instance(hass, hass_admin_user)
 
-    tool = _tool(instance.tools, f"knx__{tool_name}")
+    tool = _tool(instance.tools, tool_name)
     assert tool.integration == "knx"
     assert tool.title  # forwarded by the MCP server as the display name
     assert tool.annotations == llm.ToolAnnotations(
@@ -231,7 +250,7 @@ def test_schema_from_dataclass_defaults_and_descriptions() -> None:
     The libraries document parameters in `dataclasses.field` metadata, which
     probatio's `DataclassSchema` does not read, so `llm_api` carries them over.
     """
-    tool = _tool(llm_api._build_tools(_mock_knx()), "query_telegrams")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__query_telegrams")
 
     properties = to_openapi(tool.parameters)["properties"]
     # Compared against the library's own metadata rather than a copy of its
@@ -259,13 +278,13 @@ def test_schema_from_dataclass_defaults_and_descriptions() -> None:
 )
 def test_schema_nullable_field(args: dict[str, Any], expected: int | None) -> None:
     """A nullable field defaults to None instead of being rejected."""
-    tool = _tool(llm_api._build_tools(_mock_knx()), "list_dpts")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__list_dpts")
     assert tool.parameters(args).main == expected
 
 
 def test_schema_validates_types_without_coercing() -> None:
     """Probatio type-checks, so a stringified number is an error, not an int."""
-    tool = _tool(llm_api._build_tools(_mock_knx()), "list_dpts")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__list_dpts")
     with pytest.raises(probatio.Invalid):
         tool.parameters({"main": "9"})
 
@@ -289,7 +308,7 @@ def test_schema_union_preserves_numeric_types(
     """A `bool | int | float | ...` union field keeps each type distinct."""
     tool = _tool(
         llm_api._build_tools(_mock_knx()),
-        "send_group_value_write",
+        "knx__send_group_value_write",
     )
     result = tool.parameters({"group_address": "1/2/3", "value": value})
     assert result.value == expected
@@ -300,18 +319,18 @@ def test_schema_union_preserves_numeric_types(
     ("tool_name", "parameter", "expected"),
     [
         (
-            "query_telegrams",
+            "knx__query_telegrams",
             "limit",
             {"type": "integer", "minimum": 1, "maximum": 1000},
         ),
         (
-            "query_telegrams",
+            "knx__query_telegrams",
             "dpt_mains",
             {"type": "array", "items": {"type": "integer"}},
         ),
-        ("list_dpts", "main", {"type": "integer", "nullable": True}),
+        ("knx__list_dpts", "main", {"type": "integer", "nullable": True}),
         (
-            "decode_payload",
+            "knx__decode_payload",
             "payload",
             {
                 "anyOf": [
@@ -410,25 +429,27 @@ def test_serialize_normalizes_nested_containers(
 @pytest.mark.parametrize(
     ("tool_name", "args"),
     [
-        pytest.param("list_dpts", {"limit": -1}, id="negative_limit"),
-        pytest.param("list_dpts", {"limit": 0}, id="zero_limit"),
-        pytest.param("list_dpts", {"limit": 1001}, id="limit_above_maximum"),
-        pytest.param("list_dpts", {"offset": -1}, id="negative_offset"),
+        pytest.param("knx__list_dpts", {"limit": -1}, id="negative_limit"),
+        pytest.param("knx__list_dpts", {"limit": 0}, id="zero_limit"),
+        pytest.param("knx__list_dpts", {"limit": 1001}, id="limit_above_maximum"),
+        pytest.param("knx__list_dpts", {"offset": -1}, id="negative_offset"),
         pytest.param(
-            "list_channels", {"limit": 1001}, id="channels_limit_above_maximum"
+            "knx__list_channels", {"limit": 1001}, id="channels_limit_above_maximum"
         ),
-        pytest.param("list_spaces", {"limit": 1001}, id="spaces_limit_above_maximum"),
-        pytest.param("list_spaces", {"offset": -1}, id="spaces_negative_offset"),
         pytest.param(
-            "find_similar_channels",
+            "knx__list_spaces", {"limit": 1001}, id="spaces_limit_above_maximum"
+        ),
+        pytest.param("knx__list_spaces", {"offset": -1}, id="spaces_negative_offset"),
+        pytest.param(
+            "knx__find_similar_channels",
             {"device_address": "1.1.1", "channel_identifier": "CH-1", "limit": 1001},
             id="similar_channels_limit_above_maximum",
         ),
         pytest.param(
-            "query_telegrams", {"delta_before_ms": -1}, id="negative_delta_before"
+            "knx__query_telegrams", {"delta_before_ms": -1}, id="negative_delta_before"
         ),
         pytest.param(
-            "query_telegrams", {"delta_after_ms": -1}, id="negative_delta_after"
+            "knx__query_telegrams", {"delta_after_ms": -1}, id="negative_delta_after"
         ),
     ],
 )
@@ -441,7 +462,7 @@ def test_pagination_bounds_are_enforced(tool_name: str, args: dict[str, Any]) ->
 
 def test_pagination_bounds_are_advertised_to_the_llm() -> None:
     """The model needs to see the bounds, not just be rejected by them."""
-    tool = _tool(llm_api._build_tools(_mock_knx()), "list_dpts")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__list_dpts")
     properties = to_openapi(tool.parameters)["properties"]
     assert properties["limit"]["minimum"] == 1
     assert properties["limit"]["maximum"] == 1000
@@ -450,7 +471,7 @@ def test_pagination_bounds_are_advertised_to_the_llm() -> None:
 
 def test_schema_required_field_is_enforced() -> None:
     """A field without a default (ad-hoc arg) is required."""
-    tool = _tool(llm_api._build_tools(_mock_knx()), "describe_dpt")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__describe_dpt")
     with pytest.raises(probatio.Invalid):
         tool.parameters({})
 
@@ -504,14 +525,14 @@ async def test_store_tool_without_store_raises(hass: HomeAssistant) -> None:
     """A store tool errors clearly when the telegram store is unavailable."""
     tool = _tool(
         llm_api._build_tools(_mock_knx(store=None)),
-        "get_store_stats",
+        "knx__get_store_stats",
     )
     with pytest.raises(
         HomeAssistantError, match="llm_telegram_store_unavailable"
     ) as err:
         await tool.async_call(
             hass,
-            llm.ToolInput(tool_name="get_store_stats", tool_args={}),
+            llm.ToolInput(tool_name="knx__get_store_stats", tool_args={}),
             _llm_context(),
         )
     assert err.value.translation_key == "llm_telegram_store_unavailable"
@@ -563,12 +584,12 @@ async def test_bus_write_tool_call_reaches_the_bus(
     ("tool_name", "tool_args"),
     [
         pytest.param(
-            "encode_value",
+            "knx__encode_value",
             {"value": 1, "value_type": "not_a_dpt"},
             id="unknown_value_type",
         ),
         pytest.param(
-            "encode_value",
+            "knx__encode_value",
             {"value": "abc", "value_type": "temperature"},
             id="unencodable_value",
         ),
@@ -587,7 +608,7 @@ async def test_library_errors_become_translated_tool_errors(
 
     with pytest.raises(HomeAssistantError) as err:
         await instance.async_call_tool(
-            llm.ToolInput(tool_name=f"knx__{tool_name}", tool_args=tool_args)
+            llm.ToolInput(tool_name=tool_name, tool_args=tool_args)
         )
     assert err.value.translation_key == "llm_tool_failed"
 
@@ -612,11 +633,11 @@ async def test_get_last_values_is_paginated(
     with patch.object(
         llm_api.kts_mcp, "get_last_values", AsyncMock(return_value=telegrams)
     ):
-        tool = _tool(llm_api._build_tools(knx), "get_last_values")
+        tool = _tool(llm_api._build_tools(knx), "knx__get_last_values")
         result = (
             await tool.async_call(
                 hass,
-                llm.ToolInput(tool_name="get_last_values", tool_args=tool_args),
+                llm.ToolInput(tool_name="knx__get_last_values", tool_args=tool_args),
                 _llm_context(),
             )
         ).data
@@ -634,11 +655,11 @@ async def test_get_last_values_is_ordered(hass: HomeAssistant) -> None:
     with patch.object(
         llm_api.kts_mcp, "get_last_values", AsyncMock(return_value=telegrams)
     ):
-        tool = _tool(llm_api._build_tools(knx), "get_last_values")
+        tool = _tool(llm_api._build_tools(knx), "knx__get_last_values")
         result = (
             await tool.async_call(
                 hass,
-                llm.ToolInput(tool_name="get_last_values", tool_args={}),
+                llm.ToolInput(tool_name="knx__get_last_values", tool_args={}),
                 _llm_context(),
             )
         ).data
@@ -675,12 +696,12 @@ async def test_get_topology_is_paginated_by_line(hass: HomeAssistant) -> None:
             for area in range(3)
         }
     }
-    tool = _tool(llm_api._build_tools(_mock_knx(project=project)), "get_topology")
+    tool = _tool(llm_api._build_tools(_mock_knx(project=project)), "knx__get_topology")
 
     result = (
         await tool.async_call(
             hass,
-            llm.ToolInput(tool_name="get_topology", tool_args={"limit": 5}),
+            llm.ToolInput(tool_name="knx__get_topology", tool_args={"limit": 5}),
             _llm_context(),
         )
     ).data
@@ -758,7 +779,7 @@ async def test_list_channels_tool_call(hass: HomeAssistant) -> None:
     result = await _call(
         hass,
         _channel_project(),
-        "list_channels",
+        "knx__list_channels",
         {"functional_block": "417", "limit": 2},
     )
 
@@ -775,7 +796,7 @@ async def test_describe_channel_tool_call(hass: HomeAssistant) -> None:
     result = await _call(
         hass,
         _channel_project(),
-        "describe_channel",
+        "knx__describe_channel",
         {"device_address": "1.1.2", "channel_identifier": "CH-3"},
     )
 
@@ -793,7 +814,7 @@ async def test_describe_channel_unknown_channel(hass: HomeAssistant) -> None:
     result = await _call(
         hass,
         _channel_project(),
-        "describe_channel",
+        "knx__describe_channel",
         {"device_address": "1.1.2", "channel_identifier": "CH-9"},
     )
 
@@ -894,7 +915,7 @@ async def test_list_spaces_tool_call(
     expected_next_offset: int | None,
 ) -> None:
     """Spaces are listed flat and paginated by the library."""
-    result = await _call(hass, _space_project(), "list_spaces", tool_args)
+    result = await _call(hass, _space_project(), "knx__list_spaces", tool_args)
 
     assert [space["identifier"] for space in result["spaces"]] == expected
     assert result["total_count"] == expected_total
@@ -903,7 +924,9 @@ async def test_list_spaces_tool_call(
 
 async def test_list_spaces_entry(hass: HomeAssistant) -> None:
     """A space names where it is and what is placed in it."""
-    result = await _call(hass, _space_project(), "list_spaces", {"text": "kitchen"})
+    result = await _call(
+        hass, _space_project(), "knx__list_spaces", {"text": "kitchen"}
+    )
 
     assert result["spaces"] == [
         {
@@ -925,7 +948,7 @@ async def test_list_spaces_entry(hass: HomeAssistant) -> None:
 async def test_describe_space_tool_call(hass: HomeAssistant) -> None:
     """A space identifier resolves to its place in the building structure."""
     result = await _call(
-        hass, _space_project(), "describe_space", {"identifier": "BP-2"}
+        hass, _space_project(), "knx__describe_space", {"identifier": "BP-2"}
     )
 
     assert result["found"] is True
@@ -939,7 +962,7 @@ async def test_describe_space_tool_call(hass: HomeAssistant) -> None:
 async def test_describe_space_unknown_space(hass: HomeAssistant) -> None:
     """An unknown space is reported as not found rather than raised."""
     result = await _call(
-        hass, _space_project(), "describe_space", {"identifier": "BP-9"}
+        hass, _space_project(), "knx__describe_space", {"identifier": "BP-9"}
     )
 
     assert result == {"found": False, "space": None, "ancestors": [], "children": []}
@@ -949,7 +972,7 @@ async def test_describe_space_unknown_space(hass: HomeAssistant) -> None:
     ("tool_name", "key", "id_key", "tool_args", "expected"),
     [
         pytest.param(
-            "list_devices",
+            "knx__list_devices",
             "devices",
             "individual_address",
             {"space_id": "BP-3"},
@@ -957,7 +980,7 @@ async def test_describe_space_unknown_space(hass: HomeAssistant) -> None:
             id="devices_of_space",
         ),
         pytest.param(
-            "list_devices",
+            "knx__list_devices",
             "devices",
             "individual_address",
             {"space_id": "BP-2"},
@@ -965,7 +988,7 @@ async def test_describe_space_unknown_space(hass: HomeAssistant) -> None:
             id="devices_of_floor_itself",
         ),
         pytest.param(
-            "list_devices",
+            "knx__list_devices",
             "devices",
             "individual_address",
             {"space_id": "BP-2", "include_subspaces": True},
@@ -973,7 +996,7 @@ async def test_describe_space_unknown_space(hass: HomeAssistant) -> None:
             id="devices_below_floor",
         ),
         pytest.param(
-            "list_functions",
+            "knx__list_functions",
             "functions",
             "identifier",
             {"space_id": "BP-4"},
@@ -981,7 +1004,7 @@ async def test_describe_space_unknown_space(hass: HomeAssistant) -> None:
             id="functions_of_space",
         ),
         pytest.param(
-            "list_functions",
+            "knx__list_functions",
             "functions",
             "identifier",
             {"space_id": "BP-1", "include_subspaces": True},
@@ -1007,7 +1030,7 @@ async def test_devices_and_functions_filter_by_space(
 
 def test_describe_channel_requires_both_arguments() -> None:
     """A channel identifier is only unique within its device."""
-    tool = _tool(llm_api._build_tools(_mock_knx()), "describe_channel")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__describe_channel")
     with pytest.raises(probatio.Invalid):
         tool.parameters({"device_address": "1.1.1"})
 
@@ -1021,7 +1044,7 @@ async def test_find_similar_channels_is_paginated(hass: HomeAssistant) -> None:
     result = await _call(
         hass,
         _channel_project(devices=4),
-        "find_similar_channels",
+        "knx__find_similar_channels",
         {"device_address": "1.1.1", "channel_identifier": "CH-1", "limit": 2},
     )
 
@@ -1050,7 +1073,7 @@ async def test_find_similar_channels_unknown_reference(hass: HomeAssistant) -> N
     result = await _call(
         hass,
         _channel_project(),
-        "find_similar_channels",
+        "knx__find_similar_channels",
         {"device_address": "9.9.9", "channel_identifier": "CH-1"},
     )
 
@@ -1124,7 +1147,7 @@ async def _call_api(
     """Call a tool of the registered KNX API."""
     instance = await _api_instance(hass, admin_user)
     result = await instance.async_call_tool(
-        llm.ToolInput(tool_name=f"knx__{name}", tool_args=args)
+        llm.ToolInput(tool_name=name, tool_args=args)
     )
     return result.data
 
@@ -1147,7 +1170,7 @@ async def test_list_entity_suggestions(
     await knx.setup_integration()
 
     result = await _call_api(
-        hass, hass_admin_user, "list_entity_suggestions", {"limit": 2}
+        hass, hass_admin_user, "knx__list_entity_suggestions", {"limit": 2}
     )
     assert [item["id"] for item in result["suggestions"]] == ["stub_a", "stub_b"]
     assert result["total_count"] == 3
@@ -1155,19 +1178,22 @@ async def test_list_entity_suggestions(
     assert result["providers"] == {"stub": {"state": "ok"}}
 
     result = await _call_api(
-        hass, hass_admin_user, "list_entity_suggestions", {"platform": "light"}
+        hass, hass_admin_user, "knx__list_entity_suggestions", {"platform": "light"}
     )
     assert [item["id"] for item in result["suggestions"]] == ["stub_a"]
 
     assert (
         await _call_api(
-            hass, hass_admin_user, "create_entity", {"suggestion_id": "stub_b"}
+            hass, hass_admin_user, "knx__create_entity", {"suggestion_id": "stub_b"}
         )
     )["success"]
-    result = await _call_api(hass, hass_admin_user, "list_entity_suggestions", {})
+    result = await _call_api(hass, hass_admin_user, "knx__list_entity_suggestions", {})
     assert [item["id"] for item in result["suggestions"]] == ["stub_a", "stub_c"]
     result = await _call_api(
-        hass, hass_admin_user, "list_entity_suggestions", {"include_configured": True}
+        hass,
+        hass_admin_user,
+        "knx__list_entity_suggestions",
+        {"include_configured": True},
     )
     assert result["total_count"] == 3
     assert result["suggestions"][1]["existing_entity_ids"] == ["switch.suggested_b"]
@@ -1175,7 +1201,7 @@ async def test_list_entity_suggestions(
 
 async def test_get_entity_schema(hass: HomeAssistant) -> None:
     """The options of a platform are described as the panel gets them."""
-    tool = _tool(llm_api._build_tools(_mock_knx()), "get_entity_schema")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__get_entity_schema")
     result = (
         await tool.async_call(
             hass,
@@ -1195,7 +1221,7 @@ async def test_get_entity_schema(hass: HomeAssistant) -> None:
         tool.parameters({"platform": "vacuum"})
 
 
-@pytest.mark.parametrize("tool_name", ["validate_entity", "create_entity"])
+@pytest.mark.parametrize("tool_name", ["knx__validate_entity", "knx__create_entity"])
 async def test_invalid_entity_configuration_is_a_result(
     hass: HomeAssistant, knx: KNXTestKit, tool_name: str, hass_admin_user: MockUser
 ) -> None:
@@ -1227,7 +1253,7 @@ async def test_validate_entity_does_not_create(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "validate_entity",
+        "knx__validate_entity",
         {
             "platform": "switch",
             "entity": {"name": "Test"},
@@ -1249,12 +1275,12 @@ async def test_create_entity_from_configuration(
     await knx.setup_integration()
 
     device = await _call_api(
-        hass, hass_admin_user, "create_device", {"name": "Actuator"}
+        hass, hass_admin_user, "knx__create_device", {"name": "Actuator"}
     )
     result = await _call_api(
         hass,
         hass_admin_user,
-        "create_entity",
+        "knx__create_entity",
         {
             "platform": "switch",
             "entity": {"name": "Socket", "device_info": device["device_info"]},
@@ -1287,7 +1313,7 @@ async def test_create_entity_from_suggestion(
     config_store = hass.data[KNX_MODULE_KEY].config_store
 
     result = await _call_api(
-        hass, hass_admin_user, "create_entity", {"suggestion_id": "stub_a"}
+        hass, hass_admin_user, "knx__create_entity", {"suggestion_id": "stub_a"}
     )
     # the first platform option and the suggested name are the defaults
     assert result == {"success": True, "entity_id": "switch.suggested_a"}
@@ -1295,7 +1321,7 @@ async def test_create_entity_from_suggestion(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "create_entity",
+        "knx__create_entity",
         {
             "suggestion_id": "stub_a",
             "platform": "light",
@@ -1357,7 +1383,7 @@ async def test_create_entity_in_suggested_area(
         [_AreaProvider()],
     ):
         result = await _call_api(
-            hass, hass_admin_user, "create_entity", {"suggestion_id": "stub_d"}
+            hass, hass_admin_user, "knx__create_entity", {"suggestion_id": "stub_d"}
         )
         assert result == {"success": True, "entity_id": "switch.kitchen_suggested_d"}
         entity = entity_registry.async_get("switch.kitchen_suggested_d")
@@ -1366,12 +1392,12 @@ async def test_create_entity_in_suggested_area(
 
         # an entity of a device takes the area of its device
         device = await _call_api(
-            hass, hass_admin_user, "create_device", {"name": "Actuator"}
+            hass, hass_admin_user, "knx__create_device", {"name": "Actuator"}
         )
         result = await _call_api(
             hass,
             hass_admin_user,
-            "create_entity",
+            "knx__create_entity",
             {
                 "suggestion_id": "stub_d",
                 "entity": {"name": "Socket", "device_info": device["device_info"]},
@@ -1405,7 +1431,7 @@ async def test_create_entity_argument_errors(
     await knx.setup_integration()
 
     with pytest.raises(HomeAssistantError, match=error) as err:
-        await _call_api(hass, hass_admin_user, "create_entity", args)
+        await _call_api(hass, hass_admin_user, "knx__create_entity", args)
     assert err.value.translation_key == "llm_tool_failed"
 
 
@@ -1421,7 +1447,10 @@ async def test_create_device(
     area = area_registry.async_create("Kitchen")
 
     result = await _call_api(
-        hass, hass_admin_user, "create_device", {"name": "Actuator", "area_id": area.id}
+        hass,
+        hass_admin_user,
+        "knx__create_device",
+        {"name": "Actuator", "area_id": area.id},
     )
 
     device = device_registry.async_get(result["device_id"])
@@ -1435,7 +1464,7 @@ async def test_create_device(
         await _call_api(
             hass,
             hass_admin_user,
-            "create_device",
+            "knx__create_device",
             {"name": "Other", "area_id": "garage"},
         )
 
@@ -1451,7 +1480,7 @@ async def _create_switch(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "create_entity",
+        "knx__create_entity",
         {
             "platform": "switch",
             "entity": {"name": name, "device_info": device_info},
@@ -1468,12 +1497,12 @@ async def test_list_entities(
     """Entities are listed with their group addresses, filtered and paginated."""
     await knx.setup_integration()
     device = await _call_api(
-        hass, hass_admin_user, "create_device", {"name": "Actuator"}
+        hass, hass_admin_user, "knx__create_device", {"name": "Actuator"}
     )
     await _create_switch(hass, hass_admin_user, "B", "1/2/4", device["device_info"])
     await _create_switch(hass, hass_admin_user, "A", "1/2/3")
 
-    result = await _call_api(hass, hass_admin_user, "list_entities", {})
+    result = await _call_api(hass, hass_admin_user, "knx__list_entities", {})
     assert result["total_count"] == 2
     assert result["entities"] == [
         {
@@ -1494,12 +1523,12 @@ async def test_list_entities(
         },
     ]
 
-    result = await _call_api(hass, hass_admin_user, "list_entities", {"limit": 1})
+    result = await _call_api(hass, hass_admin_user, "knx__list_entities", {"limit": 1})
     assert [entity["entity_id"] for entity in result["entities"]] == ["switch.a"]
     assert result["next_offset"] == 1
 
     result = await _call_api(
-        hass, hass_admin_user, "list_entities", {"platform": "light"}
+        hass, hass_admin_user, "knx__list_entities", {"platform": "light"}
     )
     assert result["entities"] == []
 
@@ -1512,7 +1541,7 @@ async def test_update_entity(
     entity_id = await _create_switch(hass, hass_admin_user, "Socket", "1/2/3")
 
     config = await _call_api(
-        hass, hass_admin_user, "get_entity_config", {"entity_id": entity_id}
+        hass, hass_admin_user, "knx__get_entity_config", {"entity_id": entity_id}
     )
     assert config["platform"] == "switch"
     assert config["data"]["entity"]["name"] == "Socket"
@@ -1522,7 +1551,7 @@ async def test_update_entity(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "update_entity",
+        "knx__update_entity",
         {"entity_id": entity_id, **config["data"]},
     )
     assert result == {"success": True, "entity_id": entity_id}
@@ -1532,7 +1561,7 @@ async def test_update_entity(
     )
     await knx.assert_write("1/2/9", True)
     config = await _call_api(
-        hass, hass_admin_user, "get_entity_config", {"entity_id": entity_id}
+        hass, hass_admin_user, "knx__get_entity_config", {"entity_id": entity_id}
     )
     assert config["data"]["knx"]["ga_switch"]["write"] == "1/2/9"
 
@@ -1547,14 +1576,14 @@ async def test_update_entity_invalid_configuration_is_a_result(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "update_entity",
+        "knx__update_entity",
         {"entity_id": entity_id, "entity": {"name": "Socket"}, "knx": {}},
     )
 
     assert result["success"] is False
     assert result["errors"][0]["path"][:3] == ["data", "knx", "ga_switch"]
     config = await _call_api(
-        hass, hass_admin_user, "get_entity_config", {"entity_id": entity_id}
+        hass, hass_admin_user, "knx__get_entity_config", {"entity_id": entity_id}
     )
     assert config["data"]["knx"]["ga_switch"]["write"] == "1/2/3"
 
@@ -1570,7 +1599,7 @@ async def test_delete_entity(
     entity_id = await _create_switch(hass, hass_admin_user, "Socket", "1/2/3")
 
     assert await _call_api(
-        hass, hass_admin_user, "delete_entity", {"entity_id": entity_id}
+        hass, hass_admin_user, "knx__delete_entity", {"entity_id": entity_id}
     ) == {"success": True}
 
     assert entity_registry.async_get(entity_id) is None
@@ -1580,9 +1609,11 @@ async def test_delete_entity(
 @pytest.mark.parametrize(
     ("tool_name", "args"),
     [
-        pytest.param("get_entity_config", {}, id="get_entity_config"),
-        pytest.param("delete_entity", {}, id="delete_entity"),
-        pytest.param("update_entity", {"entity": {}, "knx": {}}, id="update_entity"),
+        pytest.param("knx__get_entity_config", {}, id="get_entity_config"),
+        pytest.param("knx__delete_entity", {}, id="delete_entity"),
+        pytest.param(
+            "knx__update_entity", {"entity": {}, "knx": {}}, id="update_entity"
+        ),
     ],
 )
 async def test_unknown_entity_is_a_tool_error(
@@ -1612,7 +1643,7 @@ async def test_delete_device(
     """A device is removed together with its entities; others stay."""
     await knx.setup_integration()
     device = await _call_api(
-        hass, hass_admin_user, "create_device", {"name": "Actuator"}
+        hass, hass_admin_user, "knx__create_device", {"name": "Actuator"}
     )
     in_device = await _create_switch(
         hass, hass_admin_user, "A", "1/2/3", device["device_info"]
@@ -1620,7 +1651,7 @@ async def test_delete_device(
     standalone = await _create_switch(hass, hass_admin_user, "B", "1/2/4")
 
     assert await _call_api(
-        hass, hass_admin_user, "delete_device", {"device_id": device["device_id"]}
+        hass, hass_admin_user, "knx__delete_device", {"device_id": device["device_id"]}
     ) == {"success": True}
 
     assert device_registry.async_get(device["device_id"]) is None
@@ -1640,11 +1671,11 @@ async def test_delete_device_refuses_other_devices(
 
     with pytest.raises(HomeAssistantError, match="can not be removed"):
         await _call_api(
-            hass, hass_admin_user, "delete_device", {"device_id": interface.id}
+            hass, hass_admin_user, "knx__delete_device", {"device_id": interface.id}
         )
     with pytest.raises(HomeAssistantError, match="KNX device not found"):
         await _call_api(
-            hass, hass_admin_user, "delete_device", {"device_id": "unknown"}
+            hass, hass_admin_user, "knx__delete_device", {"device_id": "unknown"}
         )
     assert device_registry.async_get(interface.id) is not None
 
@@ -1666,7 +1697,7 @@ async def test_list_group_address_usage(
     )
     await hass.async_block_till_done()
 
-    result = await _call_api(hass, hass_admin_user, "list_group_address_usage", {})
+    result = await _call_api(hass, hass_admin_user, "knx__list_group_address_usage", {})
     assert result["group_addresses"] == [
         {
             "address": "1/2/3",
@@ -1703,7 +1734,7 @@ async def test_list_group_address_usage(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "list_group_address_usage",
+        "knx__list_group_address_usage",
         {"group_addresses": ["9/7/9", "1/2/10"], "limit": 1},
     )
     assert result["total_count"] == 2
@@ -1726,7 +1757,7 @@ async def test_list_group_address_usage(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "list_group_address_usage",
+        "knx__list_group_address_usage",
         {"group_addresses": ["9/7/9"]},
     )
     assert result["group_addresses"] == [
@@ -1743,7 +1774,7 @@ async def test_list_group_address_usage_names_project_addresses(
     await _create_switch(hass, hass_admin_user, "A", "0/0/1")
     await _create_switch(hass, hass_admin_user, "B", "9/7/9")
 
-    result = await _call_api(hass, hass_admin_user, "list_group_address_usage", {})
+    result = await _call_api(hass, hass_admin_user, "knx__list_group_address_usage", {})
     assert [
         (ga["address"], ga["name"], [entity["entity_id"] for entity in ga["entities"]])
         for ga in result["group_addresses"]
@@ -1763,7 +1794,7 @@ async def test_project_group_addresses_name_their_entities(
     await _create_switch(hass, hass_admin_user, "B", "1/0/0")
     await _create_switch(hass, hass_admin_user, "A", "1/0/0")
 
-    result = await _call_api(hass, hass_admin_user, "list_group_addresses", {})
+    result = await _call_api(hass, hass_admin_user, "knx__list_group_addresses", {})
     assert result["total_count"] == 19
     assert {
         ga["address"]: ga["entity_ids"]
@@ -1772,18 +1803,18 @@ async def test_project_group_addresses_name_their_entities(
     } == {"1/0/0": ["switch.a", "switch.b"]}
 
     result = await _call_api(
-        hass, hass_admin_user, "describe_group_address", {"address": "1/0/0"}
+        hass, hass_admin_user, "knx__describe_group_address", {"address": "1/0/0"}
     )
     assert result["group_address"]["entity_ids"] == ["switch.a", "switch.b"]
 
     result = await _call_api(
-        hass, hass_admin_user, "describe_group_address", {"address": "9/7/9"}
+        hass, hass_admin_user, "knx__describe_group_address", {"address": "9/7/9"}
     )
     assert result["found"] is False
     assert result["group_address"] is None
 
     result = await _call_api(
-        hass, hass_admin_user, "list_group_addresses", {"text": "matches nothing"}
+        hass, hass_admin_user, "knx__list_group_addresses", {"text": "matches nothing"}
     )
     assert result["group_addresses"] == []
     assert result["total_count"] == 0
@@ -1819,7 +1850,7 @@ async def test_describe_entity_group_addresses(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "create_entity",
+        "knx__create_entity",
         {
             "platform": "switch",
             "entity": {"name": "A"},
@@ -1844,7 +1875,7 @@ async def test_describe_entity_group_addresses(
         result = await _call_api(
             hass,
             hass_admin_user,
-            "describe_entity_group_addresses",
+            "knx__describe_entity_group_addresses",
             {"entity_id": "switch.a"},
         )
 
@@ -1920,7 +1951,7 @@ async def test_describe_entity_group_addresses_of_yaml_entity(
         result = await _call_api(
             hass,
             hass_admin_user,
-            "describe_entity_group_addresses",
+            "knx__describe_entity_group_addresses",
             {"entity_id": "switch.yaml"},
         )
 
@@ -1948,7 +1979,7 @@ async def test_describe_entity_group_addresses_channel_not_in_device(
         result = await _call_api(
             hass,
             hass_admin_user,
-            "describe_entity_group_addresses",
+            "knx__describe_entity_group_addresses",
             {"entity_id": "switch.a"},
         )
 
@@ -1968,6 +1999,6 @@ async def test_describe_entity_group_addresses_unknown_entity(
         await _call_api(
             hass,
             hass_admin_user,
-            "describe_entity_group_addresses",
+            "knx__describe_entity_group_addresses",
             {"entity_id": "switch.unknown"},
         )
