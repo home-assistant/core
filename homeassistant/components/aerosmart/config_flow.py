@@ -6,10 +6,12 @@ from aerosmart_modbus import AerosmartDevice
 from modbus_connection import ModbusError
 import probatio
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -34,7 +36,7 @@ from .const import (
 )
 from .helpers import create_modbus_params
 
-_CONNECT_ERRORS = (ModbusError, HomeAssistantError, OSError, ValueError)
+_CONNECT_ERRORS = (ModbusError, ModbusDeviceInUseError, OSError, ValueError)
 
 UNIT_ID_SCHEMA = NumberSelector(
     NumberSelectorConfig(min=1, max=247, step=1, mode=NumberSelectorMode.BOX)

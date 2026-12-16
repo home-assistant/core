@@ -38,6 +38,7 @@ from homeassistant.components.cover import (
 from homeassistant.components.fan import (
     FanEntityFeature,
     FanEntityStateAttribute,
+    FanService,
     FanServiceArgument,
 )
 from homeassistant.components.homeassistant import HomeAssistantService
@@ -61,8 +62,6 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
@@ -80,6 +79,15 @@ from .config import Config
 
 _LOGGER = logging.getLogger(__name__)
 _OFF_STATES: dict[str, str] = {cover.DOMAIN: STATE_CLOSED}
+
+# Keyed by the domain called, which isn't always the entity domain
+_TURN_ON_SERVICES: dict[str, str] = {
+    climate.DOMAIN: ClimateService.TURN_ON,
+    core.DOMAIN: HomeAssistantService.TURN_ON,
+    fan.DOMAIN: FanService.TURN_ON,
+    humidifier.DOMAIN: HumidifierService.TURN_ON,
+    media_player.DOMAIN: MediaPlayerService.TURN_ON,
+}
 
 # How long to wait for a state change to happen
 STATE_CHANGE_WAIT_TIMEOUT = 5.0
@@ -475,7 +483,11 @@ class HueOneLightChangeView(HomeAssistantView):
         turn_on_needed = False
 
         # Convert the resulting "on" status into the service we need to call
-        service: str | None = SERVICE_TURN_ON if parsed[STATE_ON] else SERVICE_TURN_OFF
+        service: str | None = (
+            HomeAssistantService.TURN_ON
+            if parsed[STATE_ON]
+            else HomeAssistantService.TURN_OFF
+        )
 
         # Construct what we need to send to the service
         data: dict[str, Any] = {TargetKey.ENTITY_ID: entity_id}
@@ -579,7 +591,7 @@ class HueOneLightChangeView(HomeAssistantView):
         # If the requested entity is a cover, convert to open_cover/close_cover
         elif entity.domain == cover.DOMAIN:
             domain = entity.domain
-            if service == SERVICE_TURN_ON:
+            if parsed[STATE_ON]:
                 service = CoverService.OPEN
             else:
                 service = CoverService.CLOSE
@@ -599,12 +611,13 @@ class HueOneLightChangeView(HomeAssistantView):
             and parsed[STATE_BRIGHTNESS] is not None
         ):
             domain = entity.domain
+            service = FanService.TURN_ON if parsed[STATE_ON] else FanService.TURN_OFF
             # Convert 0-100 to a fan speed
             data[FanServiceArgument.PERCENTAGE] = parsed[STATE_BRIGHTNESS]
 
         # Map the off command to on
         if entity.domain in config.off_maps_to_on_domains:
-            service = SERVICE_TURN_ON
+            service = _TURN_ON_SERVICES[domain]
 
         # Separate call to turn on needed
         if turn_on_needed:

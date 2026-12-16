@@ -64,12 +64,7 @@ rules:
       the listener becomes unavailable. Individual entities do not log when
       they transition to unavailable. A coordinator would satisfy this
       automatically.
-  parallel-updates:
-    status: todo
-    comment: |
-      Neither sensor.py nor event.py define a PARALLEL_UPDATES constant.
-      Because these are push-based entities that never poll, PARALLEL_UPDATES
-      should be set to 0 in each platform file.
+  parallel-updates: done
   reauthentication-flow:
     status: exempt
     comment: |
