@@ -221,11 +221,17 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         never take over each other's slot when their paths change.
         """
         grouped: dict[str, list[tuple[str, Device]]] = defaultdict(list)
-        serialized_counts: dict[str, int] = defaultdict(int)
         device_map: dict[str, Device] = {}
 
         for device in devices:
             serial = normalize_serial(device.metadata.serial)
+            if serial:
+                # Serialized devices already have a stable hardware identifier;
+                # bypass slot storage and name matching so they always preserve
+                # v2's index-0 key even if the controller name changes.
+                device_map[self._get_device_key(device)] = device
+                continue
+
             raw_location = device.metadata.location or "none"
             base_location = stable_location(raw_location)
 
@@ -234,19 +240,10 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     device.type.name,
                     device.metadata.vendor or "none",
                     device.metadata.description or "none",
-                    serial or "none",
+                    "none",
                     base_location,
                 )
             )
-            if serial:
-                # Serialized devices already have a stable hardware identifier;
-                # bypass slot storage and name matching so controller renames
-                # always keep their v2 index-0 key.
-                slot_index = serialized_counts[group_key]
-                serialized_counts[group_key] = slot_index + 1
-                device_map[self._get_device_key(device, index=slot_index)] = device
-                continue
-
             grouped[group_key].append((raw_location, device))
 
         for group_key, items in grouped.items():

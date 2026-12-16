@@ -1514,3 +1514,26 @@ async def test_serialized_device_keeps_key_when_name_changes(
     assert _light_unique_ids(entity_registry, mock_config_entry) == expected
     state = hass.states.get(entity_id)
     assert state and state.state == STATE_ON
+
+
+async def test_repeated_serialized_devices_keep_index_zero(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test repeated serialized identities keep v2's single index-0 key."""
+    first = _device_at(mock_openrgb_device, "IO2105F28204577", "HID: /dev/hidraw14")
+    first.id = 0
+    second = _device_at(mock_openrgb_device, "IO2105F28204577", "HID: /dev/hidraw15")
+    second.id = 1
+    mock_openrgb_client.devices = [first, second]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {
+        _key(mock_config_entry, "IO2105F28204577", "hid_0")
+    }
