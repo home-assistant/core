@@ -12,7 +12,15 @@ from pyhap.const import (
     CATEGORY_SWITCH,
 )
 
+from homeassistant.components.automation import (
+    DOMAIN as AUTOMATION_DOMAIN,
+    AutomationService,
+)
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.input_boolean import (
+    DOMAIN as INPUT_BOOLEAN_DOMAIN,
+    InputBooleanService,
+)
 from homeassistant.components.input_button import (
     DOMAIN as INPUT_BUTTON_DOMAIN,
     InputButtonService,
@@ -34,6 +42,8 @@ from homeassistant.components.lawn_mower import (
     LawnMowerActivity,
     LawnMowerService,
 )
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
 from homeassistant.components.select import (
     SelectEntityCapabilityAttribute,
     SelectService,
@@ -49,8 +59,6 @@ from homeassistant.components.vacuum import (
 from homeassistant.components.valve import ValveService
 from homeassistant.const import (
     CONF_TYPE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_CLOSING,
     STATE_ON,
     STATE_OPEN,
@@ -120,6 +128,24 @@ VALVE_REMAINING_TIME_MAX_DEFAULT = 60 * 60 * 48
 
 
 ACTIVATE_ONLY_SWITCH_DOMAINS = {"button", "input_button", "scene", "script"}
+
+SWITCH_TURN_ON_SERVICES: dict[str, str] = {
+    AUTOMATION_DOMAIN: AutomationService.TURN_ON,
+    BUTTON_DOMAIN: ButtonService.PRESS,
+    INPUT_BOOLEAN_DOMAIN: InputBooleanService.TURN_ON,
+    INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
+    REMOTE_DOMAIN: RemoteService.TURN_ON,
+    SCENE_DOMAIN: SceneService.TURN_ON,
+    SWITCH_DOMAIN: SwitchService.TURN_ON,
+}
+
+# Activate-only domains ignore turn off
+SWITCH_TURN_OFF_SERVICES: dict[str, str] = {
+    AUTOMATION_DOMAIN: AutomationService.TURN_OFF,
+    INPUT_BOOLEAN_DOMAIN: InputBooleanService.TURN_OFF,
+    REMOTE_DOMAIN: RemoteService.TURN_OFF,
+    SWITCH_DOMAIN: SwitchService.TURN_OFF,
+}
 
 ACTIVATE_ONLY_RESET_SECONDS = 10
 
@@ -202,12 +228,10 @@ class Switch(HomeAccessory):
         if self._domain == "script":
             service = self._object_id
             params = {}
-        elif self._domain == BUTTON_DOMAIN:
-            service = ButtonService.PRESS
-        elif self._domain == INPUT_BUTTON_DOMAIN:
-            service = InputButtonService.PRESS
+        elif value:
+            service = SWITCH_TURN_ON_SERVICES[self._domain]
         else:
-            service = SERVICE_TURN_ON if value else SERVICE_TURN_OFF
+            service = SWITCH_TURN_OFF_SERVICES[self._domain]
 
         self.async_call_service(self._domain, service, params)
 
