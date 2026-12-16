@@ -29,7 +29,7 @@ class TuyaButtonEntityDescription(TuyaEntityDescription, ButtonEntityDescription
     """Describes a Tuya button entity."""
 
 
-BUTTONS: dict[DeviceCategory, tuple[TuyaButtonEntityDescription, ...]] = {
+BUTTONS: dict[str, tuple[TuyaButtonEntityDescription, ...]] = {
     DeviceCategory.HXD: (
         TuyaButtonEntityDescription(
             key=DPCode.SWITCH_USB6,
@@ -96,14 +96,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya buttons dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya buttons."""
         entities: list[TuyaButtonEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := BUTTONS.get(device.category):
                 entities.extend(
                     TuyaButtonEntity(device, manager, description, definition)
@@ -113,7 +114,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
