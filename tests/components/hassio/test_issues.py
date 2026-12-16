@@ -1787,6 +1787,7 @@ async def test_host_reboot_required(
     hass: HomeAssistant,
     supervisor_client: AsyncMock,
     hass_supervisor_ws_client: WebSocketGenerator,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test the host reboot flag mirrors the Supervisor reboot issues."""
     mock_resolution_info(supervisor_client)
@@ -1809,6 +1810,7 @@ async def test_host_reboot_required(
         await hass.async_block_till_done()
 
         assert system_state.async_get(hass).host_reboot_required is expected
+        assert not issue_registry.async_get_issue(DOMAIN, issue_uuid)
 
 
 @pytest.mark.usefixtures("all_setup_requests")

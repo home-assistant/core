@@ -146,8 +146,6 @@ INFO_URL_UNSUPPORTED = "https://www.home-assistant.io/more-info/unsupported"
 UNSUPPORTED_SKIP_REPAIR = {"privileged"}
 
 # Keys (type + context) of issues that when found should be made into a repair.
-# A required reboot is not one of them: it is mirrored into the system state,
-# which the frontend shows on its own.
 ISSUE_KEYS_FOR_REPAIRS = {
     ISSUE_KEY_ADDON_APP_PORT_CONFLICT,
     ISSUE_KEY_ADDON_BOOT_FAIL,
