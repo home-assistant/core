@@ -581,6 +581,9 @@ async def test_solar_update_concurrent_with_heat_removal(
     assert not result.error
     assert result.data["preferences"]["heat_sources"] == []
     assert result.data["preferences"]["solar_sources"] == [SOLAR_SOURCE]
+    assert (load_json(thermal)["data"][output] == original) is fail
+    retry = await api.async_call_tool(llm.ToolInput(UPDATE_TOOL, {"heat_sources": []}))
+    assert not retry.error
     hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
     await hass.async_block_till_done()
     assert load_json(native)["data"]["energy_sources"] == [

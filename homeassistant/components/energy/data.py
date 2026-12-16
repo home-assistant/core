@@ -1125,10 +1125,16 @@ def _is_legacy_grid_format(source: dict[str, Any]) -> bool:
     return source.get("type") == "grid" and "flow_from" in source
 
 
+class _NativeRemovalLandedError(Exception):
+    """A native removal replaced the file before its writer reported an error."""
+
+
 class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
     """Energy preferences store with migration support."""
 
     persisted: EnergyPreferences | None = None
+    restart_required = False
+    _removal: EnergyPreferences | None = None
 
     @override
     async def async_load(self) -> EnergyPreferences | None:
@@ -1136,13 +1142,60 @@ class _EnergyPreferencesStore(storage.Store[EnergyPreferences]):
         self.persisted = await super().async_load()
         return self.persisted
 
+    async def async_save_removal(self, data: EnergyPreferences) -> None:
+        """Write a native removal and reconcile a failed write under the lock."""
+        self._removal = data
+        try:
+            await self.async_save_immediately(data)
+        finally:
+            self._removal = None
+
     @override
     async def _async_write_data(self, data: dict) -> None:
         """Record the snapshot only after the writer succeeds."""
         # A writer can replace the file before reporting a sync failure.
         self.persisted = None
-        await super()._async_write_data(data)
+        try:
+            await super()._async_write_data(data)
+        except (OSError, WriteError) as err:
+            if (
+                data.get("data") is self._removal
+                and (candidate := self._removal) is not None
+            ):
+                await self._async_reconcile_removal(candidate, err)
+            raise
         self.persisted = data["data"]
+
+    @callback
+    def async_schedule_save(self, preferences: EnergyPreferences) -> None:
+        """Queue native preferences for a delayed write."""
+        self.async_delay_save(lambda: preferences, 60)
+
+    async def _async_reconcile_removal(
+        self, candidate: EnergyPreferences, err: Exception
+    ) -> None:
+        """Check the failed removal before a queued writer can replace it."""
+        try:
+            landed = await self.hass.async_add_executor_job(self.holds, candidate)
+        except (OSError, SerializationError, RuntimeError) as read_err:
+            # Neither the old nor the new snapshot may be written over unknown bytes.
+            self.make_read_only()
+            self.restart_required = True
+            _LOGGER.warning(
+                "Unable to confirm what was saved to %s; restart Home Assistant "
+                "before editing Energy preferences",
+                self.path,
+                exc_info=read_err,
+            )
+            raise ThermalSystemError(
+                "storage_unavailable",
+                "Energy preferences may have changed on disk. "
+                "Restart Home Assistant before editing Energy preferences.",
+            ) from err
+        if landed:
+            # Replace any queued snapshot before releasing the write lock.
+            self.async_schedule_save(candidate)
+            raise _NativeRemovalLandedError from err
 
     def holds(self, data: EnergyPreferences) -> bool | None:
         """Check the file holds exactly what saving data writes; None if absent."""
@@ -1647,7 +1700,7 @@ class EnergyManager:
     @callback
     def _async_refresh_power_stat_rates(self) -> None:
         """Point stat_rate of power transform configs at the actual entity_id."""
-        if self.data is None:
+        if self.data is None or self._store.restart_required:
             return
         energy_sources = self._process_energy_sources(self.data["energy_sources"])
         if energy_sources == self.data["energy_sources"]:
@@ -1681,6 +1734,7 @@ class EnergyManager:
         Reload the current preferences before retrying.
         """
         async with self._update_lock:
+            self._require_native_storage()
             if self.data is None:
                 # Any first native save would skip retiring unreadable orphan links.
                 self._require_thermal_storage()
@@ -1753,7 +1807,12 @@ class EnergyManager:
                         changes = self._thermal_presence_changes(
                             outputs, removed, outputs - previous_outputs
                         )
-                    if changes or self._thermal_prune_pending:
+                    # Unrelated edits can go through while a retirement is pending;
+                    # an exact resubmit retries it.
+                    if changes or (
+                        self._thermal_prune_pending
+                        and (outputs != previous_outputs or data == self.data)
+                    ):
                         thermal_changes = changes
                 elif previous_outputs != outputs:
                     self._require_thermal_storage()
@@ -1782,7 +1841,7 @@ class EnergyManager:
     def _async_save(self, data: EnergyPreferences) -> None:
         """Schedule a native preferences save."""
         self.data = data
-        self._store.async_delay_save(lambda: data, 60)
+        self._store.async_schedule_save(data)
 
     async def _async_notify_updates(self) -> None:
         """Notify listeners after a preference update."""
@@ -1933,25 +1992,19 @@ class EnergyManager:
     ) -> None:
         """Reconcile a native removal before reporting a write failure."""
         try:
-            await self._store.async_save_immediately(preferences)
-        except (OSError, WriteError, SerializationError, RuntimeError) as err:
-            try:
-                landed = await self._hass.async_add_executor_job(
-                    self._store.holds, preferences
-                )
-            except OSError, SerializationError, RuntimeError:
-                landed = False
-            if landed:
-                # Publish what is already visible on disk. A later write must
-                # retire the revision before making the output available again.
-                self._async_save(preferences)
-                self._thermal_systems = systems
-                self._thermal_prune_pending = True
-                raise ThermalSystemError(
-                    "partial_save",
-                    "Energy preferences changed on disk, but the write reported "
-                    "an error. Reload Energy preferences before retrying.",
-                ) from err
+            await self._store.async_save_removal(preferences)
+        except _NativeRemovalLandedError as err:
+            # Publish what is already visible on disk. A later write must
+            # retire the revision before making the output available again.
+            self.data = preferences
+            self._thermal_systems = systems
+            self._thermal_prune_pending = True
+            raise ThermalSystemError(
+                "partial_save",
+                "Energy preferences changed on disk, but the write reported "
+                "an error. Reload Energy preferences before retrying.",
+            ) from err
+        except OSError, WriteError, SerializationError, RuntimeError:
             if self.data is not None:
                 self._async_save(self.data)
             raise
@@ -2138,6 +2191,15 @@ class EnergyManager:
             if cancellation is not None:
                 raise cancellation
 
+    def _require_native_storage(self) -> None:
+        """Raise if the native file may differ from the published preferences."""
+        if self._store.restart_required:
+            raise ThermalSystemError(
+                "storage_unavailable",
+                "Energy preferences may have changed on disk. "
+                "Restart Home Assistant before editing Energy preferences.",
+            )
+
     def _require_thermal_storage(self) -> None:
         """Raise if thermal storage could not be loaded."""
         if not self._thermal_storage_available:
@@ -2296,6 +2358,7 @@ class EnergyManager:
         statistics = await self._async_thermal_statistics({stat} if stat else set())
 
         async with self._update_lock:
+            self._require_native_storage()
             data = self.data
             if data is None or output not in self._heat_outputs(data):
                 raise ThermalSystemError("not_found", "Heat output is not configured")

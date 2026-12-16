@@ -252,11 +252,19 @@ async def test_native_removal_after_replace_reports_partial_save(
     disk_linked_manager: tuple[HomeAssistant, data.EnergyManager],
 ) -> None:
     """Publish the native removal if the file changed despite a write error."""
-    _, manager = disk_linked_manager
+    hass, manager = disk_linked_manager
     native = tmp_path / ".storage" / data.STORAGE_KEY
     old = (await manager.async_get_thermal_systems())[OUTPUT]
     assert manager.data is not None
     sources = manager.data["energy_sources"]
+    original = native.read_bytes()
+    await manager.async_update(
+        cast(
+            data.EnergyPreferencesUpdate,
+            {"device_consumption_water": [{"stat_consumption": OUTPUT}]},
+        )
+    )
+    assert native.read_bytes() == original
     with (
         _fail_at_replace(native, after=True),
         pytest.raises(data.ThermalSystemError) as err,
@@ -267,6 +275,11 @@ async def test_native_removal_after_replace_reports_partial_save(
     assert err.value.code == "partial_save"
     assert manager.data == load_json(str(native))["data"]
     assert await manager.async_get_thermal_systems() == {}
+    # The previously queued snapshot must not restore the removed output.
+    committed = native.read_bytes()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert native.read_bytes() == committed
     async with _reload_heat_storage(tmp_path) as restarted:
         assert await restarted.async_get_thermal_systems() == {}
     await manager.async_update(
