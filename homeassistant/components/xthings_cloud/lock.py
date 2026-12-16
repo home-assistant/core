@@ -35,6 +35,9 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
 
     _cancel_transition_timeout: CALLBACK_TYPE | None = None
     _transition: object | None = None
+    # (locked, jammed) when the transition started, while the cached status
+    # already showed the target state or a jam and so cannot confirm it.
+    _stale_status: tuple[bool | None, bool | None] | None = None
 
     @property
     @override
@@ -84,6 +87,11 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
         """Show the lock as locking or unlocking."""
         self._end_transition()
         self._transition = object()
+        status = self.device_data["status"]
+        current = (status.get("locked"), status.get("jammed"))
+        # After a reverse command the cached status can already match the
+        # target. Only a later report from the lock may end the transition.
+        self._stale_status = current if current[0] is lock or current[1] else None
         self._attr_is_locking = lock
         self._attr_is_unlocking = not lock
         self._cancel_transition_timeout = async_call_later(
@@ -95,6 +103,7 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
     def _end_transition(self) -> None:
         """Stop showing the lock as locking or unlocking."""
         self._transition = None
+        self._stale_status = None
         self._attr_is_locking = False
         self._attr_is_unlocking = False
         if self._cancel_transition_timeout:
@@ -122,10 +131,13 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
             super()._handle_coordinator_update()
             return
         status = self.device_data["status"]
-        if (
-            status.get("jammed")
-            or (self.is_locking and status.get("locked") is True)
-            or (self.is_unlocking and status.get("locked") is False)
+        locked, jammed = status.get("locked"), status.get("jammed")
+        if self._stale_status is not None and (locked, jammed) != self._stale_status:
+            self._stale_status = None
+        if self._stale_status is None and (
+            jammed
+            or (self.is_locking and locked is True)
+            or (self.is_unlocking and locked is False)
         ):
             self._end_transition()
         super()._handle_coordinator_update()

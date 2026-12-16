@@ -262,6 +262,11 @@ async def test_lock_before_unlock_reported(
         )
     assert hass.states.get("lock.front_door_lock").state == LockState.LOCKING
 
+    # A push from another device must not end the transition on the stale status.
+    mock_websocket.call_args[1]["on_device_status"]("dev_plug_001", {"on": True})
+    await hass.async_block_till_done()
+    assert hass.states.get("lock.front_door_lock").state == LockState.LOCKING
+
     mock_websocket.call_args[1]["on_device_status"](
         "dev_lock_001", {"locked": False, "jammed": False}
     )
