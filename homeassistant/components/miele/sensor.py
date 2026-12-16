@@ -1221,24 +1221,22 @@ class MieleProgramIdSensor(MieleSensor):
         """Initialize the program sensor."""
         super().__init__(coordinator, device_id, description)
         self._programs = PROGRAM_IDS.get(self.device.device_type)
-        self._dop2_dryer: bool | None = None
+        self._overrides: dict[int, str] = {}
+        self._attr_options = None
         self._update_program_options(self.device)
 
     def _update_program_options(self, device: MieleDevice) -> None:
         """Keep the last known dryer protocol when an update omits it."""
-        dop2_dryer = False
+        overrides = self._overrides
         if self._programs is TumbleDryerProgramId:
             version = device.raw.get("ident", {}).get("protocolVersion")
-            if version is None and self._dop2_dryer is not None:
-                return
-            dop2_dryer = version in (3, 4)
-        if dop2_dryer == self._dop2_dryer:
+            if version is not None:
+                overrides = DOP2_DRYER_PROGRAMS if version in (3, 4) else {}
+        if self._attr_options is not None and overrides == self._overrides:
             return
-        self._dop2_dryer = dop2_dryer
-        options = set(self._programs.keys()) if self._programs else set()
-        if dop2_dryer:
-            options.update(DOP2_DRYER_PROGRAMS.values())
-        self._attr_options = sorted(options)
+        self._overrides = overrides
+        options = self._programs.keys() if self._programs else []
+        self._attr_options = sorted({*options, *overrides.values()})
 
     @callback
     @override
@@ -1253,8 +1251,8 @@ class MieleProgramIdSensor(MieleSensor):
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
         program_id = self.device.state_program_id
-        if self._dop2_dryer and program_id in DOP2_DRYER_PROGRAMS:
-            return DOP2_DRYER_PROGRAMS[program_id]
+        if program := self._overrides.get(program_id):
+            return program
         return self._programs(program_id).name if self._programs is not None else None
 
 
