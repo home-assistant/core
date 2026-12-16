@@ -1,0 +1,672 @@
+{
+  "endpoint": "https://apigw.tuyaeu.com",
+  "mqtt_connected": true,
+  "disabled_by": null,
+  "disabled_polling": false,
+  "name": "Climate",
+  "category": "znrb",
+  "product_id": "ohnnnaoc5cmcwhm0",
+  "product_name": "Climate",
+  "online": true,
+  "sub": false,
+  "time_zone": "+01:00",
+  "active_time": "2026-12-09T17:33:58+00:00",
+  "create_time": "2026-12-09T17:33:58+00:00",
+  "update_time": "2026-12-09T17:33:58+00:00",
+  "function": {
+    "switch": {
+      "type": "Boolean",
+      "value": "{}"
+    },
+    "mode": {
+      "type": "Enum",
+      "value": "{\"range\": [\"0_hot_water\", \"1_heating\", \"2_cooling\", \"3_hot_water_heating\", \"4_hot_water_cooling\"]}"
+    },
+    "fast_silent": {
+      "type": "Boolean",
+      "value": "{}"
+    },
+    "electric_heater": {
+      "type": "Boolean",
+      "value": "{}"
+    },
+    "dhw_target_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 150, \"max\": 700, \"scale\": 1, \"step\": 1}"
+    },
+    "heating_target_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 150, \"max\": 750, \"scale\": 1, \"step\": 1}"
+    },
+    "cooling_target_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 70, \"max\": 280, \"scale\": 1, \"step\": 1}"
+    },
+    "compensate_slope": {
+      "type": "Integer",
+      "value": "{\"unit\": \"\", \"min\": 0, \"max\": 35, \"scale\": 1, \"step\": 1}"
+    },
+    "compensate_offset": {
+      "type": "Integer",
+      "value": "{\"unit\": \"\", \"min\": 0, \"max\": 850, \"scale\": 1, \"step\": 1}"
+    },
+    "pos_wth_comp_enable": {
+      "type": "Boolean",
+      "value": "{}"
+    },
+    "sg_geady_application": {
+      "type": "Enum",
+      "value": "{\"range\": [\"0_Disabled\", \"1_One_dry_Ccontact\", \"2_Two_dry_contact\", \"3_RS485\", \"4_EMS\", \"5_New_single_dry_contact\", \"6_New_dual_dry_contacts\", \"7_New_RS485\"]}"
+    },
+    "m1_slp_cyc_block_time": {
+      "type": "Integer",
+      "value": "{\"unit\": \"min\", \"min\": 0, \"max\": 120, \"scale\": 0, \"step\": 1}"
+    },
+    "low_power_limit_pwr1": {
+      "type": "Integer",
+      "value": "{\"unit\": \"KW\", \"min\": 0, \"max\": 999, \"scale\": 1, \"step\": 1}"
+    },
+    "low_power_limit_pwr2": {
+      "type": "Integer",
+      "value": "{\"unit\": \"KW\", \"min\": 0, \"max\": 999, \"scale\": 1, \"step\": 1}"
+    },
+    "solar_high_add_dhw_tgt": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}"
+    },
+    "solar_high_add_heat_tgt": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}"
+    },
+    "solar_high_add_cool_tgt": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}"
+    },
+    "solar_high_eheat_on_now": {
+      "type": "Boolean",
+      "value": "{}"
+    }
+  },
+  "local_strategy": {
+    "1": {
+      "value_convert": "default",
+      "status_code": "switch",
+      "config_item": {
+        "statusFormat": "{\"switch\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "2": {
+      "value_convert": "default",
+      "status_code": "mode",
+      "config_item": {
+        "statusFormat": "{\"mode\": \"$\"}",
+        "valueDesc": "{\"range\": [\"0_hot_water\", \"1_heating\", \"2_cooling\", \"3_hot_water_heating\", \"4_hot_water_cooling\"]}",
+        "valueType": "Enum",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "101": {
+      "value_convert": "default",
+      "status_code": "fast_silent",
+      "config_item": {
+        "statusFormat": "{\"fast_silent\": \"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "102": {
+      "value_convert": "default",
+      "status_code": "electric_heater",
+      "config_item": {
+        "statusFormat": "{\"electric_heater\": \"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "103": {
+      "value_convert": "default",
+      "status_code": "dhw_target_temp",
+      "config_item": {
+        "statusFormat": "{\"dhw_target_temp\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": 150, \"max\": 700, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "104": {
+      "value_convert": "default",
+      "status_code": "heating_target_temp",
+      "config_item": {
+        "statusFormat": "{\"heating_target_temp\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": 150, \"max\": 750, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "105": {
+      "value_convert": "default",
+      "status_code": "cooling_target_temp",
+      "config_item": {
+        "statusFormat": "{\"cooling_target_temp\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": 70, \"max\": 280, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "106": {
+      "value_convert": "default",
+      "status_code": "compensate_slope",
+      "config_item": {
+        "statusFormat": "{\"compensate_slope\": \"$\"}",
+        "valueDesc": "{\"unit\": \"\", \"min\": 0, \"max\": 35, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "107": {
+      "value_convert": "default",
+      "status_code": "compensate_offset",
+      "config_item": {
+        "statusFormat": "{\"compensate_offset\": \"$\"}",
+        "valueDesc": "{\"unit\": \"\", \"min\": 0, \"max\": 850, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "108": {
+      "value_convert": "default",
+      "status_code": "pos_wth_comp_enable",
+      "config_item": {
+        "statusFormat": "{\"pos_wth_comp_enable\": \"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "109": {
+      "value_convert": "default",
+      "status_code": "sg_geady_application",
+      "config_item": {
+        "statusFormat": "{\"sg_geady_application\": \"$\"}",
+        "valueDesc": "{\"range\": [\"0_Disabled\", \"1_One_dry_Ccontact\", \"2_Two_dry_contact\", \"3_RS485\", \"4_EMS\", \"5_New_single_dry_contact\", \"6_New_dual_dry_contacts\", \"7_New_RS485\"]}",
+        "valueType": "Enum",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "110": {
+      "value_convert": "default",
+      "status_code": "m1_slp_cyc_block_time",
+      "config_item": {
+        "statusFormat": "{\"m1_slp_cyc_block_time\": \"$\"}",
+        "valueDesc": "{\"unit\": \"min\", \"min\": 0, \"max\": 120, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "111": {
+      "value_convert": "default",
+      "status_code": "low_power_limit_pwr1",
+      "config_item": {
+        "statusFormat": "{\"low_power_limit_pwr1\": \"$\"}",
+        "valueDesc": "{\"unit\": \"KW\", \"min\": 0, \"max\": 999, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "112": {
+      "value_convert": "default",
+      "status_code": "low_power_limit_pwr2",
+      "config_item": {
+        "statusFormat": "{\"low_power_limit_pwr2\": \"$\"}",
+        "valueDesc": "{\"unit\": \"KW\", \"min\": 0, \"max\": 999, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "113": {
+      "value_convert": "default",
+      "status_code": "solar_high_add_dhw_tgt",
+      "config_item": {
+        "statusFormat": "{\"solar_high_add_dhw_tgt\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "114": {
+      "value_convert": "default",
+      "status_code": "solar_high_add_heat_tgt",
+      "config_item": {
+        "statusFormat": "{\"solar_high_add_heat_tgt\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "115": {
+      "value_convert": "default",
+      "status_code": "solar_high_add_cool_tgt",
+      "config_item": {
+        "statusFormat": "{\"solar_high_add_cool_tgt\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "116": {
+      "value_convert": "default",
+      "status_code": "solar_high_eheat_on_now",
+      "config_item": {
+        "statusFormat": "{\"solar_high_eheat_on_now\": \"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "117": {
+      "value_convert": "default",
+      "status_code": "alarm",
+      "config_item": {
+        "statusFormat": "{\"alarm\": \"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "118": {
+      "value_convert": "default",
+      "status_code": "inlet_temp",
+      "config_item": {
+        "statusFormat": "{\"inlet_temp\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "119": {
+      "value_convert": "default",
+      "status_code": "outlet_temp",
+      "config_item": {
+        "statusFormat": "{\"outlet_temp\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "120": {
+      "value_convert": "default",
+      "status_code": "dhw_tank_temp",
+      "config_item": {
+        "statusFormat": "{\"dhw_tank_temp\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "121": {
+      "value_convert": "default",
+      "status_code": "temp_around",
+      "config_item": {
+        "statusFormat": "{\"temp_around\": \"$\"}",
+        "valueDesc": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "122": {
+      "value_convert": "default",
+      "status_code": "power_input",
+      "config_item": {
+        "statusFormat": "{\"power_input\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW\", \"min\": 0, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "123": {
+      "value_convert": "default",
+      "status_code": "capacity_output",
+      "config_item": {
+        "statusFormat": "{\"capacity_output\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW\", \"min\": 0, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "124": {
+      "value_convert": "default",
+      "status_code": "cop",
+      "config_item": {
+        "statusFormat": "{\"cop\": \"$\"}",
+        "valueDesc": "{\"unit\": \"\", \"min\": 0, \"max\": 2147483647, \"scale\": 2, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "125": {
+      "value_convert": "default",
+      "status_code": "flow_rate",
+      "config_item": {
+        "statusFormat": "{\"flow_rate\": \"$\"}",
+        "valueDesc": "{\"unit\": \"\", \"min\": 0, \"max\": 2147483647, \"scale\": 2, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "126": {
+      "value_convert": "default",
+      "status_code": "comsuption_power",
+      "config_item": {
+        "statusFormat": "{\"comsuption_power\": \"$\"}",
+        "valueDesc": "{\"unit\": \"\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "127": {
+      "value_convert": "default",
+      "status_code": "heating_consumption",
+      "config_item": {
+        "statusFormat": "{\"heating_consumption\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "128": {
+      "value_convert": "default",
+      "status_code": "heating_generated",
+      "config_item": {
+        "statusFormat": "{\"heating_generated\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "129": {
+      "value_convert": "default",
+      "status_code": "cooling_consumption",
+      "config_item": {
+        "statusFormat": "{\"cooling_consumption\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "130": {
+      "value_convert": "default",
+      "status_code": "cooling_generated",
+      "config_item": {
+        "statusFormat": "{\"cooling_generated\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "131": {
+      "value_convert": "default",
+      "status_code": "dhw_consumption",
+      "config_item": {
+        "statusFormat": "{\"dhw_consumption\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    },
+    "132": {
+      "value_convert": "default",
+      "status_code": "dhw_generated",
+      "config_item": {
+        "statusFormat": "{\"dhw_generated\": \"$\"}",
+        "valueDesc": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+        "valueType": "Integer",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    }
+  },
+  "status_range": {
+    "switch": {
+      "type": "Boolean",
+      "value": "{}",
+      "report_type": null
+    },
+    "mode": {
+      "type": "Enum",
+      "value": "{\"range\": [\"0_hot_water\", \"1_heating\", \"2_cooling\", \"3_hot_water_heating\", \"4_hot_water_cooling\"]}",
+      "report_type": null
+    },
+    "fast_silent": {
+      "type": "Boolean",
+      "value": "{}",
+      "report_type": null
+    },
+    "electric_heater": {
+      "type": "Boolean",
+      "value": "{}",
+      "report_type": null
+    },
+    "dhw_target_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 150, \"max\": 700, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "heating_target_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 150, \"max\": 750, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "cooling_target_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 70, \"max\": 280, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "compensate_slope": {
+      "type": "Integer",
+      "value": "{\"unit\": \"\", \"min\": 0, \"max\": 35, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "compensate_offset": {
+      "type": "Integer",
+      "value": "{\"unit\": \"\", \"min\": 0, \"max\": 850, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "pos_wth_comp_enable": {
+      "type": "Boolean",
+      "value": "{}",
+      "report_type": null
+    },
+    "sg_geady_application": {
+      "type": "Enum",
+      "value": "{\"range\": [\"0_Disabled\", \"1_One_dry_Ccontact\", \"2_Two_dry_contact\", \"3_RS485\", \"4_EMS\", \"5_New_single_dry_contact\", \"6_New_dual_dry_contacts\", \"7_New_RS485\"]}",
+      "report_type": null
+    },
+    "m1_slp_cyc_block_time": {
+      "type": "Integer",
+      "value": "{\"unit\": \"min\", \"min\": 0, \"max\": 120, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    },
+    "low_power_limit_pwr1": {
+      "type": "Integer",
+      "value": "{\"unit\": \"KW\", \"min\": 0, \"max\": 999, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "low_power_limit_pwr2": {
+      "type": "Integer",
+      "value": "{\"unit\": \"KW\", \"min\": 0, \"max\": 999, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "solar_high_add_dhw_tgt": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "solar_high_add_heat_tgt": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "solar_high_add_cool_tgt": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": 0, \"max\": 250, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "solar_high_eheat_on_now": {
+      "type": "Boolean",
+      "value": "{}",
+      "report_type": null
+    },
+    "alarm": {
+      "type": "Boolean",
+      "value": "{}",
+      "report_type": null
+    },
+    "inlet_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "outlet_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "dhw_tank_temp": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "temp_around": {
+      "type": "Integer",
+      "value": "{\"unit\": \"℃\", \"min\": -2147483647, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "power_input": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW\", \"min\": 0, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "capacity_output": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW\", \"min\": 0, \"max\": 2147483647, \"scale\": 1, \"step\": 1}",
+      "report_type": null
+    },
+    "cop": {
+      "type": "Integer",
+      "value": "{\"unit\": \"\", \"min\": 0, \"max\": 2147483647, \"scale\": 2, \"step\": 1}",
+      "report_type": null
+    },
+    "flow_rate": {
+      "type": "Integer",
+      "value": "{\"unit\": \"\", \"min\": 0, \"max\": 2147483647, \"scale\": 2, \"step\": 1}",
+      "report_type": null
+    },
+    "comsuption_power": {
+      "type": "Integer",
+      "value": "{\"unit\": \"\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    },
+    "heating_consumption": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    },
+    "heating_generated": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    },
+    "cooling_consumption": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    },
+    "cooling_generated": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    },
+    "dhw_consumption": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    },
+    "dhw_generated": {
+      "type": "Integer",
+      "value": "{\"unit\": \"kW*h\", \"min\": 0, \"max\": 2147483647, \"scale\": 0, \"step\": 1}",
+      "report_type": null
+    }
+  },
+  "status": {
+    "switch": true
+  },
+  "set_up": true,
+  "support_local": true,
+  "quirk": "/config/tuya_quirks/znrb_ohnnnaoc5cmcwhm0.py:33",
+  "warnings": null,
+  "original_category": "znrb",
+  "original_function": {
+    "switch": {
+      "type": "Boolean",
+      "value": "{}"
+    }
+  },
+  "original_local_strategy": {
+    "1": {
+      "value_convert": "default",
+      "status_code": "switch",
+      "config_item": {
+        "statusFormat": "{\"switch\":\"$\"}",
+        "valueDesc": "{}",
+        "valueType": "Boolean",
+        "enumMappingMap": {},
+        "pid": "ohnnnaoc5cmcwhm0"
+      }
+    }
+  },
+  "original_status_range": {
+    "switch": {
+      "type": "Boolean",
+      "value": "{}",
+      "report_type": null
+    }
+  }
+}

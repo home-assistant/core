@@ -299,3 +299,42 @@ async def test_hwsb_number_with_quirk(
     mock_manager.send_commands.assert_called_once_with(
         mock_device.id, [{"code": "speed_set", "value": 75}]
     )
+
+
+@pytest.mark.parametrize("mock_device_code", ["znrb_ohnnnaoc5cmcwhm0"])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_heat_pump_setpoints(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+) -> None:
+    """Test the znrb heat pump setpoints, including datapoint scaling.
+
+    The captured diagnostics only contain `switch` in `status`, because the
+    device had not reported yet, so representative values are seeded here.
+    """
+    mock_device.status.update(
+        {
+            "heating_target_temp": 450,
+            "dhw_target_temp": 550,
+            "cooling_target_temp": 90,
+        }
+    )
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    # setpoints report tenths of a degree (scale 1), so the ranges the
+    # device advertises as 150..750, 150..700 and 70..280 become degrees
+    for entity_id, expected, min_value, max_value in (
+        ("number.climate_heating_target_temperature", "45.0", 15.0, 75.0),
+        ("number.climate_hot_water_target_temperature", "55.0", 15.0, 70.0),
+        ("number.climate_cooling_target_temperature", "9.0", 7.0, 28.0),
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None, entity_id
+        assert state.state == expected
+        assert state.attributes["device_class"] == "temperature"
+        assert state.attributes["unit_of_measurement"] == "°C"
+        assert state.attributes["min"] == min_value
+        assert state.attributes["max"] == max_value
+        assert state.attributes["step"] == 0.1

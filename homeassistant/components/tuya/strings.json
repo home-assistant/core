@@ -337,11 +337,17 @@
       "cook_time": {
         "name": "Cooking time"
       },
+      "cooling_target_temperature": {
+        "name": "Cooling target temperature"
+      },
       "countdown": {
         "name": "[%key:component::tuya::entity::select::countdown::name%]"
       },
       "delay_clean_time": {
         "name": "Delay clean time"
+      },
+      "dhw_target_temperature": {
+        "name": "Hot water target temperature"
       },
       "down_delay": {
         "name": "Down delay"
@@ -354,6 +360,9 @@
       },
       "heat_preservation_time": {
         "name": "Heat preservation time"
+      },
+      "heating_target_temperature": {
+        "name": "Heating target temperature"
       },
       "height": {
         "name": "Height"
@@ -551,6 +560,19 @@
         "state": {
           "click": "Push",
           "switch": "Switch"
+        }
+      },
+      "heat_pump_mode": {
+        "name": "Mode",
+        "state": {
+          "0_hot_water": "Hot water",
+          "1_heating": "Heating",
+          "2_cooling": "Cooling",
+          "3_hot_water_heating": "Hot water and heating",
+          "4_hot_water_cooling": "Hot water and cooling",
+          "auto": "Auto",
+          "cold": "Cooling",
+          "heating": "Heating"
         }
       },
       "horizontal_fan_angle": {
@@ -868,6 +890,9 @@
       "cleaning_time": {
         "name": "Cleaning time"
       },
+      "coefficient_of_performance": {
+        "name": "Coefficient of performance"
+      },
       "coil_temperature": {
         "name": "Coil temperature"
       },
@@ -876,6 +901,12 @@
       },
       "concentration_carbon_dioxide": {
         "name": "Concentration of carbon dioxide"
+      },
+      "cooling_consumption": {
+        "name": "Cooling energy consumed"
+      },
+      "cooling_generated": {
+        "name": "Cooling energy delivered"
       },
       "countdown_end": {
         "name": "Countdown end"
@@ -891,6 +922,15 @@
       },
       "dew_point_temperature": {
         "name": "Dew point"
+      },
+      "dhw_consumption": {
+        "name": "Hot water energy consumed"
+      },
+      "dhw_generated": {
+        "name": "Hot water energy delivered"
+      },
+      "dhw_tank_temperature": {
+        "name": "Hot water tank temperature"
       },
       "duster_cloth_life": {
         "name": "Duster cloth lifetime"
@@ -939,6 +979,12 @@
       "heat_index_temperature": {
         "name": "Heat index"
       },
+      "heating_consumption": {
+        "name": "Heating energy consumed"
+      },
+      "heating_generated": {
+        "name": "Heating energy delivered"
+      },
       "humidity": {
         "name": "[%key:component::sensor::entity_component::humidity::name%]"
       },
@@ -956,6 +1002,9 @@
       },
       "inlet_temperature": {
         "name": "Inlet temperature"
+      },
+      "input_power": {
+        "name": "Input power"
       },
       "inverter_output_power": {
         "name": "Inverter output power"
@@ -1168,6 +1217,9 @@
       "temperature_external": {
         "name": "Probe temperature"
       },
+      "thermal_output": {
+        "name": "Thermal output"
+      },
       "total_absorption_particles": {
         "name": "Total absorption of particles"
       },
@@ -1215,6 +1267,9 @@
       },
       "voltage": {
         "name": "[%key:component::sensor::entity_component::voltage::name%]"
+      },
+      "water_flow_rate": {
+        "name": "Water flow rate"
       },
       "water_level": {
         "name": "Water level"
@@ -1281,6 +1336,9 @@
       },
       "eco_mode": {
         "name": "Eco mode"
+      },
+      "electric_heater": {
+        "name": "Backup electric heater"
       },
       "energy_saving": {
         "name": "Energy saving"
@@ -1371,6 +1429,9 @@
       },
       "reverse": {
         "name": "Reverse"
+      },
+      "silent_mode": {
+        "name": "Silent mode"
       },
       "siren": {
         "name": "Siren"

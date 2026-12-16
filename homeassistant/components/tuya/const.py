@@ -589,7 +589,11 @@ class DeviceCategory(StrEnum):
     ZNJXS = "znjxs"
     """Hejhome whitelabel Fingerbot (undocumented)"""
     ZNRB = "znrb"
-    """Pool HeatPump (undocumented)"""
+    """Heat pump (undocumented)
+
+    Covers pool heat pumps as well as air-to-water heat pumps for space
+    heating, cooling and domestic hot water.
+    """
 
 
 class DPCode(StrEnum):
@@ -601,6 +605,7 @@ class DPCode(StrEnum):
     ADD_ELE = "add_ele"  # energy
     AIR_QUALITY = "air_quality"
     AIR_QUALITY_INDEX = "air_quality_index"
+    ALARM = "alarm"  # Alarm / fault state
     ALARM_DELAY_TIME = "alarm_delay_time"
     ALARM_MESSAGE = "alarm_message"
     ALARM_MSG = "alarm_msg"
@@ -643,6 +648,11 @@ class DPCode(StrEnum):
     BRIGHTNESS_MIN_1 = "brightness_min_1"
     BRIGHTNESS_MIN_2 = "brightness_min_2"
     BRIGHTNESS_MIN_3 = "brightness_min_3"
+    CAPACITY_OUTPUT = "capacity_output"  # Thermal output capacity
+    COOLING_CONSUMPTION = "cooling_consumption"  # Energy consumed for cooling
+    COOLING_GENERATED = "cooling_generated"  # Cooling energy delivered
+    COOLING_TARGET_TEMP = "cooling_target_temp"  # Cooling target temperature
+    COP = "cop"  # Coefficient of performance
     C_F = "c_f"  # Temperature unit switching
     CAT_WEIGHT = "cat_weight"
     CH2O_STATE = "ch2o_state"
@@ -718,6 +728,10 @@ class DPCode(StrEnum):
     DEVICE_STATE1 = "device_state1"  # Channel 1 monitoring state
     DEVICE_STATE2 = "device_state2"  # Channel 2 monitoring state
     DEW_POINT_TEMP = "dew_point_temp"
+    DHW_CONSUMPTION = "dhw_consumption"  # Energy consumed for domestic hot water
+    DHW_GENERATED = "dhw_generated"  # Domestic hot water energy delivered
+    DHW_TANK_TEMP = "dhw_tank_temp"  # Domestic hot water tank temperature
+    DHW_TARGET_TEMP = "dhw_target_temp"  # Domestic hot water target temperature
     DISINFECTION = "disinfection"
     DO_NOT_DISTURB = "do_not_disturb"
     DOORBELL_PIC = "doorbell_pic"
@@ -730,6 +744,7 @@ class DPCode(StrEnum):
     ECO2 = "eco2"
     EDGE_BRUSH = "edge_brush"
     ELECTRICITY_LEFT = "electricity_left"
+    ELECTRIC_HEATER = "electric_heater"  # Backup electric heater
     EXCRETION_TIME_DAY = "excretion_time_day"
     EXCRETION_TIMES_DAY = "excretion_times_day"
     EXT_TEMP = "ext_temp"
@@ -745,6 +760,7 @@ class DPCode(StrEnum):
     FAN_SWITCH = "fan_switch"
     FAN_VERTICAL = "fan_vertical"  # Vertical swing flap angle
     FAR_DETECTION = "far_detection"
+    FAST_SILENT = "fast_silent"  # Silent mode
     FAULT = "fault"
     FEED_BLOCK_STATUS = "feed_block_status"
     FEED_REPORT = "feed_report"
@@ -765,6 +781,9 @@ class DPCode(StrEnum):
     GAS_SENSOR_STATE = "gas_sensor_state"
     GAS_SENSOR_STATUS = "gas_sensor_status"
     GAS_SENSOR_VALUE = "gas_sensor_value"
+    HEATING_CONSUMPTION = "heating_consumption"  # Energy consumed for heating
+    HEATING_GENERATED = "heating_generated"  # Heating energy delivered
+    HEATING_TARGET_TEMP = "heating_target_temp"  # Heating target temperature
     HEAT_INDEX = "heat_index"
     HEIGHT = "height"
     HUMIDIFIER = "humidifier"  # Humidification
@@ -887,6 +906,7 @@ class DPCode(StrEnum):
     POWER_APPARENT = "power_apparent"
     POWER_FACTOR = "power_factor"
     POWER_GO = "power_go"
+    POWER_INPUT = "power_input"  # Electrical input power
     POWER_TOTAL = "power_total"
     PREHEAT = "preheat"
     PREHEAT_1 = "preheat_1"
@@ -1151,7 +1171,7 @@ UNITS = (
     ),
     UnitOfMeasurement(
         unit=UnitOfEnergy.KILO_WATT_HOUR,
-        aliases={"kwh", "kilowatt-hour", "kW·h", "kW.h"},
+        aliases={"kwh", "kilowatt-hour", "kW·h", "kW.h", "kW*h"},
         device_classes={SensorDeviceClass.ENERGY},
     ),
     UnitOfMeasurement(

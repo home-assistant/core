@@ -541,6 +541,13 @@ BINARY_SENSORS: dict[str, tuple[TuyaBinarySensorEntityDescription, ...]] = {
             )
         ),
     ),
+    DeviceCategory.ZNRB: (
+        TuyaBinarySensorEntityDescription(
+            key=DPCode.ALARM,
+            device_class=BinarySensorDeviceClass.PROBLEM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+    ),
 }
 
 

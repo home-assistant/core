@@ -454,6 +454,12 @@ SELECTS: dict[str, tuple[TuyaSelectEntityDescription, ...]] = {
             entity_category=EntityCategory.CONFIG,
         ),
     ),
+    DeviceCategory.ZNRB: (
+        TuyaSelectEntityDescription(
+            key=DPCode.MODE,
+            translation_key="heat_pump_mode",
+        ),
+    ),
 }
 
 

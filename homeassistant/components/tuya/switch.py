@@ -964,6 +964,14 @@ SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
     ),
     DeviceCategory.ZNRB: (
         TuyaSwitchEntityDescription(
+            key=DPCode.ELECTRIC_HEATER,
+            translation_key="electric_heater",
+        ),
+        TuyaSwitchEntityDescription(
+            key=DPCode.FAST_SILENT,
+            translation_key="silent_mode",
+        ),
+        TuyaSwitchEntityDescription(
             key=DPCode.CHILD_LOCK,
             translation_key="child_lock",
             icon="mdi:account-lock",
