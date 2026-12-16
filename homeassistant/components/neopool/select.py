@@ -80,7 +80,7 @@ class NeoPoolSelectEntityDescription(SelectEntityDescription):
     config_kind: ConfigKind | None = None
     fallback_suffix: str = ""
     supported_fn: Callable[[dict[str, Any]], bool] | None = None
-    write_fn: _WriteFn | None = None
+    write_fn: _WriteFn
     options_fn: _OptionsFn | None = None
     current_option_fn: _CurrentOptionFn | None = None
     translation_placeholders: dict[str, str] | None = None
@@ -676,11 +676,10 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Handle option selection by dispatching to the description write_fn."""
-        write_fn = self.entity_description.write_fn
-        if write_fn is None:  # pragma: no cover - every description wires write_fn
-            return
         try:
-            await write_fn(self, self.coordinator.client, option)
+            await self.entity_description.write_fn(
+                self, self.coordinator.client, option
+            )
         except NeoPoolInvalidStateError as err:
             translation_key = (
                 _INVALID_STATE_TRANSLATION_KEY.get(err.reason, "invalid_state")
