@@ -383,6 +383,19 @@ async def test_zeroconf_cannot_connect(
     assert result["reason"] == "cannot_connect"
 
 
+async def test_zeroconf_device_in_use(hass: HomeAssistant) -> None:
+    """Test discovery of a power station in use on other link settings aborts."""
+    with patch(
+        "homeassistant.components.e3dc.config_flow.async_get_temporary_unit",
+        side_effect=ModbusDeviceInUseError("in use"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "device_in_use"
+
+
 @pytest.mark.parametrize(
     ("holding", "expected"),
     [
