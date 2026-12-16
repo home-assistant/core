@@ -258,10 +258,9 @@ async def test_value_button_discovery(
 @pytest.mark.parametrize(
     "value_id_suffix",
     [
-        # The Indicator switch and binary sensor schemas run before the button
-        # schema and take these values.
-        pytest.param("Test-Switch", id="consumed_by_switch"),
-        pytest.param("Test-Binary Sensor", id="consumed_by_binary_sensor"),
+        # The button schema requires readable=False, so readable values don't match.
+        pytest.param("Test-Switch", id="readable_writeable"),
+        pytest.param("Test-Binary Sensor", id="readable_read_only"),
     ],
 )
 async def test_indicator_button_not_discovered(
@@ -271,7 +270,7 @@ async def test_indicator_button_not_discovered(
     integration: MockConfigEntry,
     value_id_suffix: str,
 ) -> None:
-    """Test Indicator CC booleans taken by other platforms don't get a button."""
+    """Test readable Indicator CC booleans don't get a button."""
     unique_id = (
         f"{client.driver.controller.home_id}.{indicator_test.node_id}"
         f"-{CommandClass.INDICATOR}-0-{value_id_suffix}"
