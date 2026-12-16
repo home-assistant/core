@@ -445,6 +445,8 @@ async def test_set_wake_up_interval_in_hours(
         # Inside the range, but between two 60 second steps
         pytest.param(3601, id="between_steps"),
         pytest.param(3600.5, id="not_integer"),
+        # Too far from a whole second to be unit conversion noise
+        pytest.param(21600.00001, id="near_integer"),
     ],
 )
 async def test_set_wake_up_interval_not_allowed(

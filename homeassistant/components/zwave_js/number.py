@@ -1,7 +1,6 @@
 """Support for Z-Wave controls using the number platform."""
 
 from collections.abc import Mapping
-import math
 from typing import Any, cast, override
 
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
@@ -274,7 +273,7 @@ class ZWaveWakeUpIntervalNumberEntity(ZWaveBaseEntity, NumberEntity):
         # slightly off, for example 1.1 h becomes 3960.0000000000005 s
         interval = round(value)
         allowed = self.info.primary_value.metadata.allowed
-        if not math.isclose(value, interval, abs_tol=1e-6) or (
+        if abs(value - interval) > 1e-6 or (
             allowed and not _is_value_allowed(interval, allowed)
         ):
             raise ServiceValidationError(
