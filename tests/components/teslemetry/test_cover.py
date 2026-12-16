@@ -17,23 +17,14 @@ from tesla_fleet_api.tesla.vehicle.bluetooth import VehicleBluetooth
 from teslemetry_stream import Signal
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_STOP_COVER,
+    CoverEntityStateAttribute,
     CoverService,
     CoverState,
 )
 from homeassistant.components.teslemetry.const import CONF_VIN, SUBENTRY_TYPE_VEHICLE
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_ADDRESS,
-    STATE_UNKNOWN,
-    Platform,
-    TargetKey,
-)
+from homeassistant.const import CONF_ADDRESS, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -59,9 +50,9 @@ TRUNK_ENTITY_ID = "cover.test_trunk"
 TONNEAU_ENTITY_ID = "cover.test_tonneau"
 BLE_ADDRESS = "AA:BB:CC:DD:EE:FF"
 TONNEAU_SERVICES = [
-    pytest.param(SERVICE_OPEN_COVER, "open_tonneau", id="open"),
-    pytest.param(SERVICE_CLOSE_COVER, "close_tonneau", id="close"),
-    pytest.param(SERVICE_STOP_COVER, "stop_tonneau", id="stop"),
+    pytest.param(CoverService.OPEN, "open_tonneau", id="open"),
+    pytest.param(CoverService.CLOSE, "close_tonneau", id="close"),
+    pytest.param(CoverService.STOP, "stop_tonneau", id="stop"),
 ]
 
 
@@ -306,7 +297,10 @@ async def test_cover_tonneau_bluetooth(
         f"tesla_fleet_api.teslemetry.Vehicle.{command}", return_value=COMMAND_OK
     ) as cloud_command:
         await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: [TONNEAU_ENTITY_ID]}, blocking=True
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: [TONNEAU_ENTITY_ID]},
+            blocking=True,
         )
 
     getattr(bluetooth_vehicle, command).assert_awaited_once_with()
@@ -328,7 +322,10 @@ async def test_cover_tonneau_bluetooth_out_of_range(
         f"tesla_fleet_api.teslemetry.Vehicle.{command}", return_value=COMMAND_OK
     ) as cloud_command:
         await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: [TONNEAU_ENTITY_ID]}, blocking=True
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: [TONNEAU_ENTITY_ID]},
+            blocking=True,
         )
 
     cloud_command.assert_called_once_with()
@@ -350,7 +347,10 @@ async def test_cover_tonneau_bluetooth_failover(
         f"tesla_fleet_api.teslemetry.Vehicle.{command}", return_value=COMMAND_OK
     ) as cloud_command:
         await hass.services.async_call(
-            COVER_DOMAIN, service, {ATTR_ENTITY_ID: [TONNEAU_ENTITY_ID]}, blocking=True
+            COVER_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: [TONNEAU_ENTITY_ID]},
+            blocking=True,
         )
 
     getattr(bluetooth_vehicle, command).assert_awaited_once_with()
@@ -385,7 +385,7 @@ async def test_cover_tonneau_streaming(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.CLOSED
-    assert state.attributes[ATTR_CURRENT_POSITION] == 0
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 0
 
     mock_add_listener.send(
         {
@@ -402,7 +402,7 @@ async def test_cover_tonneau_streaming(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -586,7 +586,7 @@ async def test_cover_command_errors(hass: HomeAssistant, response: dict) -> None
 
 
 @pytest.mark.usefixtures("mock_legacy")
-@pytest.mark.parametrize("service", [SERVICE_OPEN_COVER, SERVICE_CLOSE_COVER])
+@pytest.mark.parametrize("service", [CoverService.OPEN, CoverService.CLOSE])
 async def test_cover_rear_trunk_unknown_polling(
     hass: HomeAssistant,
     mock_vehicle_data: AsyncMock,
@@ -608,7 +608,7 @@ async def test_cover_rear_trunk_unknown_polling(
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: [TRUNK_ENTITY_ID]},
+            {TargetKey.ENTITY_ID: [TRUNK_ENTITY_ID]},
             blocking=True,
         )
     assert error.value.translation_key == "rear_trunk_state_unknown"
@@ -635,8 +635,8 @@ def mock_ble_vehicle() -> Generator[VehicleBluetooth]:
 @pytest.mark.parametrize(
     ("service", "closure_state", "expected"),
     [
-        (SERVICE_OPEN_COVER, ClosureState.OPEN, CoverState.OPEN),
-        (SERVICE_CLOSE_COVER, ClosureState.CLOSE, CoverState.CLOSED),
+        (CoverService.OPEN, ClosureState.OPEN, CoverState.OPEN),
+        (CoverService.CLOSE, ClosureState.CLOSE, CoverState.CLOSED),
     ],
 )
 @pytest.mark.parametrize(
@@ -665,7 +665,7 @@ async def test_cover_rear_trunk_directional(
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: [TRUNK_ENTITY_ID]},
+            {TargetKey.ENTITY_ID: [TRUNK_ENTITY_ID]},
             blocking=True,
         )
     closure.assert_called_once_with(rear_trunk=closure_state)
@@ -677,8 +677,8 @@ async def test_cover_rear_trunk_directional(
 @pytest.mark.parametrize(
     ("service", "command", "expected"),
     [
-        (SERVICE_OPEN_COVER, "open_rear_trunk", CoverState.OPEN),
-        (SERVICE_CLOSE_COVER, "close_rear_trunk", CoverState.CLOSED),
+        (CoverService.OPEN, "open_rear_trunk", CoverState.OPEN),
+        (CoverService.CLOSE, "close_rear_trunk", CoverState.CLOSED),
     ],
 )
 @pytest.mark.parametrize(
@@ -707,7 +707,7 @@ async def test_cover_rear_trunk_bluetooth(
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: [TRUNK_ENTITY_ID]},
+            {TargetKey.ENTITY_ID: [TRUNK_ENTITY_ID]},
             blocking=True,
         )
     call.assert_called_once_with()
@@ -720,9 +720,9 @@ async def test_cover_rear_trunk_bluetooth(
 @pytest.mark.parametrize(
     ("service", "command", "closure_state", "expected"),
     [
-        (SERVICE_OPEN_COVER, "open_rear_trunk", ClosureState.OPEN, CoverState.OPEN),
+        (CoverService.OPEN, "open_rear_trunk", ClosureState.OPEN, CoverState.OPEN),
         (
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             "close_rear_trunk",
             ClosureState.CLOSE,
             CoverState.CLOSED,
@@ -754,7 +754,7 @@ async def test_cover_rear_trunk_bluetooth_cloud_failover(
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: [TRUNK_ENTITY_ID]},
+            {TargetKey.ENTITY_ID: [TRUNK_ENTITY_ID]},
             blocking=True,
         )
     call.assert_called_once_with()

@@ -36,6 +36,7 @@ from .const import (
     LOGGER,
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
+    RELATIONS_SCAN_INTERVAL,
 )
 
 if TYPE_CHECKING:
@@ -127,6 +128,7 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
             LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_relations",
+            update_interval=RELATIONS_SCAN_INTERVAL,
         )
         self.client = client
         self.any_agreements = False
@@ -302,7 +304,7 @@ def epex_slots_cover_day(
 ) -> bool:
     """Return True when the slots tile the Brussels calendar day without gaps."""
     start, end = epex_window(day)
-    duration = timedelta(minutes=granularity.value)
+    duration = timedelta(minutes=granularity.minutes)
     day_slots = sorted(epex_slots_for_day(slots, day), key=lambda slot: slot.start)
     if not day_slots or day_slots[0].start != start or day_slots[-1].end != end:
         return False
@@ -353,7 +355,7 @@ class EngieBePeaksData:
     @property
     def peak_month(self) -> str | None:
         """Return the YYYY-MM month the displayed peak belongs to."""
-        if (source := self._source) is None:
+        if (source := self._source) is None or None in (source.year, source.month):
             return None
         return f"{source.year}-{source.month:02d}"
 
@@ -419,7 +421,12 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
         )
         self.client = client
         self.data = EngieBeEpexData(by_granularity=dict.fromkeys(EpexGranularity, ()))
-        self._listener_unsub: Callable[[], None] | None = None
+        self._listener_unsub: Callable[[], None] | None = async_track_utc_time_change(
+            hass,
+            self._async_quarter_hour_tick,
+            minute=(0, 15, 30, 45),
+            second=0,
+        )
 
     @callback
     def _async_quarter_hour_tick(self, _now: datetime) -> None:
@@ -433,16 +440,6 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
             self._listener_unsub()
             self._listener_unsub = None
         await super().async_shutdown()
-
-    @override
-    async def _async_setup(self) -> None:
-        """Start the quarter-hour listener timer."""
-        self._listener_unsub = async_track_utc_time_change(
-            self.hass,
-            self._async_quarter_hour_tick,
-            minute=(0, 15, 30, 45),
-            second=0,
-        )
 
     @override
     async def _async_update_data(self) -> EngieBeEpexData:

@@ -9,11 +9,11 @@ from kasa import Device, Module
 from kasa.smart.modules.temperaturecontrol import ThermostatState
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -150,7 +150,7 @@ class TPLinkClimateEntity(CoordinatedTPLinkModuleEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
         await self._thermostat_module.set_target_temperature(
-            float(kwargs[ATTR_TEMPERATURE])
+            float(kwargs[ClimateServiceArgument.TEMPERATURE])
         )
 
     @async_refresh_after

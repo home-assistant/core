@@ -1,7 +1,7 @@
 """Tests for the Radio Frequency integration setup."""
 
 import re
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -310,7 +310,7 @@ async def test_async_subscribe_receiver_success(
     now = dt_util.utcnow()
     freezer.move_to(now)
 
-    signal_callback = Mock()
+    signal_callback = Mock(return_value=True)
     unsubscribe = async_subscribe_receiver(hass, RECEIVER_ENTITY_ID, signal_callback)
 
     signal = RadioFrequencyReceivedSignal(
@@ -349,6 +349,90 @@ async def test_handle_received_signal_isolates_callback_errors(
     assert "Error in signal callback" in caplog.text
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
+@pytest.mark.parametrize(
+    ("callback_results", "expected_state"),
+    [
+        pytest.param([], STATE_UNKNOWN, id="no_subscribers"),
+        pytest.param([False], STATE_UNKNOWN, id="not_recognized"),
+        pytest.param([False, False], STATE_UNKNOWN, id="none_recognized"),
+        pytest.param(
+            [RuntimeError("boom")], STATE_UNKNOWN, id="raising_not_recognized"
+        ),
+        pytest.param([True], "2026-01-01T12:00:00.000+00:00", id="recognized"),
+        pytest.param(
+            [False, True, False],
+            "2026-01-01T12:00:00.000+00:00",
+            id="one_recognized",
+        ),
+        pytest.param(
+            [True, True], "2026-01-01T12:00:00.000+00:00", id="all_recognized"
+        ),
+        pytest.param(
+            [RuntimeError("boom"), True],
+            "2026-01-01T12:00:00.000+00:00",
+            id="raising_and_recognized",
+        ),
+    ],
+)
+async def test_handle_received_signal_state_when_recognized(
+    hass: HomeAssistant,
+    mock_rf_receiver_entity: MockRadioFrequencyReceiverEntity,
+    callback_results: list[bool | Exception],
+    expected_state: str,
+) -> None:
+    """Test the state is only updated when a subscriber recognizes the signal."""
+    callbacks = [Mock(side_effect=[result]) for result in callback_results]
+    for signal_callback in callbacks:
+        async_subscribe_receiver(hass, RECEIVER_ENTITY_ID, signal_callback)
+
+    signal = RadioFrequencyReceivedSignal(timings=[350, -1050, 350, -350])
+    mock_rf_receiver_entity._handle_received_signal(signal)
+
+    for signal_callback in callbacks:
+        signal_callback.assert_called_once_with(signal)
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == expected_state
+
+
+@patch("homeassistant.components.radio_frequency.entity._WARNED_NONE_CALLBACKS", set())
+async def test_handle_received_signal_none_return_deprecated(
+    hass: HomeAssistant,
+    mock_rf_receiver_entity: MockRadioFrequencyReceiverEntity,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test callbacks returning None count as not recognized and each warns once."""
+
+    def legacy_callback(signal: RadioFrequencyReceivedSignal) -> None:
+        """Return None like callbacks did before the bool return value."""
+
+    def other_legacy_callback(signal: RadioFrequencyReceivedSignal) -> None:
+        """Return None like callbacks did before the bool return value."""
+
+    for signal_callback in (legacy_callback, other_legacy_callback):
+        async_subscribe_receiver(
+            hass,
+            RECEIVER_ENTITY_ID,
+            signal_callback,  # type: ignore[arg-type]
+        )
+
+    signal = RadioFrequencyReceivedSignal(timings=[350, -1050, 350, -350])
+    mock_rf_receiver_entity._handle_received_signal(signal)
+    mock_rf_receiver_entity._handle_received_signal(signal)
+
+    assert (state := hass.states.get(RECEIVER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNKNOWN
+    for name in ("legacy_callback", "other_legacy_callback"):
+        assert (
+            caplog.text.count(
+                "Radio frequency signal callback "
+                f"{__name__}.test_handle_received_signal_none_return_deprecated"
+                f".<locals>.{name} returned None instead of a bool"
+            )
+            == 1
+        )
+
+
 async def test_handle_received_signal_unsubscribe_during_dispatch(
     hass: HomeAssistant,
     mock_rf_receiver_entity: MockRadioFrequencyReceiverEntity,
@@ -356,8 +440,9 @@ async def test_handle_received_signal_unsubscribe_during_dispatch(
     """Test a subscriber can unsubscribe itself during dispatch without error."""
     other_callback = Mock()
 
-    def unsubscribing_callback(signal: RadioFrequencyReceivedSignal) -> None:
+    def unsubscribing_callback(signal: RadioFrequencyReceivedSignal) -> bool:
         unsubscribe()
+        return True
 
     self_unsub_mock = Mock(side_effect=unsubscribing_callback)
     unsubscribe = async_subscribe_receiver(hass, RECEIVER_ENTITY_ID, self_unsub_mock)

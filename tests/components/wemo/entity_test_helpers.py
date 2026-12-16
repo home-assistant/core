@@ -13,14 +13,7 @@ import pywemo
 
 from homeassistant.components.homeassistant import DOMAIN as HA_DOMAIN
 from homeassistant.components.wemo.coordinator import async_get_coordinator
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -143,18 +136,23 @@ async def test_async_update_locked_multiple_callbacks(
 
 
 async def test_avaliable_after_update(
-    hass: HomeAssistant, pywemo_registry, pywemo_device, wemo_entity, domain
+    hass: HomeAssistant,
+    pywemo_registry,
+    pywemo_device,
+    wemo_entity,
+    domain,
+    turn_on_service: str,
 ) -> None:
     """Test the availability when an On call fails and after an update.
 
     This test expects that the pywemo_device Mock has been setup to raise an
-    ActionException when the SERVICE_TURN_ON method is called and that the
+    ActionException when the turn_on action is called and that the
     state will be On after the update.
     """
     await hass.services.async_call(
         domain,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        turn_on_service,
+        {TargetKey.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
 
@@ -165,12 +163,14 @@ async def test_avaliable_after_update(
     assert hass.states.get(wemo_entity.entity_id).state == STATE_ON
 
 
-async def test_turn_off_state(hass: HomeAssistant, wemo_entity, domain) -> None:
+async def test_turn_off_state(
+    hass: HomeAssistant, wemo_entity, domain, turn_off_service: str
+) -> None:
     """Test that the device state is updated after turning off."""
     await hass.services.async_call(
         domain,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: [wemo_entity.entity_id]},
+        turn_off_service,
+        {TargetKey.ENTITY_ID: [wemo_entity.entity_id]},
         blocking=True,
     )
     assert hass.states.get(wemo_entity.entity_id).state == STATE_OFF

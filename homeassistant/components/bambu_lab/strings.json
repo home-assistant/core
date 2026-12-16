@@ -26,6 +26,22 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "top_cover": {
+        "name": "Top cover"
+      }
+    },
+    "button": {
+      "pause_print": {
+        "name": "Pause print"
+      },
+      "resume_print": {
+        "name": "Resume print"
+      },
+      "stop_print": {
+        "name": "Stop print"
+      }
+    },
     "camera": {
       "chamber": {
         "name": "Camera"

@@ -8133,3 +8133,37 @@ async def test_async_unload_blocks_new_runs_during_stop(
 
     assert not script_obj.is_running
     assert script_id not in hass.data[script.DATA_SCRIPTS]
+
+
+async def test_validate_action_config_returns_validated_copy(
+    hass: HomeAssistant,
+) -> None:
+    """Test the validated nested blocks are in the result, not in the action given."""
+    condition = {"condition": "state", "entity_id": "light.kitchen", "state": "on"}
+    config = {
+        "choose": [
+            {
+                "conditions": [condition],
+                "sequence": [{"if": [condition], "then": [{"delay": 1}]}],
+            }
+        ],
+        "default": [{"delay": 1}],
+    }
+
+    validated = await script.async_validate_action_config(hass, config)
+
+    validated_condition = {**condition, "entity_id": ["light.kitchen"]}
+    assert validated == {
+        "choose": [
+            {
+                "conditions": [validated_condition],
+                "sequence": [{"if": [validated_condition], "then": [{"delay": 1}]}],
+            }
+        ],
+        "default": [{"delay": 1}],
+    }
+    assert list(validated) == ["choose", "default"]
+    assert config["choose"][0]["conditions"] == [condition]
+    assert config["choose"][0]["sequence"] == [
+        {"if": [condition], "then": [{"delay": 1}]}
+    ]

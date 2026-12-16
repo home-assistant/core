@@ -97,6 +97,9 @@
       "timer": {
         "name": "[%key:component::led_infrared::entity::event::received_command::state_attributes::event_type::state::timer%]"
       },
+      "timer_10h": {
+        "name": "[%key:component::led_infrared::entity::event::received_command::state_attributes::event_type::state::timer_10h%]"
+      },
       "timer_2h": {
         "name": "[%key:component::led_infrared::entity::event::received_command::state_attributes::event_type::state::timer_2h%]"
       },
@@ -204,6 +207,7 @@
               "speed_up": "Speed up",
               "strobe": "[%key:component::led_infrared::entity::light::light::state_attributes::effect::state::strobe%]",
               "timer": "Timer",
+              "timer_10h": "Timer 10h",
               "timer_2h": "Timer 2h",
               "timer_4h": "Timer 4h",
               "timer_6h": "Timer 6h",
@@ -297,7 +301,8 @@
         "generic_21_key": "21-key remote control",
         "generic_24_key": "24-key remote control",
         "generic_40_key": "40-key remote control",
-        "generic_44_key": "44-key remote control"
+        "generic_44_key": "44-key remote control",
+        "generic_6_key": "6-key remote control"
       }
     }
   }

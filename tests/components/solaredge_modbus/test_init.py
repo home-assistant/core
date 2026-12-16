@@ -18,6 +18,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from solaredged import InverterStatus, SolarEdge, SolarEdgeConnectionError
 
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectService,
@@ -37,7 +38,6 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchServi
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .conftest import (
@@ -1417,7 +1417,9 @@ async def test_setup_error_when_link_settings_are_in_use(
     """Another integration holding the device on other line settings is fatal."""
     with patch(
         "homeassistant.components.solaredge_modbus.async_get_unit",
-        side_effect=HomeAssistantError("already in use with different link settings"),
+        side_effect=ModbusDeviceInUseError(
+            "already in use with different link settings"
+        ),
     ):
         await _setup(hass, mock_config_entry)
 

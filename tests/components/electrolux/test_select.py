@@ -9,11 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
+    SelectService,
+    SelectServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -121,7 +121,7 @@ async def test_select_dryer_program(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -184,7 +184,7 @@ async def test_select_oven_program(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -239,7 +239,7 @@ async def test_select_structured_oven_program(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -307,7 +307,7 @@ async def test_select_hob(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -364,7 +364,7 @@ async def test_select_hood(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -395,8 +395,8 @@ async def command_test(
 
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: entity_id} | data,
+        SelectService.SELECT_OPTION,
+        {TargetKey.ENTITY_ID: entity_id} | data,
         blocking=True,
     )
     assert appliances.send_command.mock_calls == [

@@ -13,6 +13,7 @@ from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 USER_INPUT = {CONF_HOST: "1.1.1.1", CONF_PORT: 502}
@@ -156,6 +157,8 @@ async def test_reconfigure_flow(
     [
         pytest.param(StiebelEltronModbusError, "cannot_connect", id="cannot_connect"),
         pytest.param(Exception, "unknown", id="unknown"),
+        # Only the dedicated error stands for a host and port already held
+        pytest.param(HomeAssistantError, "unknown", id="unrelated_error"),
     ],
 )
 async def test_reconfigure_flow_errors(
@@ -291,6 +294,8 @@ async def test_dhcp_discovery_already_configured(
     [
         pytest.param(StiebelEltronModbusError, "cannot_connect", id="cannot_connect"),
         pytest.param(Exception, "unknown", id="unknown"),
+        # Only the dedicated error stands for a host and port already held
+        pytest.param(HomeAssistantError, "unknown", id="unrelated_error"),
     ],
 )
 async def test_dhcp_discovery_errors(

@@ -1,5 +1,6 @@
 """Tests for the setup of the Bambu Lab integration."""
 
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 from aiobambulab import (
@@ -19,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
-from .const import ACCESS_CODE, HOST, SERIAL_NUMBER
+from .const import ACCESS_CODE, AMS_HT_SERIAL, AMS_SERIAL, HOST, SERIAL_NUMBER
 
 
 async def test_load_unload_entry(
@@ -114,3 +115,40 @@ async def test_device(
     )
     assert device is not None
     assert device == snapshot
+
+
+@pytest.mark.usefixtures("mock_ams")
+@pytest.mark.parametrize("serial", [AMS_SERIAL, AMS_HT_SERIAL])
+async def test_ams_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+    serial: str,
+) -> None:
+    """Test each AMS is a device connected through the printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, serial), mock_config_entry.entry_id
+    )
+    assert device == snapshot
+
+
+async def test_ams_without_serial(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test an AMS the printer gives no serial number for still gets a device."""
+    mock_ams.info = replace(mock_ams.info, ams=())
+
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{mock_ams.serial}_ams_128"), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "HT-A"
+    assert device.serial_number is None

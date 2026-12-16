@@ -23,11 +23,9 @@ from cached_ipaddress import cached_ip_addresses
 from homeassistant import config_entries
 from homeassistant.components import network
 from homeassistant.components.device_tracker import (
-    ATTR_HOST_NAME,
-    ATTR_IP,
-    ATTR_MAC,
     CONNECTED_DEVICE_REGISTERED,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
+    ConnectedDeviceData,
     DeviceTrackerEntityStateAttribute,
     ScannerEntityStateAttribute,
     SourceType,
@@ -400,16 +398,9 @@ class DeviceTrackerRegisteredWatcher(WatcherBase):
         )
 
     @callback
-    def _async_process_device_data(self, data: dict[str, str | None]) -> None:
+    def _async_process_device_data(self, data: ConnectedDeviceData) -> None:
         """Process a device tracker state."""
-        ip_address = data[ATTR_IP]
-        hostname = data[ATTR_HOST_NAME] or ""
-        mac_address = data[ATTR_MAC]
-
-        if ip_address is None or mac_address is None:
-            return
-
-        self.async_process_client(ip_address, hostname, mac_address)
+        self.async_process_client(data.ip, data.host_name or "", data.mac)
 
 
 class DHCPWatcher(WatcherBase):

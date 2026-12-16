@@ -3,20 +3,29 @@
 from typing import Any, override
 import uuid
 
+import probatio
+
 from homeassistant.components.scene import (
     DOMAIN as SCENE_DOMAIN,
     PLATFORM_SCHEMA as SCENE_PLATFORM_SCHEMA,
     SceneService,
 )
 from homeassistant.config import SCENE_CONFIG_PATH
-from homeassistant.const import CONF_ID
+from homeassistant.const import CONF_ID, CONF_PLATFORM
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import ACTION_DELETE
 from .view import EditIdBasedConfigView
 
-PLATFORM_SCHEMA = SCENE_PLATFORM_SCHEMA
+# The platform schema wraps anything without a platform key in a platform
+# config, so it also accepts a platform config and a list of scenes.
+SCENE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {probatio.Forbidden(CONF_PLATFORM): object}, extra=probatio.ALLOW_EXTRA
+    ),
+    SCENE_PLATFORM_SCHEMA,
+)
 
 
 @callback
@@ -46,7 +55,7 @@ def async_setup(hass: HomeAssistant) -> bool:
             "config",
             SCENE_CONFIG_PATH,
             cv.string,
-            data_schema=PLATFORM_SCHEMA,
+            data_schema=SCENE_SCHEMA,
             post_write_hook=hook,
         )
     )
