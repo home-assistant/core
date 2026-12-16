@@ -2040,135 +2040,28 @@ async def test_suggested_area(
     assert device.area_id is not None
 
 
-@pytest.mark.parametrize(
-    ("scenario", "pending_keys", "edits", "initial_area", "expected_area", "entity_id"),
-    [
-        pytest.param(
-            "new",
-            {"location": "Front Yard"},
-            (),
-            "front_yard",
-            "front_yard",
-            "switch.front_yard_christmas_lights",
-            id="location-at-add",
-        ),
-        pytest.param(
-            "new",
-            {},
-            (),
-            None,
-            "front_yard",
-            "switch.front_yard_christmas_lights",
-            id="location-at-ready",
-        ),
-        pytest.param(
-            "new",
-            {},
-            ({"area_id": "kitchen"},),
-            None,
-            "kitchen",
-            "switch.kitchen_christmas_lights",
-            id="manual-area",
-        ),
-        pytest.param(
-            "new",
-            {},
-            ({"area_id": "kitchen"}, {"area_id": None}),
-            None,
-            None,
-            "switch.christmas_lights",
-            id="cleared-area",
-        ),
-        pytest.param(
-            "new",
-            {},
-            ({"name_by_user": "Garden Lights"},),
-            None,
-            "front_yard",
-            "switch.front_yard_garden_lights",
-            id="renamed",
-        ),
-        pytest.param(
-            "reload",
-            {},
-            (),
-            None,
-            "front_yard",
-            "switch.front_yard_christmas_lights",
-            id="reload-during-interview",
-        ),
-        pytest.param(
-            "reload",
-            {},
-            ({"area_id": "kitchen"},),
-            None,
-            "kitchen",
-            "switch.kitchen_christmas_lights",
-            id="reload-assigned",
-        ),
-        pytest.param(
-            "reload",
-            {},
-            ({"area_id": "kitchen"}, {"area_id": None}),
-            None,
-            None,
-            "switch.christmas_lights",
-            id="reload-cleared",
-        ),
-        pytest.param(
-            "restore",
-            {},
-            (),
-            None,
-            None,
-            "switch.front_yard_christmas_lights",
-            id="restore-cleared",
-        ),
-        pytest.param(
-            "re-add",
-            {},
-            ({"area_id": "kitchen"}, {"area_id": None}),
-            None,
-            None,
-            "switch.christmas_lights",
-            id="clear-exclude-before-ready",
-        ),
-    ],
-)
-async def test_suggested_area_on_reinclusion(
-    hass: HomeAssistant,
-    area_registry: ar.AreaRegistry,
-    device_registry: dr.DeviceRegistry,
-    client: MagicMock,
-    hank_binary_switch_state: NodeDataType,
-    scenario: str,
-    pending_keys: dict[str, Any],
-    edits: tuple[dict[str, Any], ...],
-    initial_area: str | None,
-    expected_area: str | None,
-    entity_id: str,
-) -> None:
-    """Re-include a switch whose location may arrive only after the interview."""
-    driver = client.driver
+@pytest.fixture
+async def included_switch(
+    hass: HomeAssistant, client: MagicMock, hank_binary_switch_state: NodeDataType
+) -> tuple[MockConfigEntry, NodeDataType]:
+    """Start with an included switch whose location is known."""
     state = deepcopy(hank_binary_switch_state)
     state["name"] = "Christmas Lights"
     state["location"] = "Front Yard"
-    driver.controller.nodes[state["nodeId"]] = Node(client, state)
+    client.driver.controller.nodes[state["nodeId"]] = Node(client, state)
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get("switch.front_yard_christmas_lights")
-    if scenario == "restore":
-        original = device_registry.async_get_device_by_identifier(
-            get_device_id(driver, driver.controller.nodes[state["nodeId"]]),
-            entry.entry_id,
-        )
-        assert original and original.area_id == "front_yard"
-        device_registry.async_update_device(original.id, area_id=None)
-        await hass.async_block_till_done()
+    return entry, state
 
-    driver.receive_event(
+
+async def _exclude_switch(
+    hass: HomeAssistant, client: MagicMock, state: NodeDataType
+) -> None:
+    """Exclude the switch before including it again."""
+    client.driver.receive_event(
         Event(
             "node removed",
             {
@@ -2182,17 +2075,34 @@ async def test_suggested_area_on_reinclusion(
     await hass.async_block_till_done()
     assert not hass.states.get("switch.front_yard_christmas_lights")
 
-    if scenario == "restore":
-        assert device_registry.async_get(original.id) is None
-        node_id = state["nodeId"]
-    else:
-        node_id = state["nodeId"] + 1
-    state["nodeId"] = state["endpoints"][0]["nodeId"] = node_id
+
+@pytest.fixture
+async def excluded_switch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    included_switch: tuple[MockConfigEntry, NodeDataType],
+) -> tuple[MockConfigEntry, NodeDataType]:
+    """Re-include the switch with a new node ID."""
+    entry, state = included_switch
+    await _exclude_switch(hass, client, state)
+    state["nodeId"] = state["endpoints"][0]["nodeId"] = state["nodeId"] + 1
+    return entry, state
+
+
+async def _start_interview(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    state: NodeDataType,
+    **pending_keys: Any,
+) -> dr.DeviceEntry:
+    """Register a switch before its values and location are available."""
     pending = deepcopy(dict(state))
     pending["ready"] = False
     pending["values"] = []
     del pending["location"]
     pending.update(pending_keys)
+    driver = client.driver
     driver.receive_event(
         Event(
             "node added",
@@ -2205,76 +2115,472 @@ async def test_suggested_area_on_reinclusion(
         )
     )
     await hass.async_block_till_done()
-    node = driver.controller.nodes[node_id]
-    device = device_registry.async_get_device_by_identifier(
+    node = driver.controller.nodes[state["nodeId"]]
+    assert not node.ready
+    device = dr.async_get(hass).async_get_device_by_identifier(
         get_device_id(driver, node), entry.entry_id
     )
-    assert device
-    assert device.area_id == initial_area
-    if scenario == "restore":
-        assert device.id == original.id
-    area_registry.async_create("Kitchen")
-    for edit in edits:
-        device_registry.async_update_device(device.id, **edit)
+    assert device is not None
+    return device
 
-    if scenario == "re-add":
-        await hass.async_block_till_done()
-        assert not node.ready
-        assert "inclusion_areas" not in entry.data
-        driver.receive_event(
-            Event(
-                "node removed",
-                {
-                    "source": "controller",
-                    "event": "node removed",
-                    "node": pending,
-                    "reason": 0,
-                },
-            )
-        )
-        await hass.async_block_till_done()
-        assert device_registry.async_get(device.id) is None
-        driver.receive_event(
-            Event(
-                "node added",
-                {
-                    "source": "controller",
-                    "event": "node added",
-                    "node": deepcopy(pending),
-                    "result": {},
-                },
-            )
-        )
-        await hass.async_block_till_done()
-        node = driver.controller.nodes[node_id]
-        assert not node.ready
-        restored = device_registry.async_get_device_by_identifier(
-            get_device_id(driver, node), entry.entry_id
-        )
-        assert restored and restored.id == device.id
-        assert restored.area_id is None
 
-    if scenario == "reload":
-        await hass.async_block_till_done()
-        await hass.config_entries.async_reload(entry.entry_id)
-        await hass.async_block_till_done()
-        assert entry.state is ConfigEntryState.LOADED
-        assert not node.ready
-        assert device_registry.async_get(device.id)
-
-    driver.receive_event(
+async def _finish_interview(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    state: NodeDataType,
+    device_id: str,
+    expected_area: str | None,
+    entity_id: str,
+) -> None:
+    """Complete the interview and check the area and discovered entity."""
+    node_id = state["nodeId"]
+    client.driver.receive_event(
         Event(
             "ready",
             {"source": "node", "event": "ready", "nodeId": node_id, "nodeState": state},
         )
     )
     await hass.async_block_till_done()
-    assert node.location == "Front Yard"
-    updated = device_registry.async_get(device.id)
-    assert updated
+    assert client.driver.controller.nodes[node_id].location == "Front Yard"
+    updated = dr.async_get(hass).async_get(device_id)
+    assert updated is not None
     assert updated.area_id == expected_area
     assert "inclusion_areas" not in entry.data
     assert hass.states.get(entity_id)
+
+
+@pytest.mark.parametrize(
+    ("pending_keys", "edits", "initial_area", "expected_area", "entity_id"),
+    [
+        pytest.param(
+            {"location": "Front Yard"},
+            (),
+            "front_yard",
+            "front_yard",
+            "switch.front_yard_christmas_lights",
+            id="location-at-add",
+        ),
+        pytest.param(
+            {},
+            (),
+            None,
+            "front_yard",
+            "switch.front_yard_christmas_lights",
+            id="location-at-ready",
+        ),
+        pytest.param(
+            {},
+            ({"area_id": "kitchen"},),
+            None,
+            "kitchen",
+            "switch.kitchen_christmas_lights",
+            id="manual-area",
+        ),
+        pytest.param(
+            {},
+            ({"area_id": "kitchen"}, {"area_id": None}),
+            None,
+            None,
+            "switch.christmas_lights",
+            id="cleared-area",
+        ),
+        pytest.param(
+            {},
+            ({"name_by_user": "Garden Lights"},),
+            None,
+            "front_yard",
+            "switch.front_yard_garden_lights",
+            id="renamed",
+        ),
+    ],
+)
+async def test_suggested_area_on_reinclusion(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+    pending_keys: dict[str, Any],
+    edits: tuple[dict[str, Any], ...],
+    initial_area: str | None,
+    expected_area: str | None,
+    entity_id: str,
+) -> None:
+    """Use the interview location unless the user edited the area."""
+    entry, state = excluded_switch
+    device = await _start_interview(hass, client, entry, state, **pending_keys)
+    assert device.area_id == initial_area
+    area_registry.async_create("Kitchen")
+    for edit in edits:
+        device_registry.async_update_device(device.id, **edit)
+    await _finish_interview(
+        hass, client, entry, state, device.id, expected_area, entity_id
+    )
+
+
+_AREA_EDIT_CASES = [
+    pytest.param(
+        (), "front_yard", "switch.front_yard_christmas_lights", id="untouched"
+    ),
+    pytest.param(
+        ("kitchen",), "kitchen", "switch.kitchen_christmas_lights", id="assigned"
+    ),
+    pytest.param(("kitchen", None), None, "switch.christmas_lights", id="cleared"),
+]
+
+
+@pytest.mark.parametrize(("area_edits", "expected_area", "entity_id"), _AREA_EDIT_CASES)
+async def test_area_after_interview_reload(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+    area_edits: tuple[str | None, ...],
+    expected_area: str | None,
+    entity_id: str,
+) -> None:
+    """Keep the user's area choice across a reload during the interview."""
+    entry, state = excluded_switch
+    device = await _start_interview(hass, client, entry, state)
+    assert device.area_id is None
+    area_registry.async_create("Kitchen")
+    for area_id in area_edits:
+        device_registry.async_update_device(device.id, area_id=area_id)
+    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert not client.driver.controller.nodes[state["nodeId"]].ready
+    assert device_registry.async_get(device.id)
+    await _finish_interview(
+        hass, client, entry, state, device.id, expected_area, entity_id
+    )
+
+
+@pytest.mark.parametrize(("area_edits", "expected_area", "entity_id"), _AREA_EDIT_CASES)
+async def test_area_edits_while_disabled(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+    area_edits: tuple[str | None, ...],
+    expected_area: str | None,
+    entity_id: str,
+) -> None:
+    """Respect edits made after the controller has unloaded."""
+    entry, state = excluded_switch
+    device = await _start_interview(hass, client, entry, state)
+    assert entry.data["inclusion_areas"][device.id] == "pending"
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    area_registry.async_create("Kitchen")
+    for area_id in area_edits:
+        device_registry.async_update_device(device.id, area_id=area_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    await _finish_interview(
+        hass, client, entry, state, device.id, expected_area, entity_id
+    )
+
+
+async def test_disabled_area_edit_only_affects_own_entry(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+) -> None:
+    """An edit on another network must not cancel the ongoing interview."""
+    entry, state = excluded_switch
+    device = await _start_interview(hass, client, entry, state)
+    other = MockConfigEntry(domain=DOMAIN, disabled_by=ConfigEntryDisabler.USER)
+    other.add_to_hass(hass)
+    second = device_registry.async_get_or_create(
+        config_entry_id=other.entry_id, identifiers={(DOMAIN, "other-2")}
+    )
+    hass.config_entries.async_update_entry(
+        other, data={"inclusion_areas": {second.id: "pending"}}
+    )
+    kitchen = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(second.id, area_id=kitchen.id)
+    device_registry.async_update_device(second.id, area_id=None)
+    await hass.async_block_till_done()
+    assert "inclusion_areas" not in other.data
+    await _finish_interview(
+        hass,
+        client,
+        entry,
+        state,
+        device.id,
+        "front_yard",
+        "switch.front_yard_christmas_lights",
+    )
+
+
+def _restore_pending_switch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    hank_binary_switch_state: NodeDataType,
+    disabled_by: ConfigEntryDisabler | None,
+) -> tuple[MockConfigEntry, str]:
+    """Restore a pending registry device whose interview finished while offline."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, disabled_by=disabled_by, data={"url": "ws://test.org"}
+    )
+    entry.add_to_hass(hass)
+    state = deepcopy(hank_binary_switch_state)
+    state["location"] = "Front Yard"
+    node = Node(client, state)
+    client.driver.controller.nodes[node.node_id] = node
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={get_device_id(client.driver, node)}
+    )
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "inclusion_areas": {device.id: "pending"}}
+    )
+    return entry, device.id
+
+
+async def test_pending_area_at_startup(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    hank_binary_switch_state: NodeDataType,
+) -> None:
+    """Normal startup retains eligibility for an unfinished interview."""
+    entry, device_id = _restore_pending_switch(
+        hass, client, device_registry, hank_binary_switch_state, None
+    )
+    with patch.object(hass, "state", CoreState.starting):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    updated = device_registry.async_get(device_id)
+    assert updated is not None
+    assert updated.area_id == "front_yard"
+    assert "inclusion_areas" not in entry.data
+
+
+@pytest.mark.parametrize(
+    "area_edits",
+    [pytest.param((), id="untouched"), pytest.param(("kitchen", None), id="cleared")],
+)
+async def test_pending_area_at_late_setup(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+    hank_binary_switch_state: NodeDataType,
+    area_edits: tuple[str | None, ...],
+) -> None:
+    """An untouched pending device is indistinguishable from a cleared one."""
+    entry, device_id = _restore_pending_switch(
+        hass,
+        client,
+        device_registry,
+        hank_binary_switch_state,
+        ConfigEntryDisabler.USER,
+    )
+    area_registry.async_create("Kitchen")
+    for area_id in area_edits:
+        device_registry.async_update_device(device_id, area_id=area_id)
+    await hass.async_block_till_done()
+    assert DOMAIN not in hass.config.components
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    updated = device_registry.async_get(device_id)
+    assert updated is not None
+    assert updated.area_id is None
+    assert "inclusion_areas" not in entry.data
+
+
+@pytest.mark.usefixtures("client")
+async def test_late_setup_reconciles_areas_once_per_entry(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> None:
+    """Reconcile mixed pending devices and placeholders in one entry update."""
+    entry = MockConfigEntry(domain=DOMAIN, disabled_by=ConfigEntryDisabler.USER)
+    entry.add_to_hass(hass)
+    pending, other, placeholder, cleared = (
+        device_registry.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, identifier)}
+        )
+        for identifier in ("1-2", "1-3", "provision_test", "provision_other")
+    )
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            "url": "ws://test.org",
+            "inclusion_areas": {
+                pending.id: "pending",
+                other.id: "pending",
+                cleared.id: "cleared",
+            },
+        },
+    )
+    active = MockConfigEntry(domain=DOMAIN, data={"url": "ws://other.org"})
+    active.add_to_hass(hass)
+    listener = AsyncMock()
+    unsub = entry.add_update_listener(listener)
+    try:
+        assert await hass.config_entries.async_setup(active.entry_id)
+        await hass.async_block_till_done()
+    finally:
+        unsub()
+    assert entry.data == {
+        "url": "ws://test.org",
+        "inclusion_areas": {placeholder.id: "cleared", cleared.id: "cleared"},
+    }
+    listener.assert_awaited_once_with(hass, entry)
+
+
+async def _include_smart_start_switch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    entry: MockConfigEntry,
+    state: NodeDataType,
+    provisioning: ProvisioningEntry,
+    expected_area: str | None,
+    entity_id: str,
+) -> None:
+    """Include the provisioned switch and check its area after the interview."""
+    state = deepcopy(state)
+    state["location"] = "Front Yard"
+    with patch(
+        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry",
+        return_value=provisioning,
+    ):
+        included = await _start_interview(hass, client, entry, state)
+    assert provisioning.additional_properties
+    assert included.id == provisioning.additional_properties["device_id"]
+    await _finish_interview(
+        hass, client, entry, state, included.id, expected_area, entity_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("area_edits", "expected_area", "entity_id"),
+    [
+        pytest.param((), None, "switch.porch_light", id="untouched"),
+        pytest.param(("kitchen", None), None, "switch.porch_light", id="cleared"),
+        pytest.param(
+            ("kitchen",), "kitchen", "switch.kitchen_porch_light", id="assigned"
+        ),
+    ],
+)
+async def test_smart_start_area_at_late_setup(
+    hass: HomeAssistant,
+    client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    area_registry: ar.AreaRegistry,
+    hank_binary_switch_state: NodeDataType,
+    area_edits: tuple[str | None, ...],
+    expected_area: str | None,
+    entity_id: str,
+) -> None:
+    """Protect a SmartStart placeholder that predates area monitoring."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        disabled_by=ConfigEntryDisabler.USER,
+        data={"url": "ws://test.org"},
+    )
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "provision_test")}
+    )
+    device_registry.async_update_device(device.id, name_by_user="Porch Light")
+    area_registry.async_create("Kitchen")
+    for area_id in area_edits:
+        device_registry.async_update_device(device.id, area_id=area_id)
+    await hass.async_block_till_done()
+    assert DOMAIN not in hass.config.components
+    provisioning = ProvisioningEntry.from_dict(
+        {
+            "dsk": "test",
+            "securityClasses": [SecurityClass.S2_UNAUTHENTICATED],
+            "device_id": device.id,
+        }
+    )
+    with patch(
+        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
+        return_value=[provisioning],
+    ):
+        assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+        await hass.async_block_till_done()
+
+    await _include_smart_start_switch(
+        hass,
+        client,
+        entry,
+        hank_binary_switch_state,
+        provisioning,
+        expected_area,
+        entity_id,
+    )
+
+
+async def test_restored_switch_keeps_cleared_area(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    included_switch: tuple[MockConfigEntry, NodeDataType],
+) -> None:
+    """Restoring an excluded switch must not reset its cleared area."""
+    entry, state = included_switch
+    driver = client.driver
+    original = device_registry.async_get_device_by_identifier(
+        get_device_id(driver, driver.controller.nodes[state["nodeId"]]), entry.entry_id
+    )
+    assert original is not None and original.area_id == "front_yard"
+    device_registry.async_update_device(original.id, area_id=None)
+    await hass.async_block_till_done()
+    await _exclude_switch(hass, client, state)
+    assert device_registry.async_get(original.id) is None
+    device = await _start_interview(hass, client, entry, state)
+    assert device.id == original.id
+    assert device.area_id is None
+    await _finish_interview(
+        hass,
+        client,
+        entry,
+        state,
+        device.id,
+        None,
+        "switch.front_yard_christmas_lights",
+    )
+
+
+async def test_exclusion_during_interview_keeps_cleared_area(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    excluded_switch: tuple[MockConfigEntry, NodeDataType],
+) -> None:
+    """Re-adding an unready switch must not restore a canceled assignment."""
+    entry, state = excluded_switch
+    device = await _start_interview(hass, client, entry, state)
+    kitchen = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(device.id, area_id=kitchen.id)
+    device_registry.async_update_device(device.id, area_id=None)
+    await hass.async_block_till_done()
+    assert "inclusion_areas" not in entry.data
+    await _exclude_switch(hass, client, state)
+    assert device_registry.async_get(device.id) is None
+    restored = await _start_interview(hass, client, entry, state)
+    assert restored.id == device.id
+    assert restored.area_id is None
+    await _finish_interview(
+        hass, client, entry, state, device.id, None, "switch.christmas_lights"
+    )
 
 
 @pytest.mark.parametrize(
@@ -2354,45 +2660,15 @@ async def test_smart_start_late_area(
     assert device_registry.async_get(device.id)
     assert integration.data.get("inclusion_areas", {}).get(device.id) == area_state
 
-    state = deepcopy(hank_binary_switch_state)
-    pending = deepcopy(state)
-    pending["ready"] = False
-    pending["values"] = []
-    with patch(
-        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry",
-        return_value=provisioning,
-    ):
-        client.driver.receive_event(
-            Event(
-                "node added",
-                {
-                    "source": "controller",
-                    "event": "node added",
-                    "node": pending,
-                    "result": {},
-                },
-            )
-        )
-        await hass.async_block_till_done()
-
-    state["location"] = "Front Yard"
-    client.driver.receive_event(
-        Event(
-            "ready",
-            {
-                "source": "node",
-                "event": "ready",
-                "nodeId": state["nodeId"],
-                "nodeState": state,
-            },
-        )
+    await _include_smart_start_switch(
+        hass,
+        client,
+        integration,
+        hank_binary_switch_state,
+        provisioning,
+        expected_area,
+        entity_id,
     )
-    await hass.async_block_till_done()
-    updated = device_registry.async_get(device.id)
-    assert updated
-    assert updated.area_id == expected_area
-    assert hass.states.get(entity_id)
-    assert "inclusion_areas" not in integration.data
 
 
 async def test_node_removed(
