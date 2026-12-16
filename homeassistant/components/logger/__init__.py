@@ -1,6 +1,6 @@
 """Support for setting the level of logging for components."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 import logging
 import re
@@ -90,33 +90,37 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the logger component."""
 
     settings = LoggerSettings(hass, config)
+    logger_config = config.get(DOMAIN, {})
+    log_filter_config: dict[str, dict[str, Any]] = logger_config.get(LOGGER_FILTERS, {})
+
+    log_filters = {
+        key: _create_log_filter(value[LOGGER_FILTER_PATTERNS])
+        for key, value in log_filter_config.items()
+    }
+    child_filters = {
+        key: log_filters[key]
+        for key, value in log_filter_config.items()
+        if value[LOGGER_FILTER_INCLUDE_CHILDREN]
+    }
 
     domain_config = hass.data[DATA_LOGGER] = LoggerDomainConfig({}, settings)
-    child_filters: dict[str, LogFilter] = {}
     logger_class = _get_logger_class(domain_config.overrides, child_filters)
     logging.setLoggerClass(logger_class)
+
+    for key, log_filter in log_filters.items():
+        logging.getLogger(key).addFilter(log_filter)
+    for key, log_filter in child_filters.items():
+        _add_filter_to_existing_children(logger_class, key, log_filter)
+
     websocket_api.async_load_websocket_api(hass)
 
     await settings.async_load()
 
-    # Set default log severity and filter
-    logger_config = config.get(DOMAIN, {})
     _async_check_renamed_loggers(hass, logger_config)
 
     if LOGGER_DEFAULT in logger_config:
         set_default_log_level(hass, logger_config[LOGGER_DEFAULT])
 
-    if LOGGER_FILTERS in logger_config:
-        log_filters: dict[str, dict[str, Any]] = logger_config[LOGGER_FILTERS]
-        for key, value in log_filters.items():
-            log_filter = _create_log_filter(value[LOGGER_FILTER_PATTERNS])
-            logging.getLogger(key).addFilter(log_filter)
-            if value[LOGGER_FILTER_INCLUDE_CHILDREN]:
-                child_filters[key] = log_filter
-                _add_filter_to_existing_children(logger_class, key, log_filter)
-
-    # Combine log levels configured in configuration.yaml
-    # with log levels set by frontend
     combined_logs = await settings.async_get_levels(hass)
     set_log_levels(hass, combined_logs)
 
@@ -198,7 +202,7 @@ def _add_filter_to_existing_children(
 
 
 def _get_logger_class(
-    hass_overrides: dict[str, int], child_filters: dict[str, LogFilter]
+    hass_overrides: dict[str, int], child_filters: Mapping[str, LogFilter]
 ) -> type[logging.Logger]:
     """Create a logger subclass.
 
