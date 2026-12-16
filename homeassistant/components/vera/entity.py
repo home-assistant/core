@@ -5,12 +5,7 @@ from typing import Any, override
 
 import pyvera as veraApi
 
-from homeassistant.const import (
-    ATTR_ARMED,
-    ATTR_BATTERY_LEVEL,
-    ATTR_LAST_TRIP_TIME,
-    ATTR_TRIPPED,
-)
+from homeassistant.const import ATTR_ARMED, ATTR_LAST_TRIP_TIME, ATTR_TRIPPED
 from homeassistant.helpers.entity import Entity
 from homeassistant.util.dt import utc_from_timestamp
 
@@ -74,7 +69,7 @@ class VeraEntity[_DeviceTypeT: veraApi.VeraDevice](Entity):
         attr = {}
 
         if self.vera_device.has_battery:
-            attr[ATTR_BATTERY_LEVEL] = self.vera_device.battery_level
+            attr["battery_level"] = self.vera_device.battery_level
 
         if self.vera_device.is_armable:
             armed = self.vera_device.is_armed
