@@ -1,6 +1,5 @@
 """Tests for TTS media source."""
 
-import asyncio
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from homeassistant.setup import async_setup_component
 from .common import (
     DEFAULT_LANG,
     MockResultStream,
+    MockSlowTTSEntity,
     MockTTSEntity,
     MockTTSProvider,
     mock_config_entry_setup,
@@ -34,24 +34,6 @@ class MSEntity(MockTTSEntity):
     """Test speech API entity."""
 
     get_tts_audio = MagicMock(return_value=("mp3", b""))
-
-
-class SlowMSEntity(MockTTSEntity):
-    """Test speech API entity that waits before returning audio."""
-
-    def __init__(self, lang: str) -> None:
-        """Initialize entity."""
-        super().__init__(lang)
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def async_get_tts_audio(
-        self, message: str, language: str, options: dict[str, Any]
-    ) -> TtsAudioType:
-        """Return audio once released."""
-        self.started.set()
-        await self.release.wait()
-        return ("mp3", b"slow audio")
 
 
 class FailingMSEntity(MockTTSEntity):
@@ -457,7 +439,7 @@ async def test_resolving_pregenerate(
     expected_files: int,
 ) -> None:
     """Test resolving waits until the audio has been fully generated."""
-    entity = SlowMSEntity(DEFAULT_LANG)
+    entity = MockSlowTTSEntity(DEFAULT_LANG)
     await mock_config_entry_setup(hass, entity)
 
     media_id = (

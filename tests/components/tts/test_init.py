@@ -58,6 +58,7 @@ from .common import (
     MOCK_DATA,
     TEST_DOMAIN,
     MockResultStream,
+    MockSlowTTSEntity,
     MockTTS,
     MockTTSEntity,
     MockTTSProvider,
@@ -1696,30 +1697,12 @@ async def test_web_get_url_missing_data(
     assert req.status == HTTPStatus.BAD_REQUEST
 
 
-class MockEntitySlow(MockTTSEntity):
-    """Mock entity that waits before returning audio."""
-
-    def __init__(self, lang: str) -> None:
-        """Initialize entity."""
-        super().__init__(lang)
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def async_get_tts_audio(
-        self, message: str, language: str, options: dict[str, Any]
-    ) -> tts.TtsAudioType:
-        """Return audio once released."""
-        self.started.set()
-        await self.release.wait()
-        return ("mp3", b"slow audio")
-
-
 async def test_web_get_url_pregenerate(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
 ) -> None:
     """Test /api/tts_get_url waits for pregeneration before returning the URL."""
-    entity = MockEntitySlow(DEFAULT_LANG)
+    entity = MockSlowTTSEntity(DEFAULT_LANG)
     await mock_config_entry_setup(hass, entity)
     client = await hass_client()
 
