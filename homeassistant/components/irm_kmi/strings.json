@@ -152,6 +152,19 @@
       "message": "The rain radar image could not be downloaded."
     }
   },
+  "issues": {
+    "out_of_be_lux": {
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "description": "This integration can only get data for locations in Belgium and Luxembourg. Since September 2026, IRM KMI no longer provides data for the Netherlands. Submit to remove this configuration entry.",
+            "title": "{location} is not in Belgium or Luxembourg"
+          }
+        }
+      },
+      "title": "{location} is not in Belgium or Luxembourg"
+    }
+  },
   "options": {
     "step": {
       "init": {

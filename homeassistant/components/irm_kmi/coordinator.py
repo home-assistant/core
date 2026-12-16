@@ -23,6 +23,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     TimestampDataUpdateCoordinator,
@@ -133,6 +134,21 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
             ) from err
 
         if self.api.get_city() in OUT_OF_BE_LUX:
+            async_create_issue(
+                self.hass,
+                DOMAIN,
+                f"out_of_be_lux_{self.config_entry.unique_id}",
+                config_entry_id=self.config_entry.entry_id,
+                is_fixable=True,
+                issue_domain=DOMAIN,
+                severity=IssueSeverity.ERROR,
+                translation_key="out_of_be_lux",
+                translation_placeholders={"location": self.config_entry.title},
+                data={
+                    "config_entry_id": str(self.config_entry.entry_id),
+                    "location": str(self.config_entry.title),
+                },
+            )
             raise ConfigEntryError(
                 translation_domain=DOMAIN,
                 translation_key="out_of_be_lux",
