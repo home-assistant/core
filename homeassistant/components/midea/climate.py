@@ -199,10 +199,7 @@ class MideaClimate(MideaEntity, ClimateEntity):
 
     def _hvac_to_protocol_mode(self, hvac_mode: HVACMode) -> int:
         """Convert Home Assistant HVAC mode to protocol mode value."""
-        for key, value in self._protocol_hvac_modes.items():
-            if value == hvac_mode:
-                return key
-        raise ValueError(f"Unsupported HVAC mode: {hvac_mode}")  # pragma: no cover
+        return {mode: key for key, mode in self._protocol_hvac_modes.items()}[hvac_mode]
 
     @property
     @override
