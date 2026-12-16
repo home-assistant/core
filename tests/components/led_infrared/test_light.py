@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from infrared_protocols.codes.generic.led import (
     BaseGenericLEDCode,
+    Generic6KeyCode,
     Generic8KeyCode,
     Generic10KeyCode,
     Generic13KeyCode,
@@ -51,6 +52,7 @@ def light_only() -> Generator[None]:
 @pytest.mark.parametrize(
     "config_entry",
     [
+        LEDIrDeviceType.GENERIC_6_KEY,
         LEDIrDeviceType.GENERIC_8_KEY,
         LEDIrDeviceType.GENERIC_10_KEY,
         LEDIrDeviceType.GENERIC_10_KEY_B708,
@@ -83,6 +85,10 @@ async def test_setup(
 _LIGHT_ACTIONS: dict[
     LEDIrDeviceType, list[tuple[str, dict[str, str], list[BaseGenericLEDCode]]]
 ] = {
+    LEDIrDeviceType.GENERIC_6_KEY: [
+        (LightService.TURN_ON, {}, [Generic6KeyCode.ON]),
+        (LightService.TURN_OFF, {}, [Generic6KeyCode.OFF]),
+    ],
     LEDIrDeviceType.GENERIC_8_KEY: [
         (LightService.TURN_ON, {}, [Generic8KeyCode.ON]),
         (LightService.TURN_OFF, {}, [Generic8KeyCode.OFF]),

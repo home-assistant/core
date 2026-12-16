@@ -63,6 +63,7 @@ workflows:
         - 'pnpm/action-setup@v6.1.1'
     '.github/workflows/lock.yml':
         - 'dessant/lock-threads@v6.0.2'
+    '.github/workflows/pr-reviewer-trigger.yml': []
     '.github/workflows/pr-reviewer.lock.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
