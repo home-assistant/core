@@ -2,7 +2,9 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import time
 from enum import StrEnum
+from typing import Any
 
 from peblar import (
     Peblar,
@@ -10,6 +12,8 @@ from peblar import (
     PeblarAuthenticationError,
     PeblarConnectionError,
     PeblarError,
+    PeblarScheduledCharging,
+    PeblarScheduleSlot,
 )
 import probatio
 
@@ -22,6 +26,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import (
     async_get_config_entry,
     async_register_admin_service,
@@ -29,6 +34,7 @@ from homeassistant.helpers.service import (
 
 from .const import CONF_EVCC_ID, DOMAIN
 from .coordinator import PeblarConfigEntry
+from .helpers import schedule_to_attributes
 
 
 class PeblarService(StrEnum):
@@ -41,6 +47,8 @@ class PeblarService(StrEnum):
     ADD_VEHICLE_TOKEN = "add_vehicle_token"
     DELETE_VEHICLE_TOKEN = "delete_vehicle_token"
     AUTHORIZE_CHARGE_SESSION = "authorize_charge_session"
+    GET_CHARGING_SCHEDULE = "get_charging_schedule"
+    SET_CHARGING_SCHEDULE = "set_charging_schedule"
 
 
 class PeblarServiceArgument(StrEnum):
@@ -50,7 +58,26 @@ class PeblarServiceArgument(StrEnum):
     DESCRIPTION = "description"
     EVCC_ID = "evcc_id"
     ALIAS = "alias"
+    START_TIME = "start_time"
+    CURRENT_LIMIT = "current_limit"
+    MONDAY = "monday"
+    TUESDAY = "tuesday"
+    WEDNESDAY = "wednesday"
+    THURSDAY = "thursday"
+    FRIDAY = "friday"
+    SATURDAY = "saturday"
+    SUNDAY = "sunday"
 
+
+WEEKDAYS = (
+    PeblarServiceArgument.MONDAY,
+    PeblarServiceArgument.TUESDAY,
+    PeblarServiceArgument.WEDNESDAY,
+    PeblarServiceArgument.THURSDAY,
+    PeblarServiceArgument.FRIDAY,
+    PeblarServiceArgument.SATURDAY,
+    PeblarServiceArgument.SUNDAY,
+)
 
 CHARGER_SCHEMA = probatio.Schema(
     {probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): str}
@@ -80,6 +107,43 @@ AUTHORIZE_SCHEMA = probatio.All(
         }
     ),
     probatio.AtLeastOne(PeblarServiceArgument.UID, PeblarServiceArgument.DESCRIPTION),
+)
+
+
+def _start_time(value: Any) -> time:
+    """Validate a schedule slot start time, to the minute."""
+    parsed = cv.time(value)
+    if parsed.second or parsed.microsecond:
+        raise probatio.Invalid("Start time must not include seconds")
+    return parsed
+
+
+def _current_limit(value: Any) -> int:
+    """Validate a schedule slot current limit in whole amperes."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise probatio.Invalid("Current limit must be a number")
+    if not isinstance(value, int) and not value.is_integer():
+        raise probatio.Invalid("Current limit must be a whole number")
+    if value < 0:
+        raise probatio.Invalid("Current limit cannot be negative")
+    return int(value)
+
+
+SCHEDULE_SLOT_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(PeblarServiceArgument.START_TIME): _start_time,
+        probatio.Required(PeblarServiceArgument.CURRENT_LIMIT): _current_limit,
+    }
+)
+SCHEDULE_DAY_SCHEMA = probatio.All(
+    probatio.EnsureList(),
+    [SCHEDULE_SLOT_SCHEMA],
+)
+SET_CHARGING_SCHEDULE_SCHEMA = probatio.All(
+    CHARGER_SCHEMA.extend(
+        {probatio.Optional(day): SCHEDULE_DAY_SCHEMA for day in WEEKDAYS}
+    ),
+    probatio.AtLeastOne(*WEEKDAYS),
 )
 
 
@@ -163,6 +227,36 @@ def _get_autocharge_peblar(hass: HomeAssistant, entry_id: str) -> Peblar:
     return entry.runtime_data.user_configuration_coordinator.peblar
 
 
+def _get_scheduled_charging_entry(
+    hass: HomeAssistant, entry_id: str
+) -> PeblarConfigEntry:
+    """Return the entry, for a charger that allows scheduled charging."""
+    entry: PeblarConfigEntry = async_get_config_entry(hass, DOMAIN, entry_id)
+
+    if not entry.runtime_data.user_configuration_coordinator.data.scheduled_charging_allowed:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="scheduled_charging_not_allowed",
+            translation_placeholders={"charger": entry.title},
+        )
+
+    return entry
+
+
+def _slots_from_data(slots: list[dict[str, Any]]) -> list[PeblarScheduleSlot]:
+    """Convert validated service data into charger schedule slots."""
+    return [
+        PeblarScheduleSlot(
+            start_time=slot[PeblarServiceArgument.START_TIME].hour * 60
+            + slot[PeblarServiceArgument.START_TIME].minute,
+            current_limit=slot[PeblarServiceArgument.CURRENT_LIMIT],
+        )
+        for slot in sorted(
+            slots, key=lambda slot: slot[PeblarServiceArgument.START_TIME]
+        )
+    ]
+
+
 @asynccontextmanager
 async def _handle_peblar_errors(
     hass: HomeAssistant, entry_id: str
@@ -196,7 +290,7 @@ async def _handle_peblar_errors(
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
-    """Register RFID management services."""
+    """Register Peblar services."""
 
     async def _handle_list_rfid_tokens(call: ServiceCall) -> ServiceResponse:
         entry_id = call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
@@ -266,6 +360,47 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 evcc_id=call.data[PeblarServiceArgument.EVCC_ID]
             )
 
+    async def _handle_get_charging_schedule(
+        call: ServiceCall,
+    ) -> ServiceResponse:
+        entry_id = call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+        entry = _get_scheduled_charging_entry(hass, entry_id)
+        peblar = entry.runtime_data.user_configuration_coordinator.peblar
+        async with _handle_peblar_errors(hass, entry_id):
+            schedule = await peblar.scheduled_charging()
+        entry.runtime_data.charging_schedule_coordinator.async_set_updated_data(
+            schedule
+        )
+        return schedule_to_attributes(schedule)
+
+    async def _handle_set_charging_schedule(call: ServiceCall) -> None:
+        entry_id = call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
+        entry = _get_scheduled_charging_entry(hass, entry_id)
+        peblar = entry.runtime_data.user_configuration_coordinator.peblar
+        async with _handle_peblar_errors(hass, entry_id):
+            slots_by_day = {
+                day: _slots_from_data(call.data[day])
+                for day in WEEKDAYS
+                if day in call.data
+            }
+            if len(slots_by_day) != len(WEEKDAYS):
+                current = await peblar.scheduled_charging()
+                for index, day in enumerate(WEEKDAYS):
+                    slots_by_day.setdefault(day, current.by_weekday[index])
+            schedule = PeblarScheduledCharging(
+                monday=slots_by_day[PeblarServiceArgument.MONDAY],
+                tuesday=slots_by_day[PeblarServiceArgument.TUESDAY],
+                wednesday=slots_by_day[PeblarServiceArgument.WEDNESDAY],
+                thursday=slots_by_day[PeblarServiceArgument.THURSDAY],
+                friday=slots_by_day[PeblarServiceArgument.FRIDAY],
+                saturday=slots_by_day[PeblarServiceArgument.SATURDAY],
+                sunday=slots_by_day[PeblarServiceArgument.SUNDAY],
+            )
+            await peblar.set_scheduled_charging(schedule)
+        entry.runtime_data.charging_schedule_coordinator.async_set_updated_data(
+            schedule
+        )
+
     async_register_admin_service(
         hass,
         DOMAIN,
@@ -316,4 +451,19 @@ def async_setup_services(hass: HomeAssistant) -> None:
         PeblarService.AUTHORIZE_CHARGE_SESSION,
         _handle_authorize_charge_session,
         schema=AUTHORIZE_SCHEMA,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        PeblarService.GET_CHARGING_SCHEDULE,
+        _handle_get_charging_schedule,
+        schema=CHARGER_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        PeblarService.SET_CHARGING_SCHEDULE,
+        _handle_set_charging_schedule,
+        schema=SET_CHARGING_SCHEDULE_SCHEMA,
     )

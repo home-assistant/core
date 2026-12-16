@@ -20,6 +20,18 @@ SESSION_HISTORY_WINDOW: Final = timedelta(days=7)
 SOLAR_CUSTOM_POWER_MINIMUM: Final = -100000
 SOLAR_CUSTOM_POWER_MAXIMUM: Final = 100000
 
+WEEKDAYS: Final = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+ATTR_SCHEDULE_START_TIME: Final = "start_time"
+ATTR_SCHEDULE_CURRENT_LIMIT: Final = "current_limit"
+
 # The stream only makes the poll quicker, so there is no hurry, and no
 # point hammering a charger that is switched off.
 EVENT_STREAM_RETRY_MINIMUM: Final = timedelta(seconds=5)

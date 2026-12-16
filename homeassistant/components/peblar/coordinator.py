@@ -13,6 +13,7 @@ from peblar import (
     PeblarError,
     PeblarEVInterface,
     PeblarMeter,
+    PeblarScheduledCharging,
     PeblarSystem,
     PeblarSystemInformation,
     PeblarUserConfiguration,
@@ -41,6 +42,7 @@ class PeblarRuntimeData:
     """Class to hold runtime data."""
 
     authorization_coordinator: PeblarAuthorizationDataUpdateCoordinator
+    charging_schedule_coordinator: PeblarChargingScheduleDataUpdateCoordinator
     data_coordinator: PeblarDataUpdateCoordinator
     last_known_charging_limit = 6
     system_information: PeblarSystemInformation
@@ -88,7 +90,8 @@ class PeblarData:
 
 
 def _coordinator_exception_handler[
-    _DataUpdateCoordinatorT: PeblarDataUpdateCoordinator
+    _DataUpdateCoordinatorT: PeblarChargingScheduleDataUpdateCoordinator
+    | PeblarDataUpdateCoordinator
     | PeblarVersionDataUpdateCoordinator
     | PeblarUserConfigurationDataUpdateCoordinator
     | PeblarAuthorizationDataUpdateCoordinator,
@@ -394,6 +397,33 @@ class PeblarDataUpdateCoordinator(DataUpdateCoordinator[PeblarData]):
             meter=await self.api.meter(),
             system=await self.api.system(),
         )
+
+
+class PeblarChargingScheduleDataUpdateCoordinator(
+    DataUpdateCoordinator[PeblarScheduledCharging]
+):
+    """Class to manage fetching the local charging schedule."""
+
+    config_entry: PeblarConfigEntry
+
+    def __init__(
+        self, hass: HomeAssistant, entry: PeblarConfigEntry, peblar: Peblar
+    ) -> None:
+        """Initialize the coordinator."""
+        self.peblar = peblar
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=f"Peblar {entry.title} charging schedule",
+            update_interval=timedelta(minutes=5),
+        )
+
+    @_coordinator_exception_handler
+    @override
+    async def _async_update_data(self) -> PeblarScheduledCharging:
+        """Fetch the local charging schedule from the Peblar device."""
+        return await self.peblar.scheduled_charging()
 
 
 class PeblarUserConfigurationDataUpdateCoordinator(

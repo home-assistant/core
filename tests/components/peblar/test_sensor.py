@@ -1,10 +1,17 @@
 """Tests for the Peblar sensor platform."""
 
+from datetime import timedelta
 from enum import StrEnum
+from unittest.mock import MagicMock
 
-from peblar import ChargeLimiter, CPState
+from freezegun.api import FrozenDateTimeFactory
+from peblar import ChargeLimiter, CPState, PeblarScheduledCharging, PeblarScheduleSlot
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.peblar.const import (
@@ -55,3 +62,50 @@ def test_all_library_states_are_mapped(
 ) -> None:
     """Test every Peblar library state has a mapping."""
     assert set(mapping) == set(states)
+
+
+@pytest.mark.parametrize("init_integration", [Platform.SENSOR], indirect=True)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
+async def test_charging_schedule_sensor_follows_polls(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the schedule sensor picks up changes made on the charger."""
+    entity_id = "sensor.peblar_ev_charger_charging_schedule"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["monday"] == [
+        {"start_time": "00:00", "current_limit": 0},
+        {"start_time": "23:00", "current_limit": 10},
+    ]
+
+    mock_peblar.scheduled_charging.return_value = PeblarScheduledCharging(
+        monday=[PeblarScheduleSlot(current_limit=16, start_time=60)],
+        tuesday=[],
+        wednesday=[],
+        thursday=[],
+        friday=[],
+        saturday=[],
+        sunday=[],
+    )
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["monday"] == [{"start_time": "01:00", "current_limit": 16}]
+    assert state.attributes["tuesday"] == []
+
+
+@pytest.mark.parametrize(
+    "mock_peblar", [{"ScheduledChargingAllowed": False}], indirect=True
+)
+@pytest.mark.parametrize("init_integration", [Platform.SENSOR], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_charging_schedule_sensor_not_created(
+    hass: HomeAssistant,
+) -> None:
+    """Test a charger without scheduled charging has no schedule sensor."""
+    assert hass.states.get("sensor.peblar_ev_charger_charging_schedule") is None

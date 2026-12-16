@@ -3,9 +3,9 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import override
+from typing import Any, override
 
-from peblar import PeblarUserConfiguration
+from peblar import PeblarScheduledCharging, PeblarUserConfiguration
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -22,14 +22,21 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 from homeassistant.util.dt import utcnow
 
 from .const import (
     PEBLAR_CHARGE_LIMITER_TO_HOME_ASSISTANT,
     PEBLAR_CP_STATE_TO_HOME_ASSISTANT,
 )
-from .coordinator import PeblarConfigEntry, PeblarData, PeblarDataUpdateCoordinator
+from .coordinator import (
+    PeblarChargingScheduleDataUpdateCoordinator,
+    PeblarConfigEntry,
+    PeblarData,
+    PeblarDataUpdateCoordinator,
+)
 from .entity import PeblarEntity
+from .helpers import schedule_to_attributes
 
 PARALLEL_UPDATES = 0
 
@@ -231,13 +238,44 @@ DESCRIPTIONS: tuple[PeblarSensorDescription, ...] = (
 )
 
 
+SCHEDULE_DESCRIPTION = SensorEntityDescription(
+    key="charging_schedule",
+    translation_key="charging_schedule",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
+
+
+def _next_schedule_change(
+    schedule: PeblarScheduledCharging, time_zone_str: str
+) -> datetime | None:
+    """Return the next moment a scheduled slot starts."""
+    time_zone = dt_util.get_time_zone(time_zone_str) or dt_util.DEFAULT_TIME_ZONE
+    now = dt_util.now(time_zone)
+    by_weekday = schedule.by_weekday
+    for day_offset in range(8):
+        day = (now.weekday() + day_offset) % 7
+        for slot in sorted(by_weekday[day], key=lambda slot: slot.start_time):
+            if not 0 <= slot.start_time < 24 * 60:
+                continue
+            candidate = (now + timedelta(days=day_offset)).replace(
+                hour=slot.start_time // 60,
+                minute=slot.start_time % 60,
+                second=0,
+                microsecond=0,
+            )
+            if candidate > now:
+                return candidate
+    return None
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: PeblarConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Peblar sensors based on a config entry."""
-    async_add_entities(
+    entities: list[SensorEntity] = [
         PeblarSensorEntity(
             entry=entry,
             coordinator=entry.runtime_data.data_coordinator,
@@ -245,7 +283,15 @@ async def async_setup_entry(
         )
         for description in DESCRIPTIONS
         if description.has_fn(entry.runtime_data.user_configuration_coordinator.data)
-    )
+    ]
+    if entry.runtime_data.user_configuration_coordinator.data.scheduled_charging_allowed:
+        entities.append(
+            PeblarChargingScheduleSensorEntity(
+                entry=entry,
+                coordinator=entry.runtime_data.charging_schedule_coordinator,
+            )
+        )
+    async_add_entities(entities)
 
 
 class PeblarSensorEntity(PeblarEntity[PeblarDataUpdateCoordinator], SensorEntity):
@@ -258,3 +304,39 @@ class PeblarSensorEntity(PeblarEntity[PeblarDataUpdateCoordinator], SensorEntity
     def native_value(self) -> datetime | int | str | None:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)
+
+
+class PeblarChargingScheduleSensorEntity(
+    PeblarEntity[PeblarChargingScheduleDataUpdateCoordinator], SensorEntity
+):
+    """Defines a Peblar charging schedule sensor."""
+
+    entity_description = SCHEDULE_DESCRIPTION
+
+    def __init__(
+        self,
+        *,
+        entry: PeblarConfigEntry,
+        coordinator: PeblarChargingScheduleDataUpdateCoordinator,
+    ) -> None:
+        """Initialize the charging schedule sensor."""
+        super().__init__(
+            entry=entry,
+            coordinator=coordinator,
+            description=SCHEDULE_DESCRIPTION,
+        )
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Return the next scheduled change."""
+        return _next_schedule_change(
+            self.coordinator.data,
+            self.coordinator.config_entry.runtime_data.user_configuration_coordinator.data.time_zone,
+        )
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the weekly charging schedule."""
+        return schedule_to_attributes(self.coordinator.data)
