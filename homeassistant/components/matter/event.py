@@ -208,7 +208,11 @@ DISCOVERY_SCHEMAS = [
         ),
         device_type=(device_types.GenericSwitch,),
         # a Matter 1.5 doorbell may also list its Generic Switch subset
-        not_device_type=(device_types.Doorbell, device_types.AudioDoorbell),
+        not_device_type=(
+            device_types.Doorbell,
+            device_types.AudioDoorbell,
+            device_types.VideoDoorbell,
+        ),
         optional_attributes=(
             clusters.Switch.Attributes.NumberOfPositions,
             clusters.FixedLabel.Attributes.LabelList,
@@ -226,8 +230,12 @@ DISCOVERY_SCHEMAS = [
             clusters.Switch.Attributes.CurrentPosition,
             clusters.Switch.Attributes.FeatureMap,
         ),
-        device_type=(device_types.Doorbell, device_types.AudioDoorbell),
-        # mandatory for Doorbell, not for Audio Doorbell; the ring needs InitialPress
+        device_type=(
+            device_types.Doorbell,
+            device_types.AudioDoorbell,
+            device_types.VideoDoorbell,
+        ),
+        # only mandatory for Doorbell; the ring needs InitialPress
         featuremap_contains=clusters.Switch.Bitmaps.Feature.kMomentarySwitch,
         optional_attributes=(clusters.FixedLabel.Attributes.LabelList,),
         allow_multi=True,  # also used for sensor (current position) entity
