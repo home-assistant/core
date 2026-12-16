@@ -223,9 +223,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenRGBConfigEntry) ->
                     v2_keys.add(identifier)
 
         v2_map, initial_slots = _build_v3_key_map(v2_keys)
-        await _async_apply_key_migrations(hass, entry, v2_map)
         if initial_slots:
-            await create_slot_store(hass, entry.entry_id).async_save(initial_slots)
+            slot_store = create_slot_store(hass, entry.entry_id)
+            existing_slots = await slot_store.async_load() or {}
+            await slot_store.async_save(existing_slots | initial_slots)
+        await _async_apply_key_migrations(hass, entry, v2_map)
         hass.config_entries.async_update_entry(entry, version=3)
 
     _LOGGER.debug("Migration to configuration version %s successful", entry.version)

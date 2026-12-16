@@ -104,6 +104,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.client_lock = asyncio.Lock()
         self._slot_store = create_slot_store(hass, self.entry_id)
         self._location_slots: dict[str, dict[int, str]] = {}
+        self._slots_dirty = False
 
         config_entry.async_on_unload(self.async_client_disconnect)
 
@@ -117,6 +118,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 }
                 for group_key, slots in stored.items()
             }
+        self._slots_dirty = False
 
         try:
             self.client = await self.hass.async_add_executor_job(
@@ -151,18 +153,27 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     },
                 ) from err
 
-        # Return devices indexed by their stable key
-        device_map, slots_changed = self._build_device_map(self.client.devices)
-        if slots_changed:
-            await self._slot_store.async_save(
-                {
-                    group_key: {
-                        str(slot_idx): raw_loc for slot_idx, raw_loc in slots.items()
-                    }
-                    for group_key, slots in self._location_slots.items()
-                }
-            )
-        return device_map
+            # Build stable keys and persist any slot updates before releasing lock
+            device_map = self._build_device_map(self.client.devices)
+            if self._slots_dirty:
+                try:
+                    await self._slot_store.async_save(
+                        {
+                            group_key: {
+                                str(slot_idx): raw_loc
+                                for slot_idx, raw_loc in slots.items()
+                            }
+                            for group_key, slots in self._location_slots.items()
+                        }
+                    )
+                except OSError as err:
+                    _LOGGER.warning(
+                        "Failed to persist OpenRGB slot assignments: %s", err
+                    )
+                else:
+                    self._slots_dirty = False
+
+            return device_map
 
     def _client_update(self) -> None:
         try:
@@ -173,9 +184,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.client.connect()
             self.client.update()
 
-    def _build_device_map(
-        self, devices: list[Device]
-    ) -> tuple[dict[str, Device], bool]:
+    def _build_device_map(self, devices: list[Device]) -> dict[str, Device]:
         """Build a mapping of stable device keys to devices.
 
         Identical devices that share the same normalized location (for example,
@@ -204,7 +213,6 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             grouped[group_key].append((raw_location, device))
 
         device_map: dict[str, Device] = {}
-        slots_changed = False
 
         for group_key, items in grouped.items():
             slots = self._location_slots.setdefault(group_key, {})
@@ -235,10 +243,10 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
                 if slots.get(slot_index) != raw_location:
                     slots[slot_index] = raw_location
-                    slots_changed = True
+                    self._slots_dirty = True
                 device_map[self._get_device_key(device, index=slot_index)] = device
 
-        return device_map, slots_changed
+        return device_map
 
     def _get_device_key(self, device: Device, index: int = 0) -> str:
         """Build a stable device key.

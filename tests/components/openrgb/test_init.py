@@ -3,7 +3,8 @@
 import copy
 import errno
 import socket
-from unittest.mock import MagicMock
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from openrgb.utils import ControllerParsingError, OpenRGBDisconnected, SDKVersionError
@@ -17,11 +18,11 @@ from homeassistant.components.light import (
 )
 from homeassistant.components.openrgb import async_remove_config_entry_device
 from homeassistant.components.openrgb.const import DOMAIN, SCAN_INTERVAL, UID_SEPARATOR
-from homeassistant.components.openrgb.coordinator import create_slot_store
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.storage import Store
 
 
 async def test_entry_setup_unload(
@@ -1253,16 +1254,53 @@ async def test_migrate_v2_to_v3_preserves_singleton_path_on_multi_device_setup(
 async def test_remove_entry_cleans_up_slot_store(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
 ) -> None:
     """Test that removing the config entry deletes the persisted slot store."""
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    store = create_slot_store(hass, mock_config_entry.entry_id)
-    assert await store.async_load() is not None
+    storage_key = f"{DOMAIN}.{mock_config_entry.entry_id}"
+    assert storage_key in hass_storage
 
     await hass.config_entries.async_remove(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert await store.async_load() is None
+    assert storage_key not in hass_storage
+
+
+@pytest.mark.usefixtures("mock_openrgb_client")
+async def test_slot_save_retries_after_failure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a failed slot storage save stays dirty and succeeds on retry."""
+    storage_key = f"{DOMAIN}.{mock_config_entry.entry_id}"
+    original_async_save = Store.async_save
+    fail_once = True
+
+    async def _flaky_save(self: Store[Any], *args: Any, **kwargs: Any) -> None:
+        nonlocal fail_once
+        if self.key == storage_key and fail_once:
+            fail_once = False
+            raise OSError("disk full")
+        await original_async_save(self, *args, **kwargs)
+
+    mock_config_entry.add_to_hass(hass)
+    with patch.object(Store, "async_save", autospec=True, side_effect=_flaky_save):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert storage_key not in hass_storage
+        state = hass.states.get("light.ene_dram")
+        assert state and state.state == STATE_ON
+
+        # Next refresh retries saving even though device paths have not changed
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert storage_key in hass_storage
