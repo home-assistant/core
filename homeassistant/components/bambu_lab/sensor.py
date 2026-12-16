@@ -60,6 +60,11 @@ SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
         value_fn=lambda state: state.print_state,
     ),
     BambuLabSensorEntityDescription(
+        key="job_name",
+        translation_key="job_name",
+        value_fn=lambda state: state.job_name,
+    ),
+    BambuLabSensorEntityDescription(
         key="print_progress",
         translation_key="print_progress",
         native_unit_of_measurement=PERCENTAGE,

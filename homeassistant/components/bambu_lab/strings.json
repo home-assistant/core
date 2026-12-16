@@ -69,6 +69,9 @@
       "current_layer": {
         "name": "Current layer"
       },
+      "job_name": {
+        "name": "Job name"
+      },
       "left_nozzle_temperature": {
         "name": "Left nozzle temperature"
       },

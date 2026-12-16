@@ -18,6 +18,9 @@
       "current_layer": {
         "default": "mdi:layers"
       },
+      "job_name": {
+        "default": "mdi:file-outline"
+      },
       "print_progress": {
         "default": "mdi:progress-clock"
       },
