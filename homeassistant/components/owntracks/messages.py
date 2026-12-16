@@ -328,9 +328,8 @@ async def async_handle_waypoint(hass, name_base, waypoint):
             zone_comp.CONF_PASSIVE: False,
         },
     )
-    zone.hass = hass
     zone.entity_id = entity_id
-    zone.async_write_ha_state()
+    await hass.data[zone_comp.DATA_ZONE].component.async_add_entities([zone])
 
 
 @HANDLERS.register("waypoint")
