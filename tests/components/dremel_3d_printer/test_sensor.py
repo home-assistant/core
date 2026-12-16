@@ -66,12 +66,12 @@ async def test_completion_time_ignores_variance(
     assert state.state == "2023-05-31T14:32:16+00:00"
 
     def _refresh(api: Dremel3DPrinter) -> None:
-        api.get_job_status()["remaining_time"] = 3736 - 10 + remaining_delta
+        api.get_job_status()["remaining_time"] = 3736 - 11 + remaining_delta
 
     with patch.object(Dremel3DPrinter, "refresh", autospec=True, side_effect=_refresh):
-        freezer.tick(timedelta(seconds=10))
+        freezer.tick(timedelta(seconds=11))
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(entity_id)
     assert state is not None
