@@ -19,6 +19,8 @@ from .const import DOMAIN, LOGGER
 from .coordinator import WeatherFlowConfigEntry
 from .entity import WeatherFlowEntity
 
+PARALLEL_UPDATES = 0
+
 
 @dataclass(frozen=True, kw_only=True)
 class WeatherFlowEventEntityDescription(EventEntityDescription):

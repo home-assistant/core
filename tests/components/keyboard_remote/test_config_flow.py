@@ -711,6 +711,7 @@ def _legacy_import_entry(unique_id: str, data: dict[str, str]) -> MockConfigEntr
         unique_id=unique_id,
         title=data[CONF_DEVICE_NAME],
         data=data,
+        minor_version=2,
     )
 
 
@@ -1039,7 +1040,7 @@ async def test_options_flow_shows_device(
     expected_device: str,
 ) -> None:
     """Test the options flow names the device, by name if it has no path."""
-    entry = MockConfigEntry(domain=DOMAIN, data=data, options={})
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=data, options={})
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)

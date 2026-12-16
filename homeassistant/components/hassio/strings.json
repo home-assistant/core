@@ -227,20 +227,6 @@
       },
       "title": "Time synchronization issue detected"
     },
-    "issue_system_reboot_required": {
-      "fix_flow": {
-        "abort": {
-          "apply_suggestion_fail": "Could not reboot the system. Check the Supervisor logs for more details."
-        },
-        "step": {
-          "system_execute_reboot": {
-            "description": "Settings were changed which require a system reboot to take effect.\n\nSelect **Reboot** to reboot the system now. Home Assistant and all apps will be inaccessible for a brief period.",
-            "submit": "[%key:common::action::reboot%]"
-          }
-        }
-      },
-      "title": "Reboot required"
-    },
     "unhealthy": {
       "description": "System is currently unhealthy due to {reason}. For troubleshooting information, select Learn more.",
       "title": "Unhealthy system - {reason}"

@@ -69,7 +69,9 @@ rules:
   exception-translations: done
   icon-translations: done
   reconfiguration-flow: done
-  repair-issues: todo
+  repair-issues:
+    status: exempt
+    comment: The only errors the user has to fix are setup errors. They raise ConfigEntryError with a translated message, and the reconfigure flow handles a changed address.
   stale-devices: done
 
   # Platinum
