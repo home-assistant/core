@@ -22,6 +22,7 @@ from homeassistant.const import (
     UnitOfVolumetricFlux,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     TimestampDataUpdateCoordinator,
@@ -29,7 +30,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, TIMEZONE
+from .const import DOMAIN, OUT_OF_BE_LUX, TIMEZONE
 from .data import ProcessedCoordinatorData
 from .utils import preferred_language, radar_options
 
@@ -131,6 +132,13 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
                 translation_key="api_error",
                 translation_placeholders={"error": str(err)},
             ) from err
+
+        if self.api.get_city() in OUT_OF_BE_LUX:
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="out_of_be_lux",
+                translation_placeholders={"location": self.config_entry.title},
+            )
 
         data = await self.process_api_data()
         # Only once processed, so the grace period never serves missing data
