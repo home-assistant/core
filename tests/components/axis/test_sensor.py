@@ -79,9 +79,11 @@ async def test_sensor_update(
     mock_rtsp_event(**AIR_QUALITY_METADATA)
     await hass.async_block_till_done()
     state = hass.states.get("sensor.home_temperature")
-    assert state.state == "21.084999"
+    assert state.state == "21.08"
 
-    mock_rtsp_event(**AIR_QUALITY_METADATA | {"operation": "Changed"})
+    mock_rtsp_event(
+        **AIR_QUALITY_METADATA | {"operation": "Changed", "data_value": "21.084998"}
+    )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.home_temperature").last_reported == (
         state.last_reported
@@ -105,7 +107,7 @@ async def test_sensor_invalid_value(
     await config_entry_factory()
     mock_rtsp_event(**AIR_QUALITY_METADATA)
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.home_temperature").state == "21.084999"
+    assert hass.states.get("sensor.home_temperature").state == "21.08"
 
     mock_rtsp_event(
         **AIR_QUALITY_METADATA | {"operation": "Changed", "data_value": data_value}

@@ -160,9 +160,9 @@ class AxisSensor(AxisEventEntity, SensorEntity):
         self._attr_native_value = self._value(event)
 
     def _value(self, event: Event) -> float | None:
-        """Return the value reported by the event."""
+        """Return the value, rounded as the float noise varies between events."""
         value = float(event.values[self.entity_description.key])
-        return value if math.isfinite(value) else None
+        return round(value, 2) if math.isfinite(value) else None
 
     @callback
     @override

@@ -283,7 +283,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '30.879999',
+    'state': '30.88',
   })
 # ---
 # name: test_sensors[sensor.home_nox_index-entry]
@@ -629,7 +629,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '21.084999',
+    'state': '21.08',
   })
 # ---
 # name: test_sensors[sensor.home_voc_index-entry]
