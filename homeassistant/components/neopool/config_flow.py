@@ -9,7 +9,10 @@ from neopool_modbus.exceptions import NeoPoolModbusError, NeoPoolTimeoutError
 from neopool_modbus.registers import DEFAULT_MODBUS_FRAMER, aux_relay_available
 import probatio
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
@@ -19,7 +22,6 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import SectionConfig, section
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -122,10 +124,8 @@ async def _async_probe(
             hass, build_modbus_params(data), data.get(CONF_UNIT_ID, DEFAULT_UNIT_ID)
         ) as unit:
             serial = await async_probe_serial_unit(unit)
-    except HomeAssistantError:
-        # The device is already in use over different link settings, which one
-        # shared connection cannot honour.
-        return None, "cannot_connect"
+    except ModbusDeviceInUseError:
+        return None, "device_in_use"
     except NeoPoolTimeoutError:
         return None, "cannot_connect"
     except NeoPoolModbusError:
