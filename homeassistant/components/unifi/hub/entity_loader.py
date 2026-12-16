@@ -35,7 +35,6 @@ from ..coordinator import (
     UPDATE_TIMEOUT,
     UnifiDataUpdateCoordinator,
     UnifiDeviceDataUpdateCoordinator,
-    UnifiWlanDataUpdateCoordinator,
 )
 from ..entity import (
     UnifiEntity,
@@ -59,7 +58,6 @@ class UnifiEntityLoader:
         self._startup_only_api_updaters = (self._async_update_clients_all,)
         self.wireless_clients = hub.hass.data[UNIFI_WIRELESS_CLIENTS]
 
-        self._wlan_coordinator = UnifiWlanDataUpdateCoordinator(hub, hub.api.wlans)
         self._data_coordinators: dict[int, UnifiDataUpdateCoordinator[Any]] = {
             id(hub.api.clients): UnifiDataUpdateCoordinator(hub, hub.api.clients),
             id(hub.api.devices): UnifiDeviceDataUpdateCoordinator(hub),
@@ -89,7 +87,7 @@ class UnifiEntityLoader:
                 hub.api.traffic_routes,
                 disable_polling_on_endpoint_not_found=True,
             ),
-            id(hub.api.wlans): self._wlan_coordinator,
+            id(hub.api.wlans): UnifiDataUpdateCoordinator(hub, hub.api.wlans),
         }
         self._data_coordinator_aliases: dict[int, int] = {
             id(hub.api.outlets): id(hub.api.devices),
@@ -332,11 +330,12 @@ class UnifiEntityLoader:
     def _prune_devices_of_unlisted_wlans(self) -> None:
         """Remove WLAN services deleted while the integration was offline."""
         wlans = self.hub.api.wlans
-        # WebSocket updates can leave a nonempty cache even if the fetch failed.
-        if not self._wlan_coordinator.initial_inventory_complete:
+        coordinator = self._data_coordinators[id(wlans)]
+        if not coordinator.last_update_success or not wlans.values():
             return
 
         registry = dr.async_get(self.hub.hass)
+        pruned = 0
         for device in dr.async_entries_for_config_entry(
             registry, self.hub.config.entry.entry_id
         ):
@@ -349,6 +348,12 @@ class UnifiEntityLoader:
             domain, wlan_id = next(iter(device.identifiers))
             if domain == DOMAIN and wlan_id not in wlans:
                 registry.async_remove_device(device.id)
+                pruned += 1
+
+        if pruned:
+            LOGGER.debug(
+                "Pruned the devices of %s UniFi WLANs no longer listed", pruned
+            )
 
     @callback
     def _prune_devices_of_unlisted_firewall_policies(self) -> None:
