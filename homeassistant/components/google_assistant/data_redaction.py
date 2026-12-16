@@ -78,6 +78,16 @@ def partial_redact_ice_servers(x: str) -> str:
         return REDACTED
 
 
+def partial_redact_signaling_url(x: str) -> str:
+    """Redact the token at the end of a camera stream signaling URL.
+
+    Anything else is fully redacted, so logging never fails.
+    """
+    if not isinstance(x, str) or "/" not in x:
+        return REDACTED
+    return f"{x.rpartition('/')[0]}/{REDACTED}"
+
+
 def partial_redact_string(x: str, to_redact: str) -> str:
     """Redact only a specified string."""
     if x == to_redact:
@@ -93,6 +103,7 @@ def async_redact_msg(msg: dict[str, Any], agent_user_id: str) -> dict[str, Any]:
         GOOGLE_MSG_TO_REDACT
         | {
             "cameraStreamIceServers": partial_redact_ice_servers,
+            "cameraStreamSignalingUrl": partial_redact_signaling_url,
             "data": partial_redact_txt_list,
             "id": partial(partial_redact_string, to_redact=agent_user_id),
             "texts": partial_redact_txt_list,

@@ -8,6 +8,7 @@ from pytest_homeassistant.common import load_json_array_fixture
 from homeassistant.components.google_assistant.data_redaction import (
     async_redact_msg,
     partial_redact_ice_servers,
+    partial_redact_signaling_url,
 )
 from homeassistant.helpers.redact import REDACTED
 
@@ -33,3 +34,15 @@ def test_redact_msg() -> None:
 def test_redact_unexpected_ice_servers(value: Any) -> None:
     """Test unexpected ICE servers are fully redacted instead of failing."""
     assert partial_redact_ice_servers(value) == REDACTED
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("token", id="no_path"),
+        pytest.param(None, id="none"),
+    ],
+)
+def test_redact_unexpected_signaling_url(value: Any) -> None:
+    """Test an unexpected signaling URL is fully redacted instead of failing."""
+    assert partial_redact_signaling_url(value) == REDACTED
