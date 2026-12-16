@@ -131,7 +131,7 @@ async def test_user_step_success(
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        pytest.param(ModbusDeviceInUseError("in use"), "cannot_connect", id="in_use"),
+        pytest.param(ModbusDeviceInUseError("in use"), "device_in_use", id="in_use"),
         # Only the dedicated error stands for an address in use
         pytest.param(HomeAssistantError("other"), "unknown", id="unrelated_error"),
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
@@ -381,6 +381,19 @@ async def test_zeroconf_cannot_connect(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
+
+
+async def test_zeroconf_device_in_use(hass: HomeAssistant) -> None:
+    """Test discovery aborts when another integration holds the address."""
+    with patch(
+        "homeassistant.components.e3dc.config_flow.async_get_temporary_unit",
+        side_effect=ModbusDeviceInUseError("in use"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf_info()
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "device_in_use"
 
 
 @pytest.mark.parametrize(

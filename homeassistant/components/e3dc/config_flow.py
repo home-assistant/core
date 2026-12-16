@@ -193,7 +193,10 @@ class E3dcConfigFlow(ConfigFlow, domain=DOMAIN):
             device = await _async_probe(self.hass, data)
         except NotAnE3dcError:
             return None, {"base": "not_e3dc"}
-        except (ModbusError, ModbusDeviceInUseError) as err:
+        except ModbusDeviceInUseError as err:
+            _LOGGER.debug("The Modbus address is in use: %r", err)
+            return None, {"base": "device_in_use"}
+        except ModbusError as err:
             _LOGGER.debug("Could not reach the power station: %r", err)
             return None, {"base": "cannot_connect"}
         except Exception:
