@@ -9,7 +9,6 @@ from enocean_async.address import Address
 import probatio
 
 from homeassistant.components import usb
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.usb import (
     human_readable_device_name,
     usb_unique_id_from_service_info,
@@ -20,10 +19,12 @@ from homeassistant.config_entries import (
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
-from homeassistant.const import CONF_DEVICE, CONF_DEVICE_CLASS, CONF_ID
+from homeassistant.const import CONF_DEVICE, CONF_DEVICE_CLASS, CONF_ID, Platform
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
+    DeviceClassSelector,
+    DeviceClassSelectorConfig,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -52,13 +53,8 @@ MANUAL_SCHEMA = probatio.Schema(
 DEVICE_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_ID): cv.string,
-        probatio.Optional(CONF_DEVICE_CLASS): SelectSelector(
-            SelectSelectorConfig(
-                options=[cls.value for cls in BinarySensorDeviceClass],
-                mode=SelectSelectorMode.DROPDOWN,
-                translation_key="binary_sensor_device_class",
-                sort=True,
-            )
+        probatio.Optional(CONF_DEVICE_CLASS): DeviceClassSelector(
+            DeviceClassSelectorConfig(domain=Platform.BINARY_SENSOR)
         ),
     }
 )

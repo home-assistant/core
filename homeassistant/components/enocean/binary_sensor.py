@@ -32,7 +32,7 @@ from .const import (
     SUBENTRY_TYPE_DEVICE,
 )
 from .entity import EnOceanEntity, combine_hex
-from .yaml_import import async_import_yaml_device
+from .helpers import async_import_yaml_device
 
 DEFAULT_NAME = "EnOcean binary sensor"
 DEPENDENCIES = ["enocean"]
