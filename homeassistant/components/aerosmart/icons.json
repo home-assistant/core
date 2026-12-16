@@ -1,5 +1,15 @@
 {
   "entity": {
+    "number": {
+      "domestic_hot_water_temperature_setpoint": {
+        "default": "mdi:water-thermometer"
+      }
+    },
+    "select": {
+      "ventilation_mode": {
+        "default": "mdi:fan-auto"
+      }
+    },
     "sensor": {
       "active_fan_level": {
         "default": "mdi:fan"
@@ -14,6 +24,9 @@
         "default": "mdi:air-filter"
       },
       "extract_air_fan_actual_speed": {
+        "default": "mdi:fan"
+      },
+      "extract_air_fan_output": {
         "default": "mdi:fan"
       },
       "extract_air_fan_speed": {
@@ -35,6 +48,9 @@
         "default": "mdi:heat-pump"
       },
       "supply_air_fan_actual_speed": {
+        "default": "mdi:fan"
+      },
+      "supply_air_fan_output": {
         "default": "mdi:fan"
       },
       "supply_air_fan_speed": {

@@ -14,11 +14,9 @@ from azure.servicebus.exceptions import (
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONTENT_TYPE_JSON
 from homeassistant.core import HomeAssistant
@@ -99,12 +97,12 @@ class ServiceBusNotificationService(BaseNotificationService):
         """Send a message."""
         dto = {ATTR_ASB_MESSAGE: message}
 
-        if ATTR_TITLE in kwargs:
-            dto[ATTR_ASB_TITLE] = kwargs[ATTR_TITLE]
-        if ATTR_TARGET in kwargs:
-            dto[ATTR_ASB_TARGET] = kwargs[ATTR_TARGET]
+        if NotifyServiceArgument.TITLE in kwargs:
+            dto[ATTR_ASB_TITLE] = kwargs[NotifyServiceArgument.TITLE]
+        if NotifyServiceArgument.TARGET in kwargs:
+            dto[ATTR_ASB_TARGET] = kwargs[NotifyServiceArgument.TARGET]
 
-        if data := kwargs.get(ATTR_DATA):
+        if data := kwargs.get(NotifyServiceArgument.DATA):
             dto.update(data)
 
         queue_message = ServiceBusMessage(

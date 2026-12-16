@@ -233,7 +233,10 @@ class DoorBirdConfigFlow(ConfigFlow, domain=DOMAIN):
 
             # All checks passed or no change needed, abort
             # if already configured with potential IP update
-            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+            # The update listener reloads a loaded entry
+            self._abort_if_unique_id_configured(
+                updates={CONF_HOST: host}, reload_on_update=False
+            )
 
         self._async_abort_entries_match({CONF_HOST: host})
 

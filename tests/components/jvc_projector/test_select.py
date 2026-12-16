@@ -13,12 +13,12 @@ from homeassistant.components.jvc_projector.coordinator import (
     INTERVAL_SLOW,
 )
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_UNKNOWN, CommonServiceArgument
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -37,14 +37,20 @@ async def test_input_select(
     """Test input select."""
     entity = hass.states.get(INPUT_ENTITY_ID)
     assert entity
-    assert entity.attributes.get(ATTR_FRIENDLY_NAME) == "JVC Projector Input"
-    assert entity.attributes.get(ATTR_OPTIONS) == [cmd.Input.HDMI1, cmd.Input.HDMI2]
+    assert (
+        entity.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "JVC Projector Input"
+    )
+    assert entity.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
+        cmd.Input.HDMI1,
+        cmd.Input.HDMI2,
+    ]
 
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: INPUT_ENTITY_ID,
+            TargetKey.ENTITY_ID: INPUT_ENTITY_ID,
             SelectServiceArgument.OPTION: cmd.Input.HDMI2,
         },
         blocking=True,

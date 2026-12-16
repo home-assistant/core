@@ -1088,7 +1088,7 @@ async def test_recorder_setup_failure(hass: HomeAssistant) -> None:
     "function_to_patch", ["_get_current_schema_version", "_get_initial_schema_version"]
 )
 async def test_recorder_validate_schema_failure(
-    hass: HomeAssistant, function_to_patch: str
+    hass: HomeAssistant, function_to_patch: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test some exceptions."""
     recorder_helper.async_initialize_recorder(hass)
@@ -1104,6 +1104,8 @@ async def test_recorder_validate_schema_failure(
         rec.start()
         rec.join()
 
+    assert "Recorder setup failed, recorder shutting down" in caplog.text
+    assert "threw unexpected exception" not in caplog.text
     hass.stop()
 
 
@@ -1610,9 +1612,12 @@ async def test_independent_states_remain_in_one_commit(
     hass: HomeAssistant,
     async_setup_recorder_instance: RecorderInstanceGenerator,
 ) -> None:
-    """Many independent states should not trigger the chain length limit."""
+    """Independent existing states below the row limit stay in one commit."""
     await async_setup_recorder_instance(hass, {"commit_interval": 3600})
     instance = get_instance(hass)
+    for entity in range(501):
+        hass.states.async_set(f"sensor.independent_{entity}", "off")
+    await async_wait_recording_done(hass)
     flush_sizes: list[int] = []
 
     def after_flush(session: Session, flush_context: UOWTransaction) -> None:
@@ -1624,6 +1629,30 @@ async def test_independent_states_remain_in_one_commit(
     await async_wait_recording_done(hass)
 
     assert flush_sizes == [501]
+
+
+async def test_pending_rows_are_committed_across_entities(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+) -> None:
+    """Bound pending rows even when all state chains are short."""
+    await async_setup_recorder_instance(hass, {"commit_interval": 3600})
+    instance = get_instance(hass)
+    row_counts: list[int] = []
+    state_counts: list[int] = []
+
+    def after_flush(session: Session, flush_context: UOWTransaction) -> None:
+        row_counts.append(len(session.new))
+        state_counts.append(sum(isinstance(obj, States) for obj in session.new))
+
+    sqlalchemy_event.listen(instance.event_session, "after_flush", after_flush)
+    for entity in range(600):
+        hass.states.async_set(f"sensor.backlog_{entity}", "on")
+    await async_wait_recording_done(hass)
+
+    assert len(row_counts) >= 2
+    assert max(row_counts) <= 1002
+    assert sum(state_counts) == 600
 
 
 async def test_saving_sets_old_state(hass: HomeAssistant, setup_recorder: None) -> None:
@@ -1872,6 +1901,7 @@ async def test_database_corruption_while_running(
     hass: HomeAssistant,
     recorder_db_url: str,
     caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test we can recover from sqlite3 db corruption."""
     await hass.async_block_till_done()
@@ -1912,6 +1942,12 @@ async def test_database_corruption_while_running(
     assert "Unrecoverable sqlite3 database corruption detected" in caplog.text
     assert "The system will rename the corrupt database file" in caplog.text
     assert "Connected to recorder database" in caplog.text
+    # The kept corrupt files are reported without waiting for a restart.
+    await hass.async_block_till_done()
+    assert any(
+        domain == DOMAIN and issue_id.startswith("corrupt_database_files_")
+        for domain, issue_id in issue_registry.issues
+    )
 
     # This state should go into the new database
     hass.states.async_set("test.two", "on", {})
@@ -3038,6 +3074,57 @@ async def test_setup_fails_after_downgrade(
         f"than {SCHEMA_VERSION} which is the maximum database schema "
         "version supported by the installed version of Home Assistant Core"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    "func_to_patch",
+    [
+        "_initialize_database",
+        "_get_initial_schema_version",
+        "non_live_data_migration_needed",
+    ],
+)
+async def test_recorder_recovers_from_database_error_during_schema_validation(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, func_to_patch: str
+) -> None:
+    """Test a transient database error during startup validation is retried."""
+    original = getattr(migration, func_to_patch)
+    calls = 0
+
+    def _fail_once(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OperationalError(
+                "SELECT 1", {}, Exception("Lost connection to server during query")
+            )
+        return original(*args, **kwargs)
+
+    with (
+        patch.object(migration, func_to_patch, side_effect=_fail_once),
+        patch("homeassistant.components.recorder.ALLOW_IN_MEMORY_DB", True),
+    ):
+        if recorder.DOMAIN not in hass.data:
+            recorder_helper.async_initialize_recorder(hass)
+        assert await async_setup_component(
+            hass,
+            recorder.DOMAIN,
+            {
+                recorder.DOMAIN: {
+                    CONF_DB_URL: "sqlite://",
+                    CONF_DB_RETRY_WAIT: 0,
+                    CONF_DB_MAX_RETRIES: 3,
+                }
+            },
+        )
+        await hass.async_block_till_done()
+        instance = recorder.get_instance(hass)
+        await async_wait_recording_done(hass)
+
+    assert calls == 2
+    assert instance.recording
+    assert "recorder shutting down" not in caplog.text
+    await hass.async_stop()
 
 
 async def test_events_are_recorded_until_final_write(

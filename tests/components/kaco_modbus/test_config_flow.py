@@ -11,6 +11,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.kaco_modbus.const import DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -80,7 +81,9 @@ async def test_user_step_success(
         ),
         (lambda: _raising(ModbusTimeoutError("no answer")), "cannot_connect"),
         # The device is already held on different link settings.
-        (lambda: _raising(HomeAssistantError("in use")), "cannot_connect"),
+        (lambda: _raising(ModbusDeviceInUseError("in use")), "cannot_connect"),
+        # Only the dedicated error stands for a device already held.
+        (lambda: _raising(HomeAssistantError("other")), "unknown"),
         (lambda: _raising(RuntimeError("boom")), "unknown"),
     ],
 )

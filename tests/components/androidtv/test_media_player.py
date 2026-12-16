@@ -28,33 +28,19 @@ from homeassistant.components.androidtv.services import (
     AndroidTVServiceArgument,
 )
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PLAY_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_SELECT_SOURCE,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_DEVICE_CLASS,
     EVENT_HOMEASSISTANT_STOP,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_IDLE,
     STATE_OFF,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_component import async_update_entity
@@ -379,8 +365,8 @@ async def _test_select_source(
     with method_patch as method_patch_used:
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_ENTITY_ID: entity_id, ATTR_INPUT_SOURCE: source},
+            MediaPlayerService.SELECT_SOURCE,
+            {TargetKey.ENTITY_ID: entity_id, MediaPlayerServiceArgument.SOURCE: source},
             blocking=True,
         )
         method_patch_used.assert_called_with(expected_arg)
@@ -517,7 +503,10 @@ async def test_adb_command(hass: HomeAssistant) -> None:
             service_response = await hass.services.async_call(
                 DOMAIN,
                 AndroidTVService.ADB_COMMAND,
-                {ATTR_ENTITY_ID: entity_id, AndroidTVServiceArgument.COMMAND: command},
+                {
+                    TargetKey.ENTITY_ID: entity_id,
+                    AndroidTVServiceArgument.COMMAND: command,
+                },
                 blocking=True,
                 return_response=True,
             )
@@ -549,7 +538,10 @@ async def test_adb_command_empty_response(hass: HomeAssistant) -> None:
             service_response = await hass.services.async_call(
                 DOMAIN,
                 AndroidTVService.ADB_COMMAND,
-                {ATTR_ENTITY_ID: entity_id, AndroidTVServiceArgument.COMMAND: command},
+                {
+                    TargetKey.ENTITY_ID: entity_id,
+                    AndroidTVServiceArgument.COMMAND: command,
+                },
                 blocking=True,
                 return_response=True,
             )
@@ -582,7 +574,10 @@ async def test_adb_command_unicode_decode_error(hass: HomeAssistant) -> None:
             service_response = await hass.services.async_call(
                 DOMAIN,
                 AndroidTVService.ADB_COMMAND,
-                {ATTR_ENTITY_ID: entity_id, AndroidTVServiceArgument.COMMAND: command},
+                {
+                    TargetKey.ENTITY_ID: entity_id,
+                    AndroidTVServiceArgument.COMMAND: command,
+                },
                 blocking=True,
                 return_response=True,
             )
@@ -613,7 +608,10 @@ async def test_adb_command_key(hass: HomeAssistant) -> None:
             service_response = await hass.services.async_call(
                 DOMAIN,
                 AndroidTVService.ADB_COMMAND,
-                {ATTR_ENTITY_ID: entity_id, AndroidTVServiceArgument.COMMAND: command},
+                {
+                    TargetKey.ENTITY_ID: entity_id,
+                    AndroidTVServiceArgument.COMMAND: command,
+                },
                 blocking=True,
                 return_response=True,
             )
@@ -646,7 +644,10 @@ async def test_adb_command_get_properties(hass: HomeAssistant) -> None:
             service_response = await hass.services.async_call(
                 DOMAIN,
                 AndroidTVService.ADB_COMMAND,
-                {ATTR_ENTITY_ID: entity_id, AndroidTVServiceArgument.COMMAND: command},
+                {
+                    TargetKey.ENTITY_ID: entity_id,
+                    AndroidTVServiceArgument.COMMAND: command,
+                },
                 blocking=True,
                 return_response=True,
             )
@@ -678,7 +679,7 @@ async def test_learn_sendevent(hass: HomeAssistant) -> None:
             await hass.services.async_call(
                 DOMAIN,
                 AndroidTVService.LEARN_SENDEVENT,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -748,7 +749,7 @@ async def test_download(hass: HomeAssistant) -> None:
                 DOMAIN,
                 AndroidTVService.DOWNLOAD,
                 {
-                    ATTR_ENTITY_ID: entity_id,
+                    TargetKey.ENTITY_ID: entity_id,
                     AndroidTVServiceArgument.DEVICE_PATH: device_path,
                     AndroidTVServiceArgument.LOCAL_PATH: local_path,
                 },
@@ -765,7 +766,7 @@ async def test_download(hass: HomeAssistant) -> None:
                 DOMAIN,
                 AndroidTVService.DOWNLOAD,
                 {
-                    ATTR_ENTITY_ID: entity_id,
+                    TargetKey.ENTITY_ID: entity_id,
                     AndroidTVServiceArgument.DEVICE_PATH: device_path,
                     AndroidTVServiceArgument.LOCAL_PATH: local_path,
                 },
@@ -794,7 +795,7 @@ async def test_upload(hass: HomeAssistant) -> None:
                 DOMAIN,
                 AndroidTVService.UPLOAD,
                 {
-                    ATTR_ENTITY_ID: entity_id,
+                    TargetKey.ENTITY_ID: entity_id,
                     AndroidTVServiceArgument.DEVICE_PATH: device_path,
                     AndroidTVServiceArgument.LOCAL_PATH: local_path,
                 },
@@ -811,7 +812,7 @@ async def test_upload(hass: HomeAssistant) -> None:
                 DOMAIN,
                 AndroidTVService.UPLOAD,
                 {
-                    ATTR_ENTITY_ID: entity_id,
+                    TargetKey.ENTITY_ID: entity_id,
                     AndroidTVServiceArgument.DEVICE_PATH: device_path,
                     AndroidTVServiceArgument.LOCAL_PATH: local_path,
                 },
@@ -837,8 +838,11 @@ async def test_androidtv_volume_set(hass: HomeAssistant) -> None:
     ) as patch_set_volume_level:
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_VOLUME_SET,
-            {ATTR_ENTITY_ID: entity_id, ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+            MediaPlayerService.VOLUME_SET,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5,
+            },
             blocking=True,
         )
 
@@ -981,7 +985,7 @@ async def _test_service(
     return_value=None,
 ) -> None:
     """Test generic Android media player entity service."""
-    service_data = {ATTR_ENTITY_ID: entity_id}
+    service_data = {TargetKey.ENTITY_ID: entity_id}
     if additional_service_data:
         service_data.update(additional_service_data)
 
@@ -1017,32 +1021,51 @@ async def test_services_androidtv(hass: HomeAssistant) -> None:
             patchers.PATCH_SCREENCAP,
         ):
             await _test_service(
-                hass, entity_id, SERVICE_MEDIA_NEXT_TRACK, "media_next_track"
-            )
-            await _test_service(hass, entity_id, SERVICE_MEDIA_PAUSE, "media_pause")
-            await _test_service(hass, entity_id, SERVICE_MEDIA_PLAY, "media_play")
-            await _test_service(
-                hass, entity_id, SERVICE_MEDIA_PLAY_PAUSE, "media_play_pause"
+                hass, entity_id, MediaPlayerService.MEDIA_NEXT_TRACK, "media_next_track"
             )
             await _test_service(
-                hass, entity_id, SERVICE_MEDIA_PREVIOUS_TRACK, "media_previous_track"
+                hass, entity_id, MediaPlayerService.MEDIA_PAUSE, "media_pause"
             )
-            await _test_service(hass, entity_id, SERVICE_MEDIA_STOP, "media_stop")
-            await _test_service(hass, entity_id, SERVICE_TURN_OFF, "turn_off")
-            await _test_service(hass, entity_id, SERVICE_TURN_ON, "turn_on")
             await _test_service(
-                hass, entity_id, SERVICE_VOLUME_DOWN, "volume_down", return_value=0.1
+                hass, entity_id, MediaPlayerService.MEDIA_PLAY, "media_play"
+            )
+            await _test_service(
+                hass, entity_id, MediaPlayerService.MEDIA_PLAY_PAUSE, "media_play_pause"
             )
             await _test_service(
                 hass,
                 entity_id,
-                SERVICE_VOLUME_SET,
+                MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+                "media_previous_track",
+            )
+            await _test_service(
+                hass, entity_id, MediaPlayerService.MEDIA_STOP, "media_stop"
+            )
+            await _test_service(
+                hass, entity_id, MediaPlayerService.TURN_OFF, "turn_off"
+            )
+            await _test_service(hass, entity_id, MediaPlayerService.TURN_ON, "turn_on")
+            await _test_service(
+                hass,
+                entity_id,
+                MediaPlayerService.VOLUME_DOWN,
+                "volume_down",
+                return_value=0.1,
+            )
+            await _test_service(
+                hass,
+                entity_id,
+                MediaPlayerService.VOLUME_SET,
                 "set_volume_level",
-                {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+                {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
                 0.5,
             )
             await _test_service(
-                hass, entity_id, SERVICE_VOLUME_UP, "volume_up", return_value=0.2
+                hass,
+                entity_id,
+                MediaPlayerService.VOLUME_UP,
+                "volume_up",
+                return_value=0.2,
             )
 
 
@@ -1067,9 +1090,13 @@ async def test_services_firetv(hass: HomeAssistant) -> None:
             patchers.patch_shell(SHELL_RESPONSE_STANDBY)[patch_key],
             patchers.PATCH_SCREENCAP,
         ):
-            await _test_service(hass, entity_id, SERVICE_MEDIA_STOP, "back")
-            await _test_service(hass, entity_id, SERVICE_TURN_OFF, "adb_shell")
-            await _test_service(hass, entity_id, SERVICE_TURN_ON, "adb_shell")
+            await _test_service(hass, entity_id, MediaPlayerService.MEDIA_STOP, "back")
+            await _test_service(
+                hass, entity_id, MediaPlayerService.TURN_OFF, "adb_shell"
+            )
+            await _test_service(
+                hass, entity_id, MediaPlayerService.TURN_ON, "adb_shell"
+            )
 
 
 async def test_volume_mute(hass: HomeAssistant) -> None:
@@ -1086,7 +1113,10 @@ async def test_volume_mute(hass: HomeAssistant) -> None:
             patchers.patch_shell(SHELL_RESPONSE_STANDBY)[patch_key],
             patchers.PATCH_SCREENCAP,
         ):
-            service_data = {ATTR_ENTITY_ID: entity_id, ATTR_MEDIA_VOLUME_MUTED: True}
+            service_data = {
+                TargetKey.ENTITY_ID: entity_id,
+                MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+            }
             with patch(
                 "androidtv.androidtv.androidtv_async.AndroidTVAsync.mute_volume",
                 return_value=None,
@@ -1098,7 +1128,7 @@ async def test_volume_mute(hass: HomeAssistant) -> None:
                 ):
                     await hass.services.async_call(
                         MP_DOMAIN,
-                        SERVICE_VOLUME_MUTE,
+                        MediaPlayerService.VOLUME_MUTE,
                         service_data=service_data,
                         blocking=True,
                     )
@@ -1111,7 +1141,7 @@ async def test_volume_mute(hass: HomeAssistant) -> None:
                 ):
                     await hass.services.async_call(
                         MP_DOMAIN,
-                        SERVICE_VOLUME_MUTE,
+                        MediaPlayerService.VOLUME_MUTE,
                         service_data=service_data,
                         blocking=True,
                     )

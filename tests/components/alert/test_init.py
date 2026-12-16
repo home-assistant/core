@@ -22,8 +22,8 @@ from homeassistant.components.alert.const import (
     DOMAIN,
     AlertService,
 )
+from homeassistant.components.notify import NotifyServiceArgument
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ENTITY_ID,
     CONF_NAME,
     CONF_REPEAT,
@@ -31,6 +31,7 @@ from homeassistant.const import (
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
@@ -132,7 +133,7 @@ async def test_silence(hass: HomeAssistant, mock_notifier: list[ServiceCall]) ->
     await hass.services.async_call(
         DOMAIN,
         AlertService.TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
@@ -169,7 +170,7 @@ async def test_silence_can_acknowledge_false(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             DOMAIN,
             AlertService.TURN_OFF,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -187,7 +188,7 @@ async def test_reset(hass: HomeAssistant, mock_notifier: list[ServiceCall]) -> N
     await hass.services.async_call(
         DOMAIN,
         AlertService.TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -196,7 +197,7 @@ async def test_reset(hass: HomeAssistant, mock_notifier: list[ServiceCall]) -> N
     await hass.services.async_call(
         DOMAIN,
         AlertService.TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == STATE_ON
@@ -212,7 +213,7 @@ async def test_toggle(hass: HomeAssistant, mock_notifier: list[ServiceCall]) -> 
     await hass.services.async_call(
         DOMAIN,
         AlertService.TOGGLE,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
@@ -220,7 +221,7 @@ async def test_toggle(hass: HomeAssistant, mock_notifier: list[ServiceCall]) -> 
     await hass.services.async_call(
         DOMAIN,
         AlertService.TOGGLE,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == STATE_ON
@@ -320,7 +321,7 @@ async def test_sending_non_templated_notification(
     await hass.async_block_till_done()
     assert len(mock_notifier) == 1
     last_event = mock_notifier[-1]
-    assert last_event.data[notify.ATTR_MESSAGE] == NAME
+    assert last_event.data[NotifyServiceArgument.MESSAGE] == NAME
 
 
 async def test_sending_templated_notification(
@@ -335,7 +336,7 @@ async def test_sending_templated_notification(
     await hass.async_block_till_done()
     assert len(mock_notifier) == 1
     last_event = mock_notifier[-1]
-    assert last_event.data[notify.ATTR_MESSAGE] == TEST_ENTITY
+    assert last_event.data[NotifyServiceArgument.MESSAGE] == TEST_ENTITY
 
 
 async def test_sending_templated_done_notification(
@@ -352,7 +353,7 @@ async def test_sending_templated_done_notification(
     await hass.async_block_till_done()
     assert len(mock_notifier) == 2
     last_event = mock_notifier[-1]
-    assert last_event.data[notify.ATTR_MESSAGE] == TEST_ENTITY
+    assert last_event.data[NotifyServiceArgument.MESSAGE] == TEST_ENTITY
 
 
 async def test_sending_titled_notification(
@@ -367,7 +368,7 @@ async def test_sending_titled_notification(
     await hass.async_block_till_done()
     assert len(mock_notifier) == 1
     last_event = mock_notifier[-1]
-    assert last_event.data[notify.ATTR_TITLE] == TEST_TITLE
+    assert last_event.data[NotifyServiceArgument.TITLE] == TEST_TITLE
 
 
 async def test_sending_data_notification(
@@ -382,7 +383,7 @@ async def test_sending_data_notification(
     await hass.async_block_till_done()
     assert len(mock_notifier) == 1
     last_event = mock_notifier[-1]
-    assert last_event.data[notify.ATTR_DATA] == TEST_DATA
+    assert last_event.data[NotifyServiceArgument.DATA] == TEST_DATA
 
 
 async def test_skipfirst(hass: HomeAssistant, mock_notifier: list[ServiceCall]) -> None:
