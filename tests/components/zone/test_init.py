@@ -1233,3 +1233,63 @@ def test_deprecated_core_constant_reexports(
     import_and_test_deprecated_constant_enum(
         caplog, zone, ZoneService.RELOAD, "SERVICE_", "2028.2.0"
     )
+
+
+async def test_imported_zone_survives_reload(
+    hass: HomeAssistant,
+    hass_admin_user: MockUser,
+) -> None:
+    """Test that imported zones survive a YAML reload."""
+    assert await setup.async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: [
+                {"name": "YAML zone", "latitude": 1, "longitude": 2},
+            ],
+        },
+    )
+
+    entity_id = "zone.imported_waypoint"
+
+    await zone.async_add_imported_zone(
+        hass,
+        entity_id,
+        {
+            zone.CONF_NAME: "Imported waypoint",
+            zone.CONF_LATITUDE: 10,
+            zone.CONF_LONGITUDE: 20,
+            zone.CONF_RADIUS: 100,
+            zone.CONF_ICON: zone.ICON_IMPORT,
+            zone.CONF_PASSIVE: False,
+        },
+    )
+
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes["latitude"] == 10
+    assert state.attributes["longitude"] == 20
+    assert state.attributes["radius"] == 100
+    assert state.attributes["editable"] is False
+    assert hass.states.get("zone.yaml_zone") is not None
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={DOMAIN: []},
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            ZoneService.RELOAD,
+            blocking=True,
+            context=Context(user_id=hass_admin_user.id),
+        )
+        await hass.async_block_till_done()
+
+    assert hass.states.get("zone.yaml_zone") is None
+
+    reloaded_state = hass.states.get(entity_id)
+    assert reloaded_state is not None
+    assert reloaded_state.attributes == state.attributes
