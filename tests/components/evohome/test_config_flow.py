@@ -154,10 +154,14 @@ async def test_user_flow_single_instance(
 
 
 async def test_reauth_flow(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
+    mock_token_request: AsyncMock,
 ) -> None:
-    """Test a reauth updates the password, and reloads the entry."""
+    """Test a reauth updates the password, and reloads the entry with its tokens."""
 
+    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)  # the flow must not use these
     mock_config_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_reauth_flow(hass)
@@ -178,6 +182,11 @@ async def test_reauth_flow(
         CONF_PASSWORD: NEW_PASSWORD,
     }
     assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    assert (
+        mock_token_request.call_count == 1
+    )  # by the flow, as the reload used its tokens
+    assert hass_storage[DOMAIN] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
