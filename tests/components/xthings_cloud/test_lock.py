@@ -1,5 +1,6 @@
 """Tests for Xthings Cloud lock platform."""
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -240,3 +241,87 @@ async def test_transition_ends_when_command_fails(
             blocking=True,
         )
     assert hass.states.get("lock.front_door_lock").state == LockState.LOCKED
+
+
+async def test_lock_before_unlock_reported(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: AsyncMock,
+) -> None:
+    """Test a lock sent before an unlock is reported ends the unlocking."""
+    with patch("homeassistant.components.xthings_cloud.PLATFORMS", [Platform.LOCK]):
+        await setup_integration(hass, mock_config_entry)
+
+    for service in (LockService.UNLOCK, LockService.LOCK):
+        await hass.services.async_call(
+            LOCK_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "lock.front_door_lock"},
+            blocking=True,
+        )
+    assert hass.states.get("lock.front_door_lock").state == LockState.LOCKED
+
+
+async def test_old_failure_keeps_new_transition(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: AsyncMock,
+) -> None:
+    """Test a failed earlier command does not end a later command's transition."""
+    with patch("homeassistant.components.xthings_cloud.PLATFORMS", [Platform.LOCK]):
+        await setup_integration(hass, mock_config_entry)
+
+    release = asyncio.Event()
+    calls = 0
+
+    async def unlock(device_id: str) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await release.wait()
+            raise XthingsCloudApiError("boom")
+
+    mock_api_client.async_lock_unlock.side_effect = unlock
+    first = hass.async_create_task(
+        hass.services.async_call(
+            LOCK_DOMAIN,
+            LockService.UNLOCK,
+            {TargetKey.ENTITY_ID: "lock.front_door_lock"},
+            blocking=True,
+        )
+    )
+    await asyncio.sleep(0.01)
+    await hass.services.async_call(
+        LOCK_DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.front_door_lock"},
+        blocking=True,
+    )
+    release.set()
+    with pytest.raises(XthingsCloudApiError):
+        await first
+    assert hass.states.get("lock.front_door_lock").state == LockState.UNLOCKING
+
+
+async def test_removed_lock_unavailable_during_transition(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_api_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a lock removed from the account becomes unavailable."""
+    with patch("homeassistant.components.xthings_cloud.PLATFORMS", [Platform.LOCK]):
+        await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        LOCK_DOMAIN,
+        LockService.UNLOCK,
+        {TargetKey.ENTITY_ID: "lock.front_door_lock"},
+        blocking=True,
+    )
+    mock_api_client.async_get_devices.return_value = []
+    freezer.tick(TRANSITION_TIMEOUT)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("lock.front_door_lock").state == STATE_UNAVAILABLE

@@ -34,6 +34,7 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
     """Xthings Cloud lock entity."""
 
     _cancel_transition_timeout: CALLBACK_TYPE | None = None
+    _transition: object | None = None
 
     @property
     @override
@@ -60,23 +61,31 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
     async def _async_send_command(self, *, lock: bool) -> None:
         """Send a lock or unlock command and show the transition."""
         # A command for the state the lock is already in is not reported back,
-        # so only show a transition when the state will change.
+        # so only show a transition when the state will change. Either way the
+        # latest command replaces any earlier transition.
         if self.is_locked is not lock:
             self._start_transition(lock=lock)
+        elif self.is_locking or self.is_unlocking:
+            self._end_transition()
+            self.async_write_ha_state()
+        transition = self._transition
         try:
             if lock:
                 await self.coordinator.client.async_lock_lock(self._device_id)
             else:
                 await self.coordinator.client.async_lock_unlock(self._device_id)
         except Exception:
-            self._end_transition()
-            self.async_write_ha_state()
+            # Only end the transition this command started, not a newer one.
+            if transition is not None and transition is self._transition:
+                self._end_transition()
+                self.async_write_ha_state()
             raise
 
     @callback
     def _start_transition(self, *, lock: bool) -> None:
         """Show the lock as locking or unlocking."""
         self._end_transition()
+        self._transition = object()
         self._attr_is_locking = lock
         self._attr_is_unlocking = not lock
         self._cancel_transition_timeout = async_call_later(
@@ -87,6 +96,7 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
     @callback
     def _end_transition(self) -> None:
         """Stop showing the lock as locking or unlocking."""
+        self._transition = None
         self._attr_is_locking = False
         self._attr_is_unlocking = False
         if self._cancel_transition_timeout:
@@ -109,6 +119,10 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
     @override
     def _handle_coordinator_update(self) -> None:
         """End the transition once the lock reports the new state."""
+        if self._device_id not in self.coordinator.data:
+            self._end_transition()
+            super()._handle_coordinator_update()
+            return
         status = self.device_data["status"]
         if (
             status.get("jammed")
