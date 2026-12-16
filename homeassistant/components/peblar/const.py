@@ -31,6 +31,7 @@ WEEKDAYS: Final = (
 )
 ATTR_SCHEDULE_START_TIME: Final = "start_time"
 ATTR_SCHEDULE_CURRENT_LIMIT: Final = "current_limit"
+SCHEDULE_CURRENT_LIMIT_MAXIMUM: Final = 32
 
 # The stream only makes the poll quicker, so there is no hurry, and no
 # point hammering a charger that is switched off.

@@ -32,7 +32,7 @@ from homeassistant.helpers.service import (
     async_register_admin_service,
 )
 
-from .const import CONF_EVCC_ID, DOMAIN
+from .const import CONF_EVCC_ID, DOMAIN, SCHEDULE_CURRENT_LIMIT_MAXIMUM
 from .coordinator import PeblarConfigEntry
 from .helpers import schedule_to_attributes
 
@@ -126,6 +126,10 @@ def _current_limit(value: Any) -> int:
         raise probatio.Invalid("Current limit must be a whole number")
     if value < 0:
         raise probatio.Invalid("Current limit cannot be negative")
+    if value > SCHEDULE_CURRENT_LIMIT_MAXIMUM:
+        raise probatio.Invalid(
+            f"Current limit cannot exceed {SCHEDULE_CURRENT_LIMIT_MAXIMUM} amperes"
+        )
     return int(value)
 
 

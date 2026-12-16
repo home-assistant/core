@@ -570,7 +570,7 @@ async def test_set_charging_schedule_keeps_other_days(
             "config_entry_id": init_integration.entry_id,
             "monday": [
                 {"start_time": "23:00:00", "current_limit": 8},
-                {"start_time": "00:00", "current_limit": 16},
+                {"start_time": "00:00", "current_limit": 32},
             ],
         },
         blocking=True,
@@ -579,7 +579,7 @@ async def test_set_charging_schedule_keeps_other_days(
     mock_peblar.set_scheduled_charging.assert_called_once_with(
         PeblarScheduledCharging(
             monday=[
-                PeblarScheduleSlot(current_limit=16, start_time=0),
+                PeblarScheduleSlot(current_limit=32, start_time=0),
                 PeblarScheduleSlot(current_limit=8, start_time=23 * 60),
             ],
             tuesday=[PeblarScheduleSlot(current_limit=16, start_time=60)],
@@ -595,7 +595,7 @@ async def test_set_charging_schedule_keeps_other_days(
     state = hass.states.get("sensor.peblar_ev_charger_charging_schedule")
     assert state
     assert state.attributes["monday"] == [
-        {"start_time": "00:00", "current_limit": 16},
+        {"start_time": "00:00", "current_limit": 32},
         {"start_time": "23:00", "current_limit": 8},
     ]
 
@@ -753,9 +753,10 @@ async def test_charging_schedule_is_refused(
     [
         [{"start_time": "00:00:30", "current_limit": 6}],
         [{"start_time": "00:00", "current_limit": -1}],
+        [{"start_time": "00:00", "current_limit": 33}],
         [{"start_time": "00:00", "current_limit": 6.5}],
     ],
-    ids=["seconds", "negative limit", "fractional limit"],
+    ids=["seconds", "negative limit", "above maximum", "fractional limit"],
 )
 async def test_set_charging_schedule_rejects_invalid_slots(
     hass: HomeAssistant,
