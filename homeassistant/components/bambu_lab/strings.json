@@ -120,6 +120,9 @@
           "tpu_high_0_6": "TPU high flow 0.6 mm"
         }
       },
+      "job_name": {
+        "name": "Job name"
+      },
       "left_nozzle_temperature": {
         "name": "Left nozzle temperature"
       },

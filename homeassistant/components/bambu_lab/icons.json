@@ -37,6 +37,9 @@
           "pen": "mdi:pen"
         }
       },
+      "job_name": {
+        "default": "mdi:file-outline"
+      },
       "mounted_hotend": {
         "default": "mdi:printer-3d-nozzle",
         "state": {
