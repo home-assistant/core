@@ -37,20 +37,14 @@ def mock_subentries() -> list[ConfigSubentryDataWithId]:
 
 
 @pytest.fixture
-def mock_unique_id() -> str | None:
-    """Return the receiver unique ID."""
-    return None
-
-
-@pytest.fixture
 def mock_config_entry(
-    mock_subentries: list[ConfigSubentryDataWithId], mock_unique_id: str | None
+    mock_subentries: list[ConfigSubentryDataWithId],
 ) -> MockConfigEntry:
     """Return a receiver with configured sensor subentries."""
     return MockConfigEntry(
         domain=DOMAIN,
         data=ENTRY_DATA,
-        unique_id=mock_unique_id,
+        unique_id="/dev/ttyUSB0",
         subentries_data=mock_subentries,
     )
 

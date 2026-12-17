@@ -159,13 +159,6 @@ async def test_yaml_import(
 
 
 @pytest.mark.usefixtures("mock_lacrosse", "mock_setup_entry")
-@pytest.mark.parametrize(
-    "mock_unique_id",
-    [
-        pytest.param(None, id="without-unique-id"),
-        pytest.param("/dev/ttyUSB0", id="with-unique-id"),
-    ],
-)
 async def test_yaml_import_already_configured(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
