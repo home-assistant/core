@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate, override
 
-from aiobambulab import Ams, BambuLabClient, BambuLabError
+from aiobambulab import Ams, AmsTray, BambuLabClient, BambuLabError, Filament
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -99,3 +99,39 @@ class BambuLabAmsEntity(BambuLabEntity):
     def available(self) -> bool:
         """Return whether the printer is available and still has the AMS."""
         return super().available and self._ams_id in self._client.state.ams
+
+
+class BambuLabAmsSlotEntity(BambuLabAmsEntity):
+    """Base class for the entities of a slot of an AMS of a Bambu Lab printer."""
+
+    def __init__(
+        self,
+        client: BambuLabClient,
+        printer_device_id: str,
+        ams: Ams,
+        tray_id: int,
+        key: str,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(client, printer_device_id, ams)
+        self._tray_id = tray_id
+        number = tray_id + 1
+        self._slot_key = f"{self._ams_key}_slot_{number}"
+        self._attr_translation_key = key if len(ams.trays) > 1 else f"single_{key}"
+        self._attr_translation_placeholders = {"slot": str(number)}
+
+    @property
+    def _tray(self) -> AmsTray:
+        """Return the state of the slot."""
+        return self._ams.trays[self._tray_id]
+
+    @property
+    def _filament(self) -> Filament | None:
+        """Return the filament in the slot, or None if the slot is empty."""
+        return self._tray.filament
+
+    @override
+    @property
+    def available(self) -> bool:
+        """Return whether the printer is available and the AMS still has the slot."""
+        return super().available and self._tray_id in self._ams.trays

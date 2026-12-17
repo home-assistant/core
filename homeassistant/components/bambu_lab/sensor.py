@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import override
+from typing import Any, override
 
 from aiobambulab import (
     Ams,
@@ -11,6 +11,7 @@ from aiobambulab import (
     BambuLabClient,
     Extruder,
     ExtruderPosition,
+    Filament,
     PrinterState,
     PrintState,
 )
@@ -21,7 +22,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -31,7 +32,7 @@ from homeassistant.util.variance import ignore_variance
 
 from . import BambuLabConfigEntry
 from .const import DOMAIN
-from .entity import BambuLabAmsEntity, BambuLabEntity
+from .entity import BambuLabAmsEntity, BambuLabAmsSlotEntity, BambuLabEntity
 
 # The printer pushes its state, there is nothing to limit.
 PARALLEL_UPDATES = 0
@@ -42,6 +43,8 @@ PRINT_FINISH_VARIANCE = timedelta(minutes=2)
 
 # The states in which the printer knows how long the print still takes.
 PRINT_IN_PROGRESS = {PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSED}
+
+SLOT_EMPTY = "empty"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -207,12 +210,19 @@ async def async_setup_entry(
         BambuLabPrintFinishSensor(client),
     ]
     for ams in client.state.ams.values():
+        if ams.model is None:
+            continue
         features = client.ams_features(ams.id)
         entities += (
             BambuLabAmsSensor(client, printer_device_id, ams, description)
             for description in AMS_SENSORS
             if description.feature in features
         )
+        for tray_id in ams.trays:
+            entities += (
+                BambuLabAmsSlotSensor(client, printer_device_id, ams, tray_id),
+                BambuLabAmsSlotRemainingSensor(client, printer_device_id, ams, tray_id),
+            )
     async_add_entities(entities)
 
 
@@ -295,3 +305,55 @@ class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
     def native_value(self) -> StateType:
         """Return the value of the sensor."""
         return self.entity_description.value_fn(self._ams)
+
+
+class BambuLabAmsSlotSensor(BambuLabAmsSlotEntity, SensorEntity):
+    """The filament in a slot of an AMS."""
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, ams: Ams, tray_id: int
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, ams, tray_id, "slot")
+        self._attr_unique_id = self._slot_key
+
+    @override
+    @property
+    def native_value(self) -> str | None:
+        """Return the name of the filament, or that the slot is empty."""
+        return SLOT_EMPTY if (filament := self._filament) is None else filament.label
+
+    @override
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the type and the color of the filament."""
+        return _filament_attributes(self._filament)
+
+
+class BambuLabAmsSlotRemainingSensor(BambuLabAmsSlotEntity, SensorEntity):
+    """What remains of the filament in a slot of an AMS."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, ams: Ams, tray_id: int
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, ams, tray_id, "slot_remaining")
+        self._attr_unique_id = f"{self._slot_key}_remaining"
+
+    @override
+    @property
+    def native_value(self) -> int | None:
+        """Return what remains of the filament, as a percentage."""
+        return None if (filament := self._filament) is None else filament.remaining
+
+
+def _filament_attributes(filament: Filament | None) -> dict[str, Any]:
+    """Return the type and the color of a filament."""
+    return {
+        "type": filament.type if filament else None,
+        "color": f"#{filament.color}" if filament and filament.color else None,
+    }

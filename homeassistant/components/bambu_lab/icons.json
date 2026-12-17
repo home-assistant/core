@@ -24,6 +24,24 @@
       "print_status": {
         "default": "mdi:printer-3d"
       },
+      "single_slot": {
+        "default": "mdi:disc",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
+      "single_slot_remaining": {
+        "default": "mdi:percent-circle-outline"
+      },
+      "slot": {
+        "default": "mdi:disc",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
+      "slot_remaining": {
+        "default": "mdi:percent-circle-outline"
+      },
       "total_layers": {
         "default": "mdi:layers-triple"
       }

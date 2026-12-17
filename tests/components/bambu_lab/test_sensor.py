@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-from aiobambulab import AmsFeature, Extruder, ExtruderPosition, PrintState
+from aiobambulab import AmsFeature, Extruder, ExtruderPosition, Filament, PrintState
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -22,6 +22,9 @@ AMS_HUMIDITY = "sensor.ams_a_humidity"
 AMS_TEMPERATURE = "sensor.ams_a_temperature"
 AMS_HT_HUMIDITY = "sensor.ht_a_humidity"
 AMS_HT_TEMPERATURE = "sensor.ht_a_temperature"
+AMS_SLOT_1 = "sensor.ams_a_slot_1"
+AMS_SLOT_1_REMAINING = "sensor.ams_a_slot_1_remaining"
+AMS_HT_SLOT = "sensor.ht_a_slot"
 
 
 @pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
@@ -319,6 +322,97 @@ async def test_ams_removed(
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(AMS_HUMIDITY)) is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert (state := hass.states.get(AMS_HT_HUMIDITY)) is not None
+    assert state.state == "15"
+
+
+async def test_ams_unknown_model(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an AMS of an unknown model has no sensors."""
+    ams = mock_ams.state.ams
+    mock_ams.state = replace(
+        mock_ams.state, ams={**ams, 0: replace(ams[0], model=None)}
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(AMS_SLOT_1) is None
+    assert hass.states.get(AMS_HUMIDITY) is None
+    assert hass.states.get(AMS_HT_SLOT) is not None
+
+
+@pytest.mark.parametrize(
+    (
+        "filament",
+        "expected_state",
+        "expected_type",
+        "expected_color",
+        "expected_remaining",
+    ),
+    [
+        pytest.param(None, "empty", None, None, STATE_UNKNOWN, id="empty"),
+        pytest.param(
+            Filament(type="ABS", name="ABS-GF", color="161616FF", remaining=12),
+            "ABS-GF",
+            "ABS",
+            "#161616FF",
+            "12",
+            id="other_filament",
+        ),
+    ],
+)
+async def test_ams_slot_update(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    filament: Filament | None,
+    expected_state: str,
+    expected_type: str | None,
+    expected_color: str | None,
+    expected_remaining: str,
+) -> None:
+    """Test the sensors of a slot follow the printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(AMS_SLOT_1)) is not None
+    assert state.state == "PLA Basic"
+
+    ams = mock_ams.state.ams
+    trays = {**ams[0].trays, 0: replace(ams[0].trays[0], filament=filament)}
+    mock_ams.state = replace(
+        mock_ams.state, ams={**ams, 0: replace(ams[0], trays=trays)}
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(AMS_SLOT_1)) is not None
+    assert state.state == expected_state
+    assert state.attributes["type"] == expected_type
+    assert state.attributes["color"] == expected_color
+    assert (state := hass.states.get(AMS_SLOT_1_REMAINING)) is not None
+    assert state.state == expected_remaining
+
+
+async def test_ams_slot_removed(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the sensors of a slot are unavailable once the AMS no longer has it."""
+    await setup_integration(hass, mock_config_entry)
+
+    ams = mock_ams.state.ams
+    mock_ams.state = replace(
+        mock_ams.state, ams={**ams, 128: replace(ams[128], trays={})}
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(AMS_HT_SLOT)) is not None
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get(AMS_HT_HUMIDITY)) is not None
     assert state.state == "15"
