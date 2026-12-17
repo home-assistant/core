@@ -1380,7 +1380,7 @@
       }
     },
     "set_message_reaction": {
-      "description": "Sets the bot's reaction for a given message.",
+      "description": "Sets or removes the bot's reaction for a given message.",
       "fields": {
         "chat_id": {
           "description": "ID of the chat containing the message.",
@@ -1403,7 +1403,7 @@
           "name": "[%key:component::telegram_bot::services::edit_message::fields::message_id::name%]"
         },
         "reaction": {
-          "description": "Emoji reaction to use.",
+          "description": "Emoji reaction to use. Leave empty to remove the reaction.",
           "name": "Reaction"
         }
       },

@@ -992,21 +992,22 @@ class TelegramNotificationService:
 
     async def set_message_reaction(
         self,
-        reaction: str,
         chat_id: int,
+        reaction: str | None = None,
         is_big: bool = False,
         context: Context | None = None,
         **kwargs: dict[str, Any],
     ) -> None:
-        """Set the bot's reaction for a given message."""
+        """Set or remove the bot's reaction for a given message."""
         message_id, _ = self._get_msg_ids(kwargs, chat_id)
         params = self._get_msg_kwargs(kwargs)
+        bot_reaction: str | list[str] = (reaction or "").strip() or []
 
         _LOGGER.debug(
             "Set reaction to message %s in chat ID %s to %s with params: %s",
             message_id,
             chat_id,
-            reaction,
+            bot_reaction,
             params,
         )
 
@@ -1015,7 +1016,7 @@ class TelegramNotificationService:
             params[ATTR_MESSAGE_TAG],
             chat_id,
             message_id,
-            reaction=reaction,
+            reaction=bot_reaction,
             is_big=is_big,
             context=context,
         )

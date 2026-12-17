@@ -1159,7 +1159,7 @@ set_message_reaction:
       selector:
         text:
     reaction:
-      required: true
+      required: false
       example: 👍
       selector:
         text:

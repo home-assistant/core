@@ -368,7 +368,7 @@ SERVICE_SCHEMA_SET_MESSAGE_REACTION = probatio.Schema(
             cv.positive_int, probatio.All(cv.string, "last")
         ),
         probatio.Optional(TelegramBotServiceArgument.CHAT_ID): probatio.Coerce(int),
-        probatio.Required(TelegramBotServiceArgument.REACTION): cv.string,
+        probatio.Optional(TelegramBotServiceArgument.REACTION): cv.string,
         probatio.Optional(TelegramBotServiceArgument.IS_BIG, default=False): cv.boolean,
     }
 )
