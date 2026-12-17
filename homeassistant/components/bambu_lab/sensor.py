@@ -221,14 +221,14 @@ async def async_setup_entry(
         BambuLabPrintFinishSensor(client),
     ]
     for ams in client.state.ams.values():
-        if ams.model is None:
-            continue
         features = client.ams_features(ams.id)
         entities += (
             BambuLabAmsSensor(client, printer_device_id, ams, description)
             for description in AMS_SENSORS
             if description.feature in features
         )
+        if ams.model is None:
+            continue
         for tray_id in ams.trays:
             entities += (
                 BambuLabAmsSlotSensor(client, printer_device_id, ams, tray_id),

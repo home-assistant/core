@@ -348,7 +348,7 @@ async def test_ams_unknown_model(
     mock_ams: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test an AMS of an unknown model has no sensors."""
+    """Test an AMS of an unknown model has no slot sensors."""
     ams = mock_ams.state.ams
     mock_ams.state = replace(
         mock_ams.state, ams={**ams, 0: replace(ams[0], model=None)}
@@ -357,7 +357,6 @@ async def test_ams_unknown_model(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get(AMS_SLOT_1) is None
-    assert hass.states.get(AMS_HUMIDITY) is None
     assert hass.states.get(AMS_HT_SLOT) is not None
 
 
