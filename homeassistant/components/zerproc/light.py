@@ -7,6 +7,7 @@ from typing import Any, override
 import pyzerproc
 
 from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -22,43 +23,48 @@ _LOGGER = logging.getLogger(__name__)
 DISCOVERY_INTERVAL = timedelta(seconds=60)
 
 
-async def discover_entities(discovered_addresses: set[str]) -> list[ZerprocLight]:
-    """Attempt to discover new lights."""
-    lights = await pyzerproc.discover()
-
-    # Filter out already discovered lights
-    new_lights = [
-        light for light in lights if light.address not in discovered_addresses
-    ]
-
-    entities = []
-    for light in new_lights:
-        discovered_addresses.add(light.address)
-        entities.append(ZerprocLight(light))
-
-    return entities
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ZerprocConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Zerproc light devices."""
-    discovered_addresses = config_entry.runtime_data
     warned = False
+    unloaded = False
+
+    def _mark_unloaded() -> None:
+        nonlocal unloaded
+        unloaded = True
+
+    config_entry.async_on_unload(_mark_unloaded)
 
     async def discover(*args):
         """Wrap discovery to include params."""
         nonlocal warned
         try:
-            entities = await discover_entities(discovered_addresses)
-            async_add_entities(entities, update_before_add=True)
-            warned = False
+            lights = await pyzerproc.discover()
         except pyzerproc.ZerprocException:
             if warned is False:
                 _LOGGER.warning("Error discovering Zerproc lights", exc_info=True)
                 warned = True
+            return
+
+        warned = False
+        if unloaded or config_entry.state not in (
+            ConfigEntryState.SETUP_IN_PROGRESS,
+            ConfigEntryState.LOADED,
+        ):
+            return
+
+        discovered_addresses = config_entry.runtime_data
+        entities = []
+        for light in lights:
+            if light.address not in discovered_addresses:
+                discovered_addresses.add(light.address)
+                entities.append(ZerprocLight(light))
+
+        if entities:
+            async_add_entities(entities, update_before_add=True)
 
     # Initial discovery
     hass.async_create_task(discover())
