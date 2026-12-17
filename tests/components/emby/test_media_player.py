@@ -57,6 +57,7 @@ def mock_device(device_name: str | None) -> MagicMock:
     device.name = device_name
     device.state = "Playing"
     device.supports_remote_control = True
+    device.is_active = True
     device.username = "user"
     device.media_id = None
     device.media_type = None
@@ -137,6 +138,27 @@ async def test_availability_follows_connection(
     mock_emby_server.connected = True
     connection_callback(True)
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+
+
+@pytest.mark.usefixtures("setup_emby")
+async def test_availability_follows_session(
+    hass: HomeAssistant, mock_device: MagicMock, mock_emby_server: MagicMock
+) -> None:
+    """Test that the entity is unavailable while its session is inactive."""
+    update_callback = mock_emby_server.add_update_callback.call_args[0][0]
+    new_devices_callback = mock_emby_server.add_new_devices_callback.call_args[0][0]
+
+    # pyEmby marks the device inactive before calling its update callback
+    mock_device.is_active = False
+    update_callback(DEVICE_ID)
+    assert hass.states.get(ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_device.is_active = True
+    new_devices_callback(None)
+    update_callback(DEVICE_ID)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
+    assert hass.states.async_entity_ids(MEDIA_PLAYER_DOMAIN) == [ENTITY_ID]
 
 
 async def test_unavailable_until_connected(

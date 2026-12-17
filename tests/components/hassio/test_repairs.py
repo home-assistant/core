@@ -126,9 +126,9 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions(
         supervisor_client,
         issues=[
             Issue(
-                type=IssueType.REBOOT_REQUIRED,
+                type=IssueType.MULTIPLE_DATA_DISKS,
                 context=ContextType.SYSTEM,
-                reference="test",
+                reference="/dev/sda1",
                 uuid=(issue_uuid := uuid4()),
                 reference_extra=None,
             ),
@@ -136,9 +136,9 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions(
         suggestions_by_issue={
             issue_uuid: [
                 Suggestion(
-                    type=SuggestionType.EXECUTE_REBOOT,
+                    type=SuggestionType.ADOPT_DATA_DISK,
                     context=ContextType.SYSTEM,
-                    reference="test",
+                    reference="/dev/sda1",
                     uuid=(sugg_uuid := uuid4()),
                     auto=False,
                     reference_extra=None,
@@ -146,7 +146,7 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions(
                 Suggestion(
                     type="test_type",
                     context=ContextType.SYSTEM,
-                    reference="test",
+                    reference="/dev/sda1",
                     uuid=uuid4(),
                     auto=False,
                     reference_extra=None,
@@ -174,9 +174,9 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions(
 
     flow_id = data["flow_id"]
     # The unknown test_type suggestion has no translation and is filtered;
-    # the remaining reboot suggestion is shown as a form directly
+    # the remaining adopt suggestion is shown as a form directly
     assert data["type"] == "form"
-    assert data["step_id"] == "system_execute_reboot"
+    assert data["step_id"] == "system_adopt_data_disk"
 
     resp = await client.post(f"/api/repairs/issues/fix/{flow_id}", json={})
 
@@ -211,9 +211,9 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions_and_confir
         supervisor_client,
         issues=[
             Issue(
-                type=IssueType.REBOOT_REQUIRED,
+                type=IssueType.MULTIPLE_DATA_DISKS,
                 context=ContextType.SYSTEM,
-                reference=None,
+                reference="/dev/sda1",
                 uuid=(issue_uuid := uuid4()),
                 reference_extra=None,
             ),
@@ -221,9 +221,9 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions_and_confir
         suggestions_by_issue={
             issue_uuid: [
                 Suggestion(
-                    type=SuggestionType.EXECUTE_REBOOT,
+                    type=SuggestionType.ADOPT_DATA_DISK,
                     context=ContextType.SYSTEM,
-                    reference=None,
+                    reference="/dev/sda1",
                     uuid=(sugg_uuid := uuid4()),
                     auto=False,
                     reference_extra=None,
@@ -231,7 +231,7 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions_and_confir
                 Suggestion(
                     type="test_type",
                     context=ContextType.SYSTEM,
-                    reference=None,
+                    reference="/dev/sda1",
                     uuid=uuid4(),
                     auto=False,
                     reference_extra=None,
@@ -259,15 +259,15 @@ async def test_supervisor_issue_repair_flow_with_multiple_suggestions_and_confir
 
     flow_id = data["flow_id"]
     # The unknown test_type suggestion has no translation and is filtered;
-    # the remaining reboot suggestion is shown as its confirmation form
+    # the remaining adopt suggestion is shown as its confirmation form
     assert data == {
         "type": "form",
         "flow_id": flow_id,
         "handler": "hassio",
-        "step_id": "system_execute_reboot",
+        "step_id": "system_adopt_data_disk",
         "data_schema": [],
         "errors": None,
-        "description_placeholders": None,
+        "description_placeholders": {"reference": "/dev/sda1"},
         "last_step": True,
         "preview": None,
     }
@@ -302,9 +302,9 @@ async def test_supervisor_issue_repair_flow_skip_confirmation(
         supervisor_client,
         issues=[
             Issue(
-                type=IssueType.REBOOT_REQUIRED,
+                type=IssueType.MULTIPLE_DATA_DISKS,
                 context=ContextType.SYSTEM,
-                reference=None,
+                reference="/dev/sda1",
                 uuid=(issue_uuid := uuid4()),
                 reference_extra=None,
             ),
@@ -312,9 +312,9 @@ async def test_supervisor_issue_repair_flow_skip_confirmation(
         suggestions_by_issue={
             issue_uuid: [
                 Suggestion(
-                    type=SuggestionType.EXECUTE_REBOOT,
+                    type=SuggestionType.ADOPT_DATA_DISK,
                     context=ContextType.SYSTEM,
-                    reference=None,
+                    reference="/dev/sda1",
                     uuid=(sugg_uuid := uuid4()),
                     auto=False,
                     reference_extra=None,
@@ -345,10 +345,10 @@ async def test_supervisor_issue_repair_flow_skip_confirmation(
         "type": "form",
         "flow_id": flow_id,
         "handler": "hassio",
-        "step_id": "system_execute_reboot",
+        "step_id": "system_adopt_data_disk",
         "data_schema": [],
         "errors": None,
-        "description_placeholders": None,
+        "description_placeholders": {"reference": "/dev/sda1"},
         "last_step": True,
         "preview": None,
     }

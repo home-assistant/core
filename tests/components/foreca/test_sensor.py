@@ -50,6 +50,7 @@ PRECIPITATION_3_HOURS = "sensor.helsinki_observed_3_hour_precipitation"
 PRECIPITATION_6_HOURS = "sensor.helsinki_observed_6_hour_precipitation"
 PRECIPITATION_12_HOURS = "sensor.helsinki_observed_12_hour_precipitation"
 PRECIPITATION_24_HOURS = "sensor.helsinki_observed_24_hour_precipitation"
+STATION_DISTANCE = "sensor.helsinki_distance_to_observation_station"
 
 
 def _totals_at(city: str, time: str) -> Observation:
@@ -139,7 +140,7 @@ async def test_sensors_without_values(
         await init_integration(hass, mock_config_entry)
 
     states = hass.states.async_all(Platform.SENSOR)
-    assert len(states) == 30
+    assert len(states) == 31
     assert {state.state for state in states} == {STATE_UNKNOWN}
 
 
@@ -201,6 +202,7 @@ def _unavailable(hass: HomeAssistant) -> set[str]:
             "hourly",
             {
                 "sensor.helsinki_observation_station",
+                STATION_DISTANCE,
                 HOURLY_PRECIPITATION,
                 "sensor.helsinki_observed_humidity",
                 OBSERVED_TEMPERATURE,

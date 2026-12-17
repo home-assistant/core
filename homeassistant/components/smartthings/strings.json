@@ -1178,7 +1178,7 @@
       "message": "Option is not supported by the selected cycle"
     },
     "quota_exceeded": {
-      "message": "SmartThings API quota exceeded. SmartThings requires an active API plan with remaining API usage quotas to access the SmartThings APIs. Visit the SmartThings Developer Center to manage your plans: {manage_plans_url}"
+      "message": "[%key:component::smartthings::config::abort::quota_exceeded%]"
     },
     "remote_control_status": {
       "message": "Can only be changed when remote control is enabled"
