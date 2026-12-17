@@ -49,6 +49,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "dark_room": {
+        "name": "Dark room"
+      },
       "sync_chambers": {
         "name": "Sync baskets"
       },
