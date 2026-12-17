@@ -197,7 +197,9 @@ def _async_adopt_registry_entries(
                 )
 
         hass.config_entries.async_update_entry(
-            entry, pref_disable_polling=other_entry.pref_disable_polling
+            entry,
+            pref_disable_new_entities=other_entry.pref_disable_new_entities,
+            pref_disable_polling=other_entry.pref_disable_polling,
         )
         device_registry.async_update_device(
             device_entry.id, new_config_entry_id=entry.entry_id
