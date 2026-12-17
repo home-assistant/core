@@ -20,6 +20,7 @@ from aiohasupervisor.models import (
     Job,
     JobsInfo,
     OSUpdate,
+    ResolutionInfo,
     StoreAddonUpdate,
 )
 import pytest
@@ -772,6 +773,14 @@ async def test_update_core_waits_for_supervisor(
         await release_jobs.wait()
         return jobs_info.return_value
 
+    release_issues = asyncio.Event()
+
+    async def refresh_issues() -> ResolutionInfo:
+        await release_issues.wait()
+        return supervisor_client.resolution.info.return_value
+
+    supervisor_client.resolution.info.reset_mock()
+    supervisor_client.resolution.info.side_effect = refresh_issues
     supervisor_client.mounts.info.side_effect = mounts_error
     supervisor_info.reset_mock()
     jobs_info.reset_mock()
@@ -781,6 +790,9 @@ async def test_update_core_waits_for_supervisor(
     supervisor_client.homeassistant.update.assert_not_awaited()
     release_jobs.set()
     await install
+    supervisor_client.resolution.info.assert_awaited_once_with()
+    release_issues.set()
+    await hass.async_block_till_done()
     assert supervisor_info.await_count == supervisor_info_calls
     jobs_info.assert_awaited_once_with()
     supervisor_client.reload_updates.assert_not_awaited()

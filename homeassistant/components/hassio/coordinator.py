@@ -46,7 +46,10 @@ from homeassistant.core import (
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
@@ -66,11 +69,9 @@ from .const import (
     ATTR_HEALTHY,
     ATTR_REPOSITORIES,
     ATTR_SLUG,
-    ATTR_STARTUP,
     ATTR_SUPPORTED,
     ATTR_UNHEALTHY_REASONS,
     ATTR_UNSUPPORTED_REASONS,
-    ATTR_UPDATE_KEY,
     ATTR_WS_EVENT,
     CONTAINER_STATS,
     CORE_CONTAINER,
@@ -95,7 +96,6 @@ from .const import (
     EVENT_JOB,
     EVENT_STORE_RELOADED,
     EVENT_SUPERVISOR_EVENT,
-    EVENT_SUPERVISOR_UPDATE,
     EVENT_SUPPORTED_CHANGED,
     EXTRA_PLACEHOLDERS,
     HASSIO_ADDON_UPDATE_INTERVAL,
@@ -121,10 +121,10 @@ from .const import (
     PLACEHOLDER_KEY_REASON,
     PLACEHOLDER_KEY_REFERENCE,
     REQUEST_REFRESH_DELAY,
-    STARTUP_COMPLETE,
+    SIGNAL_SUPERVISOR_RESTART_REFRESH_DONE,
+    SIGNAL_SUPERVISOR_RESTARTED,
     SUPERVISOR_CONTAINER,
     SUPERVISOR_JOBS_UPDATE_INTERVAL,
-    UPDATE_KEY_SUPERVISOR,
     SupervisorEntityModel,
 )
 from .exceptions import HassioNotReadyError
@@ -261,6 +261,11 @@ class SupervisorIssuesCoordinator(DataUpdateCoordinator[SupervisorIssuesData]):
         self._dispatcher_disconnect: Callable[[], None] | None = (
             async_dispatcher_connect(
                 self.hass, EVENT_SUPERVISOR_EVENT, self._supervisor_events_to_issues
+            )
+        )
+        config_entry.async_on_unload(
+            async_dispatcher_connect(
+                hass, SIGNAL_SUPERVISOR_RESTARTED, self.async_refresh
             )
         )
         # Keep polling active even if initial refresh fails so coordinator can recover.
@@ -572,14 +577,6 @@ class SupervisorIssuesCoordinator(DataUpdateCoordinator[SupervisorIssuesData]):
         if ATTR_WS_EVENT not in event:
             return
 
-        if (
-            event[ATTR_WS_EVENT] == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
-        ):
-            self.config_entry.async_create_task(self.hass, self.async_refresh())
-            return
-
         previous_data = self.data_or_none or SupervisorIssuesData(set(), set(), {})
 
         if event[ATTR_WS_EVENT] == EVENT_HEALTH_CHANGED:
@@ -687,6 +684,16 @@ class SupervisorJobsCoordinator(DataUpdateCoordinator[dict[UUID, Job]]):
         self._subscriptions: set[JobSubscription] = set()
         self._dispatcher_disconnect: Callable[[], None] | None = None
         self._noop_listener_disconnect: Callable[[], None] | None = None
+        config_entry.async_on_unload(
+            async_dispatcher_connect(
+                hass, SIGNAL_SUPERVISOR_RESTARTED, self._async_supervisor_restarted
+            )
+        )
+
+    async def _async_supervisor_restarted(self) -> None:
+        """Refresh jobs before a pending Core update can proceed."""
+        await self.async_refresh()
+        async_dispatcher_send(self.hass, SIGNAL_SUPERVISOR_RESTART_REFRESH_DONE, self)
 
     @property
     def current_jobs(self) -> list[Job]:
@@ -1652,11 +1659,17 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         self.dev_reg = dev_reg
         self.is_hass_os = False
         self.supervisor_client = get_supervisor_client(hass)
+        config_entry.async_on_unload(
+            async_dispatcher_connect(
+                hass, SIGNAL_SUPERVISOR_RESTARTED, self._async_supervisor_restarted
+            )
+        )
 
-    async def async_refresh_after_supervisor_restart(self) -> None:
+    async def _async_supervisor_restarted(self) -> None:
         """Refresh Supervisor data without reloading available updates."""
         async with self._debounced_refresh.async_lock():
             await super()._async_refresh(log_failures=True)
+        async_dispatcher_send(self.hass, SIGNAL_SUPERVISOR_RESTART_REFRESH_DONE, self)
 
     @callback
     def async_push_panel(self, addon: str, panel: IngressPanel) -> None:

@@ -1,6 +1,7 @@
 """Update helpers for Supervisor."""
 
 import asyncio
+from typing import Any
 
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import (
@@ -12,8 +13,14 @@ from aiohasupervisor.models import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DOMAIN, MAIN_COORDINATOR, SIGNAL_SUPERVISOR_RESTARTED
+from .const import (
+    DOMAIN,
+    JOBS_COORDINATOR,
+    MAIN_COORDINATOR,
+    SIGNAL_SUPERVISOR_RESTART_REFRESH_DONE,
+)
 from .handler import get_supervisor_client
 
 _SUPERVISOR_RESTART_TIMEOUT = 180
@@ -50,23 +57,26 @@ async def _async_update_supervisor(hass: HomeAssistant, current_version: str) ->
     client = get_supervisor_client(hass)
 
     # The update request returns before Supervisor restarts.
-    started = asyncio.Event()
+    coordinator = hass.data[MAIN_COORDINATOR]
+    pending = {coordinator, hass.data[JOBS_COORDINATOR]}
+    refreshed = asyncio.Event()
 
     @callback
-    def supervisor_restarted() -> None:
-        started.set()
+    def coordinator_refreshed(source: DataUpdateCoordinator[Any]) -> None:
+        pending.discard(source)
+        if not pending:
+            refreshed.set()
 
     unsubscribe = async_dispatcher_connect(
-        hass, SIGNAL_SUPERVISOR_RESTARTED, supervisor_restarted
+        hass, SIGNAL_SUPERVISOR_RESTART_REFRESH_DONE, coordinator_refreshed
     )
     try:
         await client.supervisor.update()
         async with asyncio.timeout(_SUPERVISOR_RESTART_TIMEOUT):
-            await started.wait()
+            await refreshed.wait()
     finally:
         unsubscribe()
 
-    coordinator = hass.data[MAIN_COORDINATOR]
     updated = (
         coordinator.data.supervisor
         if coordinator.last_update_success

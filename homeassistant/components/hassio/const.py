@@ -94,6 +94,7 @@ UPDATE_KEY_SUPERVISOR = "supervisor"
 UPDATE_KEY_NETWORK = "network"
 STARTUP_COMPLETE = "complete"
 SIGNAL_SUPERVISOR_RESTARTED = "hassio_supervisor_restarted"
+SIGNAL_SUPERVISOR_RESTART_REFRESH_DONE = "hassio_supervisor_restart_refresh_done"
 
 MAIN_COORDINATOR: HassKey[HassioMainDataUpdateCoordinator] = HassKey(
     "hassio_main_coordinator"
