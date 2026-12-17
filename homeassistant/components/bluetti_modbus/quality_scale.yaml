@@ -61,7 +61,7 @@ rules:
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: todo
-  dynamic-devices: done
+  dynamic-devices: todo
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default:
@@ -76,7 +76,7 @@ rules:
   repair-issues:
     status: exempt
     comment: No repairable issues are raised.
-  stale-devices: done
+  stale-devices: todo
 
   # Platinum
   async-dependency: done
