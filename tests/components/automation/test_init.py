@@ -9,6 +9,7 @@ import logging
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import probatio
 import pytest
 from pytest_homeassistant.common import (
@@ -6422,3 +6423,258 @@ def test_deprecated_constants(
     import_and_test_deprecated_constant_enum(
         caplog, automation, replacement, constant_prefix, "2028.2.0"
     )
+
+
+_TIMED_OFF_CONFIG = {
+    automation.DOMAIN: {
+        "id": "hello_id",
+        "alias": "hello",
+        "trigger": {"platform": "event", "event_type": "test_event"},
+        "action": {"action": "test.automation"},
+    }
+}
+
+
+async def test_turn_off_with_duration(
+    hass: HomeAssistant, calls: list[ServiceCall], freezer: FrozenDateTimeFactory
+) -> None:
+    """Test turning an automation off for a limited time."""
+    entity_id = "automation.hello"
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    now = dt_util.utcnow()
+    await hass.services.async_call(
+        automation.DOMAIN,
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id, "duration": {"hours": 2}},
+        blocking=True,
+    )
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_OFF
+    assert state.attributes["disabled_until"] == (now + timedelta(hours=2)).isoformat()
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    freezer.tick(timedelta(hours=1, minutes=59))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_ON
+    assert "disabled_until" not in state.attributes
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data", "expected_state"),
+    [
+        (AutomationService.TURN_OFF, {}, STATE_OFF),
+        (AutomationService.TURN_ON, {}, STATE_ON),
+        (AutomationService.TOGGLE, {}, STATE_ON),
+    ],
+)
+async def test_turn_off_with_duration_cancelled(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service: str,
+    service_data: dict[str, Any],
+    expected_state: str,
+) -> None:
+    """Test turning on or off again cancels turning the automation back on."""
+    entity_id = "automation.hello"
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    await hass.services.async_call(
+        automation.DOMAIN,
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id, "duration": {"minutes": 10}},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        automation.DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: entity_id, **service_data},
+        blocking=True,
+    )
+    state = hass.states.get(entity_id)
+    assert state.state == expected_state
+    assert "disabled_until" not in state.attributes
+
+    if expected_state == STATE_ON:
+        # Turned off again without a duration, the old timer must not turn it on
+        await hass.services.async_call(
+            automation.DOMAIN,
+            AutomationService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    freezer.tick(timedelta(minutes=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
+async def test_turn_off_with_zero_duration(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a duration of zero keeps the automation off."""
+    entity_id = "automation.hello"
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    await hass.services.async_call(
+        automation.DOMAIN,
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id, "duration": {"minutes": 0}},
+        blocking=True,
+    )
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_OFF
+    assert "disabled_until" not in state.attributes
+
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
+async def test_turn_off_with_new_duration(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test turning off again with a duration replaces the previous one."""
+    entity_id = "automation.hello"
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    for minutes in (10, 30):
+        await hass.services.async_call(
+            automation.DOMAIN,
+            AutomationService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id, "duration": {"minutes": minutes}},
+            blocking=True,
+        )
+
+    freezer.tick(timedelta(minutes=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize("duration", [{"minutes": -5}, "abc"])
+async def test_turn_off_with_invalid_duration(
+    hass: HomeAssistant, duration: Any
+) -> None:
+    """Test an invalid duration is rejected."""
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            automation.DOMAIN,
+            AutomationService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "automation.hello", "duration": duration},
+            blocking=True,
+        )
+    assert hass.states.get("automation.hello").state == STATE_ON
+
+
+async def test_turn_off_with_duration_restored(
+    hass: HomeAssistant, calls: list[ServiceCall], freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the off duration is restored after a restart."""
+    until = dt_util.utcnow() + timedelta(minutes=30)
+    mock_restore_cache(
+        hass,
+        (State("automation.hello", STATE_OFF, {"disabled_until": until.isoformat()}),),
+    )
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    state = hass.states.get("automation.hello")
+    assert state.state == STATE_OFF
+    assert state.attributes["disabled_until"] == until.isoformat()
+
+    freezer.tick(timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("automation.hello").state == STATE_ON
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+
+async def test_turn_off_with_duration_expired_during_restart(
+    hass: HomeAssistant,
+) -> None:
+    """Test an automation is on when its off duration passed while stopped."""
+    until = dt_util.utcnow() - timedelta(minutes=1)
+    mock_restore_cache(
+        hass,
+        (State("automation.hello", STATE_OFF, {"disabled_until": until.isoformat()}),),
+    )
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    state = hass.states.get("automation.hello")
+    assert state.state == STATE_ON
+    assert "disabled_until" not in state.attributes
+
+
+async def test_turn_off_with_duration_initial_state_wins(
+    hass: HomeAssistant,
+) -> None:
+    """Test initial_state overrides a restored off duration."""
+    until = dt_util.utcnow() + timedelta(minutes=30)
+    mock_restore_cache(
+        hass,
+        (State("automation.hello", STATE_OFF, {"disabled_until": until.isoformat()}),),
+    )
+    config = copy.deepcopy(_TIMED_OFF_CONFIG)
+    config[automation.DOMAIN]["initial_state"] = "off"
+    assert await async_setup_component(hass, automation.DOMAIN, config)
+
+    state = hass.states.get("automation.hello")
+    assert state.state == STATE_OFF
+    assert "disabled_until" not in state.attributes
+
+
+async def test_turn_off_with_duration_survives_reload(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the off duration is kept when automations are reloaded."""
+    entity_id = "automation.hello"
+    assert await async_setup_component(hass, automation.DOMAIN, _TIMED_OFF_CONFIG)
+
+    await hass.services.async_call(
+        automation.DOMAIN,
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id, "duration": {"minutes": 10}},
+        blocking=True,
+    )
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value=_TIMED_OFF_CONFIG,
+    ):
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_OFF
+    assert "disabled_until" in state.attributes
+
+    freezer.tick(timedelta(minutes=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_ON

@@ -35,6 +35,7 @@ class AutomationService(StrEnum):
 class AutomationServiceArgument(StrEnum):
     """Store keys for automation service arguments."""
 
+    DURATION = "duration"
     SKIP_CONDITION = "skip_condition"
     STOP_ACTIONS = "stop_actions"
     VARIABLES = "variables"
@@ -49,6 +50,7 @@ class AutomationEntityCapabilityAttribute(StrEnum):
 class AutomationEntityStateAttribute(StrEnum):
     """State attributes for automation entities."""
 
+    DISABLED_UNTIL = "disabled_until"
     LAST_TRIGGERED = "last_triggered"
     MODE = "mode"
     CUR = "current"

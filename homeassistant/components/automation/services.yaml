@@ -13,6 +13,9 @@ turn_off:
       default: true
       selector:
         boolean:
+    duration:
+      selector:
+        duration:
 
 toggle:
   target:

@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from datetime import datetime, timedelta
 import logging
 from typing import Any, cast, override
 
@@ -33,6 +34,7 @@ from homeassistant.helpers import (
     trigger as trigger_helper,
 )
 from homeassistant.helpers.entity import ToggleEntity
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
     async_create_issue,
@@ -49,6 +51,7 @@ from homeassistant.helpers.trace import (
     trace_path,
 )
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 from homeassistant.util.dt import parse_datetime
 
 from .config import ValidationStatus
@@ -294,6 +297,8 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
         self.action_script.change_listener = self.async_write_ha_state
         self._initial_state = initial_state
         self._is_enabled = False
+        self._disabled_until: datetime | None = None
+        self._cancel_enable_timer: CALLBACK_TYPE | None = None
         self._logger = LOGGER
         self._variables = variables
         self._trigger_variables = trigger_variables
@@ -315,6 +320,10 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
         }
         if self.action_script.supports_max:
             attrs[AutomationEntityStateAttribute.MAX] = self.action_script.max_runs
+        if self._disabled_until is not None:
+            attrs[AutomationEntityStateAttribute.DISABLED_UNTIL] = (
+                self._disabled_until.isoformat()
+            )
         return attrs
 
     @property
@@ -423,6 +432,7 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
 
         self._async_update_logger()
 
+        disabled_until: datetime | None = None
         if state := await self.async_get_last_state():
             enable_automation = state.state == STATE_ON
             last_triggered = state.attributes.get(
@@ -430,6 +440,13 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
             )
             if last_triggered is not None:
                 self.action_script.last_triggered = parse_datetime(last_triggered)
+            if not enable_automation and isinstance(
+                restored_until := state.attributes.get(
+                    AutomationEntityStateAttribute.DISABLED_UNTIL
+                ),
+                str,
+            ):
+                disabled_until = parse_datetime(restored_until)
             self._logger.debug(
                 "Loaded automation %s with state %s from state storage last state %s",
                 self.entity_id,
@@ -452,22 +469,61 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
                 enable_automation,
             )
 
+        elif disabled_until is not None:
+            # Turned off for a limited time before the restart or reload
+            if disabled_until <= dt_util.utcnow():
+                enable_automation = True
+            else:
+                self._async_schedule_enable(disabled_until)
+
         if enable_automation:
             await self._async_enable()
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on and update the state."""
+        self._async_cancel_enable_timer()
         await self._async_enable()
         self.async_write_ha_state()
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn the entity off."""
+        """Turn the entity off, optionally only for a limited time."""
+        self._async_cancel_enable_timer()
         if AutomationServiceArgument.STOP_ACTIONS in kwargs:
             await self._async_disable(kwargs[AutomationServiceArgument.STOP_ACTIONS])
         else:
             await self._async_disable()
+        duration: timedelta | None = kwargs.get(AutomationServiceArgument.DURATION)
+        # A duration of zero keeps the automation off until turned on again
+        if duration:
+            self._async_schedule_enable(dt_util.utcnow() + duration)
+        self.async_write_ha_state()
+
+    @callback
+    def _async_schedule_enable(self, when: datetime) -> None:
+        """Turn the automation back on at the given point in time."""
+        self._disabled_until = when
+        self._cancel_enable_timer = async_track_point_in_utc_time(
+            self.hass, self._async_enable_timer_expired, when
+        )
+
+    @callback
+    def _async_cancel_enable_timer(self) -> None:
+        """Cancel turning the automation back on."""
+        self._disabled_until = None
+        if self._cancel_enable_timer is not None:
+            self._cancel_enable_timer()
+            self._cancel_enable_timer = None
+
+    async def _async_enable_timer_expired(self, _now: datetime) -> None:
+        """Turn the automation back on when the off duration has passed."""
+        self._cancel_enable_timer = None
+        self._disabled_until = None
+        self._logger.debug(
+            "Turning on automation %s, the off duration has passed", self.entity_id
+        )
+        await self._async_enable()
         self.async_write_ha_state()
 
     @override
@@ -610,6 +666,10 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
     async def async_will_remove_from_hass(self) -> None:
         """Remove listeners when removing automation from Home Assistant."""
         await super().async_will_remove_from_hass()
+        # Keep _disabled_until, the stored state restores the timer on reload
+        if self._cancel_enable_timer is not None:
+            self._cancel_enable_timer()
+            self._cancel_enable_timer = None
         await self._async_disable(stop_actions=False)
         await self.action_script.async_unload()
         if self._condition is not None:

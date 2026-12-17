@@ -88,7 +88,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         {
             probatio.Optional(
                 AutomationServiceArgument.STOP_ACTIONS, default=DEFAULT_STOP_ACTIONS
-            ): cv.boolean
+            ): cv.boolean,
+            probatio.Optional(
+                AutomationServiceArgument.DURATION
+            ): cv.positive_time_period,
         },
         "async_turn_off",
     )

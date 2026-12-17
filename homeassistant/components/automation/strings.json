@@ -14,6 +14,9 @@
         "current": {
           "name": "Running automations"
         },
+        "disabled_until": {
+          "name": "Disabled until"
+        },
         "id": {
           "name": "ID"
         },
@@ -95,6 +98,10 @@
     "turn_off": {
       "description": "Disables an automation.",
       "fields": {
+        "duration": {
+          "description": "Turns the automation back on automatically after this time. Leave empty or set to zero to keep it off until it is turned on again.",
+          "name": "Duration"
+        },
         "stop_actions": {
           "description": "Stops currently running actions.",
           "name": "Stop actions"
