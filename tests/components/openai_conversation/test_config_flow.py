@@ -9,9 +9,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.openai_conversation.config_flow import (
-    RECOMMENDED_CONVERSATION_OPTIONS,
-)
 from homeassistant.components.openai_conversation.const import (
     CONF_CHAT_MODEL,
     CONF_CODE_INTERPRETER,
@@ -43,6 +40,7 @@ from homeassistant.components.openai_conversation.const import (
     DOMAIN,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CHAT_MODEL,
+    RECOMMENDED_CONVERSATION_OPTIONS,
     RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_REASONING_EFFORT,
@@ -55,6 +53,8 @@ from homeassistant.components.openai_conversation.const import (
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+
+from . import async_start_flow
 
 ALL_SERVICE_TIERS = ["auto", "flex", "default", "priority", "ultrafast"]
 DEFAULT_MODEL_OPTIONS = {
@@ -75,6 +75,27 @@ DEFAULT_MODEL_OPTIONS = {
 }
 
 
+async def _async_model_step(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    model: str,
+    subentry_type: str = "conversation",
+) -> tuple[config_entries.ConfigSubentry, config_entries.SubentryFlowResult]:
+    """Select a model in a subentry and return its settings form."""
+    subentry = next(
+        sub for sub in entry.subentries.values() if sub.subentry_type == subentry_type
+    )
+    step = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+    assert step["type"] is FlowResultType.FORM
+    assert step["step_id"] == "init"
+    step = await hass.config_entries.subentries.async_configure(
+        step["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
+    )
+    assert step["type"] is FlowResultType.FORM
+    assert step["step_id"] == "model"
+    return subentry, step
+
+
 async def test_form(hass: HomeAssistant) -> None:
     """Test we get the form."""
     # Pretend we already set up a config entry.
@@ -84,9 +105,7 @@ async def test_form(hass: HomeAssistant) -> None:
         state=config_entries.ConfigEntryState.LOADED,
     ).add_to_hass(hass)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_start_flow(hass, "api_key")
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {}
 
@@ -157,9 +176,7 @@ async def test_duplicate_entry(hass: HomeAssistant) -> None:
         data={CONF_API_KEY: "bla"},
     ).add_to_hass(hass)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_start_flow(hass, "api_key")
     assert result["type"] is FlowResultType.FORM
     assert not result["errors"]
 
@@ -342,29 +359,13 @@ async def test_subentry_reasoning_effort_list(
     reasoning_effort_options: list[str],
 ) -> None:
     """Test the list reasoning effort options."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    # Configure initial step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-            CONF_CHAT_MODEL: model,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
+    _, subentry_flow = await _async_model_step(hass, mock_config_entry, model)
+    schema = subentry_flow["data_schema"]
     assert (
-        subentry_flow["data_schema"].schema[CONF_REASONING_EFFORT].config["options"]
+        schema.schema[CONF_REASONING_EFFORT].config["options"]
         == reasoning_effort_options
     )
+    assert schema({})[CONF_REASONING_EFFORT] in reasoning_effort_options
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -385,18 +386,9 @@ async def test_subentry_reasoning_effort(
     reasoning_effort: str,
 ) -> None:
     """Test that reasoning effort can be selected and saved."""
-    subentry = next(
-        entry
-        for entry in mock_config_entry.subentries.values()
-        if entry.subentry_type == subentry_type
+    subentry, result = await _async_model_step(
+        hass, mock_config_entry, model, subentry_type
     )
-    result = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
-    )
-    assert result["step_id"] == "model"
 
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {CONF_REASONING_EFFORT: reasoning_effort}
@@ -429,25 +421,7 @@ async def test_subentry_reasoning_summary_visibility(
     has_reasoning_summary: bool,
 ) -> None:
     """Test that reasoning_summary option is shown for all reasoning models."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    # Configure initial step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-            CONF_CHAT_MODEL: model,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
+    _, subentry_flow = await _async_model_step(hass, mock_config_entry, model)
     assert (CONF_REASONING_SUMMARY in subentry_flow["data_schema"].schema) == (
         has_reasoning_summary
     )
@@ -471,24 +445,7 @@ async def test_subentry_reasoning_summary_options(
     reasoning_summary_options: list[str],
 ) -> None:
     """Test the list of reasoning summary options for reasoning models."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-            CONF_CHAT_MODEL: model,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
+    _, subentry_flow = await _async_model_step(hass, mock_config_entry, model)
     assert (
         subentry_flow["data_schema"].schema[CONF_REASONING_SUMMARY].config["options"]
         == reasoning_summary_options
@@ -598,25 +555,7 @@ async def test_subentry_service_tier_list(
     service_tier_options: list[str],
 ) -> None:
     """Test the list of service tier options."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    # Configure initial step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-            CONF_CHAT_MODEL: model,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
+    _, subentry_flow = await _async_model_step(hass, mock_config_entry, model)
     assert (
         subentry_flow["data_schema"].schema[CONF_SERVICE_TIER].config["options"]
         if subentry_flow["data_schema"].schema.get(CONF_SERVICE_TIER)
@@ -631,29 +570,12 @@ async def test_subentry_service_tier_list(
         (CONF_CODE_INTERPRETER, "code_interpreter_minimal_reasoning"),
     ],
 )
+@pytest.mark.usefixtures("mock_init_component")
 async def test_subentry_unsupported_reasoning_effort(
-    hass: HomeAssistant, mock_config_entry, mock_init_component, parameter, error
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, parameter: str, error: str
 ) -> None:
     """Test subentry form error on unsupported reasoning effort."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    # Configure initial step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-            CONF_CHAT_MODEL: "gpt-5",
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
+    _, subentry_flow = await _async_model_step(hass, mock_config_entry, "gpt-5")
 
     # Configure model step
     subentry_flow = await hass.config_entries.subentries.async_configure(
@@ -715,9 +637,7 @@ async def test_form_invalid_auth(
     hass: HomeAssistant, side_effect: Exception, error: str
 ) -> None:
     """Test we handle invalid auth."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await async_start_flow(hass, "api_key")
 
     with patch(
         "homeassistant.components.openai_conversation.config_flow.openai.resources.models.AsyncModels.list",
@@ -758,6 +678,45 @@ async def test_form_invalid_auth(
 @pytest.mark.parametrize(
     ("current_options", "new_options", "expected_options"),
     [
+        pytest.param(
+            {CONF_LLM_HASS_API: ["assist"]},
+            ({CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "gpt-5.4"}, {}),
+            {**DEFAULT_MODEL_OPTIONS, CONF_CHAT_MODEL: "gpt-5.4"},
+            id="remove-omitted-tools",
+        ),
+        pytest.param(
+            {CONF_LLM_HASS_API: ["assist"]},
+            (
+                {
+                    CONF_RECOMMENDED: False,
+                    CONF_CHAT_MODEL: "gpt-5.4",
+                    CONF_LLM_HASS_API: [],
+                },
+                {},
+            ),
+            {
+                **DEFAULT_MODEL_OPTIONS,
+                CONF_CHAT_MODEL: "gpt-5.4",
+                CONF_LLM_HASS_API: [],
+            },
+            id="preserve-empty-tool-selection",
+        ),
+        pytest.param(
+            {
+                CONF_WEB_SEARCH: True,
+                CONF_WEB_SEARCH_USER_LOCATION: True,
+                CONF_WEB_SEARCH_CITY: "Paramaribo",
+                CONF_WEB_SEARCH_REGION: "Paramaribo",
+                CONF_WEB_SEARCH_COUNTRY: "SR",
+                CONF_WEB_SEARCH_TIMEZONE: "America/Paramaribo",
+            },
+            (
+                {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "gpt-5.4"},
+                {CONF_WEB_SEARCH: False},
+            ),
+            {**DEFAULT_MODEL_OPTIONS, CONF_CHAT_MODEL: "gpt-5.4"},
+            id="discard-location-when-search-disabled",
+        ),
         (  # Test clearing every llm api is stored as an empty list
             {
                 CONF_RECOMMENDED: True,
@@ -1569,18 +1528,7 @@ async def test_ai_task_web_search_supported_models(
     has_web_search: bool,
 ) -> None:
     """Expose task search for models outside the existing exclusion list."""
-    subentry = next(
-        entry
-        for entry in mock_config_entry.subentries.values()
-        if entry.subentry_type == "ai_task_data"
-    )
-    result = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
-    )
-    assert result["step_id"] == "model"
+    _, result = await _async_model_step(hass, mock_config_entry, model, "ai_task_data")
     assert (CONF_WEB_SEARCH in result["data_schema"].schema) == has_web_search
     assert (
         CONF_WEB_SEARCH_CONTEXT_SIZE in result["data_schema"].schema
@@ -1600,16 +1548,8 @@ async def test_ai_task_gpt6_saved_search_options(
     web_search: bool,
 ) -> None:
     """Save both tool settings through the native task configuration flow."""
-    subentry = next(
-        entry
-        for entry in mock_config_entry.subentries.values()
-        if entry.subentry_type == "ai_task_data"
-    )
-    result = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
+    subentry, result = await _async_model_step(
+        hass, mock_config_entry, model, "ai_task_data"
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],

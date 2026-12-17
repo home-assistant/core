@@ -5,17 +5,23 @@ import json
 import logging
 from typing import Any, override
 
+from chatgpt_connect import (
+    AuthenticationError,
+    AuthorizationRequest,
+    ChatGPTError,
+    Credentials,
+)
 import openai
 import probatio
 
 from homeassistant import data_entry_flow
 from homeassistant.components.zone import ENTITY_ID_HOME
 from homeassistant.config_entries import (
-    SOURCE_REAUTH,
-    SOURCE_RECONFIGURE,
+    SOURCE_USER,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryData,
     ConfigSubentryFlow,
     SubentryFlowResult,
 )
@@ -24,6 +30,7 @@ from homeassistant.const import (
     CONF_LLM_HASS_API,
     CONF_NAME,
     CONF_PROMPT,
+    CONF_URL,
     EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -44,7 +51,13 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.typing import VolDictType
 
-from . import OpenAIConfigEntry
+from . import OpenAIConfigEntry, async_api_key_client
+from .chatgpt import (
+    async_authorization_request,
+    async_chatgpt_client,
+    async_chatgpt_models,
+    uses_chatgpt,
+)
 from .const import (
     CONF_CHAT_MODEL,
     CONF_CODE_INTERPRETER,
@@ -84,7 +97,6 @@ from .const import (
     RECOMMENDED_IMAGE_MODEL,
     RECOMMENDED_MAX_TOKENS,
     RECOMMENDED_PRO_MODE,
-    RECOMMENDED_REASONING_EFFORT,
     RECOMMENDED_REASONING_SUMMARY,
     RECOMMENDED_SERVICE_TIER,
     RECOMMENDED_STORE_RESPONSES,
@@ -99,34 +111,65 @@ from .const import (
     RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
     RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
     RECOMMENDED_WEB_SEARCH_USER_LOCATION,
-    SUPPORTED_FLEX_SERVICE_TIERS_MODELS,
-    ULTRAFAST_SERVICE_TIERS_MODELS,
-    UNSUPPORTED_CODE_INTERPRETER_MODELS,
-    UNSUPPORTED_IMAGE_MODELS,
     UNSUPPORTED_MODELS,
-    UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS,
-    UNSUPPORTED_WEB_SEARCH_MODELS,
 )
+from .model_options import ModelCapabilities
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_DATA_SCHEMA = probatio.Schema(
+STEP_API_KEY_SCHEMA = probatio.Schema(
     {
         probatio.Required(probatio.Secret(CONF_API_KEY)): str,
     }
 )
 
 
-async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
-    """Validate the user input allows us to connect.
+_LLM_SUBENTRIES: dict[str, tuple[str, dict[str, Any]]] = {
+    "conversation": (DEFAULT_CONVERSATION_NAME, RECOMMENDED_CONVERSATION_OPTIONS),
+    "ai_task_data": (DEFAULT_AI_TASK_NAME, RECOMMENDED_AI_TASK_OPTIONS),
+}
+_API_KEY_SUBENTRIES: dict[str, tuple[str, dict[str, Any]]] = {
+    **_LLM_SUBENTRIES,
+    "ai_task_evaluate": (DEFAULT_EVALUATION_NAME, RECOMMENDED_EVALUATION_OPTIONS),
+    "stt": (DEFAULT_STT_NAME, RECOMMENDED_STT_OPTIONS),
+    "tts": (DEFAULT_TTS_NAME, RECOMMENDED_TTS_OPTIONS),
+}
 
-    Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
-    """
-    client = openai.AsyncOpenAI(
-        api_key=data[CONF_API_KEY],
-        http_client=get_async_client(hass),
+
+def _default_subentries(plan_model: str | None = None) -> list[ConfigSubentryData]:
+    """Create the services available with the selected credentials."""
+    defaults = _LLM_SUBENTRIES if plan_model is not None else _API_KEY_SUBENTRIES
+    overrides = {CONF_CHAT_MODEL: plan_model} if plan_model is not None else {}
+    return [
+        ConfigSubentryData(
+            subentry_type=key, title=title, data=options | overrides, unique_id=None
+        )
+        for key, (title, options) in defaults.items()
+    ]
+
+
+async def _async_model_selector(
+    hass: HomeAssistant,
+    client: openai.AsyncOpenAI,
+    *,
+    entry: OpenAIConfigEntry | None = None,
+    current: str | None = None,
+) -> tuple[str, SelectSelector]:
+    """Offer the current plan catalog and select an available model."""
+    try:
+        models = await async_chatgpt_models(client)
+    except AuthenticationError as err:
+        if entry is not None:
+            entry.async_start_reauth(hass)
+        raise data_entry_flow.AbortFlow("invalid_auth") from err
+    except ChatGPTError as err:
+        raise data_entry_flow.AbortFlow("catalog_unavailable") from err
+
+    if current not in {model["value"] for model in models}:
+        current = models[0]["value"]
+    return current, SelectSelector(
+        SelectSelectorConfig(options=models, mode=SelectSelectorMode.DROPDOWN)
     )
-    await client.models.list(timeout=10.0)
 
 
 class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -135,109 +178,162 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 2
     MINOR_VERSION = 8
 
+    _existing_entry: OpenAIConfigEntry | None = None
+    _authorization: AuthorizationRequest
+    _credentials: Credentials
+
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step."""
-        return await self._async_step_api_key(user_input, "user")
+        return self.async_show_menu(step_id="user", menu_options=["api_key", "chatgpt"])
 
-    async def _async_step_api_key(
+    async def async_step_api_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up a separately billed API key."""
+        return await self._async_step_credentials(user_input, "api_key")
+
+    async def async_step_chatgpt(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Sign in using the callback from the device running the browser."""
+        if user_input is None:
+            return await self._async_show_chatgpt_form()
+
+        try:
+            credentials = await self._authorization.exchange(
+                user_input[CONF_URL], http_client=get_async_client(self.hass)
+            )
+        except AuthenticationError:
+            return await self._async_show_chatgpt_form("invalid_auth")
+        except ChatGPTError:
+            return await self._async_show_chatgpt_form("cannot_connect")
+
+        await self.async_set_unique_id(credentials.unique_id)
+        if self._existing_entry is not None:
+            self._abort_if_unique_id_mismatch()
+            return self._update_credentials(self._existing_entry, credentials.to_dict())
+
+        self._abort_if_unique_id_configured()
+        self._credentials = credentials
+        return await self.async_step_chatgpt_model()
+
+    async def _async_show_chatgpt_form(
+        self, error: str | None = None
+    ) -> ConfigFlowResult:
+        """Start a fresh authorization attempt, including after an invalid callback."""
+        self._authorization = await async_authorization_request(
+            self.hass, self._existing_entry
+        )
+        return self.async_show_form(
+            step_id="chatgpt",
+            data_schema=probatio.Schema(
+                {probatio.Required(probatio.Secret(CONF_URL)): str}
+            ),
+            description_placeholders={
+                "authorization_url": self._authorization.url,
+                "redirect_prefix": "http://127.0.0.1",
+            },
+            errors={"base": error} if error else {},
+        )
+
+    async def async_step_chatgpt_model(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose an initial model from the account's catalog."""
+        if user_input is not None:
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title="ChatGPT plan",
+                data=self._credentials.to_dict(),
+                subentries=_default_subentries(user_input[CONF_CHAT_MODEL]),
+            )
+
+        client = await async_chatgpt_client(self.hass, self._credentials)
+        model, selector = await _async_model_selector(self.hass, client.sdk)
+        self._credentials = client.credentials
+        return self.async_show_form(
+            step_id="chatgpt_model",
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_CHAT_MODEL, default=model): selector}
+            ),
+        )
+
+    async def _async_step_credentials(
         self, user_input: dict[str, Any] | None, step_id: str
     ) -> ConfigFlowResult:
-        """Handle an API key form."""
-        errors: dict[str, str] = {}
+        """Keep reauthentication and reconfiguration on the original billing method."""
+        entry = self._existing_entry
+        if entry is not None and uses_chatgpt(entry):
+            return await self.async_step_chatgpt()
 
-        if user_input is not None:
-            self._async_abort_entries_match(user_input)
-            try:
-                await validate_input(self.hass, user_input)
-            except openai.APIConnectionError:
-                errors["base"] = "cannot_connect"
-            except openai.AuthenticationError:
-                errors["base"] = "invalid_auth"
-            except Exception:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
-                if self.source in (SOURCE_REAUTH, SOURCE_RECONFIGURE):
-                    entry = (
-                        self._get_reauth_entry()
-                        if self.source == SOURCE_REAUTH
-                        else self._get_reconfigure_entry()
-                    )
-                    if entry.update_listeners:
-                        return self.async_update_and_abort(
-                            entry, data_updates=user_input
-                        )
-                    return self.async_update_reload_and_abort(
-                        entry, data_updates=user_input
-                    )
-                return self.async_create_entry(
-                    title="ChatGPT",
-                    data=user_input,
-                    subentries=[
-                        {
-                            "subentry_type": "conversation",
-                            "data": RECOMMENDED_CONVERSATION_OPTIONS,
-                            "title": DEFAULT_CONVERSATION_NAME,
-                            "unique_id": None,
-                        },
-                        {
-                            "subentry_type": "ai_task_data",
-                            "data": RECOMMENDED_AI_TASK_OPTIONS,
-                            "title": DEFAULT_AI_TASK_NAME,
-                            "unique_id": None,
-                        },
-                        {
-                            "subentry_type": "ai_task_evaluate",
-                            "data": RECOMMENDED_EVALUATION_OPTIONS,
-                            "title": DEFAULT_EVALUATION_NAME,
-                            "unique_id": None,
-                        },
-                        {
-                            "subentry_type": "stt",
-                            "data": RECOMMENDED_STT_OPTIONS,
-                            "title": DEFAULT_STT_NAME,
-                            "unique_id": None,
-                        },
-                        {
-                            "subentry_type": "tts",
-                            "data": RECOMMENDED_TTS_OPTIONS,
-                            "title": DEFAULT_TTS_NAME,
-                            "unique_id": None,
-                        },
-                    ],
-                )
+        if user_input is None:
+            return self._show_api_key_form(step_id)
 
+        self._async_abort_entries_match(user_input)
+        try:
+            await async_api_key_client(self.hass, user_input[CONF_API_KEY])
+        except openai.APIConnectionError:
+            return self._show_api_key_form(step_id, user_input, "cannot_connect")
+        except openai.AuthenticationError:
+            return self._show_api_key_form(step_id, user_input, "invalid_auth")
+        except Exception:
+            _LOGGER.exception("Unexpected exception")
+            return self._show_api_key_form(step_id, user_input, "unknown")
+
+        if entry is not None:
+            return self._update_credentials(entry, entry.data | user_input)
+        return self.async_create_entry(
+            title="ChatGPT", data=user_input, subentries=_default_subentries()
+        )
+
+    def _show_api_key_form(
+        self,
+        step_id: str,
+        user_input: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> ConfigFlowResult:
+        """Show the API key form for the current step."""
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(
-                STEP_USER_DATA_SCHEMA, user_input
+                STEP_API_KEY_SCHEMA, user_input
             ),
-            errors=errors,
+            errors={"base": error} if error else {},
             description_placeholders={
                 "instructions_url": "https://www.home-assistant.io/integrations/openai_conversation/#prerequisites",
             },
         )
 
+    def _update_credentials(
+        self, entry: OpenAIConfigEntry, data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Let the loaded entry handle its reload after credentials change."""
+        if entry.update_listeners:
+            return self.async_update_and_abort(entry, data=data)
+        return self.async_update_reload_and_abort(entry, data=data)
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Perform reauth upon an API authentication error."""
+        self._existing_entry = self._get_reauth_entry()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Dialog that informs the user that reauth is required."""
-        return await self._async_step_api_key(user_input, "reauth_confirm")
+        return await self._async_step_credentials(user_input, "reauth_confirm")
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle reconfiguration of the API key."""
-        return await self._async_step_api_key(user_input, "reconfigure")
+        """Reconfigure credentials without changing the billing method."""
+        self._existing_entry = self._get_reconfigure_entry()
+        return await self._async_step_credentials(user_input, "reconfigure")
 
     @classmethod
     @callback
@@ -246,13 +342,10 @@ class OpenAIConfigFlow(ConfigFlow, domain=DOMAIN):
         cls, config_entry: OpenAIConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this integration."""
-        return {
-            "conversation": OpenAISubentryFlowHandler,
-            "ai_task_data": OpenAISubentryFlowHandler,
-            "ai_task_evaluate": OpenAISubentryEvaluationFlowHandler,
-            "stt": OpenAISubentrySTTFlowHandler,
-            "tts": OpenAISubentryTTSFlowHandler,
-        }
+        services = (
+            _LLM_SUBENTRIES if uses_chatgpt(config_entry) else _API_KEY_SUBENTRIES
+        )
+        return dict.fromkeys(services, OpenAISubentryFlowHandler)
 
 
 class OpenAISubentryFlowHandler(ConfigSubentryFlow):
@@ -263,16 +356,14 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
     @property
     def _is_new(self) -> bool:
         """Return if this is a new subentry."""
-        return self.source == "user"
+        return self.source == SOURCE_USER
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Add a subentry."""
-        if self._subentry_type == "ai_task_data":
-            self.options = RECOMMENDED_AI_TASK_OPTIONS.copy()
-        else:
-            self.options = RECOMMENDED_CONVERSATION_OPTIONS.copy()
+        _, defaults = _API_KEY_SUBENTRIES[self._subentry_type]
+        self.options = defaults.copy()
         return await self.async_step_init()
 
     async def async_step_reconfigure(
@@ -286,58 +377,149 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Manage initial options."""
-        # abort if entry is not loaded
-        if self._get_entry().state is not ConfigEntryState.LOADED:
+        entry = self._get_entry()
+        if entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="entry_not_loaded")
 
-        options = self.options
-        errors: dict[str, str] = {}
+        if user_input is None:
+            return await self._async_show_init_form(entry)
 
-        hass_apis: list[SelectOptionDict] = [
-            SelectOptionDict(
-                label=api.name,
-                value=api.id,
+        if self._subentry_type not in _LLM_SUBENTRIES:
+            return self._save_subentry(self.options | user_input)
+
+        if user_input.get(CONF_LLM_HASS_API) is None:
+            user_input.pop(CONF_LLM_HASS_API, None)
+            self.options.pop(CONF_LLM_HASS_API, None)
+
+        if user_input.get(CONF_RECOMMENDED):
+            return self._save_subentry(user_input)
+
+        self.options.update(user_input)
+        if user_input.get(CONF_CHAT_MODEL) in UNSUPPORTED_MODELS:
+            return await self._async_show_init_form(
+                entry, errors={CONF_CHAT_MODEL: "model_not_supported"}
             )
-            for api in llm.async_get_apis(self.hass)
-        ]
-        if suggested_llm_apis := options.get(CONF_LLM_HASS_API):
-            if isinstance(suggested_llm_apis, str):
-                suggested_llm_apis = [suggested_llm_apis]
-            valid_apis = {api.id for api in llm.async_get_apis(self.hass)}
-            options[CONF_LLM_HASS_API] = [
-                api for api in suggested_llm_apis if api in valid_apis
-            ]
 
+        return await self.async_step_model()
+
+    async def _async_show_init_form(
+        self, entry: OpenAIConfigEntry, *, errors: dict[str, str] | None = None
+    ) -> SubentryFlowResult:
+        """Show the settings available for this account."""
+        options = self.options
         step_schema: VolDictType = {}
 
         if self._is_new:
-            if self._subentry_type == "ai_task_data":
-                default_name = DEFAULT_AI_TASK_NAME
-            else:
-                default_name = DEFAULT_CONVERSATION_NAME
+            default_name, _ = _API_KEY_SUBENTRIES[self._subentry_type]
             step_schema[probatio.Required(CONF_NAME, default=default_name)] = str
 
         if self._subentry_type == "conversation":
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_PROMPT,
-                        description={
-                            "suggested_value": options.get(
-                                CONF_PROMPT, llm.DEFAULT_INSTRUCTIONS_PROMPT
-                            )
-                        },
-                    ): TemplateSelector(),
-                    probatio.Optional(CONF_LLM_HASS_API): SelectSelector(
-                        SelectSelectorConfig(
-                            options=hass_apis,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    ),
-                }
-            )
+            self._add_conversation_settings(step_schema)
 
+        if self._subentry_type not in _LLM_SUBENTRIES:
+            step_schema.update(self._service_settings())
+        elif uses_chatgpt(entry):
+            model, selector = await _async_model_selector(
+                self.hass,
+                entry.runtime_data,
+                entry=entry,
+                current=options.get(CONF_CHAT_MODEL),
+            )
+            options[CONF_CHAT_MODEL] = model
+            step_schema[probatio.Required(CONF_CHAT_MODEL)] = selector
+        else:
+            self._add_api_settings(step_schema)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(step_schema), options
+            ),
+            errors=errors or {},
+        )
+
+    def _service_settings(self) -> VolDictType:
+        """Return the single-step settings for evaluation and speech services."""
+        if self._subentry_type == "ai_task_evaluate":
+            return {
+                probatio.Required(CONF_CHAT_MODEL): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[RECOMMENDED_DECISION_MODEL],
+                        mode=SelectSelectorMode.DROPDOWN,
+                        custom_value=True,
+                    )
+                )
+            }
+
+        prompt = TextSelector(
+            TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
+        )
+        if self._subentry_type == "tts":
+            return {
+                probatio.Optional(CONF_PROMPT): prompt,
+                probatio.Optional(
+                    CONF_TTS_SPEED, default=RECOMMENDED_TTS_SPEED
+                ): NumberSelector(NumberSelectorConfig(min=0.25, max=4.0, step=0.01)),
+            }
+
+        return {
+            probatio.Optional(
+                CONF_PROMPT,
+                description={
+                    "suggested_value": self.options.get(CONF_PROMPT, DEFAULT_STT_PROMPT)
+                },
+            ): prompt,
+            probatio.Optional(
+                CONF_CHAT_MODEL, default=RECOMMENDED_STT_MODEL
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        "gpt-transcribe",
+                        "gpt-4o-transcribe",
+                        "gpt-4o-mini-transcribe",
+                        "whisper-1",
+                    ],
+                    mode=SelectSelectorMode.DROPDOWN,
+                    custom_value=True,
+                )
+            ),
+        }
+
+    def _add_conversation_settings(self, step_schema: VolDictType) -> None:
+        """Add the prompt and available Home Assistant tools."""
+        apis = llm.async_get_apis(self.hass)
+        suggested = self.options.get(CONF_LLM_HASS_API)
+        if isinstance(suggested, str):
+            suggested = [suggested]
+        if suggested:
+            valid_apis = {api.id for api in apis}
+            self.options[CONF_LLM_HASS_API] = [
+                api for api in suggested if api in valid_apis
+            ]
+
+        step_schema[
+            probatio.Optional(
+                CONF_PROMPT,
+                description={
+                    "suggested_value": self.options.get(
+                        CONF_PROMPT, llm.DEFAULT_INSTRUCTIONS_PROMPT
+                    )
+                },
+            )
+        ] = TemplateSelector()
+        step_schema[probatio.Optional(CONF_LLM_HASS_API)] = SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    SelectOptionDict(label=api.name, value=api.id) for api in apis
+                ],
+                multiple=True,
+                mode=SelectSelectorMode.LIST,
+            )
+        )
+
+    def _add_api_settings(self, step_schema: VolDictType) -> None:
+        """Add the advanced settings available with API billing."""
+        options = self.options
         step_schema[
             probatio.Required(
                 CONF_RECOMMENDED, default=options.get(CONF_RECOMMENDED, False)
@@ -378,207 +560,109 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
             }
         )
 
-        if user_input is not None:
-            if user_input.get(CONF_LLM_HASS_API) is None:
-                user_input.pop(CONF_LLM_HASS_API, None)
-
-            if user_input[CONF_RECOMMENDED]:
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=user_input.pop(CONF_NAME),
-                        data=user_input,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    data=user_input,
-                )
-
-            if user_input.get(CONF_CHAT_MODEL) in UNSUPPORTED_MODELS:
-                errors[CONF_CHAT_MODEL] = "model_not_supported"
-
-            options.update(user_input)
-            if CONF_LLM_HASS_API in options and CONF_LLM_HASS_API not in user_input:
-                options.pop(CONF_LLM_HASS_API)
-            if not errors:
-                return await self.async_step_model()
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(step_schema), options
-            ),
-            errors=errors,
-        )
-
     async def async_step_model(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Manage model-specific options."""
-        options = self.options
+        """Validate the model options before looking up location or saving."""
+        if user_input is None:
+            return self._show_model_form()
+
+        self.options.update(user_input)
         errors: dict[str, str] = {}
+        minimal = user_input.get(CONF_REASONING_EFFORT) == "minimal"
+        if minimal and user_input.get(CONF_WEB_SEARCH):
+            errors[CONF_WEB_SEARCH] = "web_search_minimal_reasoning"
+        if minimal and user_input.get(CONF_CODE_INTERPRETER):
+            errors[CONF_CODE_INTERPRETER] = "code_interpreter_minimal_reasoning"
+        if errors:
+            return self._show_model_form(errors)
 
-        step_schema: VolDictType = {}
-
-        model = options[CONF_CHAT_MODEL]
-
-        if not model.startswith(tuple(UNSUPPORTED_CODE_INTERPRETER_MODELS)):
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_CODE_INTERPRETER,
-                        default=RECOMMENDED_CODE_INTERPRETER,
-                    ): bool,
-                }
-            )
-        elif CONF_CODE_INTERPRETER in options:
-            options.pop(CONF_CODE_INTERPRETER)
-
-        reasoning_options = self._get_reasoning_options(model)
-        if reasoning_options:
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_REASONING_EFFORT,
-                        default=RECOMMENDED_REASONING_EFFORT,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=reasoning_options,
-                            translation_key=CONF_REASONING_EFFORT,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                }
-            )
-        if options.get(CONF_REASONING_EFFORT) not in reasoning_options:
-            options.pop(CONF_REASONING_EFFORT, None)
-
-        if model.startswith(("gpt-5.6", "gpt-6")) and not model.startswith(
-            "gpt-6.3-astra"
+        for key in (
+            CONF_WEB_SEARCH_CITY,
+            CONF_WEB_SEARCH_REGION,
+            CONF_WEB_SEARCH_COUNTRY,
+            CONF_WEB_SEARCH_TIMEZONE,
         ):
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_PRO_MODE,
-                        default=RECOMMENDED_PRO_MODE,
-                    ): bool,
-                }
-            )
-        elif CONF_PRO_MODE in options:
-            options.pop(CONF_PRO_MODE)
+            self.options.pop(key, None)
+        if user_input.get(CONF_WEB_SEARCH) and user_input.get(
+            CONF_WEB_SEARCH_USER_LOCATION
+        ):
+            self.options.update(await self._get_location_data())
+        return self._save_subentry(self.options)
 
-        if model.startswith(("gpt-5", "gpt-6")):
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_VERBOSITY,
-                        default=RECOMMENDED_VERBOSITY,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=["low", "medium", "high"],
-                            translation_key=CONF_VERBOSITY,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                }
-            )
-        elif CONF_VERBOSITY in options:
-            options.pop(CONF_VERBOSITY)
+    def _show_model_form(
+        self, errors: dict[str, str] | None = None
+    ) -> SubentryFlowResult:
+        """Show only settings supported by the selected model."""
+        model = ModelCapabilities(
+            self.options[CONF_CHAT_MODEL], chatgpt=uses_chatgpt(self._get_entry())
+        )
+        schema: VolDictType = {}
 
-        if model.startswith(("o", "gpt-5", "gpt-6")):
-            reasoning_summary_options = ["off", "auto", "concise", "detailed"]
-            if model.startswith("o"):
-                reasoning_summary_options.remove("concise")
-            stored_summary = options.get(
-                CONF_REASONING_SUMMARY, RECOMMENDED_REASONING_SUMMARY
-            )
-            if stored_summary not in reasoning_summary_options:
-                stored_summary = RECOMMENDED_REASONING_SUMMARY
-                options[CONF_REASONING_SUMMARY] = stored_summary
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_REASONING_SUMMARY,
-                        default=stored_summary,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=reasoning_summary_options,
-                            translation_key=CONF_REASONING_SUMMARY,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                }
-            )
-        elif CONF_REASONING_SUMMARY in options:
-            options.pop(CONF_REASONING_SUMMARY)
+        def add_toggle(key: str, default: bool, supported: bool) -> None:
+            if not supported:
+                self.options.pop(key, None)
+                return
+            schema[probatio.Optional(key, default=default)] = bool
 
-        service_tiers = self._get_service_tiers(model)
-        if service_tiers != ["auto", "default"]:
-            step_schema[
-                probatio.Optional(
-                    CONF_SERVICE_TIER,
-                    default=RECOMMENDED_SERVICE_TIER,
-                )
-            ] = SelectSelector(
+        def add_choice(key: str, default: str, choices: list[str]) -> None:
+            if self.options.get(key) not in choices:
+                self.options.pop(key, None)
+            if not choices:
+                return
+            if key == CONF_REASONING_SUMMARY:
+                default = self.options.get(key, default)
+            schema[probatio.Optional(key, default=default)] = SelectSelector(
                 SelectSelectorConfig(
-                    options=service_tiers,
-                    translation_key=CONF_SERVICE_TIER,
+                    options=choices,
+                    translation_key=key,
                     mode=SelectSelectorMode.DROPDOWN,
                 )
             )
-        else:
-            options.pop(CONF_SERVICE_TIER, None)
-        if options.get(CONF_SERVICE_TIER) not in service_tiers:
-            options.pop(CONF_SERVICE_TIER, None)
 
-        if not model.startswith(tuple(UNSUPPORTED_WEB_SEARCH_MODELS)):
-            step_schema.update(
-                {
-                    probatio.Optional(
-                        CONF_WEB_SEARCH,
-                        default=RECOMMENDED_WEB_SEARCH,
-                    ): bool,
-                    probatio.Optional(
-                        CONF_WEB_SEARCH_CONTEXT_SIZE,
-                        default=RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=["low", "medium", "high"],
-                            translation_key=CONF_WEB_SEARCH_CONTEXT_SIZE,
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    probatio.Optional(
-                        CONF_WEB_SEARCH_USER_LOCATION,
-                        default=RECOMMENDED_WEB_SEARCH_USER_LOCATION,
-                    ): bool,
-                    probatio.Optional(
-                        CONF_WEB_SEARCH_INLINE_CITATIONS,
-                        default=RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
-                    ): bool,
-                }
-            )
-        elif CONF_WEB_SEARCH in options:
-            options = {
-                k: v
-                for k, v in options.items()
-                if k
-                not in (
-                    CONF_WEB_SEARCH,
-                    CONF_WEB_SEARCH_CONTEXT_SIZE,
-                    CONF_WEB_SEARCH_USER_LOCATION,
-                    CONF_WEB_SEARCH_CITY,
-                    CONF_WEB_SEARCH_REGION,
-                    CONF_WEB_SEARCH_COUNTRY,
-                    CONF_WEB_SEARCH_TIMEZONE,
-                    CONF_WEB_SEARCH_INLINE_CITATIONS,
-                )
-            }
+        add_toggle(
+            CONF_CODE_INTERPRETER,
+            RECOMMENDED_CODE_INTERPRETER,
+            model.supports_code_interpreter,
+        )
+        efforts = model.reasoning_efforts
+        add_choice(
+            CONF_REASONING_EFFORT,
+            model.reasoning_effort(),
+            efforts if len(efforts) > 1 else [],
+        )
+        add_toggle(CONF_PRO_MODE, RECOMMENDED_PRO_MODE, model.supports_pro_mode)
+        add_choice(
+            CONF_VERBOSITY,
+            RECOMMENDED_VERBOSITY,
+            ["low", "medium", "high"] if model.supports_verbosity else [],
+        )
+        add_choice(
+            CONF_REASONING_SUMMARY,
+            RECOMMENDED_REASONING_SUMMARY,
+            model.reasoning_summaries,
+        )
+        add_choice(CONF_SERVICE_TIER, RECOMMENDED_SERVICE_TIER, model.service_tiers)
+        web_search = model.supports_web_search
+        add_toggle(CONF_WEB_SEARCH, RECOMMENDED_WEB_SEARCH, web_search)
+        add_choice(
+            CONF_WEB_SEARCH_CONTEXT_SIZE,
+            RECOMMENDED_WEB_SEARCH_CONTEXT_SIZE,
+            ["low", "medium", "high"] if web_search else [],
+        )
+        add_toggle(
+            CONF_WEB_SEARCH_USER_LOCATION,
+            RECOMMENDED_WEB_SEARCH_USER_LOCATION,
+            web_search and not model.chatgpt,
+        )
+        add_toggle(
+            CONF_WEB_SEARCH_INLINE_CITATIONS,
+            RECOMMENDED_WEB_SEARCH_INLINE_CITATIONS,
+            web_search,
+        )
 
-        if self._subentry_type == "ai_task_data" and not model.startswith(
-            tuple(UNSUPPORTED_IMAGE_MODELS)
-        ):
-            step_schema[
+        if self._subentry_type == "ai_task_data" and model.supports_images:
+            schema[
                 probatio.Optional(CONF_IMAGE_MODEL, default=RECOMMENDED_IMAGE_MODEL)
             ] = SelectSelector(
                 SelectSelectorConfig(
@@ -594,107 +678,32 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
                     mode=SelectSelectorMode.DROPDOWN,
                 )
             )
-
-        if user_input is not None:
-            if user_input.get(CONF_WEB_SEARCH):
-                if user_input.get(CONF_REASONING_EFFORT) == "minimal":
-                    errors[CONF_WEB_SEARCH] = "web_search_minimal_reasoning"
-                if user_input.get(CONF_WEB_SEARCH_USER_LOCATION) and not errors:
-                    user_input.update(await self._get_location_data())
-                else:
-                    options.pop(CONF_WEB_SEARCH_CITY, None)
-                    options.pop(CONF_WEB_SEARCH_REGION, None)
-                    options.pop(CONF_WEB_SEARCH_COUNTRY, None)
-                    options.pop(CONF_WEB_SEARCH_TIMEZONE, None)
-            if (
-                user_input.get(CONF_CODE_INTERPRETER)
-                and user_input.get(CONF_REASONING_EFFORT) == "minimal"
-            ):
-                errors[CONF_CODE_INTERPRETER] = "code_interpreter_minimal_reasoning"
-
-            options.update(user_input)
-            if not errors:
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=options.pop(CONF_NAME),
-                        data=options,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    data=options,
-                )
+        else:
+            self.options.pop(CONF_IMAGE_MODEL, None)
 
         return self.async_show_form(
             step_id="model",
             data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(step_schema), options
+                probatio.Schema(schema), self.options
             ),
-            errors=errors,
+            errors=errors or {},
         )
 
-    def _get_reasoning_options(self, model: str) -> list[str]:
-        """Get reasoning effort options based on model."""
-        if not model.startswith(("o", "gpt-5", "gpt-6")) or model.startswith(
-            "gpt-5-pro"
-        ):
-            return []
-
-        models_reasoning_map: dict[str | tuple[str, ...], list[str]] = {
-            ("gpt-6-luna", "gpt-6.1-terra"): [
-                "none",
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max",
-            ],
-            "gpt-6": ["low", "medium", "high", "xhigh", "max"],
-            "gpt-5.6": ["none", "low", "medium", "high", "xhigh", "max"],
-            ("gpt-5.2-pro", "gpt-5.4-pro", "gpt-5.5-pro"): ["medium", "high", "xhigh"],
-            ("gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5"): [
-                "none",
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-            ],
-            "gpt-5.1": ["none", "low", "medium", "high"],
-            "gpt-5": ["minimal", "low", "medium", "high"],
-            "": ["low", "medium", "high"],  # The default case
-        }
-
-        for prefix, options in models_reasoning_map.items():
-            if model.startswith(prefix):
-                return options
-        return []  # pragma: no cover
-
-    def _get_service_tiers(self, model: str) -> list[str]:
-        """Get service tier options based on model."""
-        service_tiers = ["auto"]
-
-        if model in SUPPORTED_FLEX_SERVICE_TIERS_MODELS:
-            service_tiers.append("flex")
-
-        service_tiers.append("default")
-
-        if not model.startswith(tuple(UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS)):
-            service_tiers.append("priority")
-
-        if model.startswith(tuple(ULTRAFAST_SERVICE_TIERS_MODELS)):
-            service_tiers.append("ultrafast")
-
-        return service_tiers
+    def _save_subentry(self, data: dict[str, Any]) -> SubentryFlowResult:
+        """Create or update a subentry with the selected settings."""
+        if self._is_new:
+            return self.async_create_entry(title=data.pop(CONF_NAME), data=data)
+        return self.async_update_and_abort(
+            self._get_entry(), self._get_reconfigure_subentry(), data=data
+        )
 
     async def _get_location_data(self) -> dict[str, str]:
         """Get approximate location data of the user."""
         location_data: dict[str, str] = {}
         zone_home = self.hass.states.get(ENTITY_ID_HOME)
-        if zone_home is not None:
-            client = openai.AsyncOpenAI(
-                api_key=self._get_entry().data[CONF_API_KEY],
-                http_client=get_async_client(self.hass),
-            )
+        entry = self._get_entry()
+        if zone_home is not None and not uses_chatgpt(entry):
+            client = entry.runtime_data
             location_schema = probatio.Schema(
                 {
                     probatio.Optional(
@@ -744,228 +753,3 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         _LOGGER.debug("Location data: %s", location_data)
 
         return location_data
-
-
-class OpenAISubentrySTTFlowHandler(ConfigSubentryFlow):
-    """Flow for managing OpenAI STT subentries."""
-
-    options: dict[str, Any]
-
-    @property
-    def _is_new(self) -> bool:
-        """Return if this is a new subentry."""
-        return self.source == "user"
-
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Add a subentry."""
-        self.options = RECOMMENDED_STT_OPTIONS.copy()
-        return await self.async_step_init()
-
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Handle reconfiguration of a subentry."""
-        self.options = self._get_reconfigure_subentry().data.copy()
-        return await self.async_step_init()
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Manage initial options."""
-        # abort if entry is not loaded
-        if self._get_entry().state is not ConfigEntryState.LOADED:
-            return self.async_abort(reason="entry_not_loaded")
-
-        options = self.options
-        errors: dict[str, str] = {}
-
-        step_schema: VolDictType = {}
-
-        if self._is_new:
-            step_schema[probatio.Required(CONF_NAME, default=DEFAULT_STT_NAME)] = str
-
-        step_schema.update(
-            {
-                probatio.Optional(
-                    CONF_PROMPT,
-                    description={
-                        "suggested_value": options.get(CONF_PROMPT, DEFAULT_STT_PROMPT)
-                    },
-                ): TextSelector(
-                    TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
-                ),
-                probatio.Optional(
-                    CONF_CHAT_MODEL, default=RECOMMENDED_STT_MODEL
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[
-                            "gpt-transcribe",
-                            "gpt-4o-transcribe",
-                            "gpt-4o-mini-transcribe",
-                            "whisper-1",
-                        ],
-                        mode=SelectSelectorMode.DROPDOWN,
-                        custom_value=True,
-                    )
-                ),
-            }
-        )
-
-        if user_input is not None:
-            options.update(user_input)
-            if not errors:
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=options.pop(CONF_NAME),
-                        data=options,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    data=options,
-                )
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(step_schema), options
-            ),
-            errors=errors,
-        )
-
-
-class OpenAISubentryTTSFlowHandler(ConfigSubentryFlow):
-    """Flow for managing OpenAI TTS subentries."""
-
-    options: dict[str, Any]
-
-    @property
-    def _is_new(self) -> bool:
-        """Return if this is a new subentry."""
-        return self.source == "user"
-
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Add a subentry."""
-        self.options = RECOMMENDED_TTS_OPTIONS.copy()
-        return await self.async_step_init()
-
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Handle reconfiguration of a subentry."""
-        self.options = self._get_reconfigure_subentry().data.copy()
-        return await self.async_step_init()
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Manage initial options."""
-        # abort if entry is not loaded
-        if self._get_entry().state is not ConfigEntryState.LOADED:
-            return self.async_abort(reason="entry_not_loaded")
-
-        options = self.options
-        errors: dict[str, str] = {}
-
-        step_schema: VolDictType = {}
-
-        if self._is_new:
-            step_schema[probatio.Required(CONF_NAME, default=DEFAULT_TTS_NAME)] = str
-
-        step_schema.update(
-            {
-                probatio.Optional(CONF_PROMPT): TextSelector(
-                    TextSelectorConfig(multiline=True, type=TextSelectorType.TEXT)
-                ),
-                probatio.Optional(
-                    CONF_TTS_SPEED, default=RECOMMENDED_TTS_SPEED
-                ): NumberSelector(NumberSelectorConfig(min=0.25, max=4.0, step=0.01)),
-            }
-        )
-
-        if user_input is not None:
-            options.update(user_input)
-            if not errors:
-                if self._is_new:
-                    return self.async_create_entry(
-                        title=options.pop(CONF_NAME),
-                        data=options,
-                    )
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    self._get_reconfigure_subentry(),
-                    data=options,
-                )
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(step_schema), options
-            ),
-            errors=errors,
-        )
-
-
-class OpenAISubentryEvaluationFlowHandler(ConfigSubentryFlow):
-    """Configure an OpenAI evaluation entity."""
-
-    options: dict[str, Any]
-
-    @property
-    def _is_new(self) -> bool:
-        """Return if this is a new subentry."""
-        return self.source == "user"
-
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Add an evaluation task entity."""
-        self.options = {CONF_CHAT_MODEL: RECOMMENDED_DECISION_MODEL}
-        return await self.async_step_init()
-
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Reconfigure an evaluation task entity."""
-        self.options = self._get_reconfigure_subentry().data.copy()
-        return await self.async_step_init()
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Configure the decision model."""
-        if self._get_entry().state is not ConfigEntryState.LOADED:
-            return self.async_abort(reason="entry_not_loaded")
-
-        if user_input is not None:
-            self.options.update(user_input)
-            if self._is_new:
-                return self.async_create_entry(
-                    title=self.options.pop(CONF_NAME), data=self.options
-                )
-            return self.async_update_and_abort(
-                self._get_entry(),
-                self._get_reconfigure_subentry(),
-                data=self.options,
-            )
-
-        schema: VolDictType = {}
-        if self._is_new:
-            schema[probatio.Required(CONF_NAME, default=DEFAULT_EVALUATION_NAME)] = str
-        schema[probatio.Required(CONF_CHAT_MODEL)] = SelectSelector(
-            SelectSelectorConfig(
-                options=[RECOMMENDED_DECISION_MODEL],
-                mode=SelectSelectorMode.DROPDOWN,
-                custom_value=True,
-            )
-        )
-        return self.async_show_form(
-            step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                probatio.Schema(schema), self.options
-            ),
-        )

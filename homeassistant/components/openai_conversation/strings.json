@@ -1,7 +1,10 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
+      "catalog_unavailable": "Could not load any available models from your ChatGPT plan. Try again later.",
+      "invalid_auth": "Sign in with ChatGPT again and allow Home Assistant to use your plan.",
+      "unique_id_mismatch": "Sign in with the same ChatGPT account and workspace used during setup."
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -9,12 +12,41 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "api_key": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "Your OpenAI API key."
+        },
+        "description": "Set up OpenAI Conversation integration by providing your OpenAI API key. Instructions to obtain an API key can be found [here]({instructions_url})."
+      },
+      "chatgpt": {
+        "data": {
+          "url": "Redirect URL"
+        },
+        "data_description": {
+          "url": "Copy the entire address from the address bar after signing in and paste it here. Keep this address private."
+        },
+        "description": "[Sign in with ChatGPT]({authorization_url}) and allow Home Assistant to use your plan. Your browser will redirect to a local address beginning with `{redirect_prefix}`. A connection error on that page is expected.",
+        "title": "Sign in with ChatGPT"
+      },
+      "chatgpt_model": {
+        "data": {
+          "chat_model": "[%key:common::generic::model%]"
+        },
+        "data_description": {
+          "chat_model": "You can change the model for each service later."
+        },
+        "description": "Conversation and AI tasks will use your ChatGPT plan. You can manage usage in ChatGPT settings. Speech and image generation require a separate OpenAI API key.",
+        "title": "Choose a ChatGPT model"
+      },
       "reauth_confirm": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]"
         },
         "data_description": {
-          "api_key": "[%key:component::openai_conversation::config::step::user::data_description::api_key%]"
+          "api_key": "[%key:component::openai_conversation::config::step::api_key::data_description::api_key%]"
         },
         "description": "Reauthentication required. Please enter your updated API key."
       },
@@ -23,25 +55,24 @@
           "api_key": "[%key:common::config_flow::data::api_key%]"
         },
         "data_description": {
-          "api_key": "[%key:component::openai_conversation::config::step::user::data_description::api_key%]"
+          "api_key": "[%key:component::openai_conversation::config::step::api_key::data_description::api_key%]"
         },
         "description": "Enter your updated OpenAI API key."
       },
       "user": {
-        "data": {
-          "api_key": "[%key:common::config_flow::data::api_key%]"
-        },
-        "data_description": {
-          "api_key": "Your OpenAI API key."
-        },
-        "description": "Set up OpenAI Conversation integration by providing your OpenAI API key. Instructions to obtain an API key can be found [here]({instructions_url})."
+        "menu_options": {
+          "api_key": "Use an OpenAI API key",
+          "chatgpt": "Sign in with ChatGPT"
+        }
       }
     }
   },
   "config_subentries": {
     "ai_task_data": {
       "abort": {
-        "entry_not_loaded": "[%key:component::openai_conversation::config_subentries::conversation::abort::entry_not_loaded%]"
+        "catalog_unavailable": "[%key:component::openai_conversation::config::abort::catalog_unavailable%]",
+        "entry_not_loaded": "[%key:component::openai_conversation::config_subentries::conversation::abort::entry_not_loaded%]",
+        "invalid_auth": "[%key:component::openai_conversation::config::abort::invalid_auth%]"
       },
       "entry_type": "AI task",
       "error": {
@@ -118,7 +149,9 @@
     },
     "conversation": {
       "abort": {
-        "entry_not_loaded": "Cannot add things while the configuration is disabled."
+        "catalog_unavailable": "[%key:component::openai_conversation::config::abort::catalog_unavailable%]",
+        "entry_not_loaded": "Cannot add things while the configuration is disabled.",
+        "invalid_auth": "[%key:component::openai_conversation::config::abort::invalid_auth%]"
       },
       "entry_type": "Conversation agent",
       "error": {
@@ -223,6 +256,23 @@
           }
         }
       }
+    }
+  },
+  "exceptions": {
+    "chatgpt_ineligible": {
+      "message": "Your ChatGPT account or workspace doesn't allow this app to use your plan."
+    },
+    "chatgpt_limit": {
+      "message": "ChatGPT usage is temporarily limited. Check your usage in ChatGPT settings."
+    },
+    "chatgpt_request": {
+      "message": "ChatGPT rejected the request. Check the selected model and its settings."
+    },
+    "chatgpt_sign_in": {
+      "message": "Sign in with ChatGPT again to continue."
+    },
+    "chatgpt_unavailable": {
+      "message": "Could not connect to ChatGPT. Try again later."
     }
   },
   "issues": {
