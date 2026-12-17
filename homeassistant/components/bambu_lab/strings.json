@@ -98,6 +98,17 @@
       "drying_finish": {
         "name": "Drying finish"
       },
+      "external_spool": {
+        "name": "External spool",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
       "hotend": {
         "name": "Hotend {number}",
         "state": {
@@ -122,6 +133,17 @@
       },
       "job_name": {
         "name": "Job name"
+      },
+      "left_external_spool": {
+        "name": "Left external spool",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
       },
       "left_loaded_filament": {
         "name": "Left loaded filament",
@@ -192,6 +214,17 @@
           "preparing": "Preparing",
           "printing": "Printing",
           "slicing": "Slicing"
+        }
+      },
+      "right_external_spool": {
+        "name": "Right external spool",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
         }
       },
       "right_loaded_filament": {

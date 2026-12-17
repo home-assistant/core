@@ -29,6 +29,12 @@
       "current_layer": {
         "default": "mdi:layers"
       },
+      "external_spool": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
       "hotend": {
         "default": "mdi:printer-3d-nozzle-outline",
         "state": {
@@ -39,6 +45,12 @@
       },
       "job_name": {
         "default": "mdi:file-outline"
+      },
+      "left_external_spool": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
       },
       "left_loaded_filament": {
         "default": "mdi:album",
@@ -69,6 +81,12 @@
       },
       "print_status": {
         "default": "mdi:printer-3d"
+      },
+      "right_external_spool": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
       },
       "right_loaded_filament": {
         "default": "mdi:album",
