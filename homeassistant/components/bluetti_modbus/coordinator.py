@@ -45,6 +45,7 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize the coordinator."""
         self.device = device
         self._pack_summary = pack_summary
+        self._pack_summary_unavailable = False
         super().__init__(
             hass,
             _LOGGER,
@@ -60,8 +61,6 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # busy after its retry, or a failed teardown of the link, through unwrapped.
         try:
             await self.device.async_update_with_retry()
-            if self._pack_summary is not None:
-                await self._pack_summary.async_update_with_retry()
         except ModbusError as err:
             # The library wraps the backend error as the cause.
             if isinstance(err, _UNREACHABLE_ERRORS) or isinstance(
@@ -84,9 +83,26 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="wrong_device",
             )
+        return values | await self._async_pack_summary_values()
+
+    async def _async_pack_summary_values(self) -> dict[str, Any]:
+        """Read the pack summary.
+
+        A summary that can't be read only leaves its own sensors unavailable.
+        """
         if self._pack_summary is None:
-            return values
-        return values | self._pack_summary.values
+            return {}
+        try:
+            await self._pack_summary.async_update_with_single_retry()
+        except ModbusError as err:
+            if not self._pack_summary_unavailable:
+                _LOGGER.info("The battery pack summary is unavailable: %s", err)
+                self._pack_summary_unavailable = True
+            return {}
+        if self._pack_summary_unavailable:
+            _LOGGER.info("The battery pack summary is back online")
+            self._pack_summary_unavailable = False
+        return self._pack_summary.values
 
 
 @dataclass(kw_only=True)
