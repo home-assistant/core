@@ -30,16 +30,12 @@ from .const import (
     BASIC_TARGET_VALUE_SCHEMA,
     LOGGER,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+    SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
     WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
     WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
-from .discovery_data_template import (
-    ConfigurableFanValueMappingDataTemplate,
-    CoverTiltDataTemplate,
-    FanValueMapping,
-    FixedFanValueMappingDataTemplate,
-)
+from .discovery_data_template import CoverTiltDataTemplate
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
 from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
@@ -136,12 +132,6 @@ class ZWaveDiscoverySchema:
     discovery_suppressed: bool = False
 
 
-SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_MULTILEVEL},
-    property={TARGET_VALUE_PROPERTY},
-    type={ValueType.NUMBER},
-)
-
 SWITCH_BINARY_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_BINARY}, property={CURRENT_VALUE_PROPERTY}
 )
@@ -156,132 +146,6 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
-    # Honeywell 39358 In-Wall Fan Control using switch multilevel CC
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0039},
-        product_id={0x3131},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Control - 12730 / ZW4002
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={0x3034},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 33), (34, 67), (68, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Controls - 14314 / ZW4002
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={
-            0x3131,
-            0x3138,  # 14314 / ZW4002
-        },
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Controls - 14287 / 55258 / ZW4002
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={0x3337},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 33), (34, 66), (67, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Controls - 58446 / ZWA4013
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={0x3533},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 25), (26, 50), (51, 75), (76, 99)]),
-        ),
-    ),
-    # Leviton ZW4SF fan controllers using switch multilevel CC
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x001D},
-        product_id={0x0002},
-        product_type={0x0038},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 25), (26, 50), (51, 75), (76, 99)]),
-        ),
-    ),
-    # Leviton VRF01 fan controllers using switch multilevel CC
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x001D},
-        product_id={0x0209, 0x0334},
-        product_type={0x1001},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
-        ),
-    ),
-    # Inovelli LZW36 light / fan controller combo using switch multilevel CC
-    # The fan is endpoint 2, the light is endpoint 1.
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x031E},
-        product_id={0x0001},
-        product_type={0x000E},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            endpoint={2},
-            property={CURRENT_VALUE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(
-                presets={1: "breeze"}, speeds=[(2, 33), (34, 66), (67, 99)]
-            ),
-        ),
-    ),
-    # HomeSeer HS-FC200+
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x000C},
-        product_id={0x0001},
-        product_type={0x0203},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=ConfigurableFanValueMappingDataTemplate(
-            configuration_option=ZwaveValueID(
-                property_=5, command_class=CommandClass.CONFIGURATION, endpoint=0
-            ),
-            configuration_value_to_fan_value_mapping={
-                0: FanValueMapping(speeds=[(1, 33), (34, 66), (67, 99)]),
-                1: FanValueMapping(speeds=[(1, 24), (25, 49), (50, 74), (75, 99)]),
-            },
-        ),
-    ),
     # Fibaro Shutter Fibaro FGR222
     # Operating mode (10) set to roller blind (0, 1)
     ZWaveDiscoverySchema(
