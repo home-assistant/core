@@ -18,6 +18,13 @@
       }
     }
   },
+  "entity": {
+    "sensor": {
+      "air_quality": {
+        "name": "Air Quality"
+      }
+    }
+  },
   "exceptions": {
     "update_failed": {
       "message": "Could not fetch air quality data from the London Air API"
