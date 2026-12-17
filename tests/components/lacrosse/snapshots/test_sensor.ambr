@@ -25,7 +25,7 @@
     'options': dict({
     }),
     'original_device_class': None,
-    'original_icon': 'mdi:battery-unknown',
+    'original_icon': None,
     'original_name': 'Battery',
     'platform': 'lacrosse',
     'previous_unique_id': None,
@@ -40,7 +40,6 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'LaCrosse sensor 2 Battery',
-      <EntityStateAttribute.ICON: 'icon'>: 'mdi:battery-alert',
       'low_battery': True,
       'new_battery': False,
     }),
@@ -195,7 +194,7 @@
     'options': dict({
     }),
     'original_device_class': None,
-    'original_icon': 'mdi:battery-unknown',
+    'original_icon': None,
     'original_name': 'Battery',
     'platform': 'lacrosse',
     'previous_unique_id': None,
@@ -210,7 +209,6 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Outdoor Battery',
-      <EntityStateAttribute.ICON: 'icon'>: 'mdi:battery',
       'low_battery': False,
       'new_battery': True,
     }),

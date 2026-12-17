@@ -1,0 +1,13 @@
+{
+  "entity": {
+    "sensor": {
+      "battery": {
+        "default": "mdi:battery-unknown",
+        "state": {
+          "low": "mdi:battery-alert",
+          "ok": "mdi:battery"
+        }
+      }
+    }
+  }
+}

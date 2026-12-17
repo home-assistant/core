@@ -12,10 +12,19 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigSubentryDataWithId
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import entity_registry as er, icon, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from .conftest import ENTRY_DATA
+
+
+async def test_battery_icons(hass: HomeAssistant) -> None:
+    """Test the battery icon mappings are available to the frontend."""
+    icons = await icon.async_get_icons(hass, "entity", integrations=[DOMAIN])
+    assert icons[DOMAIN]["sensor"]["battery"] == {
+        "default": "mdi:battery-unknown",
+        "state": {"low": "mdi:battery-alert", "ok": "mdi:battery"},
+    }
 
 
 @pytest.mark.usefixtures("mock_lacrosse")

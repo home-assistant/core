@@ -306,16 +306,6 @@ class LaCrosseBattery(LaCrosseSensor):
             return "low"
         return "ok"
 
-    @property
-    @override
-    def icon(self) -> str:
-        """Icon to use in the frontend."""
-        if self._low_battery is None:
-            return "mdi:battery-unknown"
-        if self._low_battery is True:
-            return "mdi:battery-alert"
-        return "mdi:battery"
-
 
 SENSOR_DESCRIPTIONS: tuple[
     tuple[SensorEntityDescription, type[LaCrosseSensor]], ...
