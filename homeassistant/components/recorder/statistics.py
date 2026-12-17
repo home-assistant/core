@@ -413,6 +413,20 @@ def _get_statistic_to_display_unit_converter(
     )
 
 
+def _get_entity_display_unit_converter(
+    hass: HomeAssistant,
+    metadata: StatisticMetaData,
+    requested_units: dict[str, str] | None,
+) -> Callable[[float | None], float | None] | None:
+    """Prepare a converter from the statistics unit to the entity's display unit."""
+    state_unit = unit = metadata["unit_of_measurement"]
+    if state := hass.states.get(metadata["statistic_id"]):
+        state_unit = state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+    return _get_statistic_to_display_unit_converter(
+        metadata["unit_class"], unit, state_unit, requested_units
+    )
+
+
 def _convert_change(
     convert: Callable[[float | None], float | None], change: float | None
 ) -> float | None:
@@ -2004,13 +2018,7 @@ def statistic_during_period(
             else:
                 result["change"] = None
 
-    unit_class = metadata[1]["unit_class"]
-    state_unit = unit = metadata[1]["unit_of_measurement"]
-    if state := hass.states.get(statistic_id):
-        state_unit = state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
-    convert = _get_statistic_to_display_unit_converter(
-        unit_class, unit, state_unit, units
-    )
+    convert = _get_entity_display_unit_converter(hass, metadata[1], units)
 
     if not convert:
         return result
@@ -2084,12 +2092,8 @@ def _augment_result_with_change(
     drop_sum = "sum" not in _types
     converters: dict[str, Callable[[float | None], float | None] | None] = {}
     for statistic_id in result:
-        metadata_by_id = metadata[statistic_id][1]
-        state_unit = unit = metadata_by_id["unit_of_measurement"]
-        if state := hass.states.get(statistic_id):
-            state_unit = state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
-        converters[statistic_id] = _get_statistic_to_display_unit_converter(
-            metadata_by_id["unit_class"], unit, state_unit, units
+        converters[statistic_id] = _get_entity_display_unit_converter(
+            hass, metadata[statistic_id][1], units
         )
 
     prev_sums: dict[str, float | None] = {}
@@ -2162,9 +2166,9 @@ def _synthesize_open_hours_from_short_term(
     """Build hourly sum rows from short-term statistics for not yet compiled hours.
 
     Covers the unfinished current hour and the previous hour, whose long-term row
-    is only compiled shortly after it ends. Only sum/state/last_reset are filled so
-    a partial hour does not skew reduced mean/min/max aggregates. Uses the same
-    last-sum rule as ``_compile_hourly_statistics``.
+    is only compiled shortly after it ends. Only sum/state/last_reset get values,
+    mean/min/max are None so a partial hour does not skew reduced aggregates. Uses
+    the same last-sum rule as ``_compile_hourly_statistics``.
     """
     if not types & {"sum", "state", "last_reset"}:
         return {}
@@ -2174,6 +2178,7 @@ def _synthesize_open_hours_from_short_term(
 
     current_hour_start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
     metadata_by_id = dict(metadata.values())
+    converters: dict[int, Callable[[float | None], float | None] | None] = {}
     result: dict[str, list[StatisticsRow]] = defaultdict(list)
     for hour_start in (current_hour_start - Statistics.duration, current_hour_start):
         hour_start_ts = hour_start.timestamp()
@@ -2189,19 +2194,15 @@ def _synthesize_open_hours_from_short_term(
             orm_rows=False,
         )
         for metadata_id, _start, last_reset_ts, state, _sum, _ in stats:
-            metadata_by_id_row = metadata_by_id[metadata_id]
-            statistic_id = metadata_by_id_row["statistic_id"]
-            unit_class = metadata_by_id_row["unit_class"]
-            state_unit = unit = metadata_by_id_row["unit_of_measurement"]
-            if ha_state := hass.states.get(statistic_id):
-                state_unit = ha_state.attributes.get(
-                    EntityStateAttribute.UNIT_OF_MEASUREMENT
+            if metadata_id not in converters:
+                converters[metadata_id] = _get_entity_display_unit_converter(
+                    hass, metadata_by_id[metadata_id], units
                 )
-            convert = _get_statistic_to_display_unit_converter(
-                unit_class, unit, state_unit, units
-            )
+            convert = converters[metadata_id]
 
             stats_row: StatisticsRow = {"start": hour_start_ts, "end": hour_end_ts}
+            for key in types & {"max", "mean", "min"}:
+                stats_row[key] = None
             if "last_reset" in types:
                 stats_row["last_reset"] = last_reset_ts
             if "state" in types:
@@ -2212,7 +2213,7 @@ def _synthesize_open_hours_from_short_term(
                 stats_row["sum"] = (
                     None if _sum is None else convert(_sum) if convert else _sum
                 )
-            result[statistic_id].append(stats_row)
+            result[metadata_by_id[metadata_id]["statistic_id"]].append(stats_row)
 
     return result
 
@@ -2849,15 +2850,7 @@ def _sorted_statistics_to_dict(
         metadata_by_id = metadata[meta_id]
         statistic_id = metadata_by_id["statistic_id"]
         if convert_units:
-            unit_class = metadata_by_id["unit_class"]
-            state_unit = unit = metadata_by_id["unit_of_measurement"]
-            if state := hass.states.get(statistic_id):
-                state_unit = state.attributes.get(
-                    EntityStateAttribute.UNIT_OF_MEASUREMENT
-                )
-            convert = _get_statistic_to_display_unit_converter(
-                unit_class, unit, state_unit, units
-            )
+            convert = _get_entity_display_unit_converter(hass, metadata_by_id, units)
         else:
             convert = None
 

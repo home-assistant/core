@@ -5060,8 +5060,8 @@ async def test_statistics_during_period_fills_current_hour_from_short_term(
     )
     assert mid_hour_stats == {}
 
-    # Mixed mean+change requests still get a partial energy sum/change row;
-    # mean/min/max stay omitted on that row so mean sensors are not skewed.
+    # Mixed mean+change requests still get a partial energy sum/change row, with
+    # the requested mean set to None like on compiled rows.
     co2_id = "sensor.co2_intensity"
     async_import_statistics(
         hass,
@@ -5114,6 +5114,7 @@ async def test_statistics_during_period_fills_current_hour_from_short_term(
         {
             "start": process_timestamp(hour_14).timestamp(),
             "end": process_timestamp(hour_14 + timedelta(hours=1)).timestamp(),
+            "mean": None,
             "change": pytest.approx(15.0),
         },
     ]
