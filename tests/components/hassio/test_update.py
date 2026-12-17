@@ -1,5 +1,6 @@
 """The tests for the hassio update entities."""
 
+from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from datetime import timedelta
 import os
@@ -22,11 +23,7 @@ from aiohasupervisor.models import (
     StoreAddonUpdate,
 )
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    async_test_home_assistant,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -175,6 +172,9 @@ async def test_migrate_container_core_update(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     entity_registry: er.EntityRegistry,
+    container_instance: AbstractAsyncContextManager[
+        tuple[HomeAssistant, er.EntityRegistry]
+    ],
     object_id: str,
     unexpected_entity_id: str,
 ) -> None:
@@ -184,8 +184,7 @@ async def test_migrate_container_core_update(
         "https://version.home-assistant.io/stable.json",
         json={"channel": "stable", "homeassistant": {"default": "2027.1.0"}},
     )
-    async with async_test_home_assistant(load_registries=False) as container_hass:
-        assert await async_load_base_functionality(container_hass)
+    async with container_instance as (container_hass, container_registry):
         with patch(
             "homeassistant.components.homeassistant.update.HA_VERSION", "2026.12.0"
         ):
@@ -193,9 +192,6 @@ async def test_migrate_container_core_update(
                 container_hass, Platform.UPDATE, HOMEASSISTANT_DOMAIN, {}, {}
             )
             await container_hass.async_block_till_done()
-        # The entity_registry fixture belongs to the restored hass instance.
-        # pylint: disable-next=home-assistant-tests-registry-fixtures
-        container_registry = er.async_get(container_hass)
         source = container_registry.async_get(CORE_UPDATE_ENTITY_ID)
         assert source is not None
         source = container_registry.async_update_entity(
