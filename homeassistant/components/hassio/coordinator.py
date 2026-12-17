@@ -1676,6 +1676,11 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         ):
             self.config_entry.async_create_task(self.hass, self.async_request_refresh())
 
+    async def async_refresh_after_supervisor_restart(self) -> None:
+        """Refresh Supervisor data without reloading available updates."""
+        async with self._debounced_refresh.async_lock():
+            await super()._async_refresh(log_failures=True)
+
     @callback
     def async_push_panel(self, addon: str, panel: IngressPanel) -> None:
         """Apply a Supervisor panel push to cached data without touching refresh state."""

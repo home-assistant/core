@@ -1,5 +1,6 @@
 """Automatic updates of Home Assistant Core patch releases."""
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -464,7 +465,15 @@ class AutoUpdateManager:
             OPTION_CORE_BACKUP_BEFORE_UPDATE
         ]
         try:
-            await async_prepare_core_update(self._hass, bool(backup))
+            supervisor_restarted = await async_prepare_core_update(
+                self._hass, bool(backup)
+            )
+            if supervisor_restarted:
+                # The startup event delays both refreshes past the safety check.
+                await asyncio.gather(
+                    self._coordinator.async_refresh_after_supervisor_restart(),
+                    self._hass.data[JOBS_COORDINATOR].async_refresh(),
+                )
 
             # The version can be skipped or pulled and other jobs can start
             # during the backup or Supervisor update. The window only bounds

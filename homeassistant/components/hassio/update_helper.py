@@ -56,12 +56,12 @@ async def update_addon(
         ) from err
 
 
-async def _async_update_supervisor(hass: HomeAssistant) -> None:
-    """Wait for a pending Supervisor update before installing Core."""
+async def _async_update_supervisor(hass: HomeAssistant) -> bool:
+    """Install a pending Supervisor update and return whether it restarted."""
     client = get_supervisor_client(hass)
     info = await client.supervisor.info()
     if not info.update_available:
-        return
+        return False
 
     # The update request returns before Supervisor restarts.
     started = asyncio.Event()
@@ -88,17 +88,18 @@ async def _async_update_supervisor(hass: HomeAssistant) -> None:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="supervisor_update_incomplete"
         )
+    return True
 
 
-async def async_prepare_core_update(hass: HomeAssistant, backup: bool) -> None:
-    """Create the requested backup and install any pending Supervisor update."""
+async def async_prepare_core_update(hass: HomeAssistant, backup: bool) -> bool:
+    """Prepare the Core update and return whether Supervisor restarted."""
     if backup:
         from .backup import backup_core_before_update  # noqa: PLC0415
 
         await backup_core_before_update(hass)
 
     try:
-        await _async_update_supervisor(hass)
+        return await _async_update_supervisor(hass)
     except (SupervisorError, TimeoutError) as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
