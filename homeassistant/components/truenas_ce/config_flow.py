@@ -14,7 +14,7 @@ from aiotruenas import (
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_VERIFY_SSL
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, CONF_VERIFY_SSL
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -31,16 +31,22 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
         probatio.Required(CONF_API_KEY): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
+        probatio.Optional(CONF_USERNAME): str,
         probatio.Required(CONF_VERIFY_SSL, default=False): bool,
     }
 )
-STEP_REAUTH_DATA_SCHEMA = probatio.Schema(
-    {
-        probatio.Required(CONF_API_KEY): TextSelector(
-            TextSelectorConfig(type=TextSelectorType.PASSWORD)
-        ),
-    }
-)
+
+
+def _with_username(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the data with the username stripped, or dropped when blank.
+
+    A blank username lets the integration look up the owner of the API key.
+    """
+    result = {key: value for key, value in data.items() if key != CONF_USERNAME}
+    username = str(data.get(CONF_USERNAME) or "").strip()
+    if username:
+        result[CONF_USERNAME] = username
+    return result
 
 
 async def _async_validate_input(
@@ -49,7 +55,10 @@ async def _async_validate_input(
     """Connect to TrueNAS and return the errors, the system id and the hostname."""
     try:
         client = TrueNASClient(
-            data[CONF_HOST], data[CONF_API_KEY], verify_ssl=data[CONF_VERIFY_SSL]
+            data[CONF_HOST],
+            data[CONF_API_KEY],
+            verify_ssl=data[CONF_VERIFY_SSL],
+            username=_with_username(data).get(CONF_USERNAME),
         )
     except ValueError:
         # The host contains a scheme or a path.
@@ -97,7 +106,8 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(system_id)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=hostname or user_input[CONF_HOST], data=user_input
+                    title=hostname or user_input[CONF_HOST],
+                    data=_with_username(user_input),
                 )
 
         return self.async_show_form(
@@ -106,34 +116,4 @@ class TrueNASConfigFlow(ConfigFlow, domain=DOMAIN):
                 STEP_USER_DATA_SCHEMA, user_input
             ),
             errors=errors,
-        )
-
-    async def async_step_reauth(
-        self, entry_data: Mapping[str, Any]
-    ) -> ConfigFlowResult:
-        """Handle an API key that TrueNAS rejected."""
-        return await self.async_step_reauth_confirm()
-
-    async def async_step_reauth_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Ask for a new API key."""
-        reauth_entry = self._get_reauth_entry()
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            errors, system_id, _ = await _async_validate_input(
-                {**reauth_entry.data, **user_input}
-            )
-            if not errors:
-                await self.async_set_unique_id(system_id)
-                self._abort_if_unique_id_mismatch()
-                return self.async_update_reload_and_abort(
-                    reauth_entry, data_updates=user_input
-                )
-
-        return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=STEP_REAUTH_DATA_SCHEMA,
-            errors=errors,
-            description_placeholders={"name": reauth_entry.title},
         )

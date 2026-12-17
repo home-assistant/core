@@ -7,7 +7,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.truenas_ce.const import DOMAIN
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_VERIFY_SSL
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_USERNAME, CONF_VERIFY_SSL
 
 from .const import NETWORK_INTERFACES, SYSTEM_ID, SYSTEM_INFO, SYSTEM_STATS
 
@@ -69,4 +69,17 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_API_KEY: "1-abcdef",
             CONF_VERIFY_SSL: False,
         },
+    )
+
+
+@pytest.fixture
+def mock_config_entry_with_username(
+    mock_config_entry: MockConfigEntry,
+) -> MockConfigEntry:
+    """Return a TrueNAS config entry that stores the API key's username."""
+    return MockConfigEntry(
+        domain=mock_config_entry.domain,
+        title=mock_config_entry.title,
+        unique_id=mock_config_entry.unique_id,
+        data={**mock_config_entry.data, CONF_USERNAME: "admin"},
     )

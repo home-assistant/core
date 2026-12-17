@@ -19,10 +19,9 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.truenas_ce.coordinator import SCAN_INTERVAL
-from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -237,7 +236,7 @@ async def test_update_auth_failed(
     mock_truenas_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a rejected API key starts a reauth flow instead of polling on."""
+    """Test a rejected API key makes the sensors unavailable and keeps polling."""
     await setup_integration(hass, mock_config_entry)
 
     mock_truenas_system.get_system_info.side_effect = TrueNASAuthenticationError(
@@ -247,16 +246,12 @@ async def test_update_auth_failed(
 
     assert (state := hass.states.get("sensor.truenas_uptime"))
     assert state.state == STATE_UNAVAILABLE
-    assert isinstance(
-        mock_config_entry.runtime_data.last_exception, ConfigEntryAuthFailed
-    )
-    flows = hass.config_entries.flow.async_progress()
-    assert len(flows) == 1
-    assert flows[0]["context"]["source"] == SOURCE_REAUTH
-    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+    assert isinstance(mock_config_entry.runtime_data.last_exception, ConfigEntryError)
+    assert not hass.config_entries.flow.async_progress()
 
-    # Polling waits for the new API key.
+    # Polling goes on, so a key that works again recovers the sensors.
     mock_truenas_system.get_system_info.side_effect = None
     await _async_poll(hass, freezer)
 
-    assert mock_truenas_client.return_value.connect.await_count == 2
+    assert (state := hass.states.get("sensor.truenas_uptime"))
+    assert state.state != STATE_UNAVAILABLE

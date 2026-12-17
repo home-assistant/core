@@ -2,7 +2,13 @@
 
 from aiotruenas import TrueNASClient
 
-from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_VERIFY_SSL, Platform
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_HOST,
+    CONF_USERNAME,
+    CONF_VERIFY_SSL,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 
 from .coordinator import TrueNASConfigEntry, TrueNASCoordinator
@@ -16,6 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TrueNASConfigEntry) -> N
         entry.data[CONF_HOST],
         entry.data[CONF_API_KEY],
         verify_ssl=entry.data[CONF_VERIFY_SSL],
+        username=entry.data.get(CONF_USERNAME) or None,
     )
     # Also runs when the setup below fails, so the connection is never leaked.
     entry.async_on_unload(client.close)
