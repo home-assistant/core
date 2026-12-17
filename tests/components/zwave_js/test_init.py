@@ -3085,6 +3085,43 @@ async def test_replace_node_different_hardware_value_entities(
     assert entity_state.state != STATE_UNAVAILABLE
 
 
+async def test_replace_node_different_hardware_value_other_platform(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a value entity of another platform than the rediscovered one is removed."""
+    old_device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert old_device
+    air_temperature_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert air_temperature_entry
+    # An entry of the same value on another platform, as if the old hardware
+    # discovered the value as a fan.
+    fan_entry = entity_registry.async_get_or_create(
+        Platform.FAN,
+        DOMAIN,
+        air_temperature_entry.unique_id,
+        config_entry=integration,
+        device_id=old_device.id,
+    )
+    state = deepcopy(multisensor_6_state)
+    state["manufacturerId"] = multisensor_6_state["manufacturerId"] + 1
+
+    await _replace_node(hass, client, removed_state=multisensor_6_state, state=state)
+
+    assert device_registry.async_get(old_device.id) is None
+    assert entity_registry.async_get(fan_entry.entity_id) is None
+    entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert entity_entry
+    assert entity_entry.device_id != old_device.id
+
+
 async def test_replace_node_adopts_hardware_only_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -3094,11 +3131,7 @@ async def test_replace_node_adopts_hardware_only_device(
     client: MagicMock,
     integration: MockConfigEntry,
 ) -> None:
-    """Test a device left with only a hardware identifier gets the node back.
-
-    Before the old device was removed on a hardware change, it was kept with only its
-    hardware identifier until the next setup.
-    """
+    """Test a device left with only a hardware identifier gets the node back."""
     node_device_id = get_device_id(client.driver, multisensor_6)
     old_device = device_registry.async_get_device_by_identifier(
         node_device_id, integration.entry_id
