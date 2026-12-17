@@ -111,24 +111,26 @@ def quality_scale_approves(
     head = pr["head"]["sha"]
     passed = f"✅ No issues found at {head}."
     not_applicable = f"✅ Not applicable at {head}:"
-    latest_pass = ""
+    latest_pass = latest_flagged = ""
     for comment in gh_list(f"repos/{repo}/issues/{pr['number']}/comments?per_page=100"):
         body = comment["body"] or ""
         # The quality-scale-reviewer can post from the workflow prepare job or from the
         # agent job, so we need to check both.
-        if (
-            posted_by_agent(comment, "quality-scale-reviewer")
-            and passed in body
-            and THREAT_MARKER not in body
-        ) or (
+        if posted_by_agent(comment, "quality-scale-reviewer"):
+            # A flagged output needs a human, so it cancels any earlier pass.
+            if THREAT_MARKER in body:
+                latest_flagged = max(latest_flagged, comment["created_at"])
+            elif passed in body:
+                latest_pass = max(latest_pass, comment["created_at"])
+        elif (
             posted_by_bot(comment)
             and body.startswith(NOT_APPLICABLE_MARKER)
             and GH_AW_MARKER not in body
             and not_applicable in body
         ):
-            latest_pass = max(latest_pass, comment["updated_at"])
+            latest_pass = max(latest_pass, comment["created_at"])
     # Issues come as a review, not a comment: a newer one on this head beats the pass.
-    return bool(latest_pass) and all(
+    return latest_pass > latest_flagged and all(
         (review["submitted_at"] or "") < latest_pass
         for review in reviews
         if posted_by_agent(review, "quality-scale-reviewer")

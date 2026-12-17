@@ -130,10 +130,18 @@ def review(
 
 
 def comment(
-    body: str, user: str = BOT, updated_at: str = "2026-11-10T12:00:00Z"
+    body: str,
+    user: str = BOT,
+    created_at: str = "2026-11-10T12:00:00Z",
+    updated_at: str | None = None,
 ) -> dict[str, Any]:
     """Return a pull request comment as the GitHub API does."""
-    return {"user": {"login": user}, "body": body, "updated_at": updated_at}
+    return {
+        "user": {"login": user},
+        "body": body,
+        "created_at": created_at,
+        "updated_at": updated_at or created_at,
+    }
 
 
 @pytest.fixture
@@ -308,6 +316,106 @@ REMOVE = [("DELETE", LABEL)]
             },
             REMOVE,
             id="quality-scale-pass-flagged-by-threat-detection",
+        ),
+        pytest.param(
+            {
+                ISSUE_COMMENTS: json_reply(
+                    [
+                        [
+                            comment(QUALITY_SCALE_PASSED),
+                            comment(
+                                THREAT_DETECTED + QUALITY_SCALE_PASSED,
+                                created_at="2026-11-10T13:00:00Z",
+                            ),
+                        ]
+                    ]
+                )
+            },
+            REMOVE,
+            id="quality-scale-pass-then-flagged-output",
+        ),
+        pytest.param(
+            {
+                ISSUE_COMMENTS: json_reply(
+                    [
+                        [
+                            # Hidden when the pass was posted, which updates it.
+                            comment(
+                                THREAT_DETECTED + QUALITY_SCALE_PASSED,
+                                created_at="2026-11-10T11:00:00Z",
+                                updated_at="2026-11-10T12:00:00Z",
+                            ),
+                            comment(QUALITY_SCALE_PASSED),
+                        ]
+                    ]
+                )
+            },
+            ADD,
+            id="quality-scale-flagged-output-then-pass",
+        ),
+        pytest.param(
+            {
+                ISSUE_COMMENTS: json_reply(
+                    [
+                        [
+                            comment(
+                                THREAT_DETECTED + QUALITY_SCALE_PASSED,
+                                created_at="2026-11-10T11:00:00Z",
+                            ),
+                            comment(QUALITY_SCALE_NOT_APPLICABLE),
+                        ]
+                    ]
+                )
+            },
+            ADD,
+            id="quality-scale-flagged-output-then-not-applicable",
+        ),
+        pytest.param(
+            {
+                ISSUE_COMMENTS: json_reply(
+                    [
+                        [
+                            comment(
+                                QUALITY_SCALE_NOT_APPLICABLE,
+                                created_at="2026-11-10T11:00:00Z",
+                                updated_at="2026-11-10T13:00:00Z",
+                            ),
+                            comment(THREAT_DETECTED + QUALITY_SCALE_PASSED),
+                        ]
+                    ]
+                )
+            },
+            REMOVE,
+            id="quality-scale-not-applicable-edited-after-flagged-output",
+        ),
+        pytest.param(
+            {
+                ISSUE_COMMENTS: json_reply(
+                    [
+                        [
+                            # Hidden by a later comment, which updates it.
+                            comment(
+                                QUALITY_SCALE_PASSED,
+                                created_at="2026-11-10T11:00:00Z",
+                                updated_at="2026-11-10T13:00:00Z",
+                            )
+                        ]
+                    ]
+                ),
+                REVIEWS: json_reply(
+                    [
+                        [
+                            review(LGTM_BODY),
+                            review(
+                                QUALITY_SCALE_FINDINGS,
+                                submitted_at="2026-11-10T12:00:00Z",
+                            ),
+                        ]
+                    ]
+                ),
+            },
+            REMOVE,
+            id="quality-scale-findings-after-hidden-pass",
         ),
         pytest.param(
             {ISSUE_COMMENTS: json_reply([[comment(FORGED_NOT_APPLICABLE_IN_CODE)]])},
