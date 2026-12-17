@@ -1082,7 +1082,7 @@ async def test_sensor_calculated_properties_device_class_without_unit_table(
             str(value),
             {
                 "device_class": SensorDeviceClass.MONETARY,
-                "state_class": SensorStateClass.MEASUREMENT,
+                "state_class": SensorStateClass.TOTAL,
                 "unit_of_measurement": "EUR",
             },
         )
@@ -1094,7 +1094,7 @@ async def test_sensor_calculated_properties_device_class_without_unit_table(
     state = hass.states.get("sensor.test_mean")
     assert state.state == str(statistics.mean(VALUES[:2]))
     assert state.attributes.get("device_class") == "monetary"
-    assert state.attributes.get("state_class") == "measurement"
+    assert state.attributes.get("state_class") == "total"
     assert state.attributes.get("unit_of_measurement") == "EUR"
     assert not issue_registry.async_get_issue(
         DOMAIN, "sensor.test_mean_uoms_not_matching_device_class"
@@ -1105,7 +1105,7 @@ async def test_sensor_calculated_properties_device_class_without_unit_table(
         str(VALUES[1]),
         {
             "device_class": SensorDeviceClass.MONETARY,
-            "state_class": SensorStateClass.MEASUREMENT,
+            "state_class": SensorStateClass.TOTAL,
             "unit_of_measurement": "USD",
         },
     )
