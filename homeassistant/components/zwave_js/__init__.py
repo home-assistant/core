@@ -1030,7 +1030,7 @@ class NodeEvents:
                 endpoint_device_ids.add(
                     get_endpoint_device_id(driver, node, disc_info.endpoint_device)
                 )
-            self.async_handle_discovery_info(device, disc_info, value_updates_disc_info)
+            self.async_handle_discovery_info(disc_info, value_updates_disc_info)
 
         # Remove the old device if the node's hardware changed. This waits for pass 2,
         # so the rediscovered value entities can be moved to the new device first.
@@ -1135,7 +1135,6 @@ class NodeEvents:
     @callback
     def async_handle_discovery_info(
         self,
-        device: dr.DeviceEntry,
         disc_info: PlatformZwaveDiscoveryInfo,
         value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
     ) -> None:
@@ -1209,7 +1208,7 @@ class NodeEvents:
                 cached_endpoint_devices[disc_info.primary_value.value_id] = (
                     disc_info.endpoint_device
                 )
-            self.async_handle_discovery_info(device, disc_info, value_updates_disc_info)
+            self.async_handle_discovery_info(disc_info, value_updates_disc_info)
 
     @callback
     def async_on_value_notification(self, notification: ValueNotification) -> None:
