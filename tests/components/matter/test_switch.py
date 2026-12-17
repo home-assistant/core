@@ -252,11 +252,60 @@ async def test_evse_sensor(
         endpoint_id=1,
         command=clusters.EnergyEvse.Commands.EnableCharging(
             chargingEnabledUntil=NullValue,
-            minimumChargeCurrent=0,
-            maximumChargeCurrent=0,
+            minimumChargeCurrent=6_000,
+            maximumChargeCurrent=32_000,
         ),
         timed_request_timeout_ms=3000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_charging_switch_circuit_capacity_below_minimum(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the minimum charge current is capped at a circuit capacity below 6 A."""
+    set_node_attribute(matter_node, 1, 153, 5, 5_000)
+    await trigger_subscription_callback(hass, matter_client)
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": "switch.evse_enable_charging"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.EnergyEvse.Commands.EnableCharging(
+            chargingEnabledUntil=NullValue,
+            minimumChargeCurrent=5_000,
+            maximumChargeCurrent=5_000,
+        ),
+        timed_request_timeout_ms=3000,
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_charging_switch_without_circuit_capacity(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test enabling charging fails when the EVSE reports no circuit capacity."""
+    set_node_attribute(matter_node, 1, 153, 5, 0)
+    await trigger_subscription_callback(hass, matter_client)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {"entity_id": "switch.evse_enable_charging"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "evse_circuit_capacity_unknown"
+    assert matter_client.send_device_command.call_count == 0
 
 
 @pytest.mark.parametrize("node_fixture", ["ikea_klippbok_water_leak"])

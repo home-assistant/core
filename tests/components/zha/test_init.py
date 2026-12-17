@@ -309,10 +309,10 @@ async def test_zha_retry_unique_ids(
     assert "does not generate unique IDs" not in caplog.text
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_shutdown_on_ha_stop(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test that the ZHA gateway is stopped when HA is shut down."""
     config_entry.add_to_hass(hass)
@@ -332,10 +332,10 @@ async def test_shutdown_on_ha_stop(
     assert len(mock_shutdown.mock_calls) == 1
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_timezone_update(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test that the ZHA gateway timezone is updated when HA timezone changes."""
     config_entry.add_to_hass(hass)
@@ -358,10 +358,10 @@ async def test_timezone_update(
     )
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_setup_no_firmware_update_in_progress(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test that ZHA setup proceeds normally when no firmware update is in progress."""
     await async_setup_component(hass, HOMEASSISTANT_HARDWARE_DOMAIN, {})
@@ -423,10 +423,10 @@ async def test_setup_firmware_update_in_progress_prevents_silabs_warning(
     assert mock_check_firmware.call_count == 0
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_device_path_migration_to_unique_path(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that device path is migrated to unique path when available."""
@@ -470,10 +470,10 @@ async def test_device_path_migration_to_unique_path(
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_device_path_migration_is_saved(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     hass_storage: dict[str, typing.Any],
 ) -> None:
     """Test that the migrated device path is saved to the config entry store."""
@@ -533,11 +533,10 @@ async def test_device_path_migration_is_saved(
     assert old_data[CONF_DEVICE][CONF_DEVICE_PATH] == "/dev/ttyACM1"
 
 
-@pytest.mark.usefixtures("force_usb_polling_watcher")
+@pytest.mark.usefixtures("force_usb_polling_watcher", "mock_zigpy_connect")
 async def test_device_path_follows_moved_radio(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A radio found at a new path at setup is followed there."""
@@ -758,10 +757,10 @@ async def test_setup_retried_when_radio_connected_at_new_path(
         assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == new_path
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_device_path_not_changed_when_already_unique(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that device path is not changed when already using unique path."""
@@ -805,10 +804,10 @@ async def test_device_path_not_changed_when_already_unique(
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_gateway_created_with_migrated_device_path(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test that the ZHA gateway is created with the migrated unique device path."""

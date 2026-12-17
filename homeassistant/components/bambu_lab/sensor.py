@@ -6,6 +6,8 @@ from datetime import datetime, timedelta
 from typing import override
 
 from aiobambulab import (
+    Ams,
+    AmsFeature,
     BambuLabClient,
     Extruder,
     ExtruderPosition,
@@ -21,13 +23,15 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import utcnow
 from homeassistant.util.variance import ignore_variance
 
 from . import BambuLabConfigEntry
-from .entity import BambuLabEntity
+from .const import DOMAIN
+from .entity import BambuLabAmsEntity, BambuLabEntity
 
 # The printer pushes its state, there is nothing to limit.
 PARALLEL_UPDATES = 0
@@ -100,13 +104,10 @@ def _extruder_value(
     position: ExtruderPosition, value_fn: Callable[[Extruder], StateType]
 ) -> Callable[[PrinterState], StateType]:
     """Return a function that reads a value of the extruder at a position."""
-    return lambda state: next(
-        (
-            value_fn(extruder)
-            for extruder in state.extruders
-            if extruder.position is position
-        ),
-        None,
+    return lambda state: (
+        None
+        if (extruder := state.extruders.get(position)) is None
+        else value_fn(extruder)
     )
 
 
@@ -141,9 +142,42 @@ DUAL_NOZZLE_SENSORS = (
         device_class=SensorDeviceClass.ENUM,
         options=[position.value for position in ExtruderPosition],
         value_fn=lambda state: next(
-            (extruder.position for extruder in state.extruders if extruder.active),
+            (
+                position
+                for position, extruder in state.extruders.items()
+                if extruder.active
+            ),
             None,
         ),
+    ),
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class BambuLabAmsSensorEntityDescription(SensorEntityDescription):
+    """Describe a sensor of an AMS."""
+
+    feature: AmsFeature
+    value_fn: Callable[[Ams], StateType]
+
+
+AMS_SENSORS: tuple[BambuLabAmsSensorEntityDescription, ...] = (
+    BambuLabAmsSensorEntityDescription(
+        key="humidity",
+        device_class=SensorDeviceClass.HUMIDITY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        feature=AmsFeature.HUMIDITY,
+        value_fn=lambda ams: ams.humidity,
+    ),
+    BambuLabAmsSensorEntityDescription(
+        key="temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        feature=AmsFeature.TEMPERATURE,
+        value_fn=lambda ams: ams.temperature,
     ),
 )
 
@@ -164,12 +198,22 @@ async def async_setup_entry(
     elif client.state.extruders:
         descriptions.extend(NOZZLE_SENSORS)
 
-    async_add_entities(
-        [
-            *(BambuLabSensor(client, description) for description in descriptions),
-            BambuLabPrintFinishSensor(client),
-        ]
+    printer_device_id = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, client.serial), config_entry_id=entry.entry_id
     )
+
+    entities: list[SensorEntity] = [
+        *(BambuLabSensor(client, description) for description in descriptions),
+        BambuLabPrintFinishSensor(client),
+    ]
+    for ams in client.state.ams.values():
+        features = client.ams_features(ams.id)
+        entities += (
+            BambuLabAmsSensor(client, printer_device_id, ams, description)
+            for description in AMS_SENSORS
+            if description.feature in features
+        )
+    async_add_entities(entities)
 
 
 class BambuLabSensor(BambuLabEntity, SensorEntity):
@@ -227,3 +271,27 @@ class BambuLabPrintFinishSensor(BambuLabEntity, SensorEntity):
             self._finish = _finish_filter()
             return None
         return self._finish(state.remaining_minutes)
+
+
+class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
+    """A sensor of an AMS."""
+
+    entity_description: BambuLabAmsSensorEntityDescription
+
+    def __init__(
+        self,
+        client: BambuLabClient,
+        printer_device_id: str,
+        ams: Ams,
+        description: BambuLabAmsSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, ams)
+        self.entity_description = description
+        self._attr_unique_id = f"{self._ams_key}_{description.key}"
+
+    @override
+    @property
+    def native_value(self) -> StateType:
+        """Return the value of the sensor."""
+        return self.entity_description.value_fn(self._ams)

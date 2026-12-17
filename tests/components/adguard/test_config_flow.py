@@ -343,7 +343,7 @@ async def test_hassio_connection_error(
 
 async def test_reauth(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
     """Test authenticating again stores the new credentials."""
-    entry = MockConfigEntry(domain=DOMAIN, data=FIXTURE_USER_INPUT)
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=FIXTURE_USER_INPUT)
     entry.add_to_hass(hass)
     aioclient_mock.get(
         URL_STATUS, json=FIXTURE_STATUS, headers={"Content-Type": CONTENT_TYPE_JSON}
@@ -385,7 +385,7 @@ async def test_reauth_errors(
     error: str,
 ) -> None:
     """Test authenticating again shows errors, and recovers from them."""
-    entry = MockConfigEntry(domain=DOMAIN, data=FIXTURE_USER_INPUT)
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=FIXTURE_USER_INPUT)
     entry.add_to_hass(hass)
     aioclient_mock.get(URL_STATUS, **mock_kwargs)
 
