@@ -1,7 +1,7 @@
 """Helpers for template integration."""
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine
 import logging
 from typing import Any
 
@@ -37,13 +37,7 @@ from homeassistant.helpers.validation_errors import unexpected_validation_error
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
-from .const import (
-    CONF_ADDITIONAL_OPTIONS,
-    CONF_DEFAULT_ENTITY_ID,
-    DOMAIN,
-    PLATFORMS,
-    TemplateService,
-)
+from .const import CONF_DEFAULT_ENTITY_ID, DOMAIN, PLATFORMS, TemplateService
 from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
 from .template_entity import TemplateEntity
@@ -280,17 +274,6 @@ async def async_setup_template_platform(
             state_entities,
             discovery_info["unique_id"],
         )
-
-
-def migrate_entry_options(options: Mapping[str, Any]) -> dict[str, Any]:
-    """Return config entry options of an older version in the current format."""
-    migrated = dict(options)
-    # The "advanced_options" section was renamed to "additional_options"
-    if (additional := migrated.pop("advanced_options", None)) is not None:
-        migrated[CONF_ADDITIONAL_OPTIONS] = additional
-    # Options in UI sections are stored flat
-    migrated |= migrated.pop(CONF_ADDITIONAL_OPTIONS, {})
-    return migrated
 
 
 async def async_setup_template_entry(
