@@ -48,7 +48,6 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.decorator import Registry
 
 from .const import (
-    AUTH_RETRY_WINDOW,
     DOMAIN,
     IGNORED_OVERKIZ_DEVICES,
     LOGGER,
@@ -59,6 +58,9 @@ from .const import (
 
 if TYPE_CHECKING:
     from . import OverkizDataConfigEntry
+
+# The cloud sometimes rejects valid credentials; retry for this long before reauth
+AUTH_RETRY_WINDOW = timedelta(minutes=15)
 
 # Events are a discriminated union; each handler narrows to its own subtype.
 EVENT_HANDLERS: Registry[
@@ -273,9 +275,17 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         missed_executions = set(self.executions)
         devices = await self._get_devices()
 
+        reload = bool(devices.keys() - self.setup_device_urls)
+        returned_bases = {url.split("#", maxsplit=1)[0] for url in devices}
         for device_url in self.devices.keys() - devices.keys():
-            self.async_remove_device(device_url)
-        if devices.keys() - self.setup_device_urls:
+            if device_url.split("#", maxsplit=1)[0] in returned_bases:
+                # Only a subdevice is gone: its physical device stays, so keep
+                # the entry for its entities until the reload sets them up again.
+                devices[device_url] = self.devices[device_url]
+                reload = True
+            else:
+                self.async_remove_device(device_url)
+        if reload:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
         self.devices = devices

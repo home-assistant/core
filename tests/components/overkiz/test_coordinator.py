@@ -26,7 +26,6 @@ from homeassistant.components.cover import (
     CoverState,
 )
 from homeassistant.components.overkiz.const import (
-    AUTH_RETRY_WINDOW,
     DOMAIN,
     RATE_LIMIT_RETRY_AFTER,
     UPDATE_INTERVAL,
@@ -34,6 +33,7 @@ from homeassistant.components.overkiz.const import (
     UPDATE_INTERVAL_EXECUTION,
     UPDATE_INTERVAL_SAUTER_SMART_CONTROL,
 )
+from homeassistant.components.overkiz.coordinator import AUTH_RETRY_WINDOW
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
@@ -357,6 +357,88 @@ async def test_device_removed_during_auth_outage(
 
     assert device_registry.async_get(device_id) is None
     assert entity_registry.async_get(TEMPERATURE_SENSOR.entity_id) is None
+
+
+async def test_subdevice_removed_during_auth_outage_reloads(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A missing subdevice keeps the shared physical device and reloads."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+    device_id = entity_registry.async_get(TEMPERATURE_SENSOR.entity_id).device_id
+    base_device_url = TEMPERATURE_SENSOR.device_url.split("#", maxsplit=1)[0]
+    siblings = [
+        device
+        for device in mock_client.setup.devices
+        if device.device_url.split("#", maxsplit=1)[0] == base_device_url
+        and device.device_url != TEMPERATURE_SENSOR.device_url
+    ]
+    assert siblings
+    remaining = [
+        device
+        for device in mock_client.setup.devices
+        if device.device_url != TEMPERATURE_SENSOR.device_url
+    ]
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = None
+    mock_client.get_devices.return_value = remaining
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        freezer.tick(UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert device_registry.async_get(device_id) is not None
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id) is not None
+    mock_reload.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("error", "reauth"),
+    [
+        (BadCredentialsError("Bad credentials"), False),
+        (TooManyRequestsError("Too many requests"), False),
+        (TimeoutError, False),
+        (OAuth2TokenRequestReauthError(request_info=MagicMock(), domain=DOMAIN), True),
+    ],
+)
+async def test_pending_device_refresh_errors(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+    reauth: bool,
+) -> None:
+    """A pending device refresh that fails again retries or starts reauth."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = ServiceUnavailableError("Unavailable")
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_client.get_devices.side_effect = error
+    mock_client.get_devices.reset_mock()
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.get_devices.await_count >= 1
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == STATE_UNAVAILABLE
+    assert (
+        bool(
+            hass.config_entries.flow.async_progress_by_handler(
+                DOMAIN, match_context={"source": SOURCE_REAUTH}
+            )
+        )
+        is reauth
+    )
 
 
 async def test_execution_started_during_resync_is_kept(
