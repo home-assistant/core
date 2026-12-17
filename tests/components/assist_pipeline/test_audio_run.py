@@ -437,6 +437,53 @@ async def test_a_pause_after_the_wake_word_asks_for_the_command(
 
 
 @pytest.mark.usefixtures("init_components")
+async def test_a_run_cancelled_while_the_provider_stops_does_not_ask(
+    hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
+) -> None:
+    """Test a run cancelled after the pause, while the provider stops, stays cancelled."""
+    stopping = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def async_process_audio_stream(
+        metadata: stt.SpeechMetadata, stream: AsyncIterable[bytes]
+    ) -> stt.SpeechResult:
+        async for _chunk in stream:
+            pass
+        try:
+            # Still transcribing at the pause
+            await asyncio.Event().wait()
+        finally:
+            # and slow to stop
+            stopping.set()
+            await stopped.wait()
+        raise AssertionError("never transcribes")
+
+    events: list[PipelineEvent] = []
+    with patch.object(
+        mock_stt_provider_entity,
+        "async_process_audio_stream",
+        side_effect=async_process_audio_stream,
+    ):
+        run = hass.async_create_task(
+            _async_run_pipeline(
+                hass,
+                _audio_stream(WAKE, *([COMMAND] * 6)),
+                is_vad_enabled=True,
+                client=MockClient(PAUSE_ANSWERS),
+                end_stage=assist_pipeline.PipelineStage.TTS,
+                events=events,
+            )
+        )
+        await stopping.wait()
+        run.cancel()
+        stopped.set()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+    assert PipelineEventType.INTENT_END not in [event.type for event in events]
+
+
+@pytest.mark.usefixtures("init_components")
 @pytest.mark.parametrize(
     "end_stage",
     # No text-to-speech to send the sound with

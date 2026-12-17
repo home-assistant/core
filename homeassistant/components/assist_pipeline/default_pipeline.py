@@ -3,7 +3,6 @@
 import asyncio
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Coroutine
-import contextlib
 from dataclasses import asdict, dataclass, field
 import logging
 from pathlib import Path
@@ -597,12 +596,10 @@ class _DefaultPipelineProcessor:
             paused.cancel()
             if not provider.done():
                 provider.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await provider
+            # Wait for the provider to stop, collecting its own failure. A run
+            # cancelled meanwhile is still cancelled.
+            await asyncio.gather(provider, return_exceptions=True)
         if self._paused.is_set():
-            if not provider.cancelled():
-                # Read, so that it is not reported as never retrieved
-                provider.exception()
             return None
         return provider.result()
 
@@ -621,7 +618,8 @@ class _DefaultPipelineProcessor:
         The satellite hears the command in a run of its own, as after a
         question it asked.
         """
-        assert self.intent_agent is not None
+        if TYPE_CHECKING:
+            assert self.intent_agent is not None
         self.host.process_event(
             PipelineEvent(
                 PipelineEventType.INTENT_START,
