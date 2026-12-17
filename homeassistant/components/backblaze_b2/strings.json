@@ -16,28 +16,28 @@
     "step": {
       "reauth_confirm": {
         "data": {
-          "application_key": "Application key",
-          "key_id": "Key ID"
+          "application_key": "[%key:component::backblaze_b2::config::step::user::data::application_key%]",
+          "key_id": "[%key:component::backblaze_b2::config::step::user::data::key_id%]"
         },
         "data_description": {
-          "application_key": "Application key to connect to {brand_name}",
-          "key_id": "Key ID to connect to {brand_name}"
+          "application_key": "[%key:component::backblaze_b2::config::step::user::data_description::application_key%]",
+          "key_id": "[%key:component::backblaze_b2::config::step::user::data_description::key_id%]"
         },
         "description": "Update your {brand_name} credentials for bucket {bucket}.",
         "title": "Reauthenticate {brand_name}"
       },
       "reconfigure": {
         "data": {
-          "application_key": "Application key",
-          "bucket": "Bucket name",
-          "key_id": "Key ID",
-          "prefix": "Folder prefix (optional)"
+          "application_key": "[%key:component::backblaze_b2::config::step::user::data::application_key%]",
+          "bucket": "[%key:component::backblaze_b2::config::step::user::data::bucket%]",
+          "key_id": "[%key:component::backblaze_b2::config::step::user::data::key_id%]",
+          "prefix": "[%key:component::backblaze_b2::config::step::user::data::prefix%]"
         },
         "data_description": {
-          "application_key": "Application key to connect to {brand_name}",
-          "bucket": "Bucket must already exist and be writable by the provided credentials.",
-          "key_id": "Key ID to connect to {brand_name}",
-          "prefix": "Directory path to store backup files in. Leave empty to store in the root."
+          "application_key": "[%key:component::backblaze_b2::config::step::user::data_description::application_key%]",
+          "bucket": "[%key:component::backblaze_b2::config::step::user::data_description::bucket%]",
+          "key_id": "[%key:component::backblaze_b2::config::step::user::data_description::key_id%]",
+          "prefix": "[%key:component::backblaze_b2::config::step::user::data_description::prefix%]"
         },
         "title": "Reconfigure {brand_name}"
       },

@@ -7,6 +7,7 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.exceptions import FailedZWaveCommand
+from zwave_js_server.model.node import Node
 from zwave_js_server.model.value import SetConfigParameterResult
 
 from homeassistant.components.group import Group
@@ -15,7 +16,7 @@ from homeassistant.components.zwave_js.const import (
     ZWaveJSService,
     ZWaveJSServiceArgument,
 )
-from homeassistant.components.zwave_js.helpers import get_device_id
+from homeassistant.components.zwave_js.helpers import get_device_id, get_unique_id
 from homeassistant.const import (
     ATTR_AREA_ID,
     ATTR_DEVICE_ID,
@@ -2083,6 +2084,70 @@ async def test_invoke_cc_api(
     assert len(client.async_send_command_no_wait.call_args_list) == 0
 
 
+@pytest.mark.parametrize(
+    "value_id_suffix",
+    [
+        pytest.param("112-0-999", id="removed_value"),
+        pytest.param("112-00-1-00-00", id="legacy_2021_3_0_format"),
+    ],
+)
+async def test_invoke_cc_api_entity_with_missing_value(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    climate_radio_thermostat_ct100_plus_different_endpoints: Node,
+    integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    value_id_suffix: str,
+) -> None:
+    """Test invoke_cc_api skips an entity whose value is missing on the node."""
+    node = climate_radio_thermostat_ct100_plus_different_endpoints
+    device = device_registry.async_get_device_by_identifier(
+        identifier=get_device_id(driver=client.driver, node=node),
+        config_entry_id=integration.entry_id,
+    )
+    assert device
+    value_id = f"{node.node_id}-{value_id_suffix}"
+    assert value_id not in node.values
+    orphaned_entry = entity_registry.async_get_or_create(
+        domain="sensor",
+        platform=DOMAIN,
+        unique_id=get_unique_id(driver=client.driver, value_id=value_id),
+        config_entry=integration,
+        device_id=device.id,
+    )
+    client.async_send_command.return_value = {"response": True}
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.INVOKE_CC_API,
+        {
+            CommonServiceArgument.DEVICE_ID: [device.id],
+            CommonServiceArgument.ENTITY_ID: [orphaned_entry.entity_id],
+            ZWaveJSServiceArgument.COMMAND_CLASS: 67,
+            ZWaveJSServiceArgument.METHOD_NAME: "someMethod",
+            ZWaveJSServiceArgument.PARAMETERS: [1, 2],
+        },
+        blocking=True,
+    )
+
+    assert len(client.async_send_command.call_args_list) == 1
+    assert client.async_send_command.call_args[0][0] == {
+        "command": "endpoint.invoke_cc_api",
+        "nodeId": node.node_id,
+        "endpoint": 0,
+        "commandClass": 67,
+        "methodName": "someMethod",
+        "args": [1, 2],
+    }
+    assert len(client.async_send_command_no_wait.call_args_list) == 0
+    assert (
+        f"Skipping entity {orphaned_entry.entity_id} as its value {value_id} "
+        f"was not found on node {node.node_id}"
+    ) in caplog.text
+
+
 async def test_refresh_notifications(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
@@ -2287,3 +2352,165 @@ async def test_service_driver_not_ready(
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "driver_not_ready"
+
+
+async def test_ping_device_kept_after_node_replace(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    climate_danfoss_lc_13: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a device kept after a node replace doesn't target the new node."""
+    node = climate_danfoss_lc_13
+    # The device of the replaced node only keeps its hardware identifier.
+    kept_device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={(DOMAIN, f"{get_device_id(client.driver, node)[1]}-0:0:0")},
+    )
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            ZWaveJSService.PING,
+            {CommonServiceArgument.DEVICE_ID: kept_device.id},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "no_nodes_found"
+    assert client.async_send_command.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        # A device kept after a node replace only has the hardware identifier.
+        "{node_device_id}-0:0:0",
+        # A SmartStart placeholder.
+        "provision_12345-67890",
+    ],
+)
+async def test_ping_area_with_device_without_node(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    climate_danfoss_lc_13: Node,
+    integration: MockConfigEntry,
+    identifier: str,
+) -> None:
+    """Test an area with a Z-Wave device without a node targets the other nodes."""
+    node = climate_danfoss_lc_13
+    area = area_registry.async_create("test")
+    node_device_identifier = get_device_id(client.driver, node)
+    node_device = device_registry.async_get_device_by_identifier(
+        node_device_identifier, integration.entry_id
+    )
+    assert node_device
+    device_registry.async_update_device(node_device.id, area_id=area.id)
+    device_without_node = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={
+            (DOMAIN, identifier.format(node_device_id=node_device_identifier[1]))
+        },
+    )
+    device_registry.async_update_device(device_without_node.id, area_id=area.id)
+    client.async_send_command.return_value = {"responded": True}
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.PING,
+        {ATTR_AREA_ID: area.id},
+        blocking=True,
+    )
+
+    assert client.async_send_command.call_count == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.ping"
+    assert args["nodeId"] == node.node_id
+
+
+async def test_ping_area_with_entity_without_node(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    climate_danfoss_lc_13: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an area with an entity of a device without a node targets the other nodes."""
+    node = climate_danfoss_lc_13
+    area = area_registry.async_create("test")
+    node_device_identifier = get_device_id(client.driver, node)
+    node_device = device_registry.async_get_device_by_identifier(
+        node_device_identifier, integration.entry_id
+    )
+    assert node_device
+    device_registry.async_update_device(node_device.id, area_id=area.id)
+    # The device of the replaced node only keeps its hardware identifier.
+    kept_device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={(DOMAIN, f"{node_device_identifier[1]}-0:0:0")},
+    )
+    kept_entity = entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "kept_sensor",
+        config_entry=integration,
+        device_id=kept_device.id,
+        original_name="Kept sensor",
+    )
+    entity_registry.async_update_entity(kept_entity.entity_id, area_id=area.id)
+    client.async_send_command.return_value = {"responded": True}
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.PING,
+        {ATTR_AREA_ID: area.id},
+        blocking=True,
+    )
+
+    assert client.async_send_command.call_count == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.ping"
+    assert args["nodeId"] == node.node_id
+
+
+async def test_ping_area_with_device_of_unloaded_entry(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    climate_danfoss_lc_13: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test an area with a device of an unloaded entry targets the other nodes."""
+    node = climate_danfoss_lc_13
+    area = area_registry.async_create("test")
+    node_device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, node), integration.entry_id
+    )
+    assert node_device
+    device_registry.async_update_device(node_device.id, area_id=area.id)
+    unloaded_entry = MockConfigEntry(domain=DOMAIN, unique_id="1234")
+    unloaded_entry.add_to_hass(hass)
+    unloaded_device = device_registry.async_get_or_create(
+        config_entry_id=unloaded_entry.entry_id,
+        identifiers={(DOMAIN, "1234-5")},
+    )
+    device_registry.async_update_device(unloaded_device.id, area_id=area.id)
+    client.async_send_command.return_value = {"responded": True}
+
+    await hass.services.async_call(
+        DOMAIN,
+        ZWaveJSService.PING,
+        {ATTR_AREA_ID: area.id},
+        blocking=True,
+    )
+
+    assert client.async_send_command.call_count == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.ping"
+    assert args["nodeId"] == node.node_id

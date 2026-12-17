@@ -3665,6 +3665,100 @@ async def test_subscribe_condition_config_error(
     assert "Error handling message" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        (
+            {"condition": "state", "entity_id": "sensor.fixture_", "state": "on"},
+            "Entity sensor.fixture_ is neither a valid entity ID nor a valid UUID"
+            " at 'condition.entity_id'. Got 'sensor.fixture_'",
+        ),
+        (
+            {
+                "condition": "state",
+                "entity_id": "sensor.fixture",
+                "state": "on",
+                "password": "fixture-secret",
+            },
+            "not a valid option at 'condition.password'. Got '**REDACTED**'",
+        ),
+        (
+            "{{ states(",
+            "Expected a dictionary at 'condition'. Got '{{ states('",
+        ),
+    ],
+    ids=["incomplete_entity_id", "redacted_invalid_value", "incomplete_template"],
+)
+async def test_subscribe_condition_schema_error_logging(
+    websocket_client: MockHAClientWebSocket,
+    caplog: pytest.LogCaptureFixture,
+    config: dict[str, str] | str,
+    error: str,
+) -> None:
+    """Report invalid conditions with details while logging only at debug."""
+    logger = "homeassistant.components.websocket_api.commands"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    await websocket_client.send_json_auto_id(
+        {"type": "subscribe_condition", "condition": config}
+    )
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    assert msg["error"] == {"code": const.ERR_INVALID_FORMAT, "message": error}
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.name == logger
+        and record.getMessage() == f"Invalid condition subscription: {error}"
+    ] == [logging.DEBUG]
+    assert "Error handling message" not in caplog.text
+
+
+async def test_subscribe_condition_shorthand_template(
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """Test subscribing to a shorthand template condition."""
+    await websocket_client.send_json_auto_id(
+        {"type": "subscribe_condition", "condition": "{{ true }}"}
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+
+    msg = await websocket_client.receive_json()
+    assert msg["event"] == {"result": True}
+
+
+@pytest.mark.parametrize(
+    ("message", "error"),
+    [
+        pytest.param({}, "required key not provided", id="missing"),
+        pytest.param(
+            {"condition": 5}, "expected dict or str at 'condition'", id="invalid_type"
+        ),
+    ],
+)
+async def test_subscribe_condition_invalid_envelope(
+    websocket_client: MockHAClientWebSocket,
+    caplog: pytest.LogCaptureFixture,
+    message: dict[str, Any],
+    error: str,
+) -> None:
+    """A malformed envelope still uses the generic error handler."""
+    await websocket_client.send_json_auto_id({"type": "subscribe_condition", **message})
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert not msg["success"]
+    assert msg["error"]["code"] == const.ERR_INVALID_FORMAT
+    assert error in msg["error"]["message"]
+    assert [
+        record.levelno
+        for record in caplog.records
+        if "Error handling message" in record.getMessage()
+    ] == [logging.ERROR]
+
+
 async def test_execute_script(
     hass: HomeAssistant, websocket_client: MockHAClientWebSocket
 ) -> None:
@@ -4088,6 +4182,49 @@ async def test_integration_setup_info(
             "conditions",
             [{"condition": "state", "entity_id": "hello.world", "state": "paulus"}],
         ),
+        (
+            "conditions",
+            [
+                {
+                    "condition": "state",
+                    "options": {"entity_id": "hello.world", "state": "paulus"},
+                },
+                {
+                    "or": [
+                        {
+                            "condition": "numeric_state",
+                            "options": {"entity_id": "hello.world", "above": 5},
+                        },
+                        {
+                            "condition": "template",
+                            "enabled": "{{ true }}",
+                            "options": {"value_template": "{{ true }}"},
+                        },
+                        {"condition": "time", "options": {"after": "10:00"}},
+                        {"condition": "trigger", "options": {"id": "hello"}},
+                    ]
+                },
+            ],
+        ),
+        (
+            "actions",
+            [
+                {
+                    "if": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                    "then": [
+                        {
+                            "condition": "state",
+                            "options": {"entity_id": "hello.world", "state": "paulus"},
+                        }
+                    ],
+                }
+            ],
+        ),
         ("actions", {"service": "domain_test.test_service"}),
         ("actions", [{"service": "domain_test.test_service"}]),
     ],
@@ -4310,6 +4447,40 @@ _VALID_ACTION = {"delay": 1}
                 "actions": [{"wait_for_trigger": [{"trigger": 5}]}],
             },
             id="trigger_not_string",
+        ),
+        pytest.param(
+            {
+                "conditions": [
+                    {"condition": "state", "options": {"state": "on"}},
+                    {
+                        "and": [
+                            {
+                                "condition": "numeric_state",
+                                "options": {
+                                    "entity_id": "sensor.test",
+                                    "above": "invalid",
+                                },
+                            }
+                        ]
+                    },
+                    {
+                        "condition": "state",
+                        "options": {
+                            "entity_id": "7d18a157b7c00adbf2982ea7de0d0362",
+                            "state": "on",
+                        },
+                    },
+                ],
+                "actions": [
+                    {
+                        "if": [{"condition": "template", "options": {}}],
+                        "then": [
+                            {"condition": "time", "options": {"after": "invalid"}}
+                        ],
+                    }
+                ],
+            },
+            id="condition_options",
         ),
     ],
 )

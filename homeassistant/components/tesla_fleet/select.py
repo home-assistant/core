@@ -267,7 +267,13 @@ class TeslaFleetExportRuleSelectEntity(TeslaFleetEnergyInfoEntity, SelectEntity)
     @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the entity."""
-        self._attr_current_option = self.get(self.key, EnergyExportMode.NEVER.value)
+        # Tesla omits the export rule while the site is enrolled in a VPP
+        if value := self._value:
+            self._attr_current_option = value
+        elif self.get("components_non_export_configured") is True:
+            self._attr_current_option = EnergyExportMode.NEVER
+        elif self._attr_current_option == EnergyExportMode.NEVER:
+            self._attr_current_option = None
 
     @override
     async def async_select_option(self, option: str) -> None:

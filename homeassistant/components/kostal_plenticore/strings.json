@@ -33,6 +33,292 @@
       }
     }
   },
+  "entity": {
+    "number": {
+      "active_power_limitation": {
+        "name": "Active power limitation"
+      },
+      "battery_min_home_consumption": {
+        "name": "Battery min home consumption"
+      },
+      "battery_min_soc": {
+        "name": "Battery min SoC"
+      }
+    },
+    "select": {
+      "battery_charging_usage_mode": {
+        "name": "Battery charging / usage mode"
+      }
+    },
+    "sensor": {
+      "ac_power": {
+        "name": "AC power"
+      },
+      "active_alarms": {
+        "name": "Active alarms"
+      },
+      "autarky_day": {
+        "name": "Autarky day"
+      },
+      "autarky_month": {
+        "name": "Autarky month"
+      },
+      "autarky_total": {
+        "name": "Autarky total"
+      },
+      "autarky_year": {
+        "name": "Autarky year"
+      },
+      "battery_charge_from_grid_day": {
+        "name": "Battery charge from grid day"
+      },
+      "battery_charge_from_grid_month": {
+        "name": "Battery charge from grid month"
+      },
+      "battery_charge_from_grid_total": {
+        "name": "Battery charge from grid total"
+      },
+      "battery_charge_from_grid_year": {
+        "name": "Battery charge from grid year"
+      },
+      "battery_charge_from_pv_day": {
+        "name": "Battery charge from PV day"
+      },
+      "battery_charge_from_pv_month": {
+        "name": "Battery charge from PV month"
+      },
+      "battery_charge_from_pv_total": {
+        "name": "Battery charge from PV total"
+      },
+      "battery_charge_from_pv_year": {
+        "name": "Battery charge from PV year"
+      },
+      "battery_cycles": {
+        "name": "Battery cycles"
+      },
+      "battery_discharge_day": {
+        "name": "Battery discharge day"
+      },
+      "battery_discharge_month": {
+        "name": "Battery discharge month"
+      },
+      "battery_discharge_total": {
+        "name": "Battery discharge total"
+      },
+      "battery_discharge_year": {
+        "name": "Battery discharge year"
+      },
+      "battery_power": {
+        "name": "Battery power"
+      },
+      "battery_soc": {
+        "name": "Battery SoC"
+      },
+      "dc1_current": {
+        "name": "DC1 current"
+      },
+      "dc1_power": {
+        "name": "DC1 power"
+      },
+      "dc1_voltage": {
+        "name": "DC1 voltage"
+      },
+      "dc2_current": {
+        "name": "DC2 current"
+      },
+      "dc2_power": {
+        "name": "DC2 power"
+      },
+      "dc2_voltage": {
+        "name": "DC2 voltage"
+      },
+      "dc3_current": {
+        "name": "DC3 current"
+      },
+      "dc3_power": {
+        "name": "DC3 power"
+      },
+      "dc3_voltage": {
+        "name": "DC3 voltage"
+      },
+      "energy_discharge_to_grid_day": {
+        "name": "Energy discharge to grid day"
+      },
+      "energy_discharge_to_grid_month": {
+        "name": "Energy discharge to grid month"
+      },
+      "energy_discharge_to_grid_total": {
+        "name": "Energy discharge to grid total"
+      },
+      "energy_discharge_to_grid_year": {
+        "name": "Energy discharge to grid year"
+      },
+      "energy_manager_state": {
+        "name": "Energy manager state"
+      },
+      "energy_pv1_day": {
+        "name": "Energy PV1 day"
+      },
+      "energy_pv1_month": {
+        "name": "Energy PV1 month"
+      },
+      "energy_pv1_total": {
+        "name": "Energy PV1 total"
+      },
+      "energy_pv1_year": {
+        "name": "Energy PV1 year"
+      },
+      "energy_pv2_day": {
+        "name": "Energy PV2 day"
+      },
+      "energy_pv2_month": {
+        "name": "Energy PV2 month"
+      },
+      "energy_pv2_total": {
+        "name": "Energy PV2 total"
+      },
+      "energy_pv2_year": {
+        "name": "Energy PV2 year"
+      },
+      "energy_pv3_day": {
+        "name": "Energy PV3 day"
+      },
+      "energy_pv3_month": {
+        "name": "Energy PV3 month"
+      },
+      "energy_pv3_total": {
+        "name": "Energy PV3 total"
+      },
+      "energy_pv3_year": {
+        "name": "Energy PV3 year"
+      },
+      "energy_to_grid_day": {
+        "name": "Energy to grid day"
+      },
+      "energy_to_grid_month": {
+        "name": "Energy to grid month"
+      },
+      "energy_to_grid_total": {
+        "name": "Energy to grid total"
+      },
+      "energy_to_grid_year": {
+        "name": "Energy to grid year"
+      },
+      "energy_yield_day": {
+        "name": "Energy yield day"
+      },
+      "energy_yield_month": {
+        "name": "Energy yield month"
+      },
+      "energy_yield_total": {
+        "name": "Energy yield total"
+      },
+      "energy_yield_year": {
+        "name": "Energy yield year"
+      },
+      "grid_power": {
+        "name": "Grid power"
+      },
+      "home_consumption_day": {
+        "name": "Home consumption day"
+      },
+      "home_consumption_from_battery_day": {
+        "name": "Home consumption from battery day"
+      },
+      "home_consumption_from_battery_month": {
+        "name": "Home consumption from battery month"
+      },
+      "home_consumption_from_battery_total": {
+        "name": "Home consumption from battery total"
+      },
+      "home_consumption_from_battery_year": {
+        "name": "Home consumption from battery year"
+      },
+      "home_consumption_from_grid_day": {
+        "name": "Home consumption from grid day"
+      },
+      "home_consumption_from_grid_month": {
+        "name": "Home consumption from grid month"
+      },
+      "home_consumption_from_grid_total": {
+        "name": "Home consumption from grid total"
+      },
+      "home_consumption_from_grid_year": {
+        "name": "Home consumption from grid year"
+      },
+      "home_consumption_from_pv_day": {
+        "name": "Home consumption from PV day"
+      },
+      "home_consumption_from_pv_month": {
+        "name": "Home consumption from PV month"
+      },
+      "home_consumption_from_pv_total": {
+        "name": "Home consumption from PV total"
+      },
+      "home_consumption_from_pv_year": {
+        "name": "Home consumption from PV year"
+      },
+      "home_consumption_month": {
+        "name": "Home consumption month"
+      },
+      "home_consumption_total": {
+        "name": "Home consumption total"
+      },
+      "home_consumption_year": {
+        "name": "Home consumption year"
+      },
+      "home_power": {
+        "name": "Home power"
+      },
+      "home_power_from_battery": {
+        "name": "Home power from battery"
+      },
+      "home_power_from_grid": {
+        "name": "Home power from grid"
+      },
+      "home_power_from_own": {
+        "name": "Home power from own"
+      },
+      "home_power_from_pv": {
+        "name": "Home power from PV"
+      },
+      "inverter_state": {
+        "name": "Inverter state"
+      },
+      "own_consumption_rate_day": {
+        "name": "Own consumption rate day"
+      },
+      "own_consumption_rate_month": {
+        "name": "Own consumption rate month"
+      },
+      "own_consumption_rate_total": {
+        "name": "Own consumption rate total"
+      },
+      "own_consumption_rate_year": {
+        "name": "Own consumption rate year"
+      },
+      "pv_to_battery_power": {
+        "name": "PV to battery power"
+      },
+      "solar_power": {
+        "name": "Solar power"
+      },
+      "sum_power_of_all_pv_dc_inputs": {
+        "name": "Sum power of all PV DC inputs"
+      }
+    },
+    "switch": {
+      "battery_manual_charge": {
+        "name": "Battery manual charge"
+      },
+      "battery_strategy": {
+        "name": "Battery strategy"
+      },
+      "shadow_management_dc_string": {
+        "name": "Shadow management DC string {dc_string}"
+      }
+    }
+  },
   "exceptions": {
     "authentication_failed": {
       "message": "Authentication failed connecting to {host}"
