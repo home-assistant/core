@@ -50,7 +50,7 @@ HOTEND_1 = "sensor.x1_carbon_hotend_rack_hotend_1"
 HOTEND_2 = "sensor.x1_carbon_hotend_rack_hotend_2"
 HOTEND_1_FILAMENT = "sensor.x1_carbon_hotend_rack_hotend_1_filament"
 HOTEND_2_FILAMENT = "sensor.x1_carbon_hotend_rack_hotend_2_filament"
-TOOL_1_FILAMENT = "sensor.x1_carbon_tool_rack_tool_1_filament"
+TOOL_RACK_HOTEND_1_FILAMENT = "sensor.x1_carbon_tool_rack_hotend_1_filament"
 ACTIVE_TOOL = "sensor.x1_carbon_tool_rack_active_tool"
 TOOL_1 = "sensor.x1_carbon_tool_rack_tool_1"
 
@@ -885,4 +885,4 @@ async def test_tool_rack_without_filament(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get(TOOL_1) is not None
-    assert hass.states.get(TOOL_1_FILAMENT) is None
+    assert hass.states.get(TOOL_RACK_HOTEND_1_FILAMENT) is None
