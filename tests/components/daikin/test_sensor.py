@@ -2,12 +2,14 @@
 
 from unittest.mock import patch
 
+from aiohttp.web_exceptions import HTTPForbidden
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -91,3 +93,24 @@ async def test_no_monitor_data_sensors(
         )
         is None
     )
+
+
+async def test_monitor_data_forbidden(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zone_device: ZoneDevice,
+) -> None:
+    """Test the unit is still set up if the adapter refuses the monitor data."""
+    zone_device.enable_monitor_data.side_effect = HTTPForbidden
+
+    config_entry = await _async_setup_daikin(hass, zone_device)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    zone_device.enable_monitor_data.assert_awaited_once()
+    for key in ("heat_exchanger_temperature", "fan_speed"):
+        assert (
+            entity_registry.async_get_entity_id(
+                SENSOR_DOMAIN, DOMAIN, f"{zone_device.mac}-{key}"
+            )
+            is None
+        )

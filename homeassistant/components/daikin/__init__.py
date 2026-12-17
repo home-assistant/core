@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from aiohttp import ClientConnectionError
+from aiohttp.web_exceptions import HTTPForbidden
 from pydaikin.daikin_base import Appliance
 from pydaikin.exceptions import DaikinException, DaikinUnsupportedError
 from pydaikin.factory import DaikinFactory
@@ -65,7 +66,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaikinConfigEntry) -> No
             )
             # Optional diagnostic data (heat exchanger, fan, outdoor temperature
             # while off), only polled if the adapter supports it
-            await device.enable_monitor_data()
+            try:
+                await device.enable_monitor_data()
+            except HTTPForbidden:
+                _LOGGER.debug("Monitor data refused by %s", host)
         _LOGGER.debug("Connection to %s successful", host)
     except TimeoutError as err:
         _LOGGER.debug("Connection to %s timed out in %s seconds", host, TIMEOUT_SEC)
