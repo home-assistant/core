@@ -645,6 +645,34 @@ class ControllerEvents:
         self.dev_reg.async_remove_device(device.id)
         self.discovered_value_ids.pop(device.id, None)
 
+    @callback
+    def remove_child_device(
+        self,
+        child_device: dr.ChildDeviceEntry,
+        node_device_id: tuple[str, str],
+        device_id_ext: tuple[str, str] | None,
+    ) -> None:
+        """Remove an endpoint child device of a node from the registry.
+
+        Only the hardware based identifier of the child device is kept on the
+        removed device, so the device registry only restores it when the node's
+        hardware is the same.
+        """
+        node_prefix = f"{node_device_id[1]}-"
+        suffixes = {
+            device_id.split("-")[-1]
+            for domain, device_id in child_device.identifiers
+            if domain == DOMAIN and device_id.startswith(node_prefix)
+        }
+        if device_id_ext is not None and suffixes:
+            self.dev_reg.async_update_child_device(
+                child_device.id,
+                new_identifiers={
+                    (DOMAIN, f"{device_id_ext[1]}-{suffix}") for suffix in suffixes
+                },
+            )
+        self.remove_device(child_device)
+
     async def async_on_node_added(self, node: ZwaveNode) -> None:
         """Handle node added event."""
         # Remove stale entities that may exist from a previous interview when an
@@ -887,12 +915,15 @@ class ControllerEvents:
                 # The old parent's child devices still hold node-id based identifiers
                 # that would collide with the replacement node's child devices
                 # (reparenting is rejected), so remove them to let the replacement's
-                # child devices be created. This also covers a node replaced while Home
-                # Assistant was stopped, where no node-removed event fires.
+                # child devices be created. They keep only identifiers based on the old
+                # hardware, so they are only restored with it. This also covers a node
+                # replaced while Home Assistant was stopped, where no node-removed
+                # event fires.
+                (old_device_id_ext,) = new_identifiers
                 for child_device in dr.async_entries_for_parent_device(
                     self.dev_reg, node_id_device.id
                 ):
-                    self.remove_device(child_device)
+                    self.remove_child_device(child_device, device_id, old_device_id_ext)
             ids = {device_id, device_id_ext}
         else:
             ids = {device_id}
@@ -1055,7 +1086,11 @@ class NodeEvents:
                         self.ent_reg.async_update_entity(
                             entity_entry.entity_id, device_id=device.id
                         )
-                self.controller_events.remove_device(child_device)
+                self.controller_events.remove_child_device(
+                    child_device,
+                    get_device_id(driver, node),
+                    get_device_id_ext(driver, node),
+                )
 
         # add listeners to handle new values that get added later
         for event in (EVENT_VALUE_ADDED, EVENT_VALUE_UPDATED, EVENT_METADATA_UPDATED):
