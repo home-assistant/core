@@ -3,6 +3,7 @@
     "id": "ut00000000-00000000-000000aa",
     "hardware_version": "rev3_proto2",
     "software_version": "191e4dfa-d63a-46b1-a73b-9fa907733864.uterm.release",
+    "software_update_state": "IDLE",
     "state": "CONNECTED",
     "uptime": 804138,
     "snr": null,

@@ -74,6 +74,19 @@
       "signal_quality": {
         "name": "Signal quality"
       },
+      "software_update_state": {
+        "name": "Software update state",
+        "state": {
+          "disabled": "[%key:common::state::disabled%]",
+          "faulted": "Faulted",
+          "fetching": "Fetching",
+          "idle": "[%key:common::state::idle%]",
+          "post_check": "Post-check",
+          "pre_check": "Pre-check",
+          "reboot_required": "Reboot required",
+          "writing": "Writing"
+        }
+      },
       "uplink_throughput": {
         "name": "Uplink throughput"
       },
