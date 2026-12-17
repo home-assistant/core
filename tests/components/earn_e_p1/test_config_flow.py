@@ -496,8 +496,8 @@ async def test_discovery_aborts_for_ignored_entry(
 
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_zeroconf_discovery_new_device(hass: HomeAssistant) -> None:
-    """Test zeroconf creates an entry from the TXT serial without validating."""
-    with patch(VALIDATE_PATH) as mock_validate:
+    """Test zeroconf validates the host and creates an entry from the TXT serial."""
+    with patch(VALIDATE_PATH, return_value=_mock_device()) as mock_validate:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": config_entries.SOURCE_ZEROCONF},
@@ -519,7 +519,60 @@ async def test_zeroconf_discovery_new_device(hass: HomeAssistant) -> None:
         CONF_MAC: MOCK_FORMATTED_MAC,
     }
     assert result["result"].unique_id == MOCK_SERIAL
-    mock_validate.assert_not_called()
+    mock_validate.assert_called_once()
+    assert mock_validate.call_args.args[0] == MOCK_HOST
+
+
+@pytest.mark.parametrize(
+    ("validate_mock", "reason"),
+    [
+        ({"return_value": None}, "cannot_connect"),
+        ({"side_effect": OSError("no socket")}, "cannot_connect"),
+        ({"side_effect": RuntimeError("boom")}, "unknown"),
+    ],
+    ids=["timeout", "oserror", "unexpected_error"],
+)
+async def test_zeroconf_discovery_validate_failures(
+    hass: HomeAssistant, validate_mock: dict[str, Any], reason: str
+) -> None:
+    """Test zeroconf validation failures abort with the expected reason."""
+    with patch(VALIDATE_PATH, **validate_mock):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=ZEROCONF_DISCOVERY,
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_zeroconf_discovery_dual_stack(hass: HomeAssistant) -> None:
+    """Test zeroconf uses the IPv4 address when IPv6 is reported first."""
+    ipv6 = ip_address("2001:db8::1")
+    with patch(VALIDATE_PATH, return_value=_mock_device()) as mock_validate:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=replace(
+                ZEROCONF_DISCOVERY,
+                ip_address=ipv6,
+                ip_addresses=[ipv6, ip_address(MOCK_HOST)],
+            ),
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "discovery_confirm"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_HOST] == MOCK_HOST
+    assert result["result"].unique_id == MOCK_SERIAL
+    assert mock_validate.call_args.args[0] == MOCK_HOST
 
 
 async def test_zeroconf_discovery_updates_host(
@@ -529,7 +582,11 @@ async def test_zeroconf_discovery_updates_host(
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_ZEROCONF},
-        data=replace(ZEROCONF_DISCOVERY, ip_address=ip_address(MOCK_NEW_HOST)),
+        data=replace(
+            ZEROCONF_DISCOVERY,
+            ip_address=ip_address(MOCK_NEW_HOST),
+            ip_addresses=[ip_address(MOCK_NEW_HOST)],
+        ),
     )
 
     assert result["type"] is FlowResultType.ABORT
@@ -540,11 +597,12 @@ async def test_zeroconf_discovery_updates_host(
 
 
 async def test_zeroconf_discovery_ipv6(hass: HomeAssistant) -> None:
-    """Test zeroconf aborts for an IPv6 address."""
+    """Test zeroconf aborts when only IPv6 addresses are announced."""
+    ipv6 = ip_address("2001:db8::1")
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_ZEROCONF},
-        data=replace(ZEROCONF_DISCOVERY, ip_address=ip_address("2001:db8::1")),
+        data=replace(ZEROCONF_DISCOVERY, ip_address=ipv6, ip_addresses=[ipv6]),
     )
 
     assert result["type"] is FlowResultType.ABORT

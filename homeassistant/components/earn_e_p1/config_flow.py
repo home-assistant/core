@@ -126,11 +126,19 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
         """Handle zeroconf discovery of an EARN-E P1 meter."""
-        # The UDP listener only receives IPv4 broadcasts
-        if discovery_info.ip_address.version != 4:
+        # The UDP listener only receives IPv4 broadcasts. Zeroconf may report an
+        # IPv6 address as the primary one, so pick the IPv4 address if any.
+        host = next(
+            (
+                str(address)
+                for address in discovery_info.ip_addresses
+                if address.version == 4
+            ),
+            None,
+        )
+        if host is None:
             return self.async_abort(reason="not_ipv4_address")
 
-        host = discovery_info.host
         # The dongle uses its Wi-Fi MAC address as serial
         serial = discovery_info.properties["serial"]
         mac = format_mac(serial)
@@ -141,6 +149,17 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
                     entry, {CONF_HOST: host, CONF_MAC: mac}
                 )
         self._abort_if_unique_id_configured()
+
+        try:
+            device = await self._async_validate_host(host)
+        except OSError:
+            return self.async_abort(reason="cannot_connect")
+        except Exception:
+            _LOGGER.exception("Unexpected error validating zeroconf-discovered device")
+            return self.async_abort(reason="unknown")
+
+        if device is None:
+            return self.async_abort(reason="cannot_connect")
 
         self._discovered_device = EarnEP1Device(host=host, serial=serial)
         self._discovered_mac = mac
