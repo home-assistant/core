@@ -18,9 +18,11 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 MOCK_HOST = "192.168.1.100"
 MOCK_HOST_2 = "192.168.1.101"
 MOCK_NEW_HOST = "192.168.1.200"
-MOCK_SERIAL = "E0012345678901234"
-MOCK_SERIAL_2 = "E0012345678905678"
-MOCK_MAC = "aabbcc112233"
+# The dongle uses its Wi-Fi MAC address as serial; DHCP reports it lowercase.
+MOCK_SERIAL = "A0F262123456"
+MOCK_SERIAL_2 = "A0F262125678"
+MOCK_MAC = "a0f262123456"
+MOCK_FORMATTED_MAC = "a0:f2:62:12:34:56"
 # Devices announce themselves as "Energiemonitor-<4 hex>"; DHCP lowercases it.
 MOCK_HOSTNAME = "energiemonitor-d674"
 
