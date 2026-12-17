@@ -145,8 +145,8 @@ class IrmKmiCoordinator(TimestampDataUpdateCoordinator[ProcessedCoordinatorData]
                 translation_key="out_of_be_lux",
                 translation_placeholders={"location": self.config_entry.title},
                 data={
-                    "config_entry_id": str(self.config_entry.entry_id),
-                    "location": str(self.config_entry.title),
+                    "config_entry_id": self.config_entry.entry_id,
+                    "location": self.config_entry.title,
                 },
             )
             raise ConfigEntryError(

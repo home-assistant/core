@@ -21,9 +21,8 @@ class OutOfBeLuxRepairFlow(RepairsFlow):
         """Ask the user to confirm, then delete the config entry."""
         assert self.data is not None
         if user_input is not None:
-            await self.hass.config_entries.async_remove(
-                str(self.data["config_entry_id"])
-            )
+            entry_id: str = str(self.data["config_entry_id"])
+            await self.hass.config_entries.async_remove(entry_id)
             return self.async_create_entry(data={})
 
         return self.async_show_form(
