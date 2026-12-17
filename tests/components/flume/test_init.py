@@ -298,14 +298,14 @@ async def test_cached_token(
     assert devices.last_request.headers["Authorization"] == f"Bearer {new_token}"
 
 
-async def test_reload_during_refresh(
+async def _setup_bridge(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     requests_mock: Mocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Reload waits for an in-flight refresh to write its single-use token."""
-    devices = requests_mock.get(DEVICE_LIST_URL, json={"data": [BRIDGE_DEVICE]})
+    """Set up a bridge with a cached token at the refresh boundary."""
+    requests_mock.get(DEVICE_LIST_URL, json={"data": [BRIDGE_DEVICE]})
     requests_mock.post(
         TOKEN_URL,
         json={
@@ -316,6 +316,18 @@ async def test_reload_during_refresh(
     )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
+    freezer.tick(timedelta(hours=3, minutes=58))
+
+
+async def test_reload_during_refresh(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Reload waits for an in-flight refresh to write its single-use token."""
+    await _setup_bridge(hass, config_entry, requests_mock, freezer)
+    devices = requests_mock.get(DEVICE_LIST_URL, json={"data": [BRIDGE_DEVICE]})
     auth = config_entry.runtime_data.auth
     write_token = auth.write_token_file
     stop = auth.stop_refreshing
@@ -333,7 +345,6 @@ async def test_reload_during_refresh(
         unloading.set()
         stop()
 
-    freezer.tick(timedelta(hours=3, minutes=58))
     token = encode_access_token()
     refresh = requests_mock.post(
         TOKEN_URL,
@@ -349,3 +360,43 @@ async def test_reload_during_refresh(
         await hass.async_block_till_done(wait_background_tasks=True)
     assert refresh.call_count == 1
     assert devices.last_request.headers["Authorization"] == f"Bearer {token}"
+
+
+async def test_reload_before_expiry_check(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A delayed poll from the unloaded entry must not reuse the refresh token."""
+    await _setup_bridge(hass, config_entry, requests_mock, freezer)
+    auth = config_entry.runtime_data.auth
+    verify_token = auth.verify_token
+    paused = Event()
+    resume = Event()
+    finished = Event()
+
+    def delayed_check() -> None:
+        """Keep the old executor thread alive until the new entry has loaded."""
+        paused.set()
+        assert resume.wait(timeout=5)
+        verify_token()
+        finished.set()
+
+    token = encode_access_token()
+    refresh = requests_mock.post(
+        TOKEN_URL,
+        json={"data": [{"access_token": token, "refresh_token": "rotated"}]},
+    )
+    with patch.object(auth, "verify_token", delayed_check):
+        async_fire_time_changed(hass)
+        try:
+            assert await hass.async_add_executor_job(paused.wait, 5)
+            assert await hass.config_entries.async_reload(config_entry.entry_id)
+            assert refresh.call_count == 1
+            assert refresh.last_request.json()["refresh_token"] == REFRESH_TOKEN
+        finally:
+            resume.set()
+        assert await hass.async_add_executor_job(finished.wait, 5)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert refresh.call_count == 1
