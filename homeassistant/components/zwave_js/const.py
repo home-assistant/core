@@ -67,6 +67,8 @@ ZWAVE_JS_VALUE_UPDATED_EVENT = f"{DOMAIN}_value_updated"
 ATTR_NODE_ID = "node_id"
 ATTR_HOME_ID = "home_id"
 ATTR_HOME_ID_HEX = "home_id_hex"
+ATTR_DEVICE_ID = "device_id"
+ATTR_ENTITY_ID = "entity_id"
 ATTR_ENDPOINT = "endpoint"
 ATTR_LABEL = "label"
 ATTR_VALUE = "value"
@@ -104,6 +106,7 @@ ATTR_CURRENT_VALUE = "current_value"
 ATTR_CURRENT_VALUE_RAW = "current_value_raw"
 ATTR_DESCRIPTION = "description"
 ATTR_EVENT_SOURCE = "event_source"
+ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_PARTIAL_DICT_MATCH = "partial_dict_match"
 
 # credential type string values
@@ -258,6 +261,7 @@ class ZWaveJSServiceArgument(StrEnum):
     PARAMETERS = "parameters"
     NOTIFICATION_TYPE = "notification_type"
     NOTIFICATION_EVENT = "notification_event"
+    AREA_ID = "area_id"
 
 
 # Discovery value schemas used by more than one platform

@@ -49,9 +49,7 @@ from homeassistant.components.usb import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
     ATTR_DOMAIN,
-    ATTR_ENTITY_ID,
     CONF_URL,
     EVENT_HOMEASSISTANT_STOP,
     EVENT_LOGGING_CHANGED,
@@ -88,8 +86,10 @@ from .const import (
     ATTR_COMMAND_CLASS_NAME,
     ATTR_DATA_TYPE,
     ATTR_DATA_TYPE_LABEL,
+    ATTR_DEVICE_ID,
     ATTR_DIRECTION,
     ATTR_ENDPOINT,
+    ATTR_ENTITY_ID,
     ATTR_EVENT,
     ATTR_EVENT_DATA,
     ATTR_EVENT_LABEL,
