@@ -3710,16 +3710,26 @@ async def test_subscribe_condition_schema_error_logging(
     assert "Error handling message" not in caplog.text
 
 
-async def test_subscribe_condition_missing_condition(
-    websocket_client: MockHAClientWebSocket, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("message", "error"),
+    [
+        pytest.param({}, "required key not provided", id="missing"),
+        pytest.param({"condition": 5}, "expected dict at 'condition'", id="not_a_dict"),
+    ],
+)
+async def test_subscribe_condition_invalid_envelope(
+    websocket_client: MockHAClientWebSocket,
+    caplog: pytest.LogCaptureFixture,
+    message: dict[str, Any],
+    error: str,
 ) -> None:
-    """The missing envelope field still uses the generic error handler."""
-    await websocket_client.send_json_auto_id({"type": "subscribe_condition"})
+    """A malformed envelope still uses the generic error handler."""
+    await websocket_client.send_json_auto_id({"type": "subscribe_condition", **message})
     msg = await websocket_client.receive_json()
     assert msg["type"] == const.TYPE_RESULT
     assert not msg["success"]
     assert msg["error"]["code"] == const.ERR_INVALID_FORMAT
-    assert "required key not provided" in msg["error"]["message"]
+    assert error in msg["error"]["message"]
     assert [
         record.levelno
         for record in caplog.records
