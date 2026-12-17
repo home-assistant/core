@@ -9,6 +9,7 @@ from aiobambulab import (
     AmsTray,
     BambuLabClient,
     BambuLabError,
+    ExtruderPosition,
     Filament,
     PrinterFeature,
     RackSlot,
@@ -143,6 +144,30 @@ class BambuLabAmsSlotEntity(BambuLabAmsEntity):
     def available(self) -> bool:
         """Return whether the printer is available and the AMS still has the slot."""
         return super().available and self._tray_id in self._ams.trays
+
+
+class BambuLabLoadedFilamentEntity(BambuLabEntity):
+    """Base class for the entities of the filament that is loaded in an extruder."""
+
+    def __init__(
+        self, client: BambuLabClient, position: ExtruderPosition, key: str
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(client)
+        self._position = position
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{client.serial}_{key}"
+
+    @property
+    def _loaded(self) -> bool:
+        """Return whether a filament is loaded in the extruder."""
+        extruder = self._client.state.extruders.get(self._position)
+        return extruder is not None and extruder.filament_source is not None
+
+    @property
+    def _filament(self) -> Filament | None:
+        """Return the filament in the extruder, or None if the printer tells none."""
+        return self._client.state.loaded_filament(self._position)
 
 
 class BambuLabRackEntity(BambuLabEntity):

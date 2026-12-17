@@ -6,9 +6,12 @@ from unittest.mock import MagicMock, patch
 
 from aiobambulab import (
     AmsFeature,
+    AmsTray,
+    ExternalSpool,
     Extruder,
     ExtruderPosition,
     Filament,
+    FilamentSource,
     Nozzle,
     PrinterFeature,
     PrintState,
@@ -29,6 +32,10 @@ from . import push_update, setup_integration
 
 PRINT_STATUS = "sensor.x1_carbon_print_status"
 PRINT_FINISH = "sensor.x1_carbon_print_finish"
+LOADED_FILAMENT = "sensor.x1_carbon_loaded_filament"
+LOADED_FILAMENT_TYPE = "sensor.x1_carbon_loaded_filament_type"
+LEFT_LOADED_FILAMENT = "sensor.x1_carbon_left_loaded_filament"
+RIGHT_LOADED_FILAMENT = "sensor.x1_carbon_right_loaded_filament"
 AMS_HUMIDITY = "sensor.ams_a_humidity"
 AMS_TEMPERATURE = "sensor.ams_a_temperature"
 AMS_HT_HUMIDITY = "sensor.ht_a_humidity"
@@ -466,6 +473,128 @@ async def test_ams_slot_removed(
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get(AMS_HT_HUMIDITY)) is not None
     assert state.state == "15"
+
+
+PLA_TRAY = AmsTray(
+    id=0, filament=Filament(type="PLA", name="PLA Basic", color="00AE42FF")
+)
+PETG = Filament(type="PETG", name="PETG HF", color="FF6A13FF")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_state", "expected_color", "expected_type"),
+    [
+        pytest.param(
+            FilamentSource(ams_id=0, tray_id=0),
+            "PLA Basic",
+            "#00AE42FF",
+            "PLA",
+            id="ams_slot",
+        ),
+        pytest.param(
+            FilamentSource(external_spool=ExtruderPosition.RIGHT),
+            "PETG HF",
+            "#FF6A13FF",
+            "PETG",
+            id="external_spool",
+        ),
+        pytest.param(
+            FilamentSource(ams_id=0, tray_id=1),
+            STATE_UNKNOWN,
+            None,
+            STATE_UNKNOWN,
+            id="unknown_spool",
+        ),
+    ],
+)
+async def test_loaded_filament(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    source: FilamentSource,
+    expected_state: str,
+    expected_color: str | None,
+    expected_type: str,
+) -> None:
+    """Test the loaded filament is the one of the slot or spool it comes from."""
+    state = mock_ams.state
+    mock_ams.state = replace(
+        state,
+        ams={**state.ams, 0: replace(state.ams[0], trays={0: PLA_TRAY})},
+        external_spools={
+            ExtruderPosition.RIGHT: ExternalSpool(
+                extruder=ExtruderPosition.RIGHT, filament=PETG
+            )
+        },
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert (loaded := hass.states.get(LOADED_FILAMENT)) is not None
+    assert loaded.state == "none"
+    assert loaded.attributes["color"] is None
+    assert (loaded_type := hass.states.get(LOADED_FILAMENT_TYPE)) is not None
+    assert loaded_type.state == "none"
+
+    extruder = replace(state.extruders[ExtruderPosition.RIGHT], filament_source=source)
+    mock_ams.state = replace(
+        mock_ams.state, extruders={ExtruderPosition.RIGHT: extruder}
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert (loaded := hass.states.get(LOADED_FILAMENT)) is not None
+    assert loaded.state == expected_state
+    assert loaded.attributes["color"] == expected_color
+    assert (loaded_type := hass.states.get(LOADED_FILAMENT_TYPE)) is not None
+    assert loaded_type.state == expected_type
+
+    mock_ams.state = replace(
+        mock_ams.state,
+        extruders={ExtruderPosition.RIGHT: replace(extruder, filament_source=None)},
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert (loaded := hass.states.get(LOADED_FILAMENT)) is not None
+    assert loaded.state == "none"
+    assert (loaded_type := hass.states.get(LOADED_FILAMENT_TYPE)) is not None
+    assert loaded_type.state == "none"
+
+
+async def test_loaded_filament_of_each_extruder(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test each of two extruders has the filament of its own slot or spool."""
+    state = mock_ams.state
+    mock_ams.state = replace(
+        state,
+        ams={**state.ams, 0: replace(state.ams[0], trays={0: PLA_TRAY})},
+        external_spools={
+            ExtruderPosition.LEFT: ExternalSpool(
+                extruder=ExtruderPosition.LEFT, filament=PETG
+            )
+        },
+        extruders={
+            ExtruderPosition.LEFT: Extruder(
+                position=ExtruderPosition.LEFT,
+                filament_source=FilamentSource(external_spool=ExtruderPosition.LEFT),
+            ),
+            ExtruderPosition.RIGHT: Extruder(
+                position=ExtruderPosition.RIGHT,
+                active=True,
+                filament_source=FilamentSource(ams_id=0, tray_id=0),
+            ),
+        },
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (loaded := hass.states.get(LEFT_LOADED_FILAMENT)) is not None
+    assert loaded.state == "PETG HF"
+    assert (loaded := hass.states.get(RIGHT_LOADED_FILAMENT)) is not None
+    assert loaded.state == "PLA Basic"
 
 
 @pytest.fixture
