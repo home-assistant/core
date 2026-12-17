@@ -1,16 +1,26 @@
 """The tests for reproduction of state."""
 
+from typing import override
+
 import pytest
-from pytest_homeassistant.common import async_mock_service
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_mock_service,
+    setup_test_component_platform,
+)
 
 from homeassistant.components.climate import (
     DOMAIN,
+    PRESET_NONE,
+    ClimateEntity,
+    ClimateEntityFeature,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.climate.reproduce_state import async_reproduce_states
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import Context, HomeAssistant, State
 
 ENTITY_1 = "climate.test1"
@@ -28,6 +38,50 @@ async def test_with_hvac_mode(hass: HomeAssistant, state) -> None:
 
     assert len(calls) == 1
     assert calls[0].data == {"entity_id": ENTITY_1, "hvac_mode": state}
+
+
+async def test_independent_preset_clear(
+    hass: HomeAssistant, register_test_integration: MockConfigEntry
+) -> None:
+    """Setting an HVAC mode normally still requires a separate preset clear."""
+
+    class Thermostat(ClimateEntity):
+        _attr_name = "Test1"
+        _attr_hvac_mode = HVACMode.HEAT
+        _attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF]
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+        _attr_supported_features = ClimateEntityFeature.PRESET_MODE
+        _attr_preset_mode = "away"
+        _attr_preset_modes = ["away", PRESET_NONE]
+
+        @override
+        async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+            self._attr_hvac_mode = hvac_mode
+
+        @override
+        async def async_set_preset_mode(self, preset_mode: str) -> None:
+            self._attr_preset_mode = preset_mode
+
+    thermostat = Thermostat()
+    setup_test_component_platform(
+        hass, DOMAIN, entities=[thermostat], from_config_entry=True
+    )
+    await hass.config_entries.async_setup(register_test_integration.entry_id)
+    await hass.async_block_till_done()
+
+    await async_reproduce_states(
+        hass,
+        [
+            State(
+                thermostat.entity_id,
+                HVACMode.OFF,
+                {ClimateEntityStateAttribute.PRESET_MODE: PRESET_NONE},
+            )
+        ],
+    )
+
+    assert thermostat.hvac_mode == HVACMode.OFF
+    assert thermostat.preset_mode == PRESET_NONE
 
 
 async def test_multiple_state(hass: HomeAssistant) -> None:

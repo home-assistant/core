@@ -8,8 +8,10 @@ from homeassistant.const import TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 
 from .const import (
+    DATA_COMPONENT,
     DOMAIN,
     HVAC_MODES,
+    PRESET_NONE,
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
@@ -53,7 +55,8 @@ async def _async_reproduce_states(
             DOMAIN, service, data, blocking=True, context=context
         )
 
-    if state.state in HVAC_MODES:
+    set_hvac_mode = state.state in HVAC_MODES
+    if set_hvac_mode:
         await call_service(
             ClimateService.SET_HVAC_MODE,
             [],
@@ -75,9 +78,12 @@ async def _async_reproduce_states(
             ],
         )
 
-    if (
-        ClimateEntityStateAttribute.PRESET_MODE in state.attributes
-        and state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is not None
+    preset = state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
+    if preset is not None and not (
+        set_hvac_mode
+        and preset == PRESET_NONE
+        and (entity := hass.data[DATA_COMPONENT].get_entity(state.entity_id))
+        and entity.hvac_mode_clears_preset
     ):
         await call_service(
             ClimateService.SET_PRESET_MODE, [ClimateEntityStateAttribute.PRESET_MODE]

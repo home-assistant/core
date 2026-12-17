@@ -139,6 +139,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
     """Representation of a Z-Wave climate."""
 
     _attr_precision = PRECISION_TENTHS
+    hvac_mode_clears_preset = True
 
     def __init__(
         self,

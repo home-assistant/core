@@ -27,19 +27,24 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.components.scene import SceneService, SceneServiceArgument
 from homeassistant.components.zwave_js.climate import ATTR_FAN_STATE
 from homeassistant.components.zwave_js.const import DOMAIN, ZWaveJSService
 from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
 from homeassistant.const import (
+    EVENT_CALL_SERVICE,
+    STATE_UNKNOWN,
     CommonServiceArgument,
     EntityStateAttribute,
     Platform,
     TargetKey,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.state import async_reproduce_state
+from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_conversion import TemperatureConverter
 from homeassistant.util.unit_system import (
     METRIC_SYSTEM,
@@ -1599,6 +1604,105 @@ async def test_set_preset_mode_mapped_preset(
     client.async_send_command.reset_mock()
 
 
+@pytest.mark.usefixtures("integration")
+@pytest.mark.parametrize(
+    ("initial_mode", "target_mode", "preset", "expected"),
+    [
+        (2, HVACMode.OFF, PRESET_NONE, [0]),
+        (0, HVACMode.COOL, PRESET_NONE, [2]),
+        (11, HVACMode.OFF, PRESET_NONE, [0]),
+        (11, HVACMode.COOL, PRESET_NONE, [2]),
+        (11, HVACMode.HEAT, PRESET_NONE, [1]),
+        (11, STATE_UNKNOWN, PRESET_NONE, [1]),
+        (0, HVACMode.HEAT, "Energy heat", [1, 11]),
+    ],
+)
+async def test_scene_preset(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx_state: NodeDataType,
+    initial_mode: int,
+    target_mode: str,
+    preset: str,
+    expected: list[int],
+) -> None:
+    """Test scene commands before the thermostat reports its new mode."""
+    _update_values(
+        climate_heatit_z_trm2fx_state,
+        {"commandClass": CommandClass.THERMOSTAT_MODE, "property": "mode"},
+        initial_mode,
+    )
+    await _add_node(hass, client, climate_heatit_z_trm2fx_state)
+    client.async_send_command.reset_mock()
+    state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == (
+        "Energy heat" if initial_mode == 11 else PRESET_NONE
+    )
+
+    await async_reproduce_state(
+        hass,
+        State(
+            CLIMATE_FLOOR_THERMOSTAT_ENTITY,
+            target_mode,
+            {ClimateEntityStateAttribute.PRESET_MODE: preset},
+        ),
+    )
+
+    commands = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in commands] == expected
+
+
+async def test_automation_clears_scene_preset(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """A separate automation can clear a preset selected by a scene."""
+    entity_id = CLIMATE_FLOOR_THERMOSTAT_ENTITY
+    assert await async_setup_component(hass, "scene", {})
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "triggers": {
+                    "trigger": "event",
+                    "event_type": EVENT_CALL_SERVICE,
+                    "event_data": {
+                        "domain": CLIMATE_DOMAIN,
+                        "service": ClimateService.SET_PRESET_MODE,
+                        "service_data": {"preset_mode": "Energy heat"},
+                    },
+                },
+                "actions": {
+                    "action": "climate.set_preset_mode",
+                    "target": {"entity_id": entity_id},
+                    "data": {"preset_mode": PRESET_NONE},
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    client.async_send_command.reset_mock()
+
+    await hass.services.async_call(
+        "scene",
+        SceneService.APPLY,
+        {
+            SceneServiceArgument.ENTITIES: {
+                entity_id: {"state": HVACMode.HEAT, "preset_mode": "Energy heat"}
+            }
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    commands = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in commands] == [1, 11, 1]
+
+
 async def test_set_preset_mode_none_while_in_hvac_mode(
     hass: HomeAssistant,
     client: MagicMock,
@@ -1613,8 +1717,20 @@ async def test_set_preset_mode_none_while_in_hvac_mode(
     assert state.state == HVACMode.HEAT
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_NONE
 
-    # Setting preset to none while already in an HVAC mode restores
-    # the current hvac mode.
+    # Separate actions in an automation can share a context.
+    context = Context()
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+        context=context,
+    )
+    client.async_send_command.reset_mock()
+
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         ClimateService.SET_PRESET_MODE,
@@ -1623,6 +1739,7 @@ async def test_set_preset_mode_none_while_in_hvac_mode(
             ClimateServiceArgument.PRESET_MODE: PRESET_NONE,
         },
         blocking=True,
+        context=context,
     )
 
     assert client.async_send_command.call_count == 1

@@ -90,6 +90,8 @@ class ClimateEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     )
 
     entity_description: ClimateEntityDescription
+    # Some thermostats use a single setting for HVAC modes and presets.
+    hvac_mode_clears_preset: bool = False
     _attr_current_humidity: float | None = None
     _attr_fan_mode: str | None
     _attr_fan_modes: list[str] | None
