@@ -11,6 +11,7 @@ from broadlink_async.exceptions import (
     BroadlinkException,
     CommandNotSupportedError,
     NetworkTimeoutError,
+    StorageError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -519,6 +520,8 @@ async def test_remote_learn_rf_command(
 
     assert mock_setup.api.sweep_frequency.call_count == 1
     assert mock_setup.api.find_rf_packet.call_args == call(433.92)
+    # A learn that got its code has nothing to cancel.
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 0
     codes = hass_storage[f"broadlink_remote_{device.mac}_codes"]["data"]
     assert codes == {SUBDEVICE: {"light": b64encode(RF_PACKET).decode()}}
 
@@ -620,6 +623,65 @@ async def test_remote_learn_rf_command_cancelled(
         )
 
     assert mock_setup.api.cancel_sweep_frequency.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "learning_timeout", "expected"),
+    [
+        pytest.param(
+            StorageError(-5, "Nothing yet"),
+            timedelta(milliseconds=10),
+            HomeAssistantError,
+            id="no_code_in_time",
+        ),
+        pytest.param(
+            NetworkTimeoutError("No response"),
+            timedelta(seconds=30),
+            HomeAssistantError,
+            id="device_stops_answering",
+        ),
+        pytest.param(
+            asyncio.CancelledError,
+            timedelta(seconds=30),
+            asyncio.CancelledError,
+            id="cancelled",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_leaves_learning_mode(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+    side_effect: Exception | type[BaseException],
+    learning_timeout: timedelta,
+    expected: type[BaseException],
+) -> None:
+    """Test a learn that ends without a code takes the device out of learning mode."""
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    mock_setup.api.check_frequency.return_value = (True, 433.92)
+    mock_setup.api.check_data.side_effect = side_effect
+
+    with (
+        patch(
+            "homeassistant.components.broadlink.remote.LEARNING_TIMEOUT",
+            learning_timeout,
+        ),
+        pytest.raises(expected),
+    ):
+        await _async_call_remote(
+            hass,
+            RemoteService.LEARN_COMMAND,
+            entity_id,
+            command="light",
+            command_type="rf",
+        )
+
+    # The sweep found the frequency, so this cancel is for the learn itself.
+    assert mock_setup.api.find_rf_packet.call_args_list == [call(433.92)]
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 1
+    assert f"broadlink_remote_{device.mac}_codes" not in hass_storage
 
 
 @pytest.mark.parametrize(
