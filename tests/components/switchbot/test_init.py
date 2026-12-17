@@ -39,7 +39,10 @@ from . import (
     AIR_PURIFIER_TABLE_US_SERVICE_INFO,
     AIR_PURIFIER_US_SERVICE_INFO,
     HUBMINI_MATTER_SERVICE_INFO,
+    KEYPAD_VISION_INFO,
     LOCK_SERVICE_INFO,
+    RELAY_SWITCH_2PM_SERVICE_INFO,
+    S10_VACUUM_SERVICE_INFO,
     STANDING_FAN_SERVICE_INFO,
     WOCURTAIN3_PASSIVE_SERVICE_INFO,
     WOCURTAIN3_SERVICE_INFO,
@@ -157,23 +160,78 @@ async def test_coordinator_wait_ready_timeout(
     assert "aa:bb:cc:dd:ee:ff is not advertising state" in caplog.text
 
 
+@pytest.mark.parametrize(
+    (
+        "service_info",
+        "sensor_type",
+        "device_class",
+        "basic_info",
+        "expected_sw_version",
+        "expected_hw_version",
+    ),
+    [
+        pytest.param(
+            WORELAY_SWITCH_1PM_SERVICE_INFO,
+            "relay_switch_1pm",
+            "SwitchbotRelaySwitch",
+            {"battery": 50, "firmware": 3.4},
+            "3.4",
+            None,
+            id="polled_firmware",
+        ),
+        pytest.param(
+            RELAY_SWITCH_2PM_SERVICE_INFO,
+            "relay_switch_2pm",
+            "SwitchbotRelaySwitch2PM",
+            {1: {"isOn": True, "firmware": 1.2}, 2: {"isOn": False}},
+            "1.2",
+            None,
+            id="relay_switch_2pm_channel_1_firmware",
+        ),
+        pytest.param(
+            KEYPAD_VISION_INFO,
+            "keypad_vision",
+            "SwitchbotKeypadVision",
+            {"battery": 100, "firmware": 1.1, "hardware": 2},
+            "1.1",
+            "2",
+            id="keypad_vision_hardware",
+        ),
+        pytest.param(
+            S10_VACUUM_SERVICE_INFO,
+            "s10_vacuum",
+            "SwitchbotVacuum",
+            {"battery": 100, "firmware": 4},
+            "1.1.005",
+            None,
+            id="vacuum_soc_version",
+        ),
+    ],
+)
 async def test_coordinator_updates_device_registry_versions(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    service_info: BluetoothServiceInfoBleak,
+    sensor_type: str,
+    device_class: str,
+    basic_info: dict,
+    expected_sw_version: str,
+    expected_hw_version: str | None,
 ) -> None:
-    """Test the coordinator stores firmware/hardware versions learned via polling."""
-    inject_bluetooth_service_info(hass, WORELAY_SWITCH_1PM_SERVICE_INFO)
+    """Test the coordinator stores firmware/hardware versions in the registry."""
+    inject_bluetooth_service_info(hass, service_info)
 
-    with patch(
-        "homeassistant.components.switchbot.switch.switchbot.SwitchbotRelaySwitch.get_basic_info",
-        new=AsyncMock(return_value={"battery": 50, "firmware": 3.4}),
+    with patch.object(
+        getattr(switchbot, device_class),
+        "get_basic_info",
+        new=AsyncMock(return_value=basic_info),
     ):
         entry = MockConfigEntry(
             domain=DOMAIN,
             data={
                 CONF_ADDRESS: "aa:bb:cc:dd:ee:ff",
                 CONF_NAME: "test-name",
-                CONF_SENSOR_TYPE: "relay_switch_1pm",
+                CONF_SENSOR_TYPE: sensor_type,
                 CONF_KEY_ID: "ff",
                 CONF_ENCRYPTION_KEY: "ffffffffffffffffffffffffffffffff",
             },
@@ -188,8 +246,8 @@ async def test_coordinator_updates_device_registry_versions(
         (dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:FF"), entry.entry_id
     )
     assert device_entry is not None
-    assert device_entry.sw_version == "3.4"
-    assert device_entry.hw_version is None
+    assert device_entry.sw_version == expected_sw_version
+    assert device_entry.hw_version == expected_hw_version
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

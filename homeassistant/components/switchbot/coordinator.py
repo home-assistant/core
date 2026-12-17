@@ -89,7 +89,12 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
     @callback
     def async_update_device_registry_versions(self) -> None:
         """Update the device registry with firmware/hardware versions, if known."""
-        parsed_data = self.device.parsed_data
+        # The 2PM keeps its common data, firmware included, under channel 1
+        parsed_data = (
+            self.device.get_parsed_data(1)
+            if isinstance(self.device, switchbot.SwitchbotRelaySwitch2PM)
+            else self.device.parsed_data
+        )
         # soc_version (vacuums only) is the full app-displayed version,
         # parsed from the advertisement; firmware is the BLE radio's own
         # version, read over an active connection.
