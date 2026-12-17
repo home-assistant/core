@@ -117,7 +117,7 @@
       "left_loaded_filament": {
         "name": "Left loaded filament",
         "state": {
-          "none": "[%key:component::bambu_lab::entity::sensor::active_tool::state::none%]"
+          "none": "None"
         },
         "state_attributes": {
           "color": {
@@ -134,7 +134,7 @@
       "loaded_filament": {
         "name": "Loaded filament",
         "state": {
-          "none": "[%key:component::bambu_lab::entity::sensor::active_tool::state::none%]"
+          "none": "None"
         },
         "state_attributes": {
           "color": {
@@ -182,7 +182,7 @@
       "right_loaded_filament": {
         "name": "Right loaded filament",
         "state": {
-          "none": "[%key:component::bambu_lab::entity::sensor::active_tool::state::none%]"
+          "none": "None"
         },
         "state_attributes": {
           "color": {
