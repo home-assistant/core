@@ -3,7 +3,11 @@
 from unittest.mock import MagicMock
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_get_device_automations
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_get_device_automations,
+)
 from pytest_unordered import unordered
 from yolink.const import (
     ATTR_DEVICE_DIMMER,
@@ -21,6 +25,7 @@ from homeassistant.components.yolink.const import DOMAIN, YOLINK_EVENT
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
@@ -249,3 +254,44 @@ async def test_remote_report_triggers_automation(
     await hass.async_block_till_done()
     assert len(service_calls) == 1
     assert service_calls[0].data["message"] == "service called"
+
+
+@pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
+async def test_report_after_device_removed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_yolink_home: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Ignore button reports after the remote's device registry entry is removed."""
+    client = MagicMock(spec=YoLinkHttpClient)
+    client.execute.return_value = BRDP(
+        code="000000", data={"state": {}, "reportAt": dt_util.utcnow().isoformat()}
+    )
+    device = create_device(
+        YoLinkDeviceMode(
+            deviceId="remote",
+            name="Remote",
+            token="token",
+            type="SmartRemoter",
+            modelName="YS3604-UC",
+        ),
+        client,
+    )
+    mock_yolink_home.return_value.get_devices.return_value = [device]
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "remote"), mock_config_entry.entry_id
+    )
+    assert entry is not None
+    device_registry.async_remove_device(entry.id)
+    events = async_capture_events(hass, YOLINK_EVENT)
+    listener = mock_yolink_home.return_value.async_setup.await_args.args[0]
+    listener.on_message(device, {"event": {"type": "Press", "keyMask": 1}})
+    await hass.async_block_till_done()
+    assert not events
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    listener.on_message(device, {"event": {"type": "Press", "keyMask": 1}})
+    await hass.async_block_till_done()
+    assert not events

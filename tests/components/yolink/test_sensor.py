@@ -42,6 +42,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from . import setup_device
+
 MODEL_WATER_METER_YS5018_UC = "YS5018-UC"
 
 
@@ -553,3 +555,18 @@ async def test_sensor_availability_after_report_timeout(
     listener.on_message(device, {"temperature": 21.1})
     await hass.async_block_till_done()
     _assert_temperature_state(hass, entity_id, 21.1)
+
+
+@pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
+async def test_empty_battery_report(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_yolink_home: MagicMock
+) -> None:
+    """A zero battery report maps to zero percent."""
+    await setup_device(
+        hass,
+        mock_config_entry,
+        mock_yolink_home,
+        "THSensor",
+        {"temperature": 20, "battery": 0},
+    )
+    assert hass.states.get("sensor.device_battery").state == "0"
