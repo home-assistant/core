@@ -104,7 +104,12 @@ async def async_setup_entry(
         if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
             # The platforms are unloaded before the subscriptions are dropped
             return
-        if firmware is None or not firmware.is_release:
+        if firmware is None or not (
+            firmware.is_release
+            # The minimal or safeboot image a device runs during its upgrade may be
+            # older than the release marker
+            or (firmware.is_intermediate and mac in added_macs)
+        ):
             added_macs.discard(mac)
             if entity_id := entity_registry.async_get_entity_id(
                 Platform.UPDATE, DOMAIN, dr.format_mac(mac)

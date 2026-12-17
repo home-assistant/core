@@ -497,6 +497,7 @@ async def test_update_entity_not_blocked_by_slow_github_refresh(
             f"{INSTALLED_VERSION}(85cff52-tasmota32)", False, id="development"
         ),
         pytest.param(f"{INSTALLED_VERSION}(TasmoCompiler-esp32)", False, id="compiler"),
+        pytest.param("13.4.0(safeboot)", False, id="unmarked_safeboot"),
         pytest.param("unknown", False, id="unparsable"),
     ],
 )
@@ -1024,11 +1025,10 @@ async def test_install_feature_follows_firmware(
     assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
 
     # The device is upgraded without Home Assistant
-    fake.fire(
-        "stat/STATUS2", _status2(f"{INSTALLED_VERSION}(release-minimal)", "ESP8266EX")
-    )
-    await hass.async_block_till_done()
-    assert UpdateEntityFeature.INSTALL not in _features(hass, entity_id)
+    for version in (f"{INSTALLED_VERSION}(release-minimal)", "13.4.0(safeboot)"):
+        fake.fire("stat/STATUS2", _status2(version, "ESP8266EX"))
+        await hass.async_block_till_done()
+        assert UpdateEntityFeature.INSTALL not in _features(hass, entity_id)
 
     # A boot announcement updates the firmware details too
     fake.info1()
@@ -1168,11 +1168,15 @@ async def test_install_finished_by_device_registry(
             [f"{NEWER_VERSION}(release-minimal)"],
         ),
         # ESP32 with a single OTA partition: safeboot from the factory flash,
-        # which can have any version
+        # which can have any version. It's only marked as release since 14.0.0.
         (
             "ESP32-S0WD",
             SOLO1_OTA_URL,
-            ["14.1.0(release-safeboot)", f"{INSTALLED_VERSION}(release-safeboot)"],
+            [
+                "13.4.0(safeboot)",
+                "14.1.0(release-safeboot)",
+                f"{INSTALLED_VERSION}(release-safeboot)",
+            ],
         ),
     ],
 )
