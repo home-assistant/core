@@ -23,6 +23,7 @@ from freebox_api.exceptions import HttpRequestError, NotOpenError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
@@ -139,16 +140,21 @@ async def async_forget_registration(hass: HomeAssistant, host: str) -> None:
 
 async def get_hosts_list_if_supported(
     fbx_api: Freepybox,
-) -> tuple[bool, list[dict[str, Any]]]:
-    """Hosts list is not supported when freebox is configured in bridge mode."""
+) -> tuple[bool, list[dict[str, Any]], bool]:
+    """Hosts list is not supported when freebox is configured in bridge mode.
+
+    Also return whether every interface listed the hosts it counts.
+    """
     supports_hosts: bool = True
     fbx_devices: list[dict[str, Any]] = []
+    complete = True
     try:
         fbx_interfaces = await fbx_api.lan.get_interfaces() or []
         for interface in fbx_interfaces:
-            fbx_devices.extend(
-                await fbx_api.lan.get_hosts_list(interface["name"]) or []
-            )
+            hosts = await fbx_api.lan.get_hosts_list(interface["name"]) or []
+            if interface.get("host_count") and not hosts:
+                complete = False
+            fbx_devices.extend(hosts)
     except HttpRequestError as err:
         if (
             (matcher := re.search(r"Request failed \(APIResponse: (.+)\)", str(err)))
@@ -165,7 +171,7 @@ async def get_hosts_list_if_supported(
         else:
             raise
 
-    return supports_hosts, fbx_devices
+    return supports_hosts, fbx_devices, complete
 
 
 class FreeboxRouter:
@@ -229,12 +235,23 @@ class FreeboxRouter:
         new_device = False
 
         fbx_devices: list[dict[str, Any]] = []
+        complete = False
 
         # Access to Host list not available in bridge mode,
         # API return error_code 'nodev'
         if self.supports_hosts:
-            self.supports_hosts, fbx_devices = await get_hosts_list_if_supported(
-                self._api
+            (
+                self.supports_hosts,
+                fbx_devices,
+                complete,
+            ) = await get_hosts_list_if_supported(self._api)
+
+        # Without a host list, or with an empty or partial one, which could be
+        # a glitch, there is no telling which hosts the Freebox forgot
+        removed_macs: set[str] = set()
+        if self.supports_hosts and complete and fbx_devices:
+            removed_macs = self._async_remove_stale_devices(
+                {dr.format_mac(device["l2ident"]["id"]) for device in fbx_devices}
             )
 
         # Adds the Freebox itself
@@ -257,10 +274,43 @@ class FreeboxRouter:
 
             self.devices[device_mac] = fbx_device
 
+        if removed_macs:
+            async_dispatcher_send(self.hass, self.signal_device_removed, removed_macs)
+
         async_dispatcher_send(self.hass, self.signal_device_update)
 
         if new_device:
             async_dispatcher_send(self.hass, self.signal_device_new)
+
+    @callback
+    def _async_remove_stale_devices(self, listed_macs: set[str]) -> set[str]:
+        """Forget the hosts the Freebox no longer lists and remove their devices.
+
+        Return the MAC addresses of the forgotten hosts.
+        """
+        listed_macs.add(dr.format_mac(self.mac))
+        removed_macs = {
+            mac for mac in self.devices if dr.format_mac(mac) not in listed_macs
+        }
+        for mac in removed_macs:
+            del self.devices[mac]
+
+        device_registry = dr.async_get(self.hass)
+        for device in dr.async_entries_for_config_entry(
+            device_registry, self.config_entry.entry_id
+        ):
+            # The router, its disks and the Freebox Home nodes
+            if any(identifier[0] == DOMAIN for identifier in device.identifiers):
+                continue
+            macs = {
+                mac
+                for connection_type, mac in device.connections
+                if connection_type == CONNECTION_NETWORK_MAC
+            }
+            if macs and macs.isdisjoint(listed_macs):
+                device_registry.async_remove_device(device.id)
+
+        return removed_macs
 
     async def update_sensors(self) -> None:
         """Update Freebox sensors."""
@@ -434,6 +484,11 @@ class FreeboxRouter:
     def signal_home_device_new(self) -> str:
         """Event specific per Freebox entry to signal new home device."""
         return f"{DOMAIN}-{self._host}-home-device-new"
+
+    @property
+    def signal_device_removed(self) -> str:
+        """Event specific per Freebox entry to signal removed devices."""
+        return f"{DOMAIN}-{self._host}-device-removed"
 
     @property
     def signal_device_update(self) -> str:
