@@ -1,13 +1,19 @@
 """Tests for Daikin sensors."""
 
+from datetime import timedelta
 from unittest.mock import patch
 
 from aiohttp.web_exceptions import HTTPForbidden
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
+from homeassistant.components.daikin.const import DOMAIN, KEY_MAC, TIMEOUT_SEC
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
@@ -118,6 +124,7 @@ async def test_monitor_data_forbidden(
 
 async def test_outside_temperature_while_off(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     entity_registry: er.EntityRegistry,
     zone_device: ZoneDevice,
 ) -> None:
@@ -132,7 +139,7 @@ async def test_outside_temperature_while_off(
     zone_device.outside_temperature = None
     zone_device.enable_monitor_data.side_effect = _enable_monitor_data
 
-    config_entry = await _async_setup_daikin(hass, zone_device)
+    await _async_setup_daikin(hass, zone_device)
 
     entity_id = entity_registry.async_get_entity_id(
         SENSOR_DOMAIN, DOMAIN, f"{zone_device.mac}-outside_temperature"
@@ -141,7 +148,8 @@ async def test_outside_temperature_while_off(
     assert hass.states.get(entity_id).state == "12.0"
 
     zone_device.outside_temperature = 11.5
-    await config_entry.runtime_data.async_refresh()
-    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=TIMEOUT_SEC))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(entity_id).state == "11.5"
