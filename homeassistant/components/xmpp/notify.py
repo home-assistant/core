@@ -28,7 +28,9 @@ from homeassistant.components.notify import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import (
+    CONF_HOST,
     CONF_PASSWORD,
+    CONF_PORT,
     CONF_RECIPIENT,
     CONF_RESOURCE,
     CONF_ROOM,
@@ -148,6 +150,8 @@ class XmppNotificationService(BaseNotificationService):
             text,
             timeout,
             data,
+            self._entry.data.get(CONF_HOST),
+            self._entry.data.get(CONF_PORT),
         )
 
 
