@@ -17,19 +17,21 @@ from pyportainer import (
 )
 from pyportainer.models.docker import DockerContainer
 from pyportainer.models.stacks import Stack, StackType
+from yarl import URL
 
 from homeassistant.components.button import (
     ButtonDeviceClass,
     ButtonEntity,
     ButtonEntityDescription,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import CONF_URL, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PortainerConfigEntry
-from .const import DOMAIN
+from .const import DEFAULT_NAME, DOMAIN
 from .coordinator import (
     PortainerContainerData,
     PortainerCoordinator,
@@ -41,7 +43,6 @@ from .entity import (
     PortainerCoordinatorEntity,
     PortainerEndpointEntity,
     PortainerStackEntity,
-    server_device_info,
 )
 from .util import async_add_entities_by_subentry, is_portainer_container
 
@@ -402,7 +403,14 @@ class PortainerCheckImageUpdatesButton(PortainerCoordinatorEntity, PortainerBase
         super().__init__(coordinator)
         self.entity_description = entity_description
         entry = coordinator.config_entry
-        self._attr_device_info = server_device_info(entry)
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            configuration_url=URL(entry.data[CONF_URL]),
+            manufacturer=DEFAULT_NAME,
+            model="Server",
+            name=entry.title,
+            entry_type=DeviceEntryType.SERVICE,
+        )
         self._attr_unique_id = f"{entry.entry_id}_{entity_description.key}"
 
     @override
