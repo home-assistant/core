@@ -7,8 +7,7 @@ description: >
   Reviews pull requests to `dev` when they are opened, updated or marked ready
   for review. Follows the repository's `ha-pr-reviewer` skill and posts one
   review with inline comments. Drafts, pull requests labeled
-  `pr-reviewer-muted`, pull requests above the size limit, and runs after the
-  daily AI-credit budget is used up are not reviewed.
+  `pr-reviewer-muted` and pull requests above the size limit are not reviewed.
 intent: >
   Pull requests get a first code review with inline comments soon after they
   are opened or updated, before a human reviews them.
@@ -40,7 +39,11 @@ engine:
   concurrency:
     group: "gh-aw-copilot-pr-reviewer-${{ needs.prepare.outputs.pr_number }}"
     queue: max
-max-daily-ai-credits: 40000
+# gh-aw never reuses the daily guardrail's scan for workflow_run runs, so each run
+# rescans the whole day and exhausts the GitHub API quota. Cap each run instead.
+# Restore the daily guardrail once https://github.com/github/gh-aw/issues/89502 is fixed.
+max-daily-ai-credits: -1
+max-ai-credits: 1500
 # The custom steps check out the PR head with agent configuration from dev. gh-aw's own
 # PR checkout would replace it.
 checkout:
@@ -88,7 +91,6 @@ safe-outputs:
     footer: always
   needs:
     - prepare
-  report-failure-as-issue: ["!daily_ai_credits_exceeded"]
 jobs:
   prepare:
     # Resolves the pull request from the trigger run's name (or the dispatch

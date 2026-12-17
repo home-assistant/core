@@ -12,8 +12,11 @@ from aiobambulab import (
     Extruder,
     ExtruderPosition,
     Filament,
+    NozzleModel,
     PrinterState,
     PrintState,
+    RackSlotState,
+    ToolType,
 )
 
 from homeassistant.components.sensor import (
@@ -32,7 +35,13 @@ from homeassistant.util.variance import ignore_variance
 
 from . import BambuLabConfigEntry
 from .const import DOMAIN
-from .entity import BambuLabAmsEntity, BambuLabAmsSlotEntity, BambuLabEntity
+from .entity import (
+    BambuLabAmsEntity,
+    BambuLabAmsSlotEntity,
+    BambuLabEntity,
+    BambuLabRackEntity,
+    BambuLabRackSlotEntity,
+)
 
 # The printer pushes its state, there is nothing to limit.
 PARALLEL_UPDATES = 0
@@ -45,6 +54,8 @@ PRINT_FINISH_VARIANCE = timedelta(minutes=2)
 PRINT_IN_PROGRESS = {PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSED}
 
 SLOT_EMPTY = "empty"
+RACK_SLOT_EMPTY = "empty"
+RACK_NONE_MOUNTED = "none"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -223,6 +234,11 @@ async def async_setup_entry(
                 BambuLabAmsSlotSensor(client, printer_device_id, ams, tray_id),
                 BambuLabAmsSlotRemainingSensor(client, printer_device_id, ams, tray_id),
             )
+    if rack := client.state.nozzle_rack:
+        entities.append(BambuLabRackActiveSensor(client, printer_device_id))
+        entities += (
+            BambuLabRackSlotSensor(client, printer_device_id, number) for number in rack
+        )
     async_add_entities(entities)
 
 
@@ -357,3 +373,62 @@ def _filament_attributes(filament: Filament | None) -> dict[str, Any]:
         "type": filament.type if filament else None,
         "color": f"#{filament.color}" if filament and filament.color else None,
     }
+
+
+class BambuLabRackActiveSensor(BambuLabRackEntity, SensorEntity):
+    """The hotend or the tool of the rack that is on the toolhead."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, client: BambuLabClient, printer_device_id: str) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id)
+        self._attr_unique_id = f"{self._rack_key}_active"
+        self._attr_options = [
+            *(str(number) for number in client.state.nozzle_rack),
+            RACK_NONE_MOUNTED,
+        ]
+        self._attr_translation_key = (
+            "active_tool" if self._changes_tools else "mounted_hotend"
+        )
+
+    @override
+    @property
+    def native_value(self) -> str:
+        """Return the number of the slot that the hotend or the tool belongs in."""
+        return next(
+            (
+                str(number)
+                for number, slot in self._client.state.nozzle_rack.items()
+                if slot.state is RackSlotState.MOUNTED
+            ),
+            RACK_NONE_MOUNTED,
+        )
+
+
+class BambuLabRackSlotSensor(BambuLabRackSlotEntity, SensorEntity):
+    """The hotend or the tool that belongs in a slot of the rack."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [
+        *(model.value for model in NozzleModel),
+        *(tool.value for tool in ToolType if tool is not ToolType.NOZZLE),
+        RACK_SLOT_EMPTY,
+    ]
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, number: int
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, number)
+        self._attr_unique_id = f"{self._rack_key}_slot_{number}"
+        self._attr_translation_key = "tool" if self._changes_tools else "hotend"
+        self._attr_translation_placeholders = {"number": str(number)}
+
+    @override
+    @property
+    def native_value(self) -> str | None:
+        """Return the model of the nozzle, or which other tool the slot holds."""
+        if (nozzle := self._slot.nozzle) is None:
+            return RACK_SLOT_EMPTY
+        return nozzle.model if nozzle.tool is ToolType.NOZZLE else nozzle.tool
