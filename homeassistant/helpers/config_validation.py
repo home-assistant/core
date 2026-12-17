@@ -992,7 +992,7 @@ def _deprecated_or_removed(
         """Check if key is in config and log warning or error."""
         if not isinstance(config, Mapping):
             # Raises the error a dict schema gives
-            return probatio.AtMostOne(key)(config)
+            return probatio.AtMostOne(key)(config)  # type: ignore[no-any-return]
         copied = False
         if key in config:
             if option_removed:
@@ -1051,7 +1051,7 @@ def _deprecated_or_removed(
                     config = copy.copy(config)
                 config[replacement_key] = value
 
-        return probatio.AtMostOne(*keys)(config)
+        return probatio.AtMostOne(*keys)(config)  # type: ignore[no-any-return]
 
     return validator
 
