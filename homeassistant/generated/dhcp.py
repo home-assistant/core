@@ -1204,6 +1204,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "5CC213*",
     },
     {
+        "domain": "touchline",
+        "registered_devices": True,
+    },
+    {
         "domain": "tplink",
         "registered_devices": True,
     },

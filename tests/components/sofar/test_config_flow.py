@@ -12,6 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import config_entries
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.sofar.config_flow import (
     STEP_RECONFIGURE_SERIAL,
     STEP_RECONFIGURE_TCP,
@@ -33,7 +34,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 
@@ -255,7 +256,7 @@ async def test_user_step_link_settings_conflict(
     hass: HomeAssistant, mock_setup_entry: AsyncMock
 ) -> None:
     """Test a shared-connection link-settings clash surfaces its own message."""
-    error = HomeAssistantError(
+    error = ModbusDeviceInUseError(
         "Modbus device ('192.168.1.100', 502) is already in use with different "
         "link settings"
     )
@@ -278,6 +279,22 @@ async def test_user_step_link_settings_conflict(
         result = await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_step_unrelated_error_is_not_cannot_connect(
+    hass: HomeAssistant,
+) -> None:
+    """Test only the dedicated error stands for a link-settings clash."""
+    flow_id = await _start_flow(hass, TYPE_TCP)
+
+    with (
+        patch(
+            "homeassistant.components.sofar.config_flow.async_get_temporary_unit",
+            return_value=_RaisingTemporaryUnit(HomeAssistantError("other")),
+        ),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await hass.config_entries.flow.async_configure(flow_id, MOCK_TCP_INPUT)
 
 
 async def test_user_step_already_configured(hass: HomeAssistant) -> None:
@@ -337,7 +354,10 @@ async def test_reconfigure_updates_the_entry(
 ) -> None:
     """Test reconfigure updates the entry, keeping what it detected."""
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=MOCK_SERIAL, data={**MOCK_ENTRY_DATA, **stored}
+        domain=DOMAIN,
+        minor_version=2,
+        unique_id=MOCK_SERIAL,
+        data={**MOCK_ENTRY_DATA, **stored},
     )
     entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_TCP)
@@ -361,6 +381,7 @@ async def test_reconfigure_keeps_a_fault_handled_while_probing(
     """Test a fault the entry handles during the probe stays handled."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         unique_id=MOCK_SERIAL,
         data={**MOCK_ENTRY_DATA, LAST_HANDLED_FAULT: [3, "2026-10-09T18:30:05"]},
     )
@@ -422,9 +443,10 @@ async def test_reconfigure_offers_the_current_settings(
     assert entry.data == {CONF_TYPE: TYPE_SERIAL, **new_input}
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_reconfigure_unmigrated_entry(hass: HomeAssistant) -> None:
-    """Test a disabled entry that skipped migration is treated as TCP."""
+async def test_reconfigure_disabled_unmigrated_entry_aborts(
+    hass: HomeAssistant,
+) -> None:
+    """Test reconfiguring a disabled entry that skipped migration aborts."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=MOCK_SERIAL,
@@ -433,17 +455,20 @@ async def test_reconfigure_unmigrated_entry(hass: HomeAssistant) -> None:
         disabled_by=ConfigEntryDisabler.USER,
     )
     entry.add_to_hass(hass)
-    result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_TCP)
+    result = await entry.start_reconfigure_flow(hass)
 
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_HOST)
-        == MOCK_TCP_INPUT[CONF_HOST]
-    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_disabled"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert entry.minor_version == 1
+    assert entry.data == MOCK_TCP_INPUT
 
 
 async def test_reconfigure_rejects_a_different_serial(hass: HomeAssistant) -> None:
     """Test reconfigure aborts if the inverter's serial doesn't match."""
-    entry = MockConfigEntry(domain=DOMAIN, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA)
+    entry = MockConfigEntry(
+        domain=DOMAIN, minor_version=2, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA
+    )
     entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_TCP)
 
@@ -486,7 +511,9 @@ async def test_reconfigure_errors(
     expected_placeholders: dict[str, str],
 ) -> None:
     """Test the reconfigure step reports the right error and recovers."""
-    entry = MockConfigEntry(domain=DOMAIN, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA)
+    entry = MockConfigEntry(
+        domain=DOMAIN, minor_version=2, unique_id=MOCK_SERIAL, data=MOCK_ENTRY_DATA
+    )
     entry.add_to_hass(hass)
     result = await _start_reconfigure(hass, entry, STEP_RECONFIGURE_TCP)
 

@@ -26,13 +26,7 @@ from simplipy.websocket import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_CODE,
-    CONF_CODE,
-    CONF_TOKEN,
-    CONF_USERNAME,
-    Platform,
-)
+from homeassistant.const import CONF_CODE, CONF_TOKEN, CONF_USERNAME, Platform
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -60,13 +54,10 @@ from .typing import SystemType
 
 type SimpliSafeConfigEntry = ConfigEntry[SimpliSafe]
 
-ATTR_CATEGORY = "category"
 ATTR_LAST_EVENT_CHANGED_BY = "last_event_changed_by"
 ATTR_LAST_EVENT_SENSOR_SERIAL = "last_event_sensor_serial"
 ATTR_LAST_EVENT_TYPE = "last_event_type"
 ATTR_LAST_EVENT_TYPE = "last_event_type"
-ATTR_MESSAGE = "message"
-ATTR_TIMESTAMP = "timestamp"
 
 WEBSOCKET_RECONNECT_RETRIES = 3
 WEBSOCKET_RETRY_DELAY = 5
@@ -299,10 +290,10 @@ class SimpliSafe:
             self._hass.bus.async_fire(
                 EVENT_SIMPLISAFE_NOTIFICATION,
                 event_data={
-                    ATTR_CATEGORY: notification.category,
-                    ATTR_CODE: notification.code,
-                    ATTR_MESSAGE: text,
-                    ATTR_TIMESTAMP: notification.timestamp,
+                    "category": notification.category,
+                    "code": notification.code,
+                    "message": text,
+                    "timestamp": notification.timestamp,
                 },
             )
 

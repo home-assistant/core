@@ -1,12 +1,5 @@
 """Constants for the ViCare integration."""
 
-from PyViCare.PyViCareUtils import (
-    PyViCareDeviceCommunicationError,
-    PyViCareInternalServerError,
-    PyViCareInvalidDataError,
-    PyViCareRateLimitError,
-)
-
 from homeassistant.const import Platform
 
 DOMAIN = "vicare"
@@ -41,12 +34,8 @@ CONF_CIRCUIT = "circuit"
 
 DEFAULT_CACHE_DURATION = 60
 
-VICARE_API_ERRORS = (
-    PyViCareDeviceCommunicationError,
-    PyViCareInternalServerError,
-    PyViCareInvalidDataError,
-    PyViCareRateLimitError,
-)
+HOLIDAY_PROGRAM_HOLIDAY = "holiday"
+HOLIDAY_PROGRAM_AT_HOME = "holiday_at_home"
 
 VICARE_BAR = "bar"
 VICARE_CELSIUS = "celsius"
