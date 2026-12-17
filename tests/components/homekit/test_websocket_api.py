@@ -6635,11 +6635,20 @@ async def test_take_over_starts_a_merged_bridge_again_that_was_not_removed(
     assert entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.parametrize(
+    "main_devices",
+    [
+        pytest.param([], id="moved"),
+        # Not moved, as the bridge it stays on has it already
+        pytest.param(["doorbell"], id="on_both"),
+    ],
+)
 async def test_merged_bridge_not_removed_lets_its_doorbell_go(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
+    main_devices: list[str],
 ) -> None:
     """Test a bridge merged away that was not removed no longer shares its doorbell.
 
@@ -6654,6 +6663,11 @@ async def test_merged_bridge_not_removed_lets_its_doorbell_go(
     ]
     await ws_client.command(
         type="homekit/entry/update", entry_id=second, devices=[doorbell.id]
+    )
+    await ws_client.command(
+        type="homekit/entry/update",
+        entry_id=main,
+        devices=[{"doorbell": doorbell.id}[name] for name in main_devices],
     )
     await async_reconcile(hass, freezer)
 
