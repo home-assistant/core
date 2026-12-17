@@ -1,6 +1,6 @@
 """Consts for Cast integration."""
 
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
 
 from homeassistant.util.signal_type import SignalType
 
@@ -9,6 +9,9 @@ if TYPE_CHECKING:
 
 
 DOMAIN = "cast"
+
+# Cast namespace of the Home Assistant receiver for WebRTC camera streams.
+WEBRTC_NAMESPACE: Final = "urn:x-cast:io.home-assistant.webrtc"
 
 # Stores a threading.Lock that is held by the internal pychromecast discovery.
 INTERNAL_DISCOVERY_RUNNING_KEY = "cast_discovery_running"

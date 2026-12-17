@@ -1,8 +1,9 @@
 """Provide functionality to interact with Cast devices on the network."""
 
+import asyncio
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 import json
 import logging
@@ -29,6 +30,11 @@ from pychromecast.socket_client import (
 import yarl
 
 from homeassistant.components import media_source, zeroconf
+from homeassistant.components.camera import (
+    DOMAIN as CAMERA_DOMAIN,
+    StreamType,
+    get_camera_from_entity_id,
+)
 from homeassistant.components.media_player import (
     BrowseError,
     BrowseMedia,
@@ -47,7 +53,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_UPNP, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -72,6 +78,7 @@ from .helpers import (
     PlaylistSupported,
     parse_playlist,
 )
+from .webrtc import CastWebRTCController
 
 if TYPE_CHECKING:
     from . import CastConfigEntry, CastProtocol
@@ -79,6 +86,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 APP_IDS_UNRELIABLE_MEDIA_INFO = ("Netflix",)
+
+# After a failed WebRTC attempt, camera media sources play over HLS for this long.
+WEBRTC_RETRY_AFTER = timedelta(minutes=10)
 
 CAST_SPLASH = "https://www.home-assistant.io/images/cast/splash.png"
 
@@ -328,6 +338,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         self.mz_media_status_received: dict[str, datetime] = {}
         self._attr_available = False
         self._hass_cast_controller: HomeAssistantController | None = None
+        self._webrtc_controller: CastWebRTCController | None = None
+        self._webrtc_lock = asyncio.Lock()
+        self._webrtc_failed_at: datetime | None = None
 
         self._cast_view_remove_handler: CALLBACK_TYPE | None = None
         self._attr_unique_id = str(cast_info.uuid)
@@ -610,6 +623,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
     @override
     def media_stop(self) -> None:
         """Send stop command."""
+        if self._webrtc_streaming:
+            self._get_chromecast().quit_app()
+            return
         media_controller = self._media_controller()
         media_controller.stop()
 
@@ -726,6 +742,8 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         chromecast = self._get_chromecast()
         # Handle media_source
         if media_source.is_media_source_id(media_id):
+            if await self._async_try_show_camera(media_id):
+                return
             sourced_media = await media_source.async_resolve_media(
                 self.hass, media_id, self.entity_id
             )
@@ -881,7 +899,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             # The display interface for the device has been turned off or switched away
             return MediaPlayerState.OFF
 
-        if self.app_id == CAST_APP_ID_HOMEASSISTANT_LOVELACE:
+        if self.app_id == CAST_APP_ID_HOMEASSISTANT_LOVELACE or self._webrtc_streaming:
             # The lovelace app loops media to prevent timing out, don't show that
             return MediaPlayerState.PLAYING
 
@@ -1064,6 +1082,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             if media_status.supports_seek:
                 support |= MediaPlayerEntityFeature.SEEK
 
+        if self._webrtc_streaming:
+            support |= MediaPlayerEntityFeature.STOP
+
         if "media_source" in self.hass.config.components:
             support |= MediaPlayerEntityFeature.BROWSE_MEDIA
 
@@ -1095,6 +1116,88 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         if self.app_id == CAST_APP_ID_HOMEASSISTANT_LOVELACE:
             return None
         return self._media_status()[1]
+
+    @property
+    def _webrtc_streaming(self) -> bool:
+        """Return if the Home Assistant receiver is showing a camera."""
+        return (
+            self._webrtc_controller is not None and self._webrtc_controller.is_streaming
+        )
+
+    async def async_show_camera(self, camera_entity_id: str) -> None:
+        """Stream a camera over WebRTC with the Home Assistant Cast receiver."""
+        camera = get_camera_from_entity_id(self.hass, camera_entity_id)
+        if (
+            self._get_chromecast().cast_type != pychromecast.const.CAST_TYPE_CHROMECAST
+            or StreamType.WEB_RTC
+            not in camera.camera_capabilities.frontend_stream_types
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="webrtc_not_supported",
+                translation_placeholders={"camera": camera_entity_id},
+            )
+        controller = CastWebRTCController(self.hass, camera, self.async_write_ha_state)
+        try:
+            # Replacing the controller is quick. Waiting for the stream is not,
+            # and must not hold up the next camera.
+            async with self._webrtc_lock:
+                previous, self._webrtc_controller = self._webrtc_controller, controller
+                await self.hass.async_add_executor_job(
+                    self._start_webrtc, previous, controller
+                )
+            await controller.async_wait_playing()
+        except (HomeAssistantError, asyncio.CancelledError) as err:
+            # A newer camera has already unregistered this controller.
+            if self._webrtc_controller is controller:
+                self._webrtc_controller = None
+                await self.hass.async_add_executor_job(self._stop_webrtc, controller)
+            if isinstance(err, HomeAssistantError):
+                self._webrtc_failed_at = dt_util.utcnow()
+            raise
+        self._webrtc_failed_at = None
+
+    async def _async_try_show_camera(self, media_id: str) -> bool:
+        """Stream a camera media source over WebRTC.
+
+        Return False when it can't, so the caller plays the HLS stream instead.
+        """
+        item = media_source.MediaSourceItem.from_uri(
+            self.hass, media_id, self.entity_id
+        )
+        if item.domain != CAMERA_DOMAIN or (
+            self._webrtc_failed_at
+            and dt_util.utcnow() - self._webrtc_failed_at < WEBRTC_RETRY_AFTER
+        ):
+            return False
+        try:
+            await self.async_show_camera(item.identifier)
+        except HomeAssistantError as err:
+            _LOGGER.debug("[%s] Using HLS for %s: %s", self.entity_id, media_id, err)
+            return False
+        return True
+
+    @api_error
+    def _start_webrtc(
+        self,
+        previous: CastWebRTCController | None,
+        controller: CastWebRTCController,
+    ) -> None:
+        """Replace the WebRTC controller and start its stream."""
+        chromecast = self._get_chromecast()
+        if previous is not None:
+            chromecast.unregister_handler(previous)
+        chromecast.register_handler(controller)
+        if controller.is_active:
+            # The receiver is already running, for example after another camera.
+            self.hass.loop.call_soon_threadsafe(controller.async_start)
+        else:
+            # The controller starts the stream when the receiver is up.
+            controller.launch()
+
+    def _stop_webrtc(self, controller: CastWebRTCController) -> None:
+        if (chromecast := self._chromecast) is not None:
+            chromecast.unregister_handler(controller)
 
     def _handle_signal_show_view(
         self,

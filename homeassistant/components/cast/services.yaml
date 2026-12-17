@@ -15,3 +15,15 @@ show_lovelace_view:
       example: downstairs
       selector:
         text:
+
+show_camera:
+  target:
+    entity:
+      integration: cast
+      domain: media_player
+  fields:
+    camera_entity_id:
+      required: true
+      selector:
+        entity:
+          domain: camera

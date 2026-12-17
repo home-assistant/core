@@ -24,6 +24,15 @@
     },
     "not_loaded": {
       "message": "Google Cast is not loaded."
+    },
+    "webrtc_failed": {
+      "message": "The Google Cast device could not show the camera stream."
+    },
+    "webrtc_not_supported": {
+      "message": "{camera} can't be streamed over WebRTC to this Google Cast device."
+    },
+    "webrtc_timeout": {
+      "message": "The Google Cast device did not show the camera stream in time."
     }
   },
   "options": {
@@ -53,6 +62,16 @@
     }
   },
   "services": {
+    "show_camera": {
+      "description": "Streams a camera to a Google Cast device over WebRTC. It needs a TV or Chromecast and a camera that supports WebRTC.",
+      "fields": {
+        "camera_entity_id": {
+          "description": "Camera to stream.",
+          "name": "Camera"
+        }
+      },
+      "name": "Show camera via Google Cast"
+    },
     "show_lovelace_view": {
       "description": "Shows a dashboard view on a Google Cast device.",
       "fields": {

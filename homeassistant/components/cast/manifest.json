@@ -2,6 +2,7 @@
   "domain": "cast",
   "name": "Google Cast",
   "after_dependencies": [
+    "camera",
     "cloud",
     "http",
     "media_source",
