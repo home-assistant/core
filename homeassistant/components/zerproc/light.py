@@ -1,5 +1,4 @@
 """Zerproc light platform."""
-# pylint: disable=home-assistant-use-runtime-data  # Uses legacy hass.data[DOMAIN] pattern
 
 from datetime import timedelta
 import logging
@@ -8,7 +7,6 @@ from typing import Any, override
 import pyzerproc
 
 from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -16,27 +14,26 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import color as color_util
 
-from .const import DATA_ADDRESSES, DATA_DISCOVERY_SUBSCRIPTION, DOMAIN
+from . import ZerprocConfigEntry
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 DISCOVERY_INTERVAL = timedelta(seconds=60)
 
 
-async def discover_entities(hass: HomeAssistant) -> list[ZerprocLight]:
+async def discover_entities(discovered_addresses: set[str]) -> list[ZerprocLight]:
     """Attempt to discover new lights."""
     lights = await pyzerproc.discover()
 
     # Filter out already discovered lights
     new_lights = [
-        light
-        for light in lights
-        if light.address not in hass.data[DOMAIN][DATA_ADDRESSES]
+        light for light in lights if light.address not in discovered_addresses
     ]
 
     entities = []
     for light in new_lights:
-        hass.data[DOMAIN][DATA_ADDRESSES].add(light.address)
+        discovered_addresses.add(light.address)
         entities.append(ZerprocLight(light))
 
     return entities
@@ -44,17 +41,18 @@ async def discover_entities(hass: HomeAssistant) -> list[ZerprocLight]:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: ZerprocConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Zerproc light devices."""
+    discovered_addresses = config_entry.runtime_data
     warned = False
 
     async def discover(*args):
         """Wrap discovery to include params."""
         nonlocal warned
         try:
-            entities = await discover_entities(hass)
+            entities = await discover_entities(discovered_addresses)
             async_add_entities(entities, update_before_add=True)
             warned = False
         except pyzerproc.ZerprocException:
@@ -66,8 +64,8 @@ async def async_setup_entry(
     hass.async_create_task(discover())
 
     # Perform recurring discovery of new devices
-    hass.data[DOMAIN][DATA_DISCOVERY_SUBSCRIPTION] = async_track_time_interval(
-        hass, discover, DISCOVERY_INTERVAL
+    config_entry.async_on_unload(
+        async_track_time_interval(hass, discover, DISCOVERY_INTERVAL)
     )
 
 
