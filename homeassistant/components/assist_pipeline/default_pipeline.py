@@ -611,11 +611,9 @@ class _DefaultPipelineProcessor:
         """Return if the run can ask for the command after a pause.
 
         The sound that asks is sent as the run's reply, which needs
-        text-to-speech; and the satellite must want to be asked.
+        text-to-speech.
         """
-        return self.host.audio_settings.is_pause_prompt_enabled and (
-            self.tts_stream is not None
-        )
+        return self.tts_stream is not None
 
     async def _async_ask_for_command(self, conversation_id: str) -> None:
         """Say the assistant is listening, and listen again for the command.

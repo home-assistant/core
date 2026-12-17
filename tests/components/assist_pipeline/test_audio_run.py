@@ -93,7 +93,6 @@ async def _async_run_pipeline(
     pipeline_id: str | None = None,
     end_stage: assist_pipeline.PipelineStage = assist_pipeline.PipelineStage.STT,
     events: list[PipelineEvent] | None = None,
-    is_pause_prompt_enabled: bool = True,
 ) -> list[PipelineEvent]:
     """Run a pipeline with ``client`` answering voice_support's one call."""
     if events is None:
@@ -125,10 +124,7 @@ async def _async_run_pipeline(
             stt_stream=audio_stream,
             wake_word_phrase=wake_word_phrase,
             wake_word_audio_ms=wake_word_audio_ms,
-            audio_settings=assist_pipeline.AudioSettings(
-                is_vad_enabled=is_vad_enabled,
-                is_pause_prompt_enabled=is_pause_prompt_enabled,
-            ),
+            audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=is_vad_enabled),
             start_stage=assist_pipeline.PipelineStage.STT,
             end_stage=end_stage,
             pipeline_id=pipeline_id,
@@ -442,20 +438,14 @@ async def test_a_pause_after_the_wake_word_asks_for_the_command(
 
 @pytest.mark.usefixtures("init_components")
 @pytest.mark.parametrize(
-    ("end_stage", "is_pause_prompt_enabled"),
-    [
-        # No text-to-speech to send the sound with
-        (assist_pipeline.PipelineStage.STT, True),
-        (assist_pipeline.PipelineStage.INTENT, True),
-        # The satellite does not want to be asked
-        (assist_pipeline.PipelineStage.TTS, False),
-    ],
+    "end_stage",
+    # No text-to-speech to send the sound with
+    [assist_pipeline.PipelineStage.STT, assist_pipeline.PipelineStage.INTENT],
 )
 async def test_a_run_that_cannot_ask_listens_through_the_pause(
     hass: HomeAssistant,
     mock_stt_provider_entity: MockSTTProviderEntity,
     end_stage: assist_pipeline.PipelineStage,
-    is_pause_prompt_enabled: bool,
 ) -> None:
     """Test a run that cannot ask for the command waits for it."""
     events = await _async_run_pipeline(
@@ -464,7 +454,6 @@ async def test_a_run_that_cannot_ask_listens_through_the_pause(
         is_vad_enabled=True,
         client=MockClient(PAUSE_ANSWERS),
         end_stage=end_stage,
-        is_pause_prompt_enabled=is_pause_prompt_enabled,
     )
 
     types = [event.type for event in events]
