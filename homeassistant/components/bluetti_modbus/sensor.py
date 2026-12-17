@@ -552,7 +552,10 @@ class BluettiModbusPackSensor(BluettiModbusEntity, SensorEntity):
         self.entity_description = description
         pack_serial = str(values["b_serial"])
         self._pack_serial = pack_serial
-        self._attr_unique_id = f"{pack_serial}_{description.key}"
+        # A pack moved to another power station gets entities of its own there.
+        self._attr_unique_id = (
+            f"{entry.runtime_data.serial}_{pack_serial}_{description.key}"
+        )
         if registered:
             # Leaves the device's name, and the number in it, as they are.
             self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, pack_serial)})

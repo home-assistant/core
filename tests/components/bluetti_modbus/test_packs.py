@@ -1,5 +1,7 @@
 """Tests for the BLUETTI Modbus expansion packs."""
 
+from unittest.mock import patch
+
 from bluetti_modbus_lib import AGGREGATE_SLAVE_ID
 from freezegun.api import FrozenDateTimeFactory
 from modbus_connection import (
@@ -27,7 +29,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import SERIAL
+from .conftest import SERIAL, SERIAL_ADDRESS, UNIT_ID, bluetti_data, seed_unit
 
 # The three-pack Balco 260 of bluetti-community/bluetti-modbus#55: the built-in
 # pack and three BC260 packs, the one at unit 41 not reporting.
@@ -255,6 +257,60 @@ async def test_packs_that_swap_slots_keep_their_readings(
         device = device_registry.async_get(entity.device_id)
         assert device is not None
         assert device.name == name
+
+
+@pytest.mark.usefixtures("three_packs")
+async def test_pack_moved_to_another_power_station(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A pack moved between two loaded entries gets its entities on the new one."""
+    await setup_integration(hass, mock_config_entry)
+
+    other_connection = MockModbusConnection()
+    other_unit = other_connection.for_unit(UNIT_ID)
+    seed_unit(other_unit)
+    other_unit.holding[SERIAL_ADDRESS] = 5678
+    other_connection.for_unit(AGGREGATE_SLAVE_ID).holding[PACK_COUNT_ADDRESS] = 2
+    registers = await async_load_json_object_fixture(
+        hass, "balco260_expansion_packs_registers.json", DOMAIN
+    )
+    other_connection.for_unit(41).load_raw(registers["43"])
+    # The first power station keeps the packs at units 41 and 42.
+    mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID).holding[PACK_COUNT_ADDRESS] = 3
+    await _tick(hass, freezer)
+
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="5678", title="Second Balco 260", data=bluetti_data()
+    )
+    with patch(
+        "homeassistant.components.bluetti_modbus.async_get_unit",
+        side_effect=lambda hass, entry, params, unit_id: other_connection.for_unit(
+            unit_id
+        ),
+    ):
+        await setup_integration(hass, other_entry)
+
+    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    moved_soc_entity = f"{PACK_1_SOC_ENTITY}_2"
+    state = hass.states.get(moved_soc_entity)
+    assert state is not None
+    assert state.state == "79"
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "4301"), other_entry.entry_id
+    )
+    assert device is not None
+    entity = entity_registry.async_get(moved_soc_entity)
+    assert entity is not None
+    assert entity.device_id == device.id
+    assert entity.unique_id == "5678_4301_b_soc"
 
 
 @pytest.mark.parametrize("count", [1, 0])
