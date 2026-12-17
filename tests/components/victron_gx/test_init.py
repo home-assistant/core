@@ -1,5 +1,6 @@
 """Test the victron_gx init."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -34,6 +35,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import (
     device_registry as dr,
+    entity_platform,
     entity_registry as er,
     issue_registry as ir,
 )
@@ -326,6 +328,36 @@ async def test_setup_entry_start_failure_unloads_platforms_and_callbacks(
     assert mock_config_entry.state is expected_state
     assert mock_config_entry.runtime_data.new_metric_callbacks == {}
     mock_victron_hub_library.return_value.check_firmware_update.assert_not_called()
+
+
+async def test_setup_cancelled_during_connect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_victron_hub_library: MagicMock,
+) -> None:
+    """Test cancellation cleans up forwarded platforms before a retry."""
+    connecting = asyncio.Event()
+
+    async def connect() -> None:
+        connecting.set()
+        await asyncio.Event().wait()
+
+    mock_config_entry.add_to_hass(hass)
+    mock_victron_hub_library.return_value.connect.side_effect = connect
+    setup = hass.async_create_task(
+        hass.config_entries.async_setup(mock_config_entry.entry_id)
+    )
+    await connecting.wait()
+    setup.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await setup
+
+    assert not entity_platform.async_get_platforms(hass, DOMAIN)
+    assert not mock_config_entry.runtime_data.new_metric_callbacks
+
+    mock_victron_hub_library.return_value.connect.side_effect = None
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    assert MetricKind.SENSOR in mock_config_entry.runtime_data.new_metric_callbacks
 
 
 async def test_hub_start_connection_error(
