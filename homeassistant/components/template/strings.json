@@ -1416,7 +1416,7 @@
             "name": "[%key:component::template::common::additional_options%]"
           }
         },
-        "title": "Template update"
+        "title": "[%key:component::template::config::step::update::title%]"
       },
       "vacuum": {
         "data": {
@@ -1497,7 +1497,7 @@
             },
             "data_description": {
               "availability": "[%key:component::template::common::availability_description%]",
-              "away_mode": "Defines a template for the away mode state.",
+              "away_mode": "[%key:component::template::config::step::water_heater::sections::additional_options::data_description::away_mode%]",
               "turn_away_mode_off": "[%key:component::template::config::step::water_heater::sections::additional_options::data_description::turn_away_mode_off%]",
               "turn_away_mode_on": "[%key:component::template::config::step::water_heater::sections::additional_options::data_description::turn_away_mode_on%]"
             },

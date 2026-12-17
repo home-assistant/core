@@ -42,7 +42,7 @@ from homeassistant.components.zwave_js.helpers import (
     get_device_id_ext,
     get_endpoint_device_id,
 )
-from homeassistant.components.zwave_js.sensor import ZWaveNumericSensor
+from homeassistant.components.zwave_js.sensor import NewZWaveNumericSensor
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
@@ -2635,7 +2635,7 @@ async def test_child_device_entity_metadata_rediscovery(
     # should_rediscover_on_metadata_update normally returns False; patch it to True so
     # the rediscovery path is exercised without a real qualifying metadata change.
     with patch.object(
-        ZWaveNumericSensor, "should_rediscover_on_metadata_update", return_value=True
+        NewZWaveNumericSensor, "should_rediscover_on_metadata_update", return_value=True
     ):
         node.receive_event(
             Event(

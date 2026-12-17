@@ -385,3 +385,48 @@ async def test_get_forecasts_radar_converts_every_rate(
         return_response=True,
     )
     assert response == snapshot
+
+
+@pytest.mark.usefixtures("mock_get_forecasts_coord")
+@pytest.mark.parametrize("forecast_fixture", ["forecast_after_midnight.json"])
+@pytest.mark.freeze_time("2024-05-31T00:10:00+02:00")
+async def test_daily_forecast_returns_unique_days(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that daily forecast does have duplicated days."""
+    # Test case for https://github.com/jdejaegh/irm-kmi-ha/issues/113
+    await setup_integration(hass, mock_config_entry)
+
+    daily = await _get_forecast(hass, "daily")
+    days = [f["datetime"] for f in daily]
+
+    for day in days:
+        assert days.count(day) == 1
+
+
+@pytest.mark.usefixtures("mock_get_forecasts_coord")
+@pytest.mark.parametrize(
+    ("forecast_fixture", "nb_days"),
+    [
+        pytest.param(
+            "forecast.json",
+            8,
+            marks=pytest.mark.freeze_time("2023-12-26T18:30:00+01:00"),
+        ),
+        pytest.param(
+            "forecast_after_midnight.json",
+            7,
+            marks=pytest.mark.freeze_time("2024-05-31T00:10:00+02:00"),
+        ),
+    ],
+)
+async def test_daily_forecast_returns_all_days(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, nb_days
+) -> None:
+    """Test that daily forecast returns all the days contained in the data."""
+    await setup_integration(hass, mock_config_entry)
+
+    daily = await _get_forecast(hass, "daily")
+
+    assert len(daily) == nb_days

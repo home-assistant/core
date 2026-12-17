@@ -885,7 +885,7 @@ async def test_device_state_class(hass: HomeAssistant) -> None:
                 CONF_UNIT_OF_MEASUREMENT: "MiB",
             },
         },
-        version=2,
+        version=3,
     )
     entry.add_to_hass(hass)
 
