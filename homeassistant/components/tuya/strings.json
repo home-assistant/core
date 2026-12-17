@@ -908,7 +908,7 @@
           "not_plugged_in": "Unplugged",
           "plugged_in_charging": "[%key:common::state::charging%]",
           "plugged_in_demand": "Plugged in, requesting charge",
-          "plugged_in_discharging": "Discharging",
+          "plugged_in_discharging": "[%key:common::state::discharging%]",
           "plugged_in_no_demand": "Plugged in, no charging demand",
           "session_ending": "Ending session"
         }
@@ -1231,18 +1231,6 @@
       "uv_runtime": {
         "name": "UV runtime"
       },
-      "vehicle_connection": {
-        "name": "Vehicle connection",
-        "state": {
-          "controlpi_12v": "Unplugged",
-          "controlpi_12v_pwm": "Unplugged (PWM)",
-          "controlpi_6v": "Ready",
-          "controlpi_6v_pwm": "Ready (PWM)",
-          "controlpi_9v": "Plugged in",
-          "controlpi_9v_pwm": "Plugged in (PWM)",
-          "controlpi_error": "Connection error"
-        }
-      },
       "voc": {
         "name": "[%key:component::sensor::entity_component::volatile_organic_compounds::name%]"
       },
@@ -1299,9 +1287,6 @@
       },
       "battery_lock": {
         "name": "Battery lock"
-      },
-      "charging_request": {
-        "name": "Charging request"
       },
       "child_lock": {
         "name": "Child lock"

@@ -651,7 +651,6 @@ class DPCode(StrEnum):
     CH4_SENSOR_STATE = "ch4_sensor_state"
     CH4_SENSOR_VALUE = "ch4_sensor_value"
     CHARGE_CUR_SET = "charge_cur_set"
-    CHARGE_DISCHARGE = "charge_discharge"
     CHARGE_ENERGY_ONCE = "charge_energy_once"
     CHARGE_POWER = "charge_power"
     CHARGE_STATE = "charge_state"
@@ -674,7 +673,6 @@ class DPCode(StrEnum):
     COLOUR_DATA_V2 = "colour_data_v2"  # Colored light mode
     COMPRESSOR_STRENGTH = "compressor_strength"
     CONCENTRATION_SET = "concentration_set"  # Concentration setting
-    CONNECTION_STATE = "connection_state"
     CONTROL = "control"
     CONTROL_2 = "control_2"
     CONTROL_3 = "control_3"

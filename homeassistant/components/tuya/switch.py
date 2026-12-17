@@ -1,17 +1,13 @@
 """Support for Tuya switches."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
-from tuya_device_handlers.const import DPType
 from tuya_device_handlers.definition.switch import (
     SwitchDefinition,
     get_default_definition,
 )
 from tuya_device_handlers.device import TuyaDevice
-from tuya_device_handlers.device_wrapper.binary_sensor import DPCodeInSetWrapper
-from tuya_device_handlers.device_wrapper.common import DPCodeEnumWrapper
 from tuya_sharing import Manager
 
 from homeassistant.components.switch import (
@@ -66,11 +62,6 @@ def _channel_switches(
 class TuyaSwitchEntityDescription(TuyaEntityDescription, SwitchEntityDescription):
     """Describes a Tuya switch entity."""
 
-    definition_fn: Callable[[TuyaDevice, str], SwitchDefinition | None] = (
-        get_default_definition
-    )
-    available_fn: Callable[[TuyaDevice], bool] | None = None
-
 
 @dataclass(frozen=True, kw_only=True)
 class TuyaDeprecatedSwitchEntityDescription(TuyaSwitchEntityDescription):
@@ -78,43 +69,6 @@ class TuyaDeprecatedSwitchEntityDescription(TuyaSwitchEntityDescription):
 
     deprecated: str
     breaks_in_ha_version: str
-
-
-class _ChargingRequestWrapper(DPCodeInSetWrapper):
-    """Expose only the charge and disable commands of the shared enum."""
-
-    def __init__(self, command: DPCodeEnumWrapper[str]) -> None:
-        """Leave discharge and unrecognized states outside the on/off mapping."""
-        super().__init__(command.dpcode, {"charge"}, {"disabled"})
-        self._command = command
-
-    @override
-    def get_update_commands(
-        self, device: TuyaDevice, value: bool
-    ) -> list[dict[str, Any]]:
-        """Request or stop charging."""
-        return self._command.get_update_commands(
-            device, "charge" if value else "disabled"
-        )
-
-
-def _charging_request_definition(
-    device: TuyaDevice, dpcode: str
-) -> SwitchDefinition | None:
-    """Require enum support in both directions before exposing charging controls."""
-    command = device.function.get(dpcode)
-    report = device.status_range.get(dpcode)
-    if (
-        command is None
-        or report is None
-        or DPType.try_parse(command.type) is not DPType.ENUM
-        or DPType.try_parse(report.type) is not DPType.ENUM
-    ):
-        return None
-    wrapper = DPCodeEnumWrapper.find_dpcode(device, dpcode, prefer_function=True)
-    if not wrapper or not {"charge", "disabled"}.issubset(wrapper.options):
-        return None
-    return SwitchDefinition(switch_wrapper=_ChargingRequestWrapper(wrapper))
 
 
 SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
@@ -700,14 +654,6 @@ SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
     ),
     DeviceCategory.QCCDZ: (
         TuyaSwitchEntityDescription(
-            key=DPCode.CHARGE_DISCHARGE,
-            translation_key="charging_request",
-            definition_fn=_charging_request_definition,
-            available_fn=lambda device: (
-                device.status.get(DPCode.CHARGE_DISCHARGE) != "discharge"
-            ),
-        ),
-        TuyaSwitchEntityDescription(
             key=DPCode.SWITCH,
             translation_key="switch",
         ),
@@ -1062,9 +1008,7 @@ async def async_setup_entry(
                         ),
                     )
                     for description in descriptions
-                    if (
-                        definition := description.definition_fn(device, description.key)
-                    )
+                    if (definition := get_default_definition(device, description.key))
                     and _check_deprecation(hass, device, description, entity_registry)
                 )
 
@@ -1123,8 +1067,6 @@ def _check_deprecation(
 class TuyaSwitchEntity(TuyaEntity, SwitchEntity):
     """Tuya Switch Device."""
 
-    entity_description: TuyaSwitchEntityDescription
-
     def __init__(
         self,
         device: TuyaDevice,
@@ -1137,13 +1079,6 @@ class TuyaSwitchEntity(TuyaEntity, SwitchEntity):
         """Init TuyaHaSwitch."""
         super().__init__(device, device_manager, description, device_info=device_info)
         self._dpcode_wrapper = definition.switch_wrapper
-
-    @property
-    @override
-    def available(self) -> bool:
-        """Return whether the switch can be operated."""
-        available_fn = self.entity_description.available_fn
-        return super().available and (available_fn is None or available_fn(self.device))
 
     @property
     @override

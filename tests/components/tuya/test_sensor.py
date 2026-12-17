@@ -12,7 +12,7 @@ from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.components.tuya.const import DOMAIN
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, json
 from homeassistant.util import json as json_util
@@ -507,36 +507,25 @@ async def test_charger_state_updates(
     mock_device: CustomerDevice,
     notification_helper: TuyaNotificationHelper,
 ) -> None:
-    """Keep reported charging state separate from requests."""
+    """Test charging state and power updates and availability."""
     await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-    prefix = "sensor.dian_jie_ce_shi_ban_"
-    assert hass.states.is_state(prefix + "charging_state", "plugged_in_charging")
+    state_id = "sensor.dian_jie_ce_shi_ban_charging_state"
+    power_id = "sensor.dian_jie_ce_shi_ban_power"
+
     await notification_helper.async_send_device_update(
-        mock_device, {"charge_discharge": "disabled"}
+        mock_device, {"evse_state": "plugged_in_no_demand", "charge_power": 0}
     )
-    assert hass.states.is_state(prefix + "charging_state", "plugged_in_charging")
-    assert hass.states.is_state(prefix + "power", "3.0")
+    assert hass.states.is_state(state_id, "plugged_in_no_demand")
+    assert hass.states.is_state(power_id, "0.0")
+
     await notification_helper.async_send_device_update(
-        mock_device,
-        {
-            "cur_voltage": 230,
-            "cur_current": 0,
-            "charge_power": 0,
-            "connection_state": "controlpi_9v",
-            "evse_state": "plugged_in_no_demand",
-        },
+        mock_device, {"evse_state": "plugged_in_discharging"}
     )
-    assert hass.states.is_state(prefix + "power", "0.0")
-    assert hass.states.is_state(prefix + "voltage", "230.0")
-    assert hass.states.is_state(prefix + "current", "0.0")
-    assert hass.states.is_state(prefix + "charging_state", "plugged_in_no_demand")
-    assert hass.states.is_state(prefix + "vehicle_connection", "controlpi_9v")
-    await notification_helper.async_send_device_update(
-        mock_device, {"evse_state": "fault", "connection_state": "controlpi_error"}
-    )
-    assert hass.states.is_state(prefix + "charging_state", "fault")
-    assert hass.states.is_state(prefix + "vehicle_connection", "controlpi_error")
+    assert hass.states.is_state(state_id, "plugged_in_discharging")
+
     await notification_helper.async_mock_offline(mock_device)
-    assert hass.states.is_state(prefix + "charging_state", "unavailable")
+    assert hass.states.is_state(state_id, STATE_UNAVAILABLE)
+    assert hass.states.is_state(power_id, STATE_UNAVAILABLE)
     await notification_helper.async_mock_online(mock_device)
-    assert hass.states.is_state(prefix + "charging_state", "fault")
+    assert hass.states.is_state(state_id, "plugged_in_discharging")
+    assert hass.states.is_state(power_id, "0.0")

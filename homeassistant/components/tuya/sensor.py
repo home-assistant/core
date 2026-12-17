@@ -1224,11 +1224,6 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
     ),
     DeviceCategory.QCCDZ: (
         TuyaSensorEntityDescription(
-            key=DPCode.CONNECTION_STATE,
-            wrapper_class=(DPCodeEnumWrapper,),
-            translation_key="vehicle_connection",
-        ),
-        TuyaSensorEntityDescription(
             key=DPCode.EVSE_STATE,
             wrapper_class=(DPCodeEnumWrapper,),
             translation_key="ev_charging_state",
