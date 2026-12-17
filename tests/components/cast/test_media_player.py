@@ -12,6 +12,7 @@ from uuid import UUID
 
 import attr
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pychromecast
 from pychromecast.const import CAST_TYPE_AUDIO, CAST_TYPE_CHROMECAST, CAST_TYPE_GROUP
 from pychromecast.error import PyChromecastError
@@ -2522,10 +2523,12 @@ def _webrtc_controller(
     *,
     active: bool = False,
     streaming: bool = False,
+    device_failed: bool = False,
 ) -> MagicMock:
     controller = MagicMock()
     controller.is_active = active
     controller.is_streaming = streaming
+    controller.device_failed = device_failed
     controller.async_wait_playing = AsyncMock(side_effect=wait_error)
     return controller
 
@@ -2553,7 +2556,7 @@ async def test_show_camera(hass: HomeAssistant) -> None:
         await hass.services.async_call("cast", "show_camera", data, blocking=True)
         get_camera.assert_called_once_with(hass, "camera.front_door")
         chromecast.register_handler.assert_called_once_with(first)
-        first.launch.assert_called_once_with()
+        first.launch.assert_called_once_with(callback_function=first.launched)
         first.async_start.assert_not_called()
 
         # The receiver is running: the new camera replaces the old one.
@@ -2598,6 +2601,22 @@ async def test_show_camera_not_supported(
     chromecast.register_handler.assert_not_called()
 
 
+async def test_show_camera_requires_a_camera(hass: HomeAssistant) -> None:
+    """Test only a camera entity can be shown."""
+    await _async_setup_camera_cast(hass)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            "cast",
+            "show_camera",
+            {
+                "entity_id": "media_player.speaker",
+                "camera_entity_id": "light.kitchen",
+            },
+            blocking=True,
+        )
+
+
 async def test_play_media_camera_webrtc(
     hass: HomeAssistant, quick_play_mock: MagicMock
 ) -> None:
@@ -2629,7 +2648,7 @@ async def test_play_media_camera_webrtc(
             blocking=True,
         )
 
-    controller.launch.assert_called_once_with()
+    controller.launch.assert_called_once_with(callback_function=controller.launched)
     resolve_media.assert_not_called()
     quick_play_mock.assert_not_called()
 
@@ -2646,7 +2665,7 @@ async def test_show_camera_failed_after_replaced(hass: HomeAssistant) -> None:
 
     first = _webrtc_controller()
     first.async_wait_playing.side_effect = first_wait
-    first.launch.side_effect = launched.set
+    first.launch.side_effect = lambda **_: launched.set()
     second = _webrtc_controller()
     data = {
         "entity_id": "media_player.speaker",
@@ -2695,7 +2714,7 @@ async def test_play_media_camera_replaced_while_starting(
 
     first = _webrtc_controller()
     first.async_wait_playing.side_effect = first_wait
-    first.launch.side_effect = launched.set
+    first.launch.side_effect = lambda **_: launched.set()
     second = _webrtc_controller()
     data = {
         TargetKey.ENTITY_ID: "media_player.speaker",
@@ -2818,7 +2837,7 @@ async def test_show_camera_cancelled(
         await _async_play_camera_media(hass)
 
     chromecast.unregister_handler.assert_called_once_with(controller)
-    next_cast.launch.assert_called_once_with()
+    next_cast.launch.assert_called_once_with(callback_function=next_cast.launched)
     quick_play_mock.assert_not_called()
 
 
@@ -2840,7 +2859,7 @@ async def test_play_media_camera_retry_after_failure(
 ) -> None:
     """Test WebRTC is skipped for a while after it failed on a device."""
     await _async_setup_camera_cast(hass)
-    failing = _webrtc_controller(HomeAssistantError("no UDP"))
+    failing = _webrtc_controller(HomeAssistantError("no UDP"), device_failed=True)
     working = _webrtc_controller()
 
     with (
@@ -2868,7 +2887,7 @@ async def test_play_media_camera_retry_after_failure(
         await _async_play_camera_media(hass)
 
     assert controller_class.call_count == 2
-    working.launch.assert_called_once_with()
+    working.launch.assert_called_once_with(callback_function=working.launched)
     assert quick_play_mock.call_count == 2
 
 
@@ -2877,7 +2896,7 @@ async def test_show_camera_success_ends_hls_only_period(
 ) -> None:
     """Test a camera that streams over WebRTC lifts the HLS-only period."""
     await _async_setup_camera_cast(hass)
-    failing = _webrtc_controller(HomeAssistantError("no UDP"))
+    failing = _webrtc_controller(HomeAssistantError("no UDP"), device_failed=True)
     working = _webrtc_controller()
     next_cast = _webrtc_controller()
 
@@ -2910,7 +2929,7 @@ async def test_show_camera_success_ends_hls_only_period(
         await _async_play_camera_media(hass)
 
     assert controller_class.call_count == 3
-    next_cast.launch.assert_called_once_with()
+    next_cast.launch.assert_called_once_with(callback_function=next_cast.launched)
     assert quick_play_mock.call_count == 1
 
 
@@ -3077,17 +3096,33 @@ async def test_show_camera_launch_fails(hass: HomeAssistant) -> None:
     controller.async_wait_playing.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("stream_types", "wait_error", "registrations"),
+    [
+        pytest.param({StreamType.HLS}, None, 0, id="camera_without_webrtc"),
+        pytest.param(
+            {StreamType.WEB_RTC},
+            HomeAssistantError("receiver too old"),
+            1,
+            id="webrtc_failed",
+        ),
+    ],
+)
 async def test_play_media_camera_hls(
-    hass: HomeAssistant, quick_play_mock: MagicMock
+    hass: HomeAssistant,
+    quick_play_mock: MagicMock,
+    stream_types: set[StreamType],
+    wait_error: Exception | None,
+    registrations: int,
 ) -> None:
-    """Test a camera that isn't streamed over WebRTC plays over HLS."""
+    """Test a camera that can't be streamed over WebRTC plays over HLS."""
     chromecast = await _async_setup_camera_cast(hass)
-    controller = _webrtc_controller()
+    controller = _webrtc_controller(wait_error)
 
     with (
         patch(
             "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.HLS}),
+            return_value=_webrtc_camera(stream_types),
         ),
         patch(
             "homeassistant.components.cast.media_player.CastWebRTCController",
@@ -3100,29 +3135,63 @@ async def test_play_media_camera_hls(
             ),
         ),
     ):
-        await hass.services.async_call(
-            media_player.DOMAIN,
-            MediaPlayerService.PLAY_MEDIA,
-            {
-                TargetKey.ENTITY_ID: "media_player.speaker",
-                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://camera/camera.front_door",
-            },
-            blocking=True,
-        )
+        await _async_play_camera_media(hass)
 
-    chromecast.register_handler.assert_not_called()
+    # A WebRTC stream that failed is dropped before the HLS stream starts.
+    assert chromecast.register_handler.call_count == registrations
+    assert chromecast.unregister_handler.call_count == registrations
     app_data = quick_play_mock.call_args[0][2]
     assert "/api/hls/token/master_playlist.m3u8" in app_data["media_id"]
     assert app_data["stream_type"] == "LIVE"
 
 
-async def test_play_media_camera_webrtc_failed(
+async def test_play_media_camera_failure_of_the_camera(
     hass: HomeAssistant, quick_play_mock: MagicMock
 ) -> None:
-    """Test a WebRTC stream that doesn't start falls back to HLS."""
-    chromecast = await _async_setup_camera_cast(hass)
-    controller = _webrtc_controller(HomeAssistantError("receiver too old"))
+    """Test a camera that fails doesn't keep the device from using WebRTC."""
+    await _async_setup_camera_cast(hass)
+    failing = _webrtc_controller(HomeAssistantError("no stream source"))
+    working = _webrtc_controller()
+
+    with (
+        patch(
+            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
+            return_value=_webrtc_camera({StreamType.WEB_RTC}),
+        ),
+        patch(
+            "homeassistant.components.cast.media_player.CastWebRTCController",
+            side_effect=[failing, working],
+        ) as controller_class,
+        patch(
+            "homeassistant.components.cast.media_player.media_source.async_resolve_media",
+            return_value=PlayMedia(
+                "/api/hls/token/master_playlist.m3u8", "application/vnd.apple.mpegurl"
+            ),
+        ),
+    ):
+        await _async_play_camera_media(hass)
+        await _async_play_camera_media(hass)
+
+    assert controller_class.call_count == 2
+    working.launch.assert_called_once_with(callback_function=working.launched)
+    assert quick_play_mock.call_count == 1
+
+
+async def test_play_media_camera_failed_after_newer_play_media(
+    hass: HomeAssistant, quick_play_mock: MagicMock
+) -> None:
+    """Test a camera that fails doesn't play HLS over newer media."""
+    await _async_setup_camera_cast(hass)
+    release = asyncio.Event()
+    launched = threading.Event()
+
+    async def wait() -> None:
+        await release.wait()
+        raise HomeAssistantError("receiver closed")
+
+    controller = _webrtc_controller()
+    controller.async_wait_playing.side_effect = wait
+    controller.launch.side_effect = lambda **_: launched.set()
 
     with (
         patch(
@@ -3133,29 +3202,24 @@ async def test_play_media_camera_webrtc_failed(
             "homeassistant.components.cast.media_player.CastWebRTCController",
             return_value=controller,
         ),
-        patch(
-            "homeassistant.components.cast.media_player.media_source.async_resolve_media",
-            return_value=PlayMedia(
-                "/api/hls/token/master_playlist.m3u8", "application/vnd.apple.mpegurl"
-            ),
-        ),
     ):
+        camera_call = hass.async_create_task(_async_play_camera_media(hass))
+        await hass.async_add_executor_job(launched.wait, 5)
         await hass.services.async_call(
             media_player.DOMAIN,
             MediaPlayerService.PLAY_MEDIA,
             {
                 TargetKey.ENTITY_ID: "media_player.speaker",
-                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://camera/camera.front_door",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio/mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/song.mp3",
             },
             blocking=True,
         )
+        release.set()
+        await camera_call
 
-    # The failed WebRTC stream is dropped before the HLS stream starts.
-    chromecast.unregister_handler.assert_called_once_with(controller)
-    app_data = quick_play_mock.call_args[0][2]
-    assert "/api/hls/token/master_playlist.m3u8" in app_data["media_id"]
-    assert app_data["stream_type"] == "LIVE"
+    quick_play_mock.assert_called_once()
+    assert quick_play_mock.call_args[0][2]["media_id"] == "http://example.com/song.mp3"
 
 
 async def test_ha_cast(hass: HomeAssistant, ha_controller_mock) -> None:

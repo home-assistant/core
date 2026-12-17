@@ -1,7 +1,7 @@
 """Stream a camera to the Home Assistant Cast receiver over WebRTC.
 
-The default media receiver can only play HLS. The Home Assistant media receiver
-is a web page, so it can run a WebRTC peer connection. Signalling goes over the
+The default media receiver can't run WebRTC. The Home Assistant media receiver
+is a web page, so it can open a WebRTC peer connection. Signalling goes over the
 Cast custom namespace `WEBRTC_NAMESPACE`, so the receiver never needs to reach
 Home Assistant over HTTP(S). Media flows directly between the camera provider
 (for example go2rtc) and the Cast device.
@@ -80,6 +80,8 @@ class CastWebRTCController(BaseController):
         self._finished = asyncio.Event()
         self._error: HomeAssistantError | None = None
         self._send_lock = asyncio.Lock()
+        # Set when the receiver or its connection failed, not the camera or the user.
+        self.device_failed = False
 
     @property
     def is_streaming(self) -> bool:
@@ -94,6 +96,12 @@ class CastWebRTCController(BaseController):
         declares, so a receiver without WebRTC support never gets here.
         """
         self._hass.loop.call_soon_threadsafe(self.async_start)
+
+    def launched(self, success: bool, _response: dict | None) -> None:
+        """Stop when the receiver can't be launched (any thread)."""
+        if not success:
+            self.device_failed = True
+            self._hass.loop.call_soon_threadsafe(self._close, "launch failed")
 
     @override
     def channel_disconnected(self) -> None:
@@ -143,6 +151,7 @@ class CastWebRTCController(BaseController):
             async with asyncio.timeout(START_TIMEOUT):
                 await self._finished.wait()
         except TimeoutError:
+            self.device_failed = True
             self._close("timeout")
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="webrtc_timeout"
@@ -221,6 +230,8 @@ class CastWebRTCController(BaseController):
         """The receiver lost the stream: end the camera session too."""
         reason = str(data.get("reason", "unknown"))
         _LOGGER.debug("Cast receiver lost the camera stream: %s", reason)
+        # Another sender loading media is not a problem of the device.
+        self.device_failed = reason != "media_loaded"
         self._close(reason)
 
     @callback
@@ -246,7 +257,7 @@ class CastWebRTCController(BaseController):
 
     def _send(self, data: dict[str, Any]) -> None:
         """Send a message (executor thread)."""
-        if self._message_func is None:
+        if (send := self._message_func) is None:
             # Unregistered by the pychromecast thread, `_close` is on its way.
             return
-        self.send_message_nocheck(data)
+        send(self.namespace, data)

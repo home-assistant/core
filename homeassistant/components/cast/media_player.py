@@ -350,6 +350,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         self._webrtc_controller: CastWebRTCController | None = None
         self._webrtc_lock = asyncio.Lock()
         self._webrtc_failed_at: datetime | None = None
+        self._play_media_calls = 0
         self._camera_media: _CameraMedia | None = None
 
         self._cast_view_remove_handler: CALLBACK_TYPE | None = None
@@ -751,9 +752,11 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         """Play a piece of media."""
         chromecast = self._get_chromecast()
         extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
+        self._play_media_calls += 1
+        call = self._play_media_calls
         # Handle media_source
         if media_source.is_media_source_id(media_id):
-            if await self._async_try_show_camera(media_id, extra):
+            if await self._async_try_show_camera(media_id, extra, call):
                 return
             sourced_media = await media_source.async_resolve_media(
                 self.hass, media_id, self.entity_id
@@ -1171,8 +1174,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         )
         controller = CastWebRTCController(self.hass, camera, self.async_write_ha_state)
         try:
-            # Replacing the controller is quick. Waiting for the stream is not,
-            # and must not hold up the next camera.
+            # Only replacing the controller is locked, so waiting can't hold up the next camera.
             async with self._webrtc_lock:
                 previous, self._webrtc_controller = self._webrtc_controller, controller
                 await self.hass.async_add_executor_job(
@@ -1185,17 +1187,18 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
                 self._webrtc_controller = None
                 await self.hass.async_add_executor_job(self._stop_webrtc, controller)
                 self.async_write_ha_state()
-            if isinstance(err, HomeAssistantError):
+            if isinstance(err, HomeAssistantError) and controller.device_failed:
                 self._webrtc_failed_at = dt_util.utcnow()
             raise
         self._webrtc_failed_at = None
 
     async def _async_try_show_camera(
-        self, media_id: str, extra: dict[str, Any]
+        self, media_id: str, extra: dict[str, Any], call: int
     ) -> bool:
         """Stream a camera media source over WebRTC.
 
         Return False when it can't, so the caller plays the HLS stream instead.
+        A newer `play_media` call has the device by then, so there is nothing left.
         """
         item = media_source.MediaSourceItem.from_uri(
             self.hass, media_id, self.entity_id
@@ -1211,7 +1214,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             )
         except HomeAssistantError as err:
             _LOGGER.debug("[%s] Using HLS for %s: %s", self.entity_id, media_id, err)
-            return False
+            return call != self._play_media_calls
         return True
 
     @api_error
@@ -1230,7 +1233,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             self.hass.loop.call_soon_threadsafe(controller.async_start)
         else:
             # The controller starts the stream when the receiver is up.
-            controller.launch()
+            controller.launch(callback_function=controller.launched)
 
     def _stop_webrtc(self, controller: CastWebRTCController) -> None:
         if (chromecast := self._chromecast) is not None:

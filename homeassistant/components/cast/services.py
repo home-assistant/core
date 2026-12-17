@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import probatio
 
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -99,6 +100,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         CastService.SHOW_CAMERA,
         entity_domain=MEDIA_PLAYER_DOMAIN,
-        schema={probatio.Required(CastServiceArgument.CAMERA_ENTITY_ID): cv.entity_id},
+        schema={
+            probatio.Required(CastServiceArgument.CAMERA_ENTITY_ID): cv.entity_domain(
+                CAMERA_DOMAIN
+            )
+        },
         func="async_show_camera",
     )

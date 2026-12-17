@@ -214,7 +214,55 @@ async def test_receiver_failed(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as err:
         await controller.async_wait_playing()
     assert err.value.translation_key == "webrtc_failed"
+    assert controller.device_failed
     camera.close_webrtc_session.assert_called_once_with(session_id)
+
+
+async def test_media_loaded_is_not_a_device_failure(hass: HomeAssistant) -> None:
+    """Test another sender loading media is not blamed on the device."""
+    controller, _, session_id = await _start(hass, _camera())
+
+    _receive(controller, session_id, type="failed", reason="media_loaded")
+
+    with pytest.raises(HomeAssistantError):
+        await controller.async_wait_playing()
+    assert not controller.device_failed
+
+
+async def test_receiver_closed_is_not_a_device_failure(hass: HomeAssistant) -> None:
+    """Test the receiver closing before the first frame is not blamed on the device."""
+    controller, _, _ = await _start(hass, _camera())
+
+    controller.channel_disconnected()
+
+    with pytest.raises(HomeAssistantError):
+        await controller.async_wait_playing()
+    assert not controller.device_failed
+
+
+async def test_launch_failed(hass: HomeAssistant) -> None:
+    """Test a receiver that can't be launched fails the stream at once."""
+    camera = _camera()
+    controller = CastWebRTCController(hass, camera, MagicMock())
+
+    await hass.async_add_executor_job(controller.launched, False, None)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await controller.async_wait_playing()
+    assert err.value.translation_key == "webrtc_failed"
+    assert controller.device_failed
+
+
+async def test_launch_succeeded(hass: HomeAssistant) -> None:
+    """Test a launched receiver is left to start the stream."""
+    camera = _camera()
+    controller = CastWebRTCController(hass, camera, MagicMock())
+
+    await hass.async_add_executor_job(controller.launched, True, None)
+    await hass.async_block_till_done()
+
+    camera.close_webrtc_session.assert_not_called()
+    assert not controller.device_failed
 
 
 async def test_receiver_failed_while_playing(hass: HomeAssistant) -> None:
@@ -334,6 +382,7 @@ async def test_camera_error(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as err:
         await controller.async_wait_playing()
     assert err.value.translation_key == "webrtc_failed"
+    assert not controller.device_failed
 
 
 async def test_camera_message_error(hass: HomeAssistant) -> None:
@@ -355,6 +404,7 @@ async def test_camera_message_error(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as err:
         await controller.async_wait_playing()
     assert err.value.translation_key == "webrtc_failed"
+    assert not controller.device_failed
 
 
 async def test_offer_without_sdp(hass: HomeAssistant) -> None:
@@ -421,4 +471,5 @@ async def test_timeout(hass: HomeAssistant) -> None:
         await controller.async_wait_playing()
 
     assert err.value.translation_key == "webrtc_timeout"
+    assert controller.device_failed
     camera.close_webrtc_session.assert_called_once_with(session_id)
