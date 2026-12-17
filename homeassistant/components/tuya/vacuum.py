@@ -7,11 +7,12 @@ from tuya_device_handlers.definition.vacuum import (
     VacuumDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.helpers.homeassistant import (
     TuyaVacuumAction,
     TuyaVacuumActivity,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.vacuum import (
     StateVacuumEntity,
@@ -84,7 +85,7 @@ class TuyaVacuumEntity(TuyaEntity, StateVacuumEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaVacuumEntityDescription,
         definition: VacuumDefinition,

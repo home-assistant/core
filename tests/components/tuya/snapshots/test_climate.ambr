@@ -1628,11 +1628,11 @@
 # ---
 # name: test_us_customary_system[climate.el_termostato_de_la_cocina]
   ReadOnlyDict({
-    <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 113,
-    <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 45,
-    <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 34,
+    <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 72,
+    <ClimateEntityCapabilityAttribute.MAX_TEMP: 'max_temp'>: 95,
+    <ClimateEntityCapabilityAttribute.MIN_TEMP: 'min_temp'>: 41,
     <ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP: 'target_temp_step'>: 0.5,
-    <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 40,
+    <ClimateEntityStateAttribute.TARGET_TEMPERATURE: 'temperature'>: 73,
   })
 # ---
 # name: test_us_customary_system[climate.empore]

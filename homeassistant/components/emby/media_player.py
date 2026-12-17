@@ -15,32 +15,34 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
     MediaType,
 )
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
     CONF_PORT,
     CONF_SSL,
     DEVICE_DEFAULT_NAME,
-    EVENT_HOMEASSISTANT_START,
-    EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
-_LOGGER = logging.getLogger(__name__)
+from . import EmbyConfigEntry
+from .const import DEFAULT_SSL, DOMAIN
+from .issue import async_create_deprecated_yaml_issue, async_create_import_failed_issue
 
-DOMAIN = "emby"
+_LOGGER = logging.getLogger(__name__)
 
 MEDIA_TYPE_TRAILER = "trailer"
 
 DEFAULT_HOST = "localhost"
-DEFAULT_PORT = 8096
-DEFAULT_SSL_PORT = 8920
-DEFAULT_SSL = False
 
 SUPPORT_EMBY = (
     MediaPlayerEntityFeature.PAUSE
@@ -64,22 +66,29 @@ PLATFORM_SCHEMA = MEDIA_PLAYER_PLATFORM_SCHEMA.extend(
 async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
-    async_add_entities: AddEntitiesCallback,
-    discovery_info: DiscoveryInfoType | None = None,
+    _: AddEntitiesCallback,
+    _discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Set up the Emby platform."""
+    """Migrate the YAML media player platform configuration to a config entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
+    )
+    if (
+        result["type"] is FlowResultType.ABORT
+        and result["reason"] != "already_configured"
+    ):
+        async_create_import_failed_issue(hass, result["reason"], config)
+    else:
+        async_create_deprecated_yaml_issue(hass)
 
-    host = config.get(CONF_HOST)
-    key = config.get(CONF_API_KEY)
-    port = config.get(CONF_PORT)
-    ssl = config[CONF_SSL]
 
-    if port is None:
-        port = DEFAULT_SSL_PORT if ssl else DEFAULT_PORT
-
-    _LOGGER.debug("Setting up Emby server at: %s:%s", host, port)
-
-    emby = EmbyServer(host, key, port, ssl)
+async def async_setup_entry(
+    _: HomeAssistant,
+    entry: EmbyConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the Emby media players."""
+    emby = entry.runtime_data
 
     emby_devices: set[str] = set()
 
@@ -96,19 +105,7 @@ async def async_setup_platform(
             _LOGGER.debug("Adding new devices: %s", new_devices)
             async_add_entities(new_devices, True)
 
-    @callback
-    def start_emby(event):
-        """Start Emby connection."""
-        emby.start()
-
-    async def stop_emby(event):
-        """Stop Emby connection."""
-        await emby.stop()
-
     emby.add_new_devices_callback(device_update_callback)
-
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_START, start_emby)
-    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_emby)
 
 
 def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
@@ -141,7 +138,7 @@ class EmbyDevice(MediaPlayerEntity):
 
     _attr_should_poll = False
 
-    def __init__(self, emby, device_id):
+    def __init__(self, emby: EmbyServer, device_id: str) -> None:
         """Initialize the Emby device."""
         _LOGGER.debug("New Emby Device initialized with ID: %s", device_id)
         self.emby = emby
@@ -157,6 +154,11 @@ class EmbyDevice(MediaPlayerEntity):
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
         self.emby.add_update_callback(self.async_update_callback, self.device_id)
+        self.async_on_remove(
+            lambda: self.emby.remove_update_callback(
+                self.async_update_callback, self.device_id
+            )
+        )
         self.emby.add_connection_callback(self.async_connection_callback)
         self.async_on_remove(
             lambda: self.emby.remove_connection_callback(self.async_connection_callback)

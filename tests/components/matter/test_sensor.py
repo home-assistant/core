@@ -1738,9 +1738,11 @@ async def test_electrical_grid_conditions_null_at_startup(
         1,
         160,
         1,
-        {"0": 789048000, "1": None, "2": 80, "3": 2, "4": 80, "5": 2},
+        {"0": 789048000, "1": None, "2": 80, "3": 2, "4": 30, "5": 0},
     )
     await trigger_subscription_callback(hass, matter_client)
 
     assert hass.states.get(GRID_CARBON_INTENSITY).state == "80"
     assert hass.states.get(GRID_CARBON_LEVEL).state == "high"
+    assert hass.states.get(LOCAL_CARBON_INTENSITY).state == "30"
+    assert hass.states.get(LOCAL_CARBON_LEVEL).state == "low"

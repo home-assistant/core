@@ -930,8 +930,14 @@
     "credential_type_not_supported": {
       "message": "The lock does not support credential type `{credential_type}`."
     },
+    "evse_circuit_capacity_unknown": {
+      "message": "Can't enable charging on {name}: the EVSE does not report a circuit capacity."
+    },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
+    },
+    "lock_failed_door_open": {
+      "message": "Unable to lock the door because it is open. Close the door completely and try again."
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."

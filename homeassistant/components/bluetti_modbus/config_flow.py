@@ -6,11 +6,13 @@ from typing import TYPE_CHECKING, Any, Self, override
 from modbus_connection import ModbusError, ModbusTcpParams
 import probatio
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -209,7 +211,7 @@ class BluettiModbusFlowHandler(ConfigFlow, domain=DOMAIN):
             ) as unit:
                 device = restricted_device(unit)
                 await device.async_update_with_retry()
-        except HomeAssistantError:
+        except ModbusDeviceInUseError:
             # Claimed by another entry with link settings one shared connection
             # cannot honour; retrying won't help.
             return {"base": "link_settings_in_use"}, None

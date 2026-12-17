@@ -42,6 +42,7 @@ from .const import (
     ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_INSUFFICIENT_CREDITS,
+    ISSUE_REMOTE_SERVICES_DISABLED,
     LOGGER,
     VEHICLE_KEY_FILE,
 )
@@ -107,6 +108,11 @@ def gateway_issue_id(entry_id: str, site_id: int) -> str:
 def energy_site_not_paired_issue_id(entry_id: str, site_id: int) -> str:
     """Return the repair issue id for a site Teslemetry cannot sign commands for."""
     return f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_{entry_id}_{site_id}"
+
+
+def remote_services_disabled_issue_id(entry_id: str, site_id: int) -> str:
+    """Return the repair issue id for a site that refused a command with Remote Services off."""
+    return f"{ISSUE_REMOTE_SERVICES_DISABLED}_{entry_id}_{site_id}"
 
 
 def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySite:
