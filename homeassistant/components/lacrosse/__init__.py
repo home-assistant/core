@@ -40,26 +40,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> 
             _create_lacrosse, hass, entry.entry_id, dict(entry.data)
         )
 
+    # Keep creation running after setup cancellation so cleanup can close the receiver.
     creation = entry.async_create_task(hass, _async_create(), eager_start=False)
-    creation_observed = False
 
     async def _async_close(*_: object) -> None:
         await asyncio.wait({creation})
-        if creation.cancelled():
-            _LOGGER.error("LaCrosse receiver creation was cancelled before cleanup")
-            return
-        if exc := creation.exception():
-            if not creation_observed:
-                _LOGGER.error(
-                    "Unable to create LaCrosse receiver after setup was cancelled",
-                    exc_info=exc,
-                )
+        if creation.cancelled() or creation.exception():
+            _LOGGER.debug("Unable to create LaCrosse receiver for cleanup")
             return
         await hass.async_add_executor_job(creation.result().close)
 
     entry.async_on_unload(_async_close)
     await asyncio.wait({creation})
-    creation_observed = True
     try:
         lacrosse = creation.result()
     except SerialException as exc:
