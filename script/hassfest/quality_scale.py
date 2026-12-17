@@ -1012,7 +1012,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "airnow",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
