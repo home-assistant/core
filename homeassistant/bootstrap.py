@@ -409,6 +409,7 @@ async def async_setup_hass(
             hass.config.skip_pip_packages = old_config.skip_pip_packages
             hass.config.internal_url = old_config.internal_url
             hass.config.external_url = old_config.external_url
+            hass.config.prefer_internal_url = old_config.prefer_internal_url
             # Setup loader cache after the config dir has been set
             loader.async_setup(hass)
 

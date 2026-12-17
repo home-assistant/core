@@ -560,6 +560,7 @@ class Config:
         self.units: UnitSystem = METRIC_SYSTEM
         self.internal_url: str | None = None
         self.external_url: str | None = None
+        self.prefer_internal_url: bool = False
         self.currency: str = "EUR"
         self.country: str | None = None
         self.language: str = "en"
@@ -708,6 +709,7 @@ class Config:
                 ),
             },
             "longitude": self.longitude,
+            "prefer_internal_url": self.prefer_internal_url,
             "radius": self.radius,
             "recovery_mode": self.recovery_mode,
             "safe_mode": self.safe_mode,
@@ -739,6 +741,7 @@ class Config:
         latitude: float | None = None,
         location_name: str | None = None,
         longitude: float | None = None,
+        prefer_internal_url: bool | None = None,
         radius: int | None = None,
         source: ConfigSource,
         time_zone: str | None = None,
@@ -767,6 +770,8 @@ class Config:
             self.location_name = location_name
         if longitude is not None:
             self.longitude = longitude
+        if prefer_internal_url is not None:
+            self.prefer_internal_url = prefer_internal_url
         if radius is not None:
             self.radius = radius
         if unit_system is not None:
@@ -813,6 +818,7 @@ class Config:
             time_zone=data.get("time_zone"),
             external_url=data.get("external_url", Undefined),
             internal_url=data.get("internal_url", Undefined),
+            prefer_internal_url=data.get("prefer_internal_url", False),
             currency=data.get("currency"),
             country=data.get("country"),
             language=data.get("language"),
@@ -832,6 +838,7 @@ class Config:
             "time_zone": self.time_zone,
             "external_url": self.external_url,
             "internal_url": self.internal_url,
+            "prefer_internal_url": self.prefer_internal_url,
             "currency": self.currency,
             "country": self.country,
             "language": self.language,

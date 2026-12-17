@@ -188,6 +188,52 @@ async def test_websocket_core_update(hass: HomeAssistant, client) -> None:
         mock_update_sensor_units.assert_called_once()
 
 
+async def test_websocket_core_update_prefer_internal_url(
+    hass: HomeAssistant, client: MockHAClientWebSocket
+) -> None:
+    """Test updating prefer_internal_url via config/core/update."""
+    assert hass.config.prefer_internal_url is False
+
+    await client.send_json(
+        {
+            "id": 10,
+            "type": "config/core/update",
+            "prefer_internal_url": True,
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["id"] == 10
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"] is True
+    assert hass.config.prefer_internal_url is True
+
+    await client.send_json(
+        {
+            "id": 11,
+            "type": "config/core/update",
+            "prefer_internal_url": False,
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["id"] == 11
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"] is True
+    assert hass.config.prefer_internal_url is False
+
+    await client.send_json(
+        {
+            "id": 12,
+            "type": "config/core/update",
+            "prefer_internal_url": "yes",
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["id"] == 12
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"] is False
+    assert msg["error"]["code"] == "invalid_format"
+
+
 async def test_websocket_core_update_not_admin(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_admin_user: MockUser
 ) -> None:

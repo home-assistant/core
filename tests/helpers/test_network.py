@@ -624,6 +624,49 @@ async def test_get_url(hass: HomeAssistant) -> None:
         assert get_url(hass, allow_internal=False)
 
 
+async def test_get_url_prefer_internal_url_with_ssl(hass: HomeAssistant) -> None:
+    """Test prefer_internal_url behavior when native SSL is enabled."""
+    await async_process_ha_core_config(
+        hass,
+        {
+            "internal_url": "https://internal.example.local",
+            "external_url": "https://external.example.com",
+        },
+    )
+    hass.config.api = Mock(use_ssl=True, port=443, local_ip="192.168.1.10")
+
+    # Default (prefer_internal_url=False): native SSL still prefers external_url
+    assert hass.config.prefer_internal_url is False
+    assert get_url(hass) == "https://external.example.com"
+
+    # Opt-in (prefer_internal_url=True): prefers valid HTTPS internal_url
+    await hass.config.async_update(prefer_internal_url=True)
+    assert get_url(hass) == "https://internal.example.local"
+
+    # Explicit caller overrides still win
+    assert get_url(hass, prefer_external=True) == "https://external.example.com"
+    assert get_url(hass, allow_internal=False) == "https://external.example.com"
+
+    # Fallback to external_url when internal_url is an IP address under SSL
+    await hass.config.async_update(internal_url="https://192.168.1.10:8123")
+    assert get_url(hass) == "https://external.example.com"
+
+    # Fallback to external_url when internal_url is plain HTTP and require_ssl=True
+    await hass.config.async_update(internal_url="http://internal.example.local:8123")
+    assert get_url(hass, require_ssl=True) == "https://external.example.com"
+
+    # Fallback to external_url when internal_url is unset
+    await hass.config.async_update(internal_url=None)
+    assert get_url(hass) == "https://external.example.com"
+
+    # Non-SSL remains unaffected regardless of prefer_internal_url
+    await hass.config.async_update(internal_url="http://internal.example.local:8123")
+    hass.config.api = Mock(use_ssl=False, port=8123, local_ip="192.168.1.10")
+    assert get_url(hass) == "http://internal.example.local:8123"
+    await hass.config.async_update(prefer_internal_url=False)
+    assert get_url(hass) == "http://internal.example.local:8123"
+
+
 @pytest.mark.parametrize(
     (
         "internal_url",

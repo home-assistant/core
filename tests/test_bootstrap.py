@@ -1131,11 +1131,18 @@ async def test_setup_hass_invalid_core_config(
 )
 @pytest.mark.usefixtures("mock_hass_config")
 async def test_setup_recovery_mode_if_no_frontend(
+    hass_storage: dict[str, Any],
     mock_enable_logging: AsyncMock,
     mock_ensure_config_exists: AsyncMock,
     mock_process_ha_config_upgrade: Mock,
 ) -> None:
     """Test we setup recovery mode if frontend didn't load."""
+    hass_storage["core.config"] = {
+        "version": 1,
+        "minor_version": 4,
+        "key": "core.config",
+        "data": {"prefer_internal_url": True, "radius": 100},
+    }
     verbose = Mock()
     log_rotate_days = Mock()
     log_file = Mock()
@@ -1158,6 +1165,7 @@ async def test_setup_recovery_mode_if_no_frontend(
     assert hass.config.skip_pip
     assert hass.config.internal_url == "http://192.168.1.100:8123"
     assert hass.config.external_url == "https://abcdef.ui.nabu.casa"
+    assert hass.config.prefer_internal_url is True
 
 
 @pytest.mark.parametrize("load_registries", [False])

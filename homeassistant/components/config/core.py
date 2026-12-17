@@ -57,6 +57,7 @@ UPDATE_CONFIG_SCHEMA: VolDictType = {
     probatio.Optional("latitude"): cv.latitude,
     probatio.Optional("location_name"): str,
     probatio.Optional("longitude"): cv.longitude,
+    probatio.Optional("prefer_internal_url"): bool,
     probatio.Optional("radius"): cv.positive_int,
     probatio.Optional("time_zone"): str,
     probatio.Optional("update_units"): bool,
