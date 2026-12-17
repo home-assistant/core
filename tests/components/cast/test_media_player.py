@@ -3236,6 +3236,32 @@ async def test_play_media_camera_failed_after_device_taken_over(
     ] == played
 
 
+@pytest.mark.usefixtures("ha_controller_mock")
+@pytest.mark.parametrize(
+    "take_over",
+    [
+        pytest.param(_async_take_over_with_media, id="play_media"),
+        pytest.param(_async_turn_off, id="turn_off"),
+        pytest.param(_async_show_view, id="show_lovelace_view"),
+    ],
+)
+async def test_play_media_camera_failure_after_device_taken_over_not_remembered(
+    hass: HomeAssistant,
+    receiver: _Receiver,
+    take_over: Callable[[HomeAssistant], Awaitable[None]],
+) -> None:
+    """Test a failure caused by taking the device over doesn't skip WebRTC later."""
+    camera_call = _play_camera(hass)
+    await receiver.async_app_started()
+    await take_over(hass)
+    receiver.say(type="failed", reason="ice_connection_failed")
+    await camera_call
+
+    await receiver.async_cast(_play_camera(hass))
+
+    assert len(receiver.controllers) == 2
+
+
 async def test_ha_cast(hass: HomeAssistant, ha_controller_mock) -> None:
     """Test Home Assistant cast."""
     entity_id = "media_player.speaker"

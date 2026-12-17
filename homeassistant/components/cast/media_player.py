@@ -1192,6 +1192,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             title or (camera_state.name if camera_state else camera_entity_id),
             thumb,
         )
+        takeovers = self._takeovers
         controller = CastWebRTCController(self.hass, camera, self.async_write_ha_state)
         try:
             # Only replacing the controller is locked, so waiting can't hold up the next camera.
@@ -1205,7 +1206,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             await self._async_drop_webrtc(controller)
             raise
         except HomeAssistantError:
-            if controller.device_failed:
+            if controller.device_failed and takeovers == self._takeovers:
                 self._webrtc_failed_at = dt_util.utcnow()
             await self._async_drop_webrtc(controller)
             raise
