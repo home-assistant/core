@@ -2985,7 +2985,7 @@ pywaze==2.0.0
 pyweatherflowudp==1.7.0
 
 # homeassistant.components.html5
-pywebpush==2.3.0
+pywebpush==2.5.0
 
 # homeassistant.components.wemo
 pywemo==1.4.0
