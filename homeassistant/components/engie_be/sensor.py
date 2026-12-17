@@ -13,6 +13,7 @@ from aioengiebelgium import (
     EpexSlot,
     Peak,
     TouDirectionSchedule,
+    TouGridMeterSchedule,
     TouSchedule,
     TouSlotCode,
     bare_ean,
@@ -105,70 +106,98 @@ class EngieBeTouDirection(StrEnum):
         )
 
 
+class EngieBeTouSource(StrEnum):
+    """Source of a time-of-use schedule."""
+
+    SUPPLIER = "supplier"
+    NETWORK = "network"
+
+    def schedule(self, meter: TouGridMeterSchedule) -> TouSchedule | None:
+        """Return the time-of-use schedule of this source on a grid meter."""
+        return meter.supplier if self is EngieBeTouSource.SUPPLIER else meter.dgo_tgo
+
+    def warrants_sensor(self, direction_schedule: TouDirectionSchedule) -> bool:
+        """Return True when a direction schedule warrants a slot sensor for this source."""
+        if self is EngieBeTouSource.SUPPLIER:
+            return direction_schedule.has_multiple_slot_codes()
+        return any(
+            direction_schedule.slots_for_weekday(weekday) for weekday in range(7)
+        )
+
+
 class _TouSensorKey(NamedTuple):
     """Identify one slot sensor within a household."""
 
     ean: str
+    source: EngieBeTouSource
     direction: EngieBeTouDirection
 
 
 def _tou_slot_keys(tou_data: EngieBeTouData) -> list[_TouSensorKey]:
-    """Return the EAN and direction of each multi-rate supplier schedule."""
+    """Return the EAN, source and direction of each schedule that warrants a slot sensor."""
     return [
-        _TouSensorKey(ean, direction)
+        _TouSensorKey(ean, source, direction)
         for ean, meter in tou_data.meters.items()
-        if (supplier := meter.supplier) is not None
+        for source in EngieBeTouSource
+        if (tou_schedule := source.schedule(meter)) is not None
         for direction in EngieBeTouDirection
-        if (slots := direction.schedule(supplier)) is not None
-        and slots.has_multiple_slot_codes()
+        if (slots := direction.schedule(tou_schedule)) is not None
+        and source.warrants_sensor(slots)
     ]
 
 
-def _has_several_slot_meters(keys: Iterable[_TouSensorKey]) -> bool:
-    """Return True when the slot sensors belong to more than one meter."""
-    return len({key.ean for key in keys}) > 1
+def _has_several_slot_meters(
+    keys: Iterable[_TouSensorKey], source: EngieBeTouSource
+) -> bool:
+    """Return True when the slot sensors of one source belong to more than one meter."""
+    return len({key.ean for key in keys if key.source is source}) > 1
 
 
 @dataclass
 class _TouKnownSensors:
     """Slot sensors already added for one household.
 
-    unsuffixed is True once any of them was named without EAN digits.
+    unsuffixed tracks per source whether any sensor was named without EAN digits.
     """
 
     keys: set[_TouSensorKey] = field(default_factory=set)
-    unsuffixed: bool = False
+    unsuffixed: set[EngieBeTouSource] = field(default_factory=set)
 
 
 def _new_household_tou_sensors(
     household: EngieBeHouseholdCoordinators,
     known: _TouKnownSensors,
 ) -> list[EngieBeTouSlotSensor]:
-    """Build the slot sensors of one household's EAN/direction combinations not yet known.
+    """Build the slot sensors of one household's EAN/source/direction combinations not yet known.
 
-    Names get the last 4 EAN digits when more than one meter of the household has a slot sensor.
+    Names get the last 4 EAN digits when more than one meter of the household has a slot sensor for the same source.
     """
     tou = household.tou
     if tou is None or tou.data is None:
         return []
     slot_keys = _tou_slot_keys(tou.data)
-    add_ean_suffix = _has_several_slot_meters(slot_keys)
+    add_ean_suffix_per_source = {
+        source: _has_several_slot_meters(slot_keys, source)
+        for source in EngieBeTouSource
+    }
     new_entities: list[EngieBeTouSlotSensor] = []
     for key in slot_keys:
         if key in known.keys:
             continue
         known.keys.add(key)
+        add_ean_suffix = add_ean_suffix_per_source[key.source]
         new_entities.append(
             EngieBeTouSlotSensor(
                 tou,
                 device_info=household.prices.device_info,
                 meter_ean=key.ean,
+                source=key.source,
                 direction=key.direction,
                 ean_suffix=bare_ean(key.ean)[-4:] if add_ean_suffix else "",
             )
         )
-    if new_entities:
-        known.unsuffixed = known.unsuffixed or not add_ean_suffix
+        if not add_ean_suffix:
+            known.unsuffixed.add(key.source)
     return new_entities
 
 
@@ -176,13 +205,15 @@ def _tou_names_outdated(
     households: Mapping[str, EngieBeHouseholdCoordinators],
     known_sensors: Mapping[str, _TouKnownSensors],
 ) -> bool:
-    """Return True when a household has several slot meters while an existing slot sensor was named without EAN digits."""
+    """Return True when a household has several slot meters of a source while an existing sensor of that source was named without EAN digits."""
     return any(
-        sensors.unsuffixed and _has_several_slot_meters(_tou_slot_keys(tou.data))
+        source in sensors.unsuffixed and _has_several_slot_meters(slot_keys, source)
         for ban, sensors in known_sensors.items()
         if (household := households.get(ban)) is not None
         and (tou := household.tou) is not None
         and tou.data is not None
+        and (slot_keys := _tou_slot_keys(tou.data))
+        for source in EngieBeTouSource
     )
 
 
@@ -531,7 +562,7 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
 
 
 class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntity):
-    """Supplier time-of-use slot sensor on a business-agreement device."""
+    """Time-of-use slot sensor on a business-agreement device."""
 
     _attr_attribution = ATTRIBUTION
     _attr_device_class = SensorDeviceClass.ENUM
@@ -544,31 +575,31 @@ class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntit
         *,
         device_info: DeviceInfo,
         meter_ean: str,
+        source: EngieBeTouSource,
         direction: EngieBeTouDirection,
         ean_suffix: str,
     ) -> None:
         """Initialize the slot sensor."""
         super().__init__(coordinator)
         self._attr_device_info = device_info
-        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_supplier_{direction}"
-        self._attr_translation_key = f"supplier_{direction}_slot"
+        self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_{source}_{direction}"
+        self._attr_translation_key = f"{source}_{direction}_slot"
         if ean_suffix:
             self._attr_translation_key = f"{self._attr_translation_key}_with_ean"
             self._attr_translation_placeholders = {"ean_suffix": ean_suffix}
         self._meter_ean = meter_ean
+        self._source = source
         self._direction = direction
         self._warned_codes: set[str] = set()
 
     @property
     @override
     def native_value(self) -> str | None:
-        """Return the supplier slot code covering now, or None in a schedule gap."""
+        """Return the slot code covering now, or None in a schedule gap."""
         meter = self.coordinator.data.meters.get(self._meter_ean)
-        if (
-            meter is None
-            or meter.supplier is None
-            or (direction_schedule := self._direction.schedule(meter.supplier)) is None
-        ):
+        if meter is None or (tou_schedule := self._source.schedule(meter)) is None:
+            return None
+        if (direction_schedule := self._direction.schedule(tou_schedule)) is None:
             return None
         code, _ = direction_schedule.current_slot(
             dt_util.now(BRUSSELS_TIME_ZONE), BRUSSELS_TIME_ZONE

@@ -27,6 +27,7 @@ from .conftest import (
     build_monthly_peaks,
     build_peak,
     build_tou_schedules,
+    build_two_source_tou_schedules,
     setup_dynamic_entry,
     setup_entry,
 )
@@ -217,6 +218,34 @@ async def test_diagnostics_tou_without_injection_schedule(
             supplier=TouSchedule(
                 active_configuration_id="supplier-config-1",
                 offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [
+        household["tou"] for household in diagnostics["households"].values()
+    ] == snapshot
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_diagnostics_tou_with_network_schedule(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the time-of-use diagnostics of a meter with a network (dgo_tgo) schedule."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+                injection=build_bi_horaire_tou_schedule(),
             ),
         )
     )

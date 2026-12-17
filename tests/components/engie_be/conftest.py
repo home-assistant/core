@@ -62,12 +62,19 @@ EPEX_TOMORROW_AVAILABLE_UNIQUE_ID = f"{BAN}_epex_tomorrow_available"
 OFFTAKE_TOTAL_HOURS_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
 EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
+SECOND_ELECTRICITY_EAN = "541448820000000003_ID1"
 OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
 INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_injection"
+NETWORK_OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_network_offtake"
+NETWORK_INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_network_injection"
+SECOND_NETWORK_OFFTAKE_SLOT_UNIQUE_ID = (
+    f"{BAN}_{SECOND_ELECTRICITY_EAN}_network_offtake"
+)
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
     bare_ean(OFFTAKE_INJECTION_EAN): "ELECTRICITY",
+    bare_ean(SECOND_ELECTRICITY_EAN): "ELECTRICITY",
 }
 
 
@@ -246,6 +253,60 @@ def build_single_rate_tou_schedule(
     )
 
 
+def _tou_schedule(
+    config_id: str,
+    offtake: TouDirectionSchedule | None = None,
+    injection: TouDirectionSchedule | None = None,
+) -> TouSchedule | None:
+    """Build a TouSchedule with the given direction schedules, or None when both are None."""
+    if offtake is None and injection is None:
+        return None
+    return TouSchedule(
+        active_configuration_id=config_id,
+        offtake=offtake,
+        injection=injection,
+    )
+
+
+def build_two_source_tou_schedules(
+    *eans: str,
+    supplier: TouSchedule | None = None,
+    network: TouSchedule | None = None,
+    supplier_offtake: TouDirectionSchedule | None = None,
+    supplier_injection: TouDirectionSchedule | None = None,
+    network_offtake: TouDirectionSchedule | None = None,
+    network_injection: TouDirectionSchedule | None = None,
+) -> TouSchedulesResponse:
+    """Build a ToU schedules response with supplier and network schedules on each EAN."""
+    if not eans:
+        eans = (OFFTAKE_INJECTION_EAN,)
+    if supplier is None and (
+        supplier_offtake is not None or supplier_injection is not None
+    ):
+        supplier = _tou_schedule(
+            "supplier-config-1", supplier_offtake, supplier_injection
+        )
+    if network is None and (
+        network_offtake is not None or network_injection is not None
+    ):
+        network = _tou_schedule("dgo-config-1", network_offtake, network_injection)
+    return TouSchedulesResponse(
+        items=tuple(
+            TouScheduleItem(
+                ean_with_suffix=ean,
+                grid_meter_schedules=(
+                    TouGridMeterSchedule(
+                        grid_meter_number=f"meter-{ean}",
+                        supplier=supplier,
+                        dgo_tgo=network,
+                    ),
+                ),
+            )
+            for ean in eans
+        )
+    )
+
+
 def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesResponse:
     """Build a ToU schedules response with the given supplier schedule on the electricity EAN."""
     if supplier is None:
@@ -254,19 +315,7 @@ def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesR
             offtake=build_bi_horaire_tou_schedule(),
             injection=build_bi_horaire_tou_schedule(),
         )
-    return TouSchedulesResponse(
-        items=(
-            TouScheduleItem(
-                ean_with_suffix=OFFTAKE_INJECTION_EAN,
-                grid_meter_schedules=(
-                    TouGridMeterSchedule(
-                        grid_meter_number="meter-1",
-                        supplier=supplier,
-                    ),
-                ),
-            ),
-        )
-    )
+    return build_two_source_tou_schedules(OFFTAKE_INJECTION_EAN, supplier=supplier)
 
 
 def build_offtake_tou_schedules(
@@ -275,23 +324,7 @@ def build_offtake_tou_schedules(
     """Build a ToU schedules response with the given supplier offtake schedule on each EAN, bi-horaire by default."""
     if offtake is None:
         offtake = build_bi_horaire_tou_schedule()
-    return TouSchedulesResponse(
-        items=tuple(
-            TouScheduleItem(
-                ean_with_suffix=ean,
-                grid_meter_schedules=(
-                    TouGridMeterSchedule(
-                        grid_meter_number=f"meter-{ean}",
-                        supplier=TouSchedule(
-                            active_configuration_id="supplier-config-1",
-                            offtake=offtake,
-                        ),
-                    ),
-                ),
-            )
-            for ean in eans
-        )
-    )
+    return build_two_source_tou_schedules(*eans, supplier_offtake=offtake)
 
 
 def _api_timestamp(moment: datetime) -> datetime:
@@ -436,7 +469,14 @@ def price_sensors(
         entry
         for entry in entries
         if "_capacity_tariff_" not in entry.unique_id
-        and not entry.unique_id.endswith(("_supplier_offtake", "_supplier_injection"))
+        and not entry.unique_id.endswith(
+            (
+                "_supplier_offtake",
+                "_supplier_injection",
+                "_network_offtake",
+                "_network_injection",
+            )
+        )
     ]
 
 
