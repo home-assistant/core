@@ -14,7 +14,7 @@ from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import ZoneDevice
+from .conftest import ZoneDevice, configure_zone_device
 
 
 async def _async_setup_daikin(
@@ -114,3 +114,34 @@ async def test_monitor_data_forbidden(
             )
             is None
         )
+
+
+async def test_outside_temperature_while_off(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    zone_device: ZoneDevice,
+) -> None:
+    """Test the monitor data provides the outside temperature while the unit is off."""
+
+    async def _enable_monitor_data() -> bool:
+        zone_device.support_outside_temperature = True
+        zone_device.outside_temperature = 12.0
+        return True
+
+    configure_zone_device(zone_device, zones=[["Living", "1", 22]], mode="off")
+    zone_device.outside_temperature = None
+    zone_device.enable_monitor_data.side_effect = _enable_monitor_data
+
+    config_entry = await _async_setup_daikin(hass, zone_device)
+
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, f"{zone_device.mac}-outside_temperature"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "12.0"
+
+    zone_device.outside_temperature = 11.5
+    await config_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "11.5"
