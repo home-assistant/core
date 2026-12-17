@@ -126,7 +126,7 @@
       "left_loaded_filament": {
         "name": "Left loaded filament",
         "state": {
-          "none": "None"
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
         },
         "state_attributes": {
           "color": {
@@ -137,7 +137,7 @@
       "left_loaded_filament_type": {
         "name": "Left loaded filament type",
         "state": {
-          "none": "None"
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
         }
       },
       "left_nozzle_temperature": {
@@ -157,7 +157,7 @@
       "loaded_filament_type": {
         "name": "Loaded filament type",
         "state": {
-          "none": "None"
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
         }
       },
       "mounted_hotend": {
@@ -197,7 +197,7 @@
       "right_loaded_filament": {
         "name": "Right loaded filament",
         "state": {
-          "none": "None"
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
         },
         "state_attributes": {
           "color": {
@@ -208,7 +208,7 @@
       "right_loaded_filament_type": {
         "name": "Right loaded filament type",
         "state": {
-          "none": "None"
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
         }
       },
       "right_nozzle_temperature": {
