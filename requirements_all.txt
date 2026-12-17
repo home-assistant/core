@@ -53,7 +53,7 @@ ProgettiHWSW==0.1.4
 PyChromecast==14.1.1
 
 # homeassistant.components.flume
-PyFlume==0.6.5
+PyFlumeNG==1.0.4
 
 # homeassistant.components.pyload
 PyLoadAPI==2.1.0

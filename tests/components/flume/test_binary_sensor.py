@@ -1,11 +1,17 @@
 """Tests for Flume binary sensors."""
 
 from collections.abc import Generator
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from requests_mock.mocker import Mocker
 from syrupy.assertion import SnapshotAssertion
 
@@ -14,7 +20,13 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import NOTIFICATIONS_URL, SENSOR_DEVICE, USER_ID
+from .conftest import (
+    BRIDGE_DEVICE,
+    DEVICE_LIST_URL,
+    NOTIFICATIONS_URL,
+    SENSOR_DEVICE,
+    USER_ID,
+)
 
 LOW_BATTERY_UNIQUE_ID = "low_battery_1234"
 
@@ -135,3 +147,59 @@ async def test_low_battery(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("access_token", "notifications_list")
+async def test_device_disappears(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Reuse discovery until the first scheduled poll, then handle a missing sensor."""
+    devices = requests_mock.get(
+        DEVICE_LIST_URL,
+        [
+            {"json": {"data": [BRIDGE_DEVICE, SENSOR_DEVICE]}},
+            {"json": {"data": [BRIDGE_DEVICE]}},
+        ],
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, "connected_1234"
+    )
+    assert entity_id is not None
+    assert hass.states.is_state(entity_id, STATE_ON)
+    assert devices.call_count == 1
+
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert devices.call_count == 2
+    assert hass.states.is_state(entity_id, STATE_UNKNOWN)
+
+
+@pytest.mark.usefixtures("access_token", "device_list")
+async def test_notification_retry_after(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Respect the server delay instead of polling again after five minutes."""
+    notifications = requests_mock.get(
+        NOTIFICATIONS_URL,
+        [
+            {"status_code": 429, "headers": {"Retry-After": "600"}},
+            {"json": {"data": []}},
+        ],
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    for expected in (1, 2):
+        freezer.tick(timedelta(minutes=5, seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert notifications.call_count == expected

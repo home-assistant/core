@@ -33,7 +33,7 @@ class FlumeEntity[
         is_bridge: bool = False,
     ) -> None:
         """Class initializer."""
-        super().__init__(coordinator)
+        super().__init__(coordinator, context=device_id)
         self.entity_description = description
         self.device_id = device_id
 
@@ -54,8 +54,8 @@ class FlumeEntity[
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Request an update when added."""
+        """Only the first enabled entity needs to fetch data missing from discovery."""
+        first = next(self.coordinator.async_contexts(), None) is None
         await super().async_added_to_hass()
-        # We do not ask for an update with async_add_entities()
-        # because it will update disabled entities
-        await self.coordinator.async_request_refresh()
+        if first and self.coordinator.data is None:
+            await self.coordinator.async_request_refresh()

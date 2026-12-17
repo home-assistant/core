@@ -1,27 +1,23 @@
 """The flume integration."""
 
-from pyflume import FlumeAuth, FlumeDeviceList
-from requests import Session
-from requests.exceptions import RequestException
+from functools import partial
 
-from homeassistant.const import (
-    CONF_CLIENT_ID,
-    CONF_CLIENT_SECRET,
-    CONF_PASSWORD,
-    CONF_USERNAME,
-)
+from pyflumeng import FlumeAuthError, FlumeRateLimitError
+from requests import Session
+
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import BASE_TOKEN_FILENAME, DOMAIN, PLATFORMS
+from .const import DOMAIN, PLATFORMS
 from .coordinator import (
     FlumeConfigEntry,
     FlumeNotificationDataUpdateCoordinator,
     FlumeRuntimeData,
 )
 from .services import async_setup_services
+from .util import FLUME_ERRORS, create_client
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -32,53 +28,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-def _setup_entry(
-    hass: HomeAssistant, entry: FlumeConfigEntry
-) -> tuple[FlumeAuth, FlumeDeviceList, Session]:
-    """Config entry set up in executor."""
-    config = entry.data
-
-    username = config[CONF_USERNAME]
-    password = config[CONF_PASSWORD]
-    client_id = config[CONF_CLIENT_ID]
-    client_secret = config[CONF_CLIENT_SECRET]
-    flume_token_full_path = hass.config.path(f"{BASE_TOKEN_FILENAME}-{username}")
-
-    http_session = Session()
-
-    try:
-        flume_auth = FlumeAuth(
-            username,
-            password,
-            client_id,
-            client_secret,
-            flume_token_file=flume_token_full_path,
-            http_session=http_session,
-        )
-        flume_devices = FlumeDeviceList(flume_auth, http_session=http_session)
-    except RequestException as ex:
-        raise ConfigEntryNotReady from ex
-    except Exception as ex:
-        raise ConfigEntryAuthFailed from ex
-
-    return flume_auth, flume_devices, http_session
-
-
 async def async_setup_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> None:
     """Set up flume from a config entry."""
 
-    flume_auth, flume_devices, http_session = await hass.async_add_executor_job(
-        _setup_entry, hass, entry
-    )
-    notification_coordinator = FlumeNotificationDataUpdateCoordinator(
-        hass=hass, config_entry=entry, auth=flume_auth
-    )
+    http_session = Session()
+    entry.async_on_unload(http_session.close)
+    try:
+        client, devices = await hass.async_add_executor_job(
+            partial(create_client, hass, entry.data, http_session, use_saved_token=True)
+        )
+    except FlumeAuthError as err:
+        raise ConfigEntryAuthFailed from err
+    except FlumeRateLimitError as err:
+        raise ConfigEntryNotReady(retry_after=err.retry_after_seconds) from err
+    except FLUME_ERRORS as err:
+        raise ConfigEntryNotReady from err
 
     entry.runtime_data = FlumeRuntimeData(
-        devices=flume_devices,
-        auth=flume_auth,
-        http_session=http_session,
-        notifications_coordinator=notification_coordinator,
+        devices=devices,
+        client=client,
+        notifications_coordinator=FlumeNotificationDataUpdateCoordinator(
+            hass=hass, config_entry=entry
+        ),
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -86,5 +57,5 @@ async def async_setup_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> Non
 
 async def async_unload_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> None:
     """Unload a config entry."""
-    entry.runtime_data.http_session.close()
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await entry.runtime_data.async_wait_for_polls()

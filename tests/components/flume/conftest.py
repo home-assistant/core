@@ -1,9 +1,8 @@
 """Flume test fixtures."""
 
-from collections.abc import Generator
 from http import HTTPStatus
+from pathlib import Path
 import time
-from unittest.mock import patch
 
 import jwt
 import pytest
@@ -22,9 +21,9 @@ from homeassistant.core import HomeAssistant
 
 USER_ID = "test-user-id"
 REFRESH_TOKEN = "refresh-token"
-TOKEN_URL = "https://api.flumetech.com/oauth/token"
+TOKEN_URL = "https://api.flumewater.com/oauth/token"
 DEVICE_LIST_URL = (
-    "https://api.flumetech.com/users/test-user-id/devices?user=true&location=true"
+    "https://api.flumewater.com/users/test-user-id/devices?user=true&location=true"
 )
 BRIDGE_DEVICE = {
     "id": "5678",
@@ -46,7 +45,7 @@ SENSOR_DEVICE = {
     "connected": True,
 }
 DEVICE_LIST = [BRIDGE_DEVICE, SENSOR_DEVICE]
-NOTIFICATIONS_URL = "https://api.flumetech.com/users/test-user-id/notifications?limit=50&offset=0&sort_direction=ASC"
+NOTIFICATIONS_URL = "https://api.flumewater.com/users/test-user-id/notifications?limit=50&offset=0&sort_direction=ASC"
 NOTIFICATION = {
     "id": 111111,
     "device_id": "6248148189204194987",
@@ -99,17 +98,23 @@ def config_entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
 TOKEN_SIGNING_KEY = "flume-test-token-signing-key-0123"
 
 
-def encode_access_token() -> str:
+def encode_access_token(*, expires_in: int = 12 * 3600) -> str:
     """Encode the payload of the access token."""
     payload = {
         "user_id": USER_ID,
-        "exp": int(time.time() + 12 * 3600),
+        "exp": int(time.time() + expires_in),
     }
     return jwt.encode(payload, key=TOKEN_SIGNING_KEY)
 
 
+@pytest.fixture(autouse=True)
+def token_directory(hass: HomeAssistant, tmp_path: Path) -> None:
+    """Isolate saved Flume tokens for each test."""
+    hass.config.config_dir = str(tmp_path)
+
+
 @pytest.fixture(name="access_token")
-def access_token_fixture(requests_mock: Mocker) -> Generator[None]:
+def access_token_fixture(requests_mock: Mocker) -> None:
     """Fixture to setup the access token."""
     token_response = {
         "refresh_token": REFRESH_TOKEN,
@@ -121,8 +126,6 @@ def access_token_fixture(requests_mock: Mocker) -> Generator[None]:
         status_code=HTTPStatus.OK,
         json={"data": [token_response]},
     )
-    with patch("homeassistant.components.flume.coordinator.FlumeAuth.write_token_file"):
-        yield
 
 
 @pytest.fixture(name="battery_level")

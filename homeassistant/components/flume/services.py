@@ -50,9 +50,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entry: FlumeConfigEntry = service.async_get_config_entry(
             call.hass, DOMAIN, entry_id
         )
-        return {
-            "notifications": entry.runtime_data.notifications_coordinator.notifications  # type: ignore[dict-item]
-        }
+        notifications = entry.runtime_data.notifications_coordinator.notifications
+        return {"notifications": [item.to_dict() for item in notifications]}
 
     hass.services.async_register(
         DOMAIN,

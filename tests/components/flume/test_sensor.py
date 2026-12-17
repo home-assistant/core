@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from requests_mock.mocker import Mocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.const import Platform
@@ -19,11 +20,13 @@ def platforms_fixture():
         yield
 
 
+@pytest.mark.freeze_time("2026-12-17 17:00:00")
 @pytest.mark.usefixtures("access_token", "device_list")
 async def test_sensors(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    requests_mock: Mocker,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Test sensors."""
@@ -39,10 +42,19 @@ async def test_sensors(
         "last_30_days": 150.8,
     }
 
-    with patch("homeassistant.components.flume.sensor.FlumeData") as mock_flume_data:
-        mock_flume_data.return_value.values = flume_values
+    usage = requests_mock.post(
+        "https://api.flumewater.com/users/test-user-id/devices/1234/query",
+        json={
+            "data": [{key: [{"value": value}] for key, value in flume_values.items()}]
+        },
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
 
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
+    queries = {
+        query["request_id"]: query for query in usage.last_request.json()["queries"]
+    }
+    assert queries.keys() == flume_values.keys()
+    assert queries["current_interval"]["since_datetime"] == "2026-12-17 11:59:00"
+    assert queries["current_interval"]["until_datetime"] == "2026-12-17 12:00:00"
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
