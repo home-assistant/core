@@ -35,6 +35,7 @@ from zwave_js_server.version import VersionInfo, get_server_version
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    ATTR_AREA_ID,
     ATTR_CONFIG_ENTRY_ID,
     ATTR_DEVICE_ID,
     ATTR_ENTITY_ID,
@@ -58,7 +59,6 @@ from .const import (
     LOGGER,
     NOTIFICATION_ACCESS_CONTROL_PROPERTY,
     OPENING_STATE_PROPERTY_KEY,
-    ZWaveJSServiceArgument,
 )
 from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry
 
@@ -600,7 +600,7 @@ def async_get_nodes_from_targets(
             logger.warning(err.args[0])
 
     # Convert all area IDs to nodes
-    for area_id in val.get(ZWaveJSServiceArgument.AREA_ID, []):
+    for area_id in val.get(ATTR_AREA_ID, []):
         nodes.update(
             async_get_nodes_from_area_id(hass, area_id, ent_reg, dev_reg, logger)
         )
