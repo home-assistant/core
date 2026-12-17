@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import BROADLINK_DATA
+from .const import BROADLINK_DATA, RF_LEARN_OPTIONS, RF_LEARN_SWEEP
 from .device import BroadlinkDevice
 from .entity import BroadlinkEntity
 
@@ -23,15 +23,6 @@ DAY_ID_TO_NAME = {
     7: "sunday",
 }
 DAY_NAME_TO_ID = {v: k for k, v in DAY_ID_TO_NAME.items()}
-
-# What RF learning listens on, in MHz. Sweep lets the device search for the
-# carrier while the button is held, which many remotes don't support.
-RF_LEARN_SWEEP = "sweep"
-RF_LEARN_FREQUENCIES: dict[str, float | None] = {
-    RF_LEARN_SWEEP: None,
-    "433_92": 433.92,
-    "315": 315.0,
-}
 
 
 async def async_setup_entry(
@@ -88,7 +79,7 @@ class BroadlinkRfLearnFrequency(BroadlinkEntity, SelectEntity, RestoreEntity):
 
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_options = list(RF_LEARN_FREQUENCIES)
+    _attr_options = RF_LEARN_OPTIONS
     _attr_current_option = RF_LEARN_SWEEP
     _attr_translation_key = "rf_learn_frequency"
 
@@ -104,15 +95,13 @@ class BroadlinkRfLearnFrequency(BroadlinkEntity, SelectEntity, RestoreEntity):
         await super().async_added_to_hass()
         if (
             last_state := await self.async_get_last_state()
-        ) is not None and last_state.state in RF_LEARN_FREQUENCIES:
+        ) is not None and last_state.state in RF_LEARN_OPTIONS:
             self._attr_current_option = last_state.state
-        self._device.rf_learn_frequency = RF_LEARN_FREQUENCIES[
-            self._attr_current_option
-        ]
+        self._device.rf_learn_option = self._attr_current_option
 
     @override
     async def async_select_option(self, option: str) -> None:
-        """Change the carrier RF learning listens on."""
-        self._device.rf_learn_frequency = RF_LEARN_FREQUENCIES[option]
+        """Change where RF learning listens. Nothing is sent to the device."""
+        self._device.rf_learn_option = option
         self._attr_current_option = option
         self.async_write_ha_state()

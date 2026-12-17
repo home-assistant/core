@@ -17,7 +17,7 @@ DOMAINS_AND_TYPES = {
     Platform.CLIMATE: {"HYS"},
     Platform.INFRARED: {"RM4MINI", "RM4PRO", "RM5PLUS", "RMMINI", "RMMINIB", "RMPRO"},
     Platform.LIGHT: {"LB1", "LB2"},
-    Platform.NUMBER: {"HYS"},
+    Platform.NUMBER: {"HYS", "RM4PRO"},
     Platform.RADIO_FREQUENCY: {"RM4PRO", "RMPRO"},
     Platform.REMOTE: {"RM4MINI", "RM4PRO", "RM5PLUS", "RMMINI", "RMMINIB", "RMPRO"},
     Platform.SELECT: {"HYS", "RM4PRO"},
@@ -69,3 +69,17 @@ class BroadlinkData:
 
 
 BROADLINK_DATA: HassKey[BroadlinkData] = HassKey(DOMAIN)
+
+# What RF learning listens on. Sweep lets the device search for the carrier
+# while the remote's button is held, which many remotes don't support.
+RF_LEARN_SWEEP = "sweep"
+RF_LEARN_CUSTOM = "custom"
+RF_LEARN_PRESETS: dict[str, float] = {"433_92": 433.92, "315": 315.0}
+RF_LEARN_OPTIONS = [RF_LEARN_SWEEP, *RF_LEARN_PRESETS, RF_LEARN_CUSTOM]
+RF_LEARN_DEFAULT_CUSTOM_MHZ = 433.92
+
+# Measured on an RM4 Pro: the outermost frequencies it was heard sending on.
+RM4_PRO_FREQUENCY_RANGES: list[tuple[int, int]] = [
+    (305_000_000, 335_000_000),
+    (431_000_000, 438_000_000),
+]

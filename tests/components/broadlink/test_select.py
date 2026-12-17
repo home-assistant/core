@@ -96,6 +96,7 @@ async def test_rf_learn_frequency_select(
         "sweep",
         "433_92",
         "315",
+        "custom",
     ]
     device = hass.data[BROADLINK_DATA].devices[mock_setup.entry.entry_id]
     assert device.rf_learn_frequency is None

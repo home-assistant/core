@@ -38,7 +38,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import BROADLINK_DATA, DOMAIN
+from .const import BROADLINK_DATA, DOMAIN, RM4_PRO_FREQUENCY_RANGES
 from .entity import BroadlinkEntity
 from .helpers import data_packet
 
@@ -421,6 +421,15 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         device = self._device
 
         swept = (frequency := device.rf_learn_frequency) is None
+        if not swept and not any(
+            low <= round(frequency * 1_000_000) <= high
+            for low, high in RM4_PRO_FREQUENCY_RANGES
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="rf_learn_frequency_not_supported",
+                translation_placeholders={"frequency": f"{frequency:g}"},
+            )
         if swept:
             frequency = await self._async_sweep_rf_frequency(command)
             await asyncio.sleep(1)
