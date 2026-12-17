@@ -1965,6 +1965,48 @@ async def test_homekit_async_get_integration_fails(
     )
 
 
+async def test_entity_options_updates_apply_in_order(hass: HomeAssistant) -> None:
+    """Test an older options update cannot undo a newer one that ran meanwhile."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
+    )
+    entry.add_to_hass(hass)
+    homekit = _mock_homekit(hass, entry, HOMEKIT_MODE_BRIDGE)
+    hass.states.async_set("light.kitchen", "on")
+    hass.states.async_set("light.porch", "on")
+    older = {
+        "light.kitchen": {CONF_NAME: "Old kitchen"},
+        "light.porch": {CONF_NAME: "Old porch"},
+    }
+    newer = {
+        "light.kitchen": {CONF_NAME: "Kitchen"},
+        "light.porch": {CONF_NAME: "Porch"},
+    }
+    held = asyncio.Event()
+    release = asyncio.Event()
+    prepare = homekit._async_prepare_entity
+
+    async def _hold_first(state: State, device_lookup: dict[str, Any]) -> None:
+        if not held.is_set():
+            held.set()
+            await release.wait()
+        await prepare(state, device_lookup)
+
+    with patch.object(homekit, "_async_prepare_entity", _hold_first):
+        first = hass.async_create_task(homekit.async_update_entity_config(older))
+        await held.wait()
+        # The newer one comes while the older one waits for its first entity
+        second = hass.async_create_task(homekit.async_update_entity_config(newer))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        release.set()
+        await first
+        await second
+
+    assert homekit._config["light.kitchen"] == {CONF_NAME: "Kitchen"}
+    assert homekit._config["light.porch"] == {CONF_NAME: "Porch"}
+
+
 @pytest.mark.parametrize(
     ("source", "data", "issue", "logged", "stale"),
     [
