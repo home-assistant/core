@@ -627,3 +627,39 @@ async def test_get_meter_history_time_range(
         start=datetime(2026, 1, 22, 12, tzinfo=UTC),
         stop=datetime(2026, 1, 23, 12, tzinfo=UTC),
     )
+
+
+@pytest.mark.parametrize(
+    ("after", "before"),
+    [
+        ("2026-01-23T14:00:00+01:00", "2026-01-22T14:00:00+01:00"),
+        ("2026-01-23T14:00:00", "2026-01-22T14:00:00+01:00"),
+    ],
+    ids=["aware", "mixed naive and aware"],
+)
+async def test_get_meter_history_inverted_range(
+    hass: HomeAssistant,
+    mock_peblar: MagicMock,
+    init_integration: MockConfigEntry,
+    after: str,
+    before: str,
+) -> None:
+    """Test a range that ends before it starts is rejected."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    mock_peblar.meter_history.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            PeblarService.GET_METER_HISTORY,
+            {
+                "config_entry_id": init_integration.entry_id,
+                "after": after,
+                "before": before,
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    assert err.value.translation_key == "invalid_time_range"
+    mock_peblar.meter_history.assert_not_called()

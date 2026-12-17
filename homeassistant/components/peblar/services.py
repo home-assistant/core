@@ -260,15 +260,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entry_id = call.data[CommonServiceArgument.CONFIG_ENTRY_ID]
         peblar = _get_peblar(hass, entry_id)
 
-        # A naive moment is read by the charger as its own local time, which
-        # is not necessarily the one Home Assistant runs in. Both bounds are
-        # anchored here instead, the way the datetime platform does it.
+        # The charger reads naive times as its own local time.
         after = call.data.get(PeblarServiceArgument.AFTER)
         before = call.data.get(PeblarServiceArgument.BEFORE)
+        start = None if after is None else dt_util.as_utc(after)
+        stop = None if before is None else dt_util.as_utc(before)
+        if start is not None and stop is not None and start > stop:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_time_range",
+            )
         async with _handle_peblar_errors(hass, entry_id):
             history = await peblar.meter_history(
-                start=None if after is None else dt_util.as_utc(after),
-                stop=None if before is None else dt_util.as_utc(before),
+                start=start,
+                stop=stop,
             )
 
         sessions: list[JsonValueType] = []
