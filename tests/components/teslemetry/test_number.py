@@ -1116,22 +1116,29 @@ async def test_grid_limit_number_value_from_site_info(
 
 
 @pytest.mark.parametrize(
-    ("subentries", "paired", "created"),
+    ("subentries", "paired", "version", "created"),
     [
-        pytest.param(True, False, True, id="local_only"),
-        pytest.param(False, True, True, id="paired_only"),
-        pytest.param(True, True, True, id="local_and_paired"),
-        pytest.param(False, False, False, id="neither"),
-        pytest.param(False, None, False, id="unknown"),
+        pytest.param(True, False, "23.44.0", True, id="local_only"),
+        pytest.param(True, False, "27.2.0", True, id="local_only_27_2"),
+        pytest.param(False, True, "23.44.0", True, id="paired_only"),
+        pytest.param(True, True, "23.44.0", True, id="local_and_paired"),
+        pytest.param(False, False, "23.44.0", False, id="neither"),
+        pytest.param(False, None, "23.44.0", False, id="unknown"),
     ],
 )
 async def test_grid_limit_entities_need_signed_commands(
     hass: HomeAssistant,
+    mock_site_info: AsyncMock,
     subentries: bool,
     paired: bool | None,
+    version: str,
     created: bool,
 ) -> None:
     """Test grid limit entities exist only when Teslemetry or the local gateway can send them."""
+    site_info = deepcopy(SITE_INFO)
+    site_info["response"]["version"] = version
+    mock_site_info.side_effect = None
+    mock_site_info.return_value = site_info
     metadata = deepcopy(METADATA)
     metadata["energy_sites"][str(SITE_ID)]["paired"] = paired
     platforms = [Platform.NUMBER, Platform.SWITCH]

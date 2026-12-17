@@ -219,7 +219,7 @@ async def async_setup_entry(
                     energysite, description, entry.runtime_data.scopes
                 )
                 for energysite in entry.runtime_data.energysites
-                if energysite.signed_commands_available(
+                if energysite.config_writes_available(
                     entry.runtime_data.metadata_coordinator.data
                 )
                 for description in GRID_LIMIT_DESCRIPTIONS

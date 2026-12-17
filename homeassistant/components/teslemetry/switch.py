@@ -225,7 +225,7 @@ async def async_setup_entry(
         )
         for energysite in entry.runtime_data.energysites
         if energysite.info_coordinator.data.get("components_solar")
-        and energysite.signed_commands_available(
+        and energysite.config_writes_available(
             entry.runtime_data.metadata_coordinator.data
         )
     )

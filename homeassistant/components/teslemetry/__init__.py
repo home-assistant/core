@@ -259,15 +259,15 @@ def _setup_dynamic_discovery(
 ) -> None:
     """Set up reloads for subscription changes and vehicles able to stream."""
 
-    def _signed_site_ids(data: dict[str, Any]) -> set[int]:
-        """Return the energy sites signed commands can reach."""
+    def _config_write_site_ids(data: dict[str, Any]) -> set[int]:
+        """Return the energy sites a gateway config.json write can reach."""
         return {
             energysite.id
             for energysite in energysites
-            if energysite.signed_commands_available(data)
+            if energysite.config_writes_available(data)
         }
 
-    known_signed_site_ids = _signed_site_ids(metadata_coordinator.data)
+    known_config_write_site_ids = _config_write_site_ids(metadata_coordinator.data)
 
     @callback
     def _handle_metadata_update() -> None:
@@ -311,8 +311,8 @@ def _setup_dynamic_discovery(
             )
             polling_vins.difference_update(streamable_vins)
             hass.config_entries.async_schedule_reload(entry.entry_id)
-        elif _signed_site_ids(data) != known_signed_site_ids:
-            # Entities for commands Teslemetry signs exist only while it can send them.
+        elif _config_write_site_ids(data) != known_config_write_site_ids:
+            # Gateway setting entities exist only while a write can reach the site.
             LOGGER.info(
                 "Teslemetry pairing with an energy gateway changed, "
                 "reloading integration"
