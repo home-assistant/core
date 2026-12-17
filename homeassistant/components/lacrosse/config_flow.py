@@ -95,13 +95,12 @@ def _step_receiver_data_schema() -> probatio.Schema:
     """Return the schema for the receiver configuration step."""
     optional_fields: dict[Any, Any] = {}
     for key in RECEIVER_OPTION_KEYS:
-        optional_fields[probatio.Optional(key)] = probatio.Any(
+        optional_fields[probatio.Optional(key)] = (
             cv.boolean
             if key == CONF_JEELINK_LED
             else cv.positive_float
             if key == CONF_FREQUENCY
-            else cv.positive_int,
-            *EMPTY_VALUES,
+            else cv.positive_int
         )
 
     return probatio.Schema(

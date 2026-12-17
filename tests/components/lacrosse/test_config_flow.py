@@ -67,6 +67,28 @@ async def test_user_flow(
 
 
 @pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({}, id="omitted-optional-fields"),
+        pytest.param({"led": False}, id="false-optional-field"),
+    ],
+)
+async def test_user_flow_optional_fields(
+    hass: HomeAssistant, options: dict[str, bool]
+) -> None:
+    """Test omitted and false optional receiver fields."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**RECEIVER_DATA, **options}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {**RECEIVER_DATA, **options}
+    assert result["result"].unique_id == RECEIVER_DATA["device"]
+
+
+@pytest.mark.parametrize(
     "sensor_ids",
     [
         pytest.param((4, 5), id="multiple-sensors"),
