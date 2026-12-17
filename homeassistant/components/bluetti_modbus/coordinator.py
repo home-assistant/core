@@ -46,6 +46,7 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize the coordinator."""
         self.device = device
         self._pack_summary = pack_summary
+        self._pack_summary_unavailable = False
         self._packs = packs or {}
         # Each expansion pack's values, by unit ID, for the packs that answered
         # the last poll.
@@ -66,8 +67,6 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # busy after its retry, or a failed teardown of the link, through unwrapped.
         try:
             await self.device.async_update_with_retry()
-            if self._pack_summary is not None:
-                await self._pack_summary.async_update_with_retry()
         except ModbusError as err:
             # The library wraps the backend error as the cause.
             if isinstance(err, _UNREACHABLE_ERRORS) or isinstance(
@@ -90,11 +89,30 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="wrong_device",
             )
-        if self._pack_summary is None:
-            return values
-        summary = self._pack_summary.values
-        await self._async_update_packs(summary["d_num_battery_packs"])
+        summary = await self._async_pack_summary_values()
+        # Without the summary, how many packs to read is unknown.
+        await self._async_update_packs(summary.get("d_num_battery_packs", 0))
         return values | summary
+
+    async def _async_pack_summary_values(self) -> dict[str, Any]:
+        """Read the pack summary.
+
+        A summary that can't be read only leaves its own sensors and the
+        expansion packs unavailable.
+        """
+        if self._pack_summary is None:
+            return {}
+        try:
+            await self._pack_summary.async_update_with_single_retry()
+        except ModbusError as err:
+            if not self._pack_summary_unavailable:
+                _LOGGER.info("The battery pack summary is unavailable: %s", err)
+                self._pack_summary_unavailable = True
+            return {}
+        if self._pack_summary_unavailable:
+            _LOGGER.info("The battery pack summary is back online")
+            self._pack_summary_unavailable = False
+        return self._pack_summary.values
 
     async def _async_update_packs(self, count: int) -> None:
         """Read the expansion packs the pack summary counts.

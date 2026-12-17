@@ -135,11 +135,14 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Allow removing an expansion pack that is no longer attached."""
     # Which packs are attached is only known while the entry is loaded and the
-    # last poll succeeded.
+    # last poll read the pack summary.
     if entry.state is not ConfigEntryState.LOADED:
         return False
     runtime_data = entry.runtime_data
-    if not runtime_data.coordinator.last_update_success:
+    if (
+        not runtime_data.coordinator.last_update_success
+        or "d_num_battery_packs" not in runtime_data.coordinator.data
+    ):
         return False
     attached = {
         runtime_data.serial,

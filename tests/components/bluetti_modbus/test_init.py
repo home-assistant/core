@@ -37,6 +37,23 @@ COMMUNICATION_ERROR_LOG = (
     "An error occurred while communicating with the BLUETTI power station"
 )
 BMS_COUNT_ADDRESS = 51210
+PACK_SUMMARY_ENTITIES = {
+    "sensor.balco_260_battery_pack_count",
+    "sensor.balco_260_battery_status",
+    "sensor.balco_260_time_to_empty",
+    "sensor.balco_260_time_to_full_charge",
+    "sensor.balco_260_total_battery_soc",
+    "sensor.balco_260_total_battery_soh",
+}
+
+
+def _unavailable_entities(hass: HomeAssistant) -> set[str]:
+    """Return the entities that are unavailable."""
+    return {
+        state.entity_id
+        for state in hass.states.async_all()
+        if state.state == STATE_UNAVAILABLE
+    }
 
 
 async def test_load_unload_entry(
@@ -429,26 +446,96 @@ async def test_pack_summary_is_read_at_the_aggregate_unit(
     )
 
 
-async def test_pack_summary_failure_fails_the_refresh(
+async def test_pack_summary_failure_leaves_only_its_sensors_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The readings and controls stay available without the pack summary."""
+    await setup_integration(hass, mock_config_entry)
+    assert _unavailable_entities(hass) == set()
+
+    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
+    summary.fail_requests(ModbusTimeoutError("timed out"))
+    await _tick(hass, freezer)
+    await _tick(hass, freezer)
+
+    assert _unavailable_entities(hass) == PACK_SUMMARY_ENTITIES
+    # Logged once, however many polls miss the summary.
+    assert caplog.text.count("The battery pack summary is unavailable") == 1
+
+    summary.fail_requests(None)
+    await _tick(hass, freezer)
+    await _tick(hass, freezer)
+
+    assert _unavailable_entities(hass) == set()
+    assert caplog.text.count("The battery pack summary is back online") == 1
+
+
+async def test_setup_without_the_pack_summary(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A pack summary that can't be read leaves the entities unavailable."""
-    await setup_integration(hass, mock_config_entry)
-
+    """The entry loads without the pack summary, read once it answers."""
     summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
     summary.fail_requests(ModbusTimeoutError("timed out"))
-    await _tick(hass, freezer)
+    await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(VOLTAGE_ENTITY)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert _unavailable_entities(hass) == PACK_SUMMARY_ENTITIES
 
     summary.fail_requests(None)
     await _tick(hass, freezer)
 
-    state = hass.states.get(VOLTAGE_ENTITY)
-    assert state is not None
-    assert state.state != STATE_UNAVAILABLE
+    assert _unavailable_entities(hass) == set()
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts"),
+    [
+        pytest.param(ModbusTimeoutError("timed out"), 1, id="timeout"),
+        pytest.param(ModbusProtocolError("truncated"), 2, id="protocol"),
+        pytest.param(ModbusConnectionError("lost"), 2, id="connection"),
+        pytest.param(AcknowledgeError(), 2, id="busy"),
+    ],
+)
+async def test_pack_summary_is_retried_once_without_disconnecting(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+    error: Exception,
+    attempts: int,
+) -> None:
+    """A failing summary is read again once, unless it timed out, on the same link."""
+    await setup_integration(hass, mock_config_entry)
+    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
+    summary.fail_requests(error)
+    summary.read_events.clear()
+
+    await _tick(hass, freezer)
+
+    assert len(summary.read_events) == attempts
+    assert summary.connected
+    assert _unavailable_entities(hass) == PACK_SUMMARY_ENTITIES
+
+
+async def test_wrong_device_is_reported_without_the_pack_summary(
+    hass: HomeAssistant,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """Another device at the address is reported before its summary is read."""
+    mock_modbus_unit.holding[SERIAL_ADDRESS] = 1
+    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
+    summary.fail_requests(ModbusTimeoutError("timed out"))
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "wrong_device"
+    assert summary.read_events == []

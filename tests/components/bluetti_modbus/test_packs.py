@@ -139,6 +139,32 @@ async def test_pack_that_stops_answering(
     assert caplog.text.count("Battery pack at unit 43 is back online") == 1
 
 
+@pytest.mark.usefixtures("three_packs")
+async def test_packs_without_the_pack_summary(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The packs are unavailable until the summary counts them again."""
+    await setup_integration(hass, mock_config_entry)
+
+    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
+    summary.fail_requests(ModbusTimeoutError("timed out"))
+    await _tick(hass, freezer)
+
+    state = hass.states.get(PACK_2_SOC_ENTITY)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    summary.fail_requests(None)
+    await _tick(hass, freezer)
+
+    state = hass.states.get(PACK_2_SOC_ENTITY)
+    assert state is not None
+    assert state.state == "85"
+
+
 @pytest.mark.parametrize(
     ("error", "attempts"),
     [
@@ -308,6 +334,13 @@ async def test_remove_a_pack_while_not_loaded(
     assert response["error"]["code"] == "home_assistant_error"
 
 
+@pytest.mark.parametrize(
+    "unit_id",
+    [
+        pytest.param(1, id="power_station"),
+        pytest.param(AGGREGATE_SLAVE_ID, id="pack_summary"),
+    ],
+)
 @pytest.mark.usefixtures("three_packs")
 async def test_remove_a_pack_after_a_failed_poll(
     hass: HomeAssistant,
@@ -316,6 +349,7 @@ async def test_remove_a_pack_after_a_failed_poll(
     device_registry: dr.DeviceRegistry,
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
+    unit_id: int,
 ) -> None:
     """After a failed poll, which packs are attached is unknown."""
     assert await async_setup_component(hass, "config", {})
@@ -323,7 +357,9 @@ async def test_remove_a_pack_after_a_failed_poll(
     gone = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, "9999")}
     )
-    mock_modbus_connection.for_unit(1).fail_requests(ModbusTimeoutError("timed out"))
+    mock_modbus_connection.for_unit(unit_id).fail_requests(
+        ModbusTimeoutError("timed out")
+    )
     await _tick(hass, freezer)
 
     client = await hass_ws_client(hass)

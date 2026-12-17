@@ -518,6 +518,12 @@ class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return whether the last poll read the field."""
+        return super().available and self._field_name in self.coordinator.data
+
+    @property
+    @override
     def native_value(self) -> StateType:
         """Return the field's most recently read value."""
         data = self.coordinator.data
