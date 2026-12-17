@@ -1,6 +1,5 @@
 """Automatic updates of Home Assistant Core patch releases."""
 
-import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -480,15 +479,7 @@ class AutoUpdateManager:
             )
 
         try:
-            supervisor_restarted = await async_prepare_core_update(
-                self._hass, backup, can_install=can_install
-            )
-            if supervisor_restarted:
-                # The startup event delays both refreshes past the safety check.
-                await asyncio.gather(
-                    self._coordinator.async_refresh_after_supervisor_restart(),
-                    self._hass.data[JOBS_COORDINATOR].async_refresh(),
-                )
+            await async_prepare_core_update(self._hass, backup, can_install=can_install)
 
             if not can_install():
                 _LOGGER.info(

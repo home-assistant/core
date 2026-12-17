@@ -93,6 +93,7 @@ EVENT_ADDON = "addon"
 UPDATE_KEY_SUPERVISOR = "supervisor"
 UPDATE_KEY_NETWORK = "network"
 STARTUP_COMPLETE = "complete"
+SIGNAL_SUPERVISOR_RESTARTED = "hassio_supervisor_restarted"
 
 MAIN_COORDINATOR: HassKey[HassioMainDataUpdateCoordinator] = HassKey(
     "hassio_main_coordinator"

@@ -37,7 +37,10 @@ from homeassistant.helpers import (
     system_state,
 )
 from homeassistant.helpers.debounce import Debouncer
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.issue_registry import IssueSeverity
 from homeassistant.helpers.typing import ConfigType
 
@@ -64,6 +67,8 @@ from .config import HassioConfigStore, StoredHassioConfig
 from .config_entry import async_get_hassio_entry
 from .const import (
     ADDONS_COORDINATOR,
+    ATTR_DATA,
+    ATTR_STARTUP,
     ATTR_UPDATE_KEY,
     ATTR_WS_EVENT,
     DATA_AUTO_UPDATE,
@@ -82,8 +87,11 @@ from .const import (
     OPTION_ADD_ON_BACKUP_BEFORE_UPDATE,
     OPTION_ADD_ON_BACKUP_RETAIN_COPIES,
     OPTION_CORE_BACKUP_BEFORE_UPDATE,
+    SIGNAL_SUPERVISOR_RESTARTED,
+    STARTUP_COMPLETE,
     STATS_COORDINATOR,
     UPDATE_KEY_NETWORK,
+    UPDATE_KEY_SUPERVISOR,
 )
 from .coordinator import (
     HassioAddOnDataUpdateCoordinator,
@@ -415,6 +423,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_refresh_after_supervisor_restart(hass: HomeAssistant) -> None:
+    """Refresh version and job data before resuming pending Core updates."""
+    await asyncio.gather(
+        hass.data[MAIN_COORDINATOR].async_refresh_after_supervisor_restart(),
+        hass.data[JOBS_COORDINATOR].async_refresh(),
+    )
+    async_dispatcher_send(hass, SIGNAL_SUPERVISOR_RESTARTED)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
     # Deprecated in 2026.8: remove this legacy store migration path after the
@@ -548,19 +565,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     entry.async_on_unload(network_reload_debouncer.async_shutdown)
 
     @callback
-    def _async_handle_supervisor_network_event(event: dict[str, Any]) -> None:
-        """Handle supervisor network update events."""
-        if (
-            event.get(ATTR_WS_EVENT) != EVENT_SUPERVISOR_UPDATE
-            or event.get(ATTR_UPDATE_KEY) != UPDATE_KEY_NETWORK
-        ):
+    def _async_handle_supervisor_event(event: dict[str, Any]) -> None:
+        """Handle Supervisor network and startup events."""
+        if event.get(ATTR_WS_EVENT) != EVENT_SUPERVISOR_UPDATE:
             return
 
-        network_reload_debouncer.async_schedule_call()
+        if event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_NETWORK:
+            network_reload_debouncer.async_schedule_call()
+        elif (
+            event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
+            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
+        ):
+            entry.async_create_task(hass, _async_refresh_after_supervisor_restart(hass))
 
     entry.async_on_unload(
         async_dispatcher_connect(
-            hass, EVENT_SUPERVISOR_EVENT, _async_handle_supervisor_network_event
+            hass, EVENT_SUPERVISOR_EVENT, _async_handle_supervisor_event
         )
     )
 

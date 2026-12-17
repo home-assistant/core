@@ -725,10 +725,22 @@ async def test_update_core(hass: HomeAssistant, supervisor_client: AsyncMock) ->
 
 
 @pytest.mark.usefixtures("setup_core_update")
+@pytest.mark.parametrize(
+    ("mounts_error", "supervisor_info_calls"),
+    [
+        pytest.param(None, 1, id="refreshed"),
+        pytest.param(SupervisorError("Unavailable"), 2, id="verify-version-directly"),
+    ],
+)
 async def test_update_core_waits_for_supervisor(
-    hass: HomeAssistant, supervisor_client: AsyncMock, supervisor_info: AsyncMock
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    supervisor_info: AsyncMock,
+    jobs_info: AsyncMock,
+    mounts_error: SupervisorError | None,
+    supervisor_info_calls: int,
 ) -> None:
-    """Core must wait for Supervisor to restart with the new version."""
+    """Core waits for the restart and both refreshes before installing."""
     requested = asyncio.Event()
     supervisor_client.supervisor.update.side_effect = requested.set
     install = hass.async_create_task(
@@ -752,8 +764,26 @@ async def test_update_core_waits_for_supervisor(
     supervisor_info.return_value = replace(
         supervisor_info.return_value, version="1.0.1dev222", update_available=False
     )
+    refreshing_jobs = asyncio.Event()
+    release_jobs = asyncio.Event()
+
+    async def refresh_jobs() -> JobsInfo:
+        refreshing_jobs.set()
+        await release_jobs.wait()
+        return jobs_info.return_value
+
+    supervisor_client.mounts.info.side_effect = mounts_error
+    supervisor_info.reset_mock()
+    jobs_info.reset_mock()
+    jobs_info.side_effect = refresh_jobs
     supervisor_started(hass)
+    await refreshing_jobs.wait()
+    supervisor_client.homeassistant.update.assert_not_awaited()
+    release_jobs.set()
     await install
+    assert supervisor_info.await_count == supervisor_info_calls
+    jobs_info.assert_awaited_once_with()
+    supervisor_client.reload_updates.assert_not_awaited()
     supervisor_client.homeassistant.update.assert_awaited_once_with(
         HomeAssistantUpdateOptions(version="1.0.0dev222", backup=False)
     )
@@ -1583,9 +1613,6 @@ async def test_update_supervisor_progress(
     msg = await client.receive_json()
     assert msg["success"]
 
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DELAY + 1)
-    )
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).attributes.get("in_progress") is False
@@ -1716,9 +1743,6 @@ async def test_update_supervisor_stays_in_progress_until_restart(
     msg = await client.receive_json()
     assert msg["success"]
 
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DELAY + 1)
-    )
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).attributes.get("in_progress") is False
@@ -1777,9 +1801,6 @@ async def test_update_supervisor_completes_on_any_version_change(
     msg = await client.receive_json()
     assert msg["success"]
 
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DELAY + 1)
-    )
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).attributes.get("in_progress") is False

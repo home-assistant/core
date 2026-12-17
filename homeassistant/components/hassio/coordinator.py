@@ -807,17 +807,7 @@ class SupervisorJobsCoordinator(DataUpdateCoordinator[dict[UUID, Job]]):
     @callback
     def _supervisor_events_to_jobs(self, event: dict[str, Any]) -> None:
         """Update job data cache from supervisor events."""
-        if ATTR_WS_EVENT not in event:
-            return
-
-        if (
-            event[ATTR_WS_EVENT] == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
-        ):
-            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
-
-        elif event[ATTR_WS_EVENT] == EVENT_JOB:
+        if event.get(ATTR_WS_EVENT) == EVENT_JOB:
             job = Job.from_dict(event[ATTR_DATA] | {"child_jobs": []})
             previous_jobs = self.data or {}
             updated_jobs = {**previous_jobs, job.uuid: job}
@@ -1662,19 +1652,6 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         self.dev_reg = dev_reg
         self.is_hass_os = False
         self.supervisor_client = get_supervisor_client(hass)
-        self._dispatcher_disconnect = async_dispatcher_connect(
-            hass, EVENT_SUPERVISOR_EVENT, self._supervisor_event
-        )
-
-    @callback
-    def _supervisor_event(self, event: dict[str, Any]) -> None:
-        """Refresh coordinator data when Supervisor restarts after an update."""
-        if (
-            event.get(ATTR_WS_EVENT) == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
-        ):
-            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
 
     async def async_refresh_after_supervisor_restart(self) -> None:
         """Refresh Supervisor data without reloading available updates."""
@@ -1837,9 +1814,3 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         await super()._async_refresh(
             log_failures, raise_on_auth_failed, scheduled, raise_on_entry_error
         )
-
-    @override
-    async def async_shutdown(self) -> None:
-        """Shut down and clean up when config entry unloaded."""
-        await super().async_shutdown()
-        self._dispatcher_disconnect()
