@@ -1,12 +1,12 @@
 """Support for Netatmo binary sensors."""
 
-from datetime import timedelta
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
@@ -17,7 +17,11 @@ import homeassistant.util.dt as dt_util
 
 from .common import (
     FAKE_WEBHOOK_ACTIVATION,
+    POLLING_INTERVAL,
+    advance_time,
     fake_post_request,
+    payload_modifier,
+    selected_platforms,
     simulate_webhook,
     snapshot_platform_entities,
 )
@@ -42,7 +46,9 @@ async def test_entity(
 
 
 async def test_doortag_setup(
-    hass: HomeAssistant, config_entry: MockConfigEntry, netatmo_auth: AsyncMock
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    netatmo_auth: AsyncMock,
 ) -> None:
     """Test doortag setup."""
     fake_post_hits = 0
@@ -93,7 +99,7 @@ async def test_doortag_setup(
     # Check connectivity creation
     assert hass.states.get(_doortag_entity_connectivity) is not None
 
-    # Check opening initial state
+    # Check opening initial state from fixture (reachable: False, status: no_news)
     assert hass.states.get(_doortag_entity_opening).state == "unavailable"
     # Check connectivity initial state
     assert hass.states.get(_doortag_entity_connectivity).state == "off"
@@ -123,47 +129,25 @@ async def test_doortag_opening_status_change(
 ) -> None:
     """Test doortag opening status changes."""
     fake_post_hits = 0
-    # Repeatedly used variables for the test and initial value from fixture
-    # Use nonexistent ID to prevent matching during initial setup
-    doortag_entity_id = "aa:bb:cc:dd:ee:ff"
-    doortag_connectivity = False
-    doortag_opening = "no_news"
-    doortag_timestamp = None
 
-    def tag_modifier(payload):
-        """This function will be called by common.py during ANY homestatus call."""
-        nonlocal doortag_connectivity, doortag_opening, doortag_timestamp
+    # Mock data for payload_modifier to simulate doortag status change
+    mock_state = {
+        "module_id": "aa:bb:cc:dd:ee:ff",
+        "timestamp": None,
+        "attributes": {"reachable": False, "status": "no_news"},
+    }
 
-        if doortag_timestamp is not None:
-            payload["time_server"] = doortag_timestamp
-        body = payload.get("body", {})
-
-        # Handle both structures: {"home": {...}} AND {"homes": [{...}]}
-        homes_to_check = []
-        if "home" in body and isinstance(body["home"], dict):
-            homes_to_check.append(body["home"])
-        elif "homes" in body and isinstance(body["homes"], list):
-            homes_to_check.extend(body["homes"])
-
-        for home_data in homes_to_check:
-            # Safety check: ensure home_data is actually a dictionary
-            if not isinstance(home_data, dict):
-                continue
-
-            modules = home_data.get("modules", [])
-            for module in modules:
-                if isinstance(module, dict) and module.get("id") == doortag_entity_id:
-                    module["reachable"] = doortag_connectivity
-                    module["status"] = doortag_opening
-                    if doortag_timestamp is not None:
-                        module["last_seen"] = doortag_timestamp
-                    break
-
-    async def fake_tag_post(*args, **kwargs):
+    async def fake_tag_post(*args: Any, **kwargs: Any):
         """Fake tag status during requesting backend data."""
         nonlocal fake_post_hits
         fake_post_hits += 1
-        return await fake_post_request(hass, *args, msg_callback=tag_modifier, **kwargs)
+        callback = partial(
+            payload_modifier,
+            target_id=mock_state["module_id"],
+            new_attributes=dict(mock_state["attributes"]),
+            timestamp=mock_state["timestamp"],
+        )
+        return await fake_post_request(hass, *args, msg_callback=callback, **kwargs)
 
     with (
         patch(
@@ -205,29 +189,21 @@ async def test_doortag_opening_status_change(
     # Check opening creation
     assert hass.states.get(_doortag_entity_opening) is not None
 
+    # Check opening initial state from fixture (reachable: False, status: no_news)
+    assert hass.states.get(_doortag_entity_opening).state == "unavailable"
     # Check connectivity initial state
     assert hass.states.get(_doortag_entity_connectivity).state == "off"
-    # Check opening initial state
-    assert hass.states.get(_doortag_entity_opening).state == "unavailable"
 
-    # Trigger some polling cycle to let API throttling work
-    for _ in range(11):
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    # Change mocked status
-    doortag_entity_id = "12:34:56:00:86:99"
-    doortag_connectivity = True
-    doortag_opening = doortag_status
-    doortag_timestamp = int(dt_util.utcnow().timestamp())
+    # Change the mocked doortag status and mark it reachable
+    mock_state["timestamp"] = int(dt_util.utcnow().timestamp())
+    mock_state["module_id"] = "12:34:56:00:86:99"
+    mock_state["attributes"] = {
+        "reachable": True,
+        "status": doortag_status,
+    }
 
     # Trigger some polling cycle to let status change be picked up
-
-    for _ in range(11):
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, **POLLING_INTERVAL)
 
     # Check connectivity mocked state
     assert hass.states.get(_doortag_entity_connectivity).state == "on"
@@ -257,40 +233,27 @@ async def test_doortag_opening_category(
 ) -> None:
     """Test doortag opening status changes."""
     fake_post_hits = 0
-    # Repeatedly used variables for the test and initial value from fixture
-    doortag_entity_id = "12:34:56:00:86:99"
-    doortag_connectivity = False
-    doortag_opening = "no_news"
 
-    def tag_modifier(payload):
-        """This function will be called by common.py during ANY homestatus call."""
-        nonlocal doortag_connectivity, doortag_opening
-        payload["time_server"] = int(dt_util.utcnow().timestamp())
-        body = payload.get("body", {})
+    # Mock data for payload_modifier to simulate doortag status change
+    mock_state = {
+        "module_id": "12:34:56:00:86:99",
+        "timestamp": None,
+        "attributes": {
+            "category": doortag_category,
+        },
+    }
 
-        # Handle both structures: {"home": {...}} AND {"homes": [{...}]}
-        homes_to_check = []
-        if "home" in body and isinstance(body["home"], dict):
-            homes_to_check.append(body["home"])
-        elif "homes" in body and isinstance(body["homes"], list):
-            homes_to_check.extend(body["homes"])
-
-        for home_data in homes_to_check:
-            # Safety check: ensure home_data is actually a dictionary
-            if not isinstance(home_data, dict):
-                continue
-
-            modules = home_data.get("modules", [])
-            for module in modules:
-                if isinstance(module, dict) and module.get("id") == doortag_entity_id:
-                    module["category"] = doortag_category
-                    break
-
-    async def fake_tag_post(*args, **kwargs):
+    async def fake_tag_post(*args: Any, **kwargs: Any):
         """Fake tag status during requesting backend data."""
         nonlocal fake_post_hits
         fake_post_hits += 1
-        return await fake_post_request(hass, *args, msg_callback=tag_modifier, **kwargs)
+        callback = partial(
+            payload_modifier,
+            target_id=mock_state["module_id"],
+            new_attributes=dict(mock_state["attributes"]),
+            timestamp=mock_state["timestamp"],
+        )
+        return await fake_post_request(hass, *args, msg_callback=callback, **kwargs)
 
     with (
         patch(
@@ -340,3 +303,50 @@ async def test_doortag_opening_category(
         + " "
         + expected_key.replace("_", " ").capitalize()
     )
+
+
+async def test_boiler_status_change(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that a boiler status change is picked up by the boiler binary sensor."""
+    boiler_module_id = "12:34:56:00:01:ae"
+    boiler_status = False
+
+    def set_boiler_status(payload: dict[str, Any]) -> None:
+        """Set the livingroom thermostat's boiler status in the backend response."""
+        if not isinstance(payload.get("body"), dict):
+            return
+
+        for module in payload["body"].get("home", {}).get("modules", []):
+            if module["id"] == boiler_module_id:
+                module["boiler_status"] = boiler_status
+
+    async def fake_post(*args: Any, **kwargs: Any):
+        """Return backend data with the livingroom thermostat's boiler status."""
+        kwargs["msg_callback"] = set_boiler_status
+        return await fake_post_request(hass, *args, **kwargs)
+
+    entity_id = "binary_sensor.livingroom_boiler"
+
+    with (
+        selected_platforms([Platform.BINARY_SENSOR]),
+        patch(
+            "homeassistant.components.netatmo.api.AsyncConfigEntryNetatmoAuth"
+        ) as mock_auth,
+    ):
+        mock_auth.return_value.async_post_request.side_effect = fake_post
+        mock_auth.return_value.async_post_api_request.side_effect = fake_post
+        mock_auth.return_value.async_addwebhook.side_effect = AsyncMock()
+        mock_auth.return_value.async_dropwebhook.side_effect = AsyncMock()
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "off"
+
+    boiler_status = True
+    # Poll several times so the coordinator's API throttling does not hide the update
+    await advance_time(hass, freezer, **POLLING_INTERVAL)
+
+    assert hass.states.get(entity_id).state == "on"

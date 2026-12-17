@@ -11,9 +11,8 @@ from homeassistant.const import CONF_ACCESS_TOKEN, CONF_EMAIL
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_REFRESH_TOKEN
+from .const import BRUSSELS_TIME_ZONE, CONF_REFRESH_TOKEN
 from .coordinator import (
-    BRUSSELS_TIME_ZONE,
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
     EngieBePricesData,
@@ -38,7 +37,7 @@ def _hashed_identifier(identifier: str) -> str:
     return f"**REDACTED_{hashlib.sha256(identifier.encode()).hexdigest()[:16]}"
 
 
-def _peak_diagnostics(peak: Peak) -> dict[str, float | str]:
+def _peak_diagnostics(peak: Peak) -> dict[str, float | str | None]:
     """Return the diagnostics of one capacity tariff peak."""
     return {
         "power_kw": peak.peak_kw,
@@ -93,7 +92,7 @@ def _household_diagnostics(
     """Return the diagnostics of one business agreement."""
     prices = household.prices
     prices_data: EngieBePricesData | None = prices.data
-    slots: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+    slots: dict[str, dict[str, dict[str, dict[str, float | None]]]] = {}
     for (ean, direction, slot_code), price_slot in (
         prices_data.slots.items() if prices_data is not None else ()
     ):
@@ -169,6 +168,7 @@ async def async_get_config_entry_diagnostics(
             "relations": {
                 "last_update_success": relations.last_update_success,
                 "agreement_count": len(relations.data),
+                "any_agreements": relations.any_agreements,
             },
             "households": {
                 _hashed_identifier(ban): _household_diagnostics(household)

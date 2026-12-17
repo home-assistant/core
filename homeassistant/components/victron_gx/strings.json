@@ -1,16 +1,22 @@
 {
   "common": {
-    "absorption": "Absorption",
+    "absorption_charging": "Absorption charging",
     "ac_input": "AC input",
+    "ac_input_2": "AC input 1",
+    "ac_input_3": "AC input 2",
+    "ac_output": "AC output",
     "active_ac_input": "Active AC input",
+    "aes_mode": "AES mode",
     "alarm": "Alarm",
+    "assisting": "Assisting",
     "auto_equalize_recondition": "Auto equalize / recondition",
-    "battery_safe": "Battery Safe",
+    "battery_safe": "Battery safe",
     "battery_voltage_too_high": "Battery voltage too high",
     "blinking": "Blinking",
     "blinking_inverted": "Blinking inverted",
+    "blocked": "Blocked",
     "bms_connection_lost": "BMS connection lost",
-    "bulk": "Bulk",
+    "bulk_charging": "Bulk charging",
     "bulk_time_limit_exceeded": "Bulk time limit exceeded",
     "charge_current_limit": "Charge current limit",
     "charger_current_reversed": "Charger current reversed",
@@ -31,14 +37,16 @@
     "dc_power": "DC power",
     "dc_temperature": "DC temperature",
     "dc_voltage": "DC voltage",
-    "equalize": "Equalize",
+    "dynamic_ess": "Dynamic ESS",
+    "equalisation_charging": "Equalisation charging",
     "error_code": "Error code",
     "ess_mode": "ESS mode",
     "external_control": "External control",
     "factory_calibration_data_lost": "Factory calibration data lost",
+    "fault_condition": "Fault condition",
     "feed_in": "Feed-in",
     "feed_in_on_phase": "Feed-in on {phase}",
-    "float": "Float",
+    "float_charging": "Float charging",
     "frequency": "Frequency",
     "generator": "Generator",
     "grid": "Grid",
@@ -53,9 +61,9 @@
     "invalid_incompatible_firmware": "Invalid/incompatible firmware",
     "inverter_only": "Inverter only",
     "inverting": "Inverting",
+    "load_detect": "Load detect",
     "lost_communication_with_device": "Lost communication with device",
     "low_battery_alarm": "Low battery alarm",
-    "low_power": "Low power",
     "low_temperature": "Low temperature",
     "max_power_today": "Max power today",
     "max_power_yesterday": "Max power yesterday",
@@ -65,58 +73,55 @@
     "no_alarm": "No alarm",
     "no_error": "No error",
     "not_available": "Not available",
-    "not_connected": "Not connected",
     "not_used": "Not used",
     "number_of_phases": "Number of phases",
-    "ok": "Ok",
     "output_apparent_power_phase": "Output apparent power {phase}",
     "output_current_phase": "Output current {phase}",
     "output_power_phase": "Output power {phase}",
     "output_voltage_phase": "Output voltage {phase}",
     "overload_alarm": "Overload alarm",
-    "passthrough": "Passthrough",
+    "pass_thru": "Pass-thru",
     "position": "Position",
     "power": "Power",
-    "power_assist": "Power Assist",
     "power_factor": "Power factor",
     "power_factor_on_phase": "Power factor on {phase}",
     "power_on_phase": "Power on {phase}",
     "power_phase": "Power {phase}",
-    "power_supply": "Power supply",
+    "power_supply_mode": "Power supply mode",
     "pv_bus_voltage": "PV bus voltage",
     "pv_current": "PV current",
-    "pv_power_total": "PV power total",
-    "recharging": "Recharging",
+    "recharge": "Recharge",
+    "relay_relay_state": "Relay {relay} state",
     "repeated_absorption": "Repeated absorption",
     "reserved": "Reserved",
     "reverse_charging": "Reverse charging",
     "reverse_charging_blocked": "Reverse charging blocked",
     "ripple_alarm": "Ripple alarm",
     "running": "Running",
-    "scheduled_recharging": "Scheduled recharging",
+    "scheduled": "Scheduled",
     "self_consumption": "Self-consumption",
     "sensor_battery_voltage": "Sensor battery voltage",
     "shore": "Shore",
-    "shore_power": "Shore power",
     "standard_operation": "Standard operation",
-    "starting_up": "Starting up",
     "state": "State",
+    "state_of_charge": "State of charge",
     "status": "Status",
-    "storage": "Storage",
+    "storage_mode": "Storage mode",
     "sustain": "Sustain",
     "sustain_alt": "Sustain alt",
     "synchronized_charging_config_issue": "Synchronized charging config issue",
+    "system_yield": "System yield",
     "temperature": "Temperature",
     "terminals_overheated": "Terminals overheated",
+    "test": "Test",
     "total_energy": "Total energy",
-    "total_pv_yield_system": "Total PV yield system",
-    "total_pv_yield_user": "Total PV yield user",
     "total_yield": "Total yield",
     "unknown": "Unknown",
     "user_settings_invalid": "User settings invalid",
     "voltage": "Voltage",
     "voltage_current_limited": "Voltage/current limited",
     "voltage_on_phase": "Voltage on {phase}",
+    "wake_up": "Wake up",
     "warning": "Warning",
     "yield_today": "Yield today",
     "yield_yesterday": "Yield yesterday"
@@ -225,6 +230,9 @@
       "gps_connected": {
         "name": "[%key:common::state::connected%]"
       },
+      "hub4_pv_power_limiter_active": {
+        "name": "Feed-in limiting active"
+      },
       "inverter_alarm_high_temperature": {
         "name": "[%key:component::victron_gx::common::high_temperature_alarm%]"
       },
@@ -270,8 +278,23 @@
       "vebus_device_device_number_relay_test_ok": {
         "name": "{device_number} relay test OK"
       },
+      "vebus_inverter_bms_allow_to_charge": {
+        "name": "BMS allows charging"
+      },
+      "vebus_inverter_bms_allow_to_discharge": {
+        "name": "BMS allows discharging"
+      },
+      "vebus_inverter_bms_error": {
+        "name": "BMS error"
+      },
+      "vebus_inverter_bms_expected": {
+        "name": "BMS expected"
+      },
       "vebus_inverter_connected": {
         "name": "[%key:common::state::connected%]"
+      },
+      "vebus_inverter_hub4_sustain": {
+        "name": "ESS sustain active"
       },
       "vebus_inverter_remote_generator_selected": {
         "name": "Remote generator selected"
@@ -289,6 +312,12 @@
       },
       "platform_network_wifi_scan": {
         "name": "Scan"
+      },
+      "vebus_redetect_system": {
+        "name": "Redetect VE.Bus system"
+      },
+      "vebus_system_reset": {
+        "name": "Reset VE.Bus system"
       }
     },
     "device_tracker": {
@@ -412,22 +441,22 @@
         "name": "AC input limit"
       },
       "system_ac_power_set_point": {
-        "name": "AC power setpoint"
+        "name": "Grid setpoint"
       },
       "system_ess_max_charge_current": {
-        "name": "ESS max charge current"
+        "name": "DVCC maximum charge current"
       },
       "system_ess_max_charge_power": {
-        "name": "ESS max charge power limit"
+        "name": "ESS maximum charge power"
       },
       "system_ess_max_charge_voltage": {
-        "name": "ESS max charge voltage"
+        "name": "DVCC maximum charge voltage"
       },
       "system_ess_max_feed_in_power": {
-        "name": "ESS max feed-in power"
+        "name": "ESS maximum feed-in"
       },
       "system_ess_max_inverter_power_limit": {
-        "name": "ESS max inverter power limit"
+        "name": "ESS maximum inverter power"
       },
       "system_ess_min_soc_limit": {
         "name": "ESS min SoC limit"
@@ -437,6 +466,9 @@
       },
       "system_ess_schedule_charge_slot_soc": {
         "name": "ESS BatteryLife schedule charge {slot} SoC"
+      },
+      "system_settings_dess_battery_capacity": {
+        "name": "DESS battery capacity"
       },
       "temperature_offset": {
         "name": "Offset"
@@ -452,6 +484,9 @@
       },
       "vebus_inverter_current_limit": {
         "name": "[%key:component::victron_gx::common::current_limit%]"
+      },
+      "vebus_inverter_output_voltage_setting": {
+        "name": "Inverter output voltage"
       }
     },
     "select": {
@@ -459,7 +494,7 @@
         "name": "[%key:component::victron_gx::common::position%]",
         "state": {
           "ac_input": "[%key:component::victron_gx::common::ac_input%]",
-          "ac_output": "AC output"
+          "ac_output": "[%key:component::victron_gx::common::ac_output%]"
         }
       },
       "acsystem_mode": {
@@ -468,7 +503,7 @@
           "inverter_only": "[%key:component::victron_gx::common::inverter_only%]",
           "off": "[%key:common::state::off%]",
           "on": "[%key:common::state::on%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]"
+          "passthrough": "Passthrough"
         }
       },
       "alternator_emergency_charge_control": {
@@ -530,6 +565,13 @@
           "keep_batteries_charged": "Keep batteries charged",
           "optimized_battery_life": "Optimized (with BatteryLife)",
           "optimized_no_battery_life": "Optimized (without BatteryLife)"
+        }
+      },
+      "system_ess_grid_metering": {
+        "name": "ESS grid metering",
+        "state": {
+          "external_meter": "External meter",
+          "inverter_charger": "Inverter/charger"
         }
       },
       "system_ess_mode": {
@@ -682,34 +724,46 @@
       "alternator_state": {
         "name": "[%key:component::victron_gx::common::state%]",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
       },
       "auxiliary_battery_voltage": {
-        "name": "Auxiliary battery voltage"
+        "name": "Starter voltage"
+      },
+      "battery_alarm": {
+        "name": "[%key:component::victron_gx::common::alarm%]",
+        "state": {
+          "alarm": "[%key:component::victron_gx::common::alarm%]",
+          "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
+          "warning": "[%key:component::victron_gx::common::warning%]"
+        }
       },
       "battery_automatic_syncs": {
         "name": "Automatic syncs",
@@ -719,7 +773,7 @@
         "name": "Average discharge"
       },
       "battery_bms_cable": {
-        "name": "BMS cable",
+        "name": "Battery communication lost",
         "state": {
           "alarm": "[%key:component::victron_gx::common::alarm%]",
           "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
@@ -750,7 +804,7 @@
         "name": "Consumed amp-hours"
       },
       "battery_contactor": {
-        "name": "Contactor",
+        "name": "Bad contactor",
         "state": {
           "alarm": "[%key:component::victron_gx::common::alarm%]",
           "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
@@ -768,6 +822,9 @@
       },
       "battery_discharged_energy": {
         "name": "Discharged energy"
+      },
+      "battery_full_discharges": {
+        "name": "Full discharges"
       },
       "battery_fuse_blown": {
         "name": "Fuse blown",
@@ -833,6 +890,9 @@
           "warning": "[%key:component::victron_gx::common::warning%]"
         }
       },
+      "battery_high_starter_voltage_alarms": {
+        "name": "High starter voltage alarms"
+      },
       "battery_high_temperature": {
         "name": "High temperature",
         "state": {
@@ -842,12 +902,15 @@
         }
       },
       "battery_high_voltage": {
-        "name": "High voltage",
+        "name": "High battery voltage",
         "state": {
           "alarm": "[%key:component::victron_gx::common::alarm%]",
           "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
           "warning": "[%key:component::victron_gx::common::warning%]"
         }
+      },
+      "battery_high_voltage_alarms": {
+        "name": "High voltage alarms"
       },
       "battery_installed_capacity": {
         "name": "Installed capacity"
@@ -895,6 +958,9 @@
           "warning": "[%key:component::victron_gx::common::warning%]"
         }
       },
+      "battery_low_starter_voltage_alarms": {
+        "name": "Low starter voltage alarms"
+      },
       "battery_low_temperature": {
         "name": "[%key:component::victron_gx::common::low_temperature%]",
         "state": {
@@ -904,12 +970,18 @@
         }
       },
       "battery_low_voltage": {
-        "name": "Low voltage",
+        "name": "Low battery voltage",
         "state": {
           "alarm": "[%key:component::victron_gx::common::alarm%]",
           "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
           "warning": "[%key:component::victron_gx::common::warning%]"
         }
+      },
+      "battery_low_voltage_alarms": {
+        "name": "Low voltage alarms"
+      },
+      "battery_low_voltage_limit": {
+        "name": "Battery low voltage limit"
       },
       "battery_max_cell_temperature": {
         "name": "Maximum cell temperature"
@@ -918,13 +990,13 @@
         "name": "Maximum cell voltage"
       },
       "battery_max_charge_current": {
-        "name": "Maximum allowed charge current"
+        "name": "Charge current limit (CCL)"
       },
       "battery_max_charge_voltage": {
-        "name": "Maximum allowed charging voltage"
+        "name": "Charge voltage limit (CVL)"
       },
       "battery_max_discharge_current": {
-        "name": "Maximum allowed discharge current"
+        "name": "Discharge current limit (DCL)"
       },
       "battery_max_temperature_cell_id": {
         "name": "Maximum temperature cell ID"
@@ -932,14 +1004,25 @@
       "battery_max_voltage_cell_id": {
         "name": "Maximum voltage cell ID"
       },
+      "battery_maximum_starter_voltage": {
+        "name": "Maximum starter voltage"
+      },
       "battery_maximum_voltage": {
         "name": "Maximum voltage"
       },
       "battery_mid_voltage": {
         "name": "DC bus mid voltage"
       },
+      "battery_mid_voltage_alarm": {
+        "name": "Mid-point voltage alarm",
+        "state": {
+          "alarm": "[%key:component::victron_gx::common::alarm%]",
+          "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
+          "warning": "[%key:component::victron_gx::common::warning%]"
+        }
+      },
       "battery_mid_voltage_deviation": {
-        "name": "DC bus mid voltage deviation"
+        "name": "Mid-point deviation"
       },
       "battery_min_cell_temperature": {
         "name": "Minimum cell temperature"
@@ -952,6 +1035,9 @@
       },
       "battery_min_voltage_cell_id": {
         "name": "Minimum voltage cell ID"
+      },
+      "battery_minimum_starter_voltage": {
+        "name": "Minimum starter voltage"
       },
       "battery_minimum_voltage": {
         "name": "Minimum voltage"
@@ -976,7 +1062,7 @@
         "name": "[%key:component::victron_gx::common::power%]"
       },
       "battery_soc": {
-        "name": "Charge"
+        "name": "[%key:component::victron_gx::common::state_of_charge%]"
       },
       "battery_soh": {
         "name": "State of health"
@@ -1049,30 +1135,34 @@
       "charger_state": {
         "name": "[%key:component::victron_gx::common::state%]",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
       },
       "dcdc_dc_current": {
@@ -1096,30 +1186,34 @@
       "dcdc_state": {
         "name": "[%key:component::victron_gx::common::state%]",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
       },
       "dcgenset_current_phase": {
@@ -1158,7 +1252,7 @@
         "unit_of_measurement": "rpm"
       },
       "dcgenset_engine_starts": {
-        "name": "Starts"
+        "name": "Number of starts"
       },
       "dcgenset_engine_winding_temperature": {
         "name": "Internal winding temperature"
@@ -1288,7 +1382,7 @@
           "low": "[%key:common::state::low%]",
           "no": "[%key:common::state::no%]",
           "off": "[%key:common::state::off%]",
-          "ok": "[%key:component::victron_gx::common::ok%]",
+          "ok": "OK",
           "on": "[%key:common::state::on%]",
           "open": "[%key:common::state::open%]",
           "running": "[%key:component::victron_gx::common::running%]",
@@ -1353,7 +1447,7 @@
       "ev_charging_state": {
         "name": "Charging state",
         "state": {
-          "blocked": "Blocked",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
           "charging": "[%key:common::state::charging%]",
           "discharging": "[%key:common::state::discharging%]",
           "low_power_mode": "Low power mode",
@@ -1361,7 +1455,7 @@
           "scheduled_charging": "Scheduled charging",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
           "unavailable": "Unavailable",
-          "wake_up": "Wake up"
+          "wake_up": "[%key:component::victron_gx::common::wake_up%]"
         }
       },
       "ev_dc_current": {
@@ -1383,7 +1477,7 @@
         "name": "Range to go"
       },
       "ev_soc": {
-        "name": "State of charge"
+        "name": "[%key:component::victron_gx::common::state_of_charge%]"
       },
       "ev_target_soc": {
         "name": "Target state of charge"
@@ -1471,7 +1565,7 @@
         }
       },
       "generator_service_counter": {
-        "name": "Service counter"
+        "name": "Runtime until service"
       },
       "generator_today_runtime": {
         "name": "Today runtime"
@@ -1571,7 +1665,7 @@
         "name": "[%key:component::victron_gx::common::output_voltage_phase%]"
       },
       "inverter_pv_power_total": {
-        "name": "[%key:component::victron_gx::common::pv_power_total%]"
+        "name": "PV power total"
       },
       "inverter_pv_voltage": {
         "name": "[%key:component::victron_gx::common::pv_bus_voltage%]"
@@ -1579,37 +1673,41 @@
       "inverter_state": {
         "name": "[%key:component::victron_gx::common::state%]",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
       },
       "inverter_total_pv_yield_system": {
-        "name": "[%key:component::victron_gx::common::total_pv_yield_system%]"
+        "name": "[%key:component::victron_gx::common::system_yield%]"
       },
       "inverter_total_pv_yield_user": {
-        "name": "[%key:component::victron_gx::common::total_pv_yield_user%]"
+        "name": "[%key:component::victron_gx::common::total_yield%]"
       },
       "meteo_alarm_low_battery": {
         "name": "[%key:component::victron_gx::common::low_battery_alarm%]",
@@ -1626,7 +1724,7 @@
         "name": "Cell temperature"
       },
       "meteo_installation_power": {
-        "name": "Installation power"
+        "name": "Estimated power"
       },
       "meteo_irradiance": {
         "name": "Irradiance"
@@ -1679,8 +1777,8 @@
       "multi_active_input": {
         "name": "[%key:component::victron_gx::common::active_ac_input%]",
         "state": {
-          "ac_input_1": "AC input 1",
-          "ac_input_2": "AC input 2",
+          "ac_input_1": "[%key:component::victron_gx::common::ac_input_2%]",
+          "ac_input_2": "[%key:component::victron_gx::common::ac_input_3%]",
           "disconnected": "[%key:common::state::disconnected%]"
         }
       },
@@ -1745,7 +1843,7 @@
         "unit_of_measurement": "phases"
       },
       "multi_pv_power_total": {
-        "name": "[%key:component::victron_gx::common::pv_power_total%]"
+        "name": "Total PV power"
       },
       "multi_solar_to_acin1": {
         "name": "Solar to AC-in-1"
@@ -1759,34 +1857,38 @@
       "multi_state": {
         "name": "[%key:component::victron_gx::common::state%]",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
       },
       "multi_total_pv_yield": {
-        "name": "[%key:component::victron_gx::common::total_pv_yield_user%]"
+        "name": "[%key:component::victron_gx::common::total_yield%]"
       },
       "multi_yield_today": {
         "name": "[%key:component::victron_gx::common::yield_today%]"
@@ -1804,19 +1906,19 @@
         "name": "Product ID"
       },
       "platform_device_unique_id": {
-        "name": "Unique ID"
+        "name": "VRM portal ID"
       },
       "platform_firmware_installed_build": {
-        "name": "Build"
+        "name": "Build date/time"
       },
       "platform_firmware_installed_image_type": {
         "name": "Image type"
       },
       "platform_firmware_online_available_build": {
-        "name": "Available build"
+        "name": "Update build date/time"
       },
       "platform_network_ethernet_link_local_ip_address": {
-        "name": "Link local IP address"
+        "name": "Link-local IP address"
       },
       "platform_network_has_bluetooth_support": {
         "name": "Has Bluetooth support"
@@ -1847,6 +1949,17 @@
       },
       "pvinverter_current_phase": {
         "name": "Current {phase}"
+      },
+      "pvinverter_max_power": {
+        "name": "Maximum power"
+      },
+      "pvinverter_position": {
+        "name": "[%key:component::victron_gx::common::position%]",
+        "state": {
+          "ac_input_1": "[%key:component::victron_gx::common::ac_input_2%]",
+          "ac_input_2": "[%key:component::victron_gx::common::ac_input_3%]",
+          "ac_output": "[%key:component::victron_gx::common::ac_output%]"
+        }
       },
       "pvinverter_power_phase": {
         "name": "[%key:component::victron_gx::common::power_phase%]"
@@ -1946,30 +2059,34 @@
       "solarcharger_state": {
         "name": "[%key:component::victron_gx::common::state%]",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
       },
       "solarcharger_temperature": {
@@ -1985,7 +2102,7 @@
         "name": "Time in float today"
       },
       "solarcharger_total_pv_yield_system": {
-        "name": "[%key:component::victron_gx::common::total_pv_yield_system%]"
+        "name": "[%key:component::victron_gx::common::system_yield%]"
       },
       "solarcharger_tracker_tracker_current": {
         "name": "PV tracker {tracker} current"
@@ -1993,8 +2110,14 @@
       "solarcharger_tracker_tracker_max_power_today": {
         "name": "Tracker {tracker} max power today"
       },
+      "solarcharger_tracker_tracker_max_power_yesterday": {
+        "name": "Tracker {tracker} max power yesterday"
+      },
       "solarcharger_tracker_tracker_max_voltage_today": {
         "name": "Tracker {tracker} max voltage today"
+      },
+      "solarcharger_tracker_tracker_max_voltage_yesterday": {
+        "name": "Tracker {tracker} max voltage yesterday"
       },
       "solarcharger_tracker_tracker_name": {
         "name": "PV tracker {tracker} name"
@@ -2016,6 +2139,9 @@
       },
       "solarcharger_tracker_tracker_yield_today": {
         "name": "Tracker {tracker} yield today"
+      },
+      "solarcharger_tracker_tracker_yield_yesterday": {
+        "name": "Tracker {tracker} yield yesterday"
       },
       "solarcharger_voltage": {
         "name": "[%key:component::victron_gx::common::pv_bus_voltage%]"
@@ -2040,8 +2166,8 @@
         "state": {
           "generator": "[%key:component::victron_gx::common::generator%]",
           "grid": "[%key:component::victron_gx::common::grid%]",
-          "not_connected": "[%key:component::victron_gx::common::not_connected%]",
-          "shore_power": "[%key:component::victron_gx::common::shore_power%]",
+          "not_connected": "Not connected",
+          "shore_power": "Shore power",
           "unknown": "[%key:component::victron_gx::common::unknown%]"
         }
       },
@@ -2077,6 +2203,9 @@
       "system_dc_battery_charge_energy": {
         "name": "DC battery charge energy"
       },
+      "system_dc_battery_consumed_amphours": {
+        "name": "DC battery consumed amp-hours"
+      },
       "system_dc_battery_current": {
         "name": "DC battery current"
       },
@@ -2097,8 +2226,14 @@
           "idle": "[%key:common::state::idle%]"
         }
       },
+      "system_dc_battery_time_to_go": {
+        "name": "DC battery time to go"
+      },
       "system_dc_battery_voltage": {
         "name": "DC battery voltage"
+      },
+      "system_dc_charger_power": {
+        "name": "DC charger power"
       },
       "system_dc_consumption": {
         "name": "DC consumption"
@@ -2112,6 +2247,12 @@
       "system_dc_pv_power": {
         "name": "PV power"
       },
+      "system_dc_vebus_current": {
+        "name": "DC VE.Bus current"
+      },
+      "system_dc_vebus_power": {
+        "name": "DC VE.Bus power"
+      },
       "system_dvcc_state": {
         "name": "DVCC state",
         "state": {
@@ -2124,14 +2265,17 @@
       "system_dynamicess_available_overhead": {
         "name": "Dynamic ESS available overhead"
       },
+      "system_dynamicess_charge_rate": {
+        "name": "Dynamic ESS charge rate"
+      },
       "system_dynamicess_error": {
         "name": "Dynamic ESS error",
         "state": {
-          "battry_capacity_not_configured": "Battery capacity not configured",
-          "ess_mode": "[%key:component::victron_gx::common::ess_mode%]",
+          "battry_capacity_not_configured": "Battery capacity not set",
+          "ess_mode": "ESS mode not supported",
           "no_error": "[%key:component::victron_gx::common::no_error%]",
-          "no_ess": "No ESS",
-          "no_schedule": "No matching schedule",
+          "no_ess": "No ESS device found",
+          "no_schedule": "No schedule for the current time",
           "soc_low": "SoC low"
         }
       },
@@ -2147,33 +2291,33 @@
       "system_dynamicess_reactive_strategy": {
         "name": "Dynamic ESS reactive strategy",
         "state": {
-          "dess_disabled": "DESS disabled",
-          "ess_low_soc": "ESS low SoC",
-          "idle_maintain_surplus": "Idle maintain surplus",
-          "idle_maintain_targetsoc": "Idle maintain target SoC",
-          "idle_no_opportunity": "Idle no opportunity",
-          "idle_scheduled_feedin": "Idle scheduled feed-in",
-          "keep_battery_charged": "Keep battery charged",
-          "no_window": "No window",
-          "scheduled_charge_allow_grid": "Scheduled charge allow grid",
-          "scheduled_charge_enhanced": "Scheduled charge enhanced",
-          "scheduled_charge_feedin": "Scheduled charge feed-in",
-          "scheduled_charge_no_grid": "Scheduled charge no grid",
-          "scheduled_charge_smooth_transition": "Scheduled charge smooth transition",
-          "scheduled_discharge": "Scheduled discharge",
-          "scheduled_discharge_smooth_transition": "Scheduled discharge smooth transition",
-          "scheduled_minimum_discharge": "Scheduled minimum discharge",
-          "scheduled_selfconsume": "Scheduled self-consume",
-          "selfconsume_accept_charge": "Self-consume accept charge",
-          "selfconsume_accept_discharge": "Self-consume accept discharge",
-          "selfconsume_faulty_chargerate": "Self-consume faulty charge rate",
-          "selfconsume_increased_discharge": "Self-consume increased discharge",
-          "selfconsume_no_grid": "Self-consume no grid",
-          "selfconsume_unexpected_exception": "Self-consume unexpected exception",
-          "selfconsume_unmapped_state": "Self-consume unmapped state",
+          "dess_disabled": "Dynamic ESS disabled",
+          "ess_low_soc": "Battery below minimum SOC",
+          "idle_maintain_surplus": "Idle, maintaining surplus",
+          "idle_maintain_targetsoc": "Idle, maintaining target SOC",
+          "idle_no_opportunity": "Idle, no way to reach target SOC",
+          "idle_scheduled_feedin": "Idle, feeding solar surplus into the grid",
+          "keep_battery_charged": "Keeping battery charged",
+          "no_window": "Self-consumption, no schedule for now",
+          "scheduled_charge_allow_grid": "Charging from grid to target SOC",
+          "scheduled_charge_enhanced": "Charging from solar to target SOC",
+          "scheduled_charge_feedin": "Charging to target SOC, feeding in the rest",
+          "scheduled_charge_no_grid": "Charging to target SOC without grid",
+          "scheduled_charge_smooth_transition": "Charging towards the next target SOC",
+          "scheduled_discharge": "Discharging to target SOC",
+          "scheduled_discharge_smooth_transition": "Discharging towards the next target SOC",
+          "scheduled_minimum_discharge": "Discharging at minimum rate",
+          "scheduled_selfconsume": "[%key:component::victron_gx::common::self_consumption%]",
+          "selfconsume_accept_charge": "Self-consumption, storing solar surplus",
+          "selfconsume_accept_discharge": "Self-consumption, supplying loads",
+          "selfconsume_faulty_chargerate": "Self-consumption, no charge rate available",
+          "selfconsume_increased_discharge": "Self-consumption, increased discharge",
+          "selfconsume_no_grid": "Charging from solar only",
+          "selfconsume_unexpected_exception": "Self-consumption after an internal error",
+          "selfconsume_unmapped_state": "Self-consumption, unexpected situation",
           "selfconsume_unpredicted": "Self-consume unpredicted",
           "unknown_operating_mode": "Unknown operating mode",
-          "unscheduled_charge_catchup_targetsoc": "Unscheduled charge catch-up target SoC"
+          "unscheduled_charge_catchup_targetsoc": "Catching up to target SOC"
         }
       },
       "system_dynamicess_restrictions": {
@@ -2201,9 +2345,13 @@
       "system_dynamicess_target_soc": {
         "name": "Dynamic ESS target SoC"
       },
+      "system_ess_batterylife_soc_limit": {
+        "name": "ESS BatteryLife SoC limit"
+      },
       "system_ess_batterylife_state_sensor": {
         "name": "ESS BatteryLife state",
         "state": {
+          "disabled": "[%key:common::state::disabled%]",
           "keep_batteries_charged": "'Keep batteries charged' mode enabled",
           "recharge": "Recharge, SoC dropped 5% or more below minimum SoC",
           "recharge_no_battery_life": "Recharge, SoC dropped 5% or more below minimum SoC (No BatteryLife)",
@@ -2234,6 +2382,9 @@
       "system_heartbeat": {
         "name": "GX system heartbeat"
       },
+      "system_pv_on_genset_power_phase": {
+        "name": "PV on genset power {phase}"
+      },
       "system_pv_on_grid_current_phase": {
         "name": "PV on grid current {phase}"
       },
@@ -2257,33 +2408,43 @@
       "system_relay_relay_custom_name": {
         "name": "Relay {relay} custom name"
       },
+      "system_settings_dess_full_charge_duration": {
+        "name": "DESS full charge duration"
+      },
+      "system_settings_dess_full_charge_interval": {
+        "name": "DESS full charge interval"
+      },
       "system_state": {
         "name": "System state",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
       },
       "tank_battery_voltage": {
@@ -2328,7 +2489,7 @@
         "name": "Sensor status",
         "state": {
           "disconnected": "[%key:common::state::disconnected%]",
-          "ok": "[%key:component::victron_gx::common::ok%]",
+          "ok": "Ok",
           "reverse_polarity": "Reverse polarity",
           "short_circuited": "Short circuited",
           "unknown": "[%key:component::victron_gx::common::unknown%]"
@@ -2397,11 +2558,17 @@
       "vebus_inverter_active_input": {
         "name": "[%key:component::victron_gx::common::active_ac_input%]",
         "state": {
-          "generator": "[%key:component::victron_gx::common::generator%]",
-          "grid": "[%key:component::victron_gx::common::grid%]",
-          "not_connected": "[%key:component::victron_gx::common::not_connected%]",
-          "shore_power": "[%key:component::victron_gx::common::shore_power%]",
-          "unknown": "[%key:component::victron_gx::common::unknown%]"
+          "ac_input_1": "[%key:component::victron_gx::common::ac_input_2%]",
+          "ac_input_2": "[%key:component::victron_gx::common::ac_input_3%]",
+          "disconnected": "[%key:common::state::disconnected%]"
+        }
+      },
+      "vebus_inverter_alarm_bms_pre_alarm": {
+        "name": "BMS pre-alarm",
+        "state": {
+          "alarm": "[%key:component::victron_gx::common::alarm%]",
+          "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
+          "warning": "[%key:component::victron_gx::common::warning%]"
         }
       },
       "vebus_inverter_alarm_grid_lost": {
@@ -2436,6 +2603,14 @@
           "warning": "[%key:component::victron_gx::common::warning%]"
         }
       },
+      "vebus_inverter_alarm_high_temperature_phase": {
+        "name": "High temperature alarm on {phase}",
+        "state": {
+          "alarm": "[%key:component::victron_gx::common::alarm%]",
+          "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
+          "warning": "[%key:component::victron_gx::common::warning%]"
+        }
+      },
       "vebus_inverter_alarm_low_battery": {
         "name": "[%key:component::victron_gx::common::low_battery_alarm%]",
         "state": {
@@ -2444,8 +2619,24 @@
           "warning": "[%key:component::victron_gx::common::warning%]"
         }
       },
+      "vebus_inverter_alarm_low_battery_phase": {
+        "name": "Low battery alarm on {phase}",
+        "state": {
+          "alarm": "[%key:component::victron_gx::common::alarm%]",
+          "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
+          "warning": "[%key:component::victron_gx::common::warning%]"
+        }
+      },
       "vebus_inverter_alarm_overload": {
         "name": "[%key:component::victron_gx::common::overload_alarm%]",
+        "state": {
+          "alarm": "[%key:component::victron_gx::common::alarm%]",
+          "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
+          "warning": "[%key:component::victron_gx::common::warning%]"
+        }
+      },
+      "vebus_inverter_alarm_overload_phase": {
+        "name": "Overload alarm on {phase}",
         "state": {
           "alarm": "[%key:component::victron_gx::common::alarm%]",
           "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
@@ -2468,6 +2659,14 @@
           "warning": "[%key:component::victron_gx::common::warning%]"
         }
       },
+      "vebus_inverter_alarm_ripple_phase": {
+        "name": "Ripple alarm on {phase}",
+        "state": {
+          "alarm": "[%key:component::victron_gx::common::alarm%]",
+          "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
+          "warning": "[%key:component::victron_gx::common::warning%]"
+        }
+      },
       "vebus_inverter_alarm_temperature_sensor": {
         "name": "Temperature sensor alarm",
         "state": {
@@ -2482,6 +2681,21 @@
           "alarm": "[%key:component::victron_gx::common::alarm%]",
           "no_alarm": "[%key:component::victron_gx::common::no_alarm%]",
           "warning": "[%key:component::victron_gx::common::warning%]"
+        }
+      },
+      "vebus_inverter_charge_state": {
+        "name": "Charge state",
+        "state": {
+          "absorption": "Absorption",
+          "bulk": "Bulk",
+          "bulk_stopped": "Bulk stopped",
+          "equalise": "Equalise",
+          "float": "Float",
+          "forced_absorption": "Forced absorption",
+          "initialising": "Initialising",
+          "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
+          "storage": "Storage",
+          "unknown": "[%key:component::victron_gx::common::unknown%]"
         }
       },
       "vebus_inverter_current_limit": {
@@ -2499,8 +2713,33 @@
       "vebus_inverter_dc_voltage": {
         "name": "[%key:component::victron_gx::common::dc_voltage%]"
       },
+      "vebus_inverter_error": {
+        "name": "VE.Bus error",
+        "state": {
+          "ac_out_overvoltage": "AC-out overvoltage",
+          "bms_without_assistant": "BMS without assistant",
+          "cannot_be_slave": "Cannot function as slave",
+          "cannot_transmit": "Cannot transmit",
+          "config_mismatch_second_mcu": "Configuration mismatch",
+          "ddc_program_error": "DDC program error",
+          "device_count_mismatch": "Device count mismatch",
+          "dongle_missing": "Dongle missing",
+          "firmware_incompatible": "Firmware incompatible",
+          "ground_relay_test_failed": "Ground relay test failed",
+          "internal_error": "Internal error",
+          "master_failed": "Master failed",
+          "mixed_mk2_types": "Mixed MK2 types",
+          "no_error": "[%key:component::victron_gx::common::no_error%]",
+          "no_other_device": "No other device",
+          "phase_off": "Device switched off by other phase",
+          "relay_test_fault": "Relay test fault",
+          "slave_ac_overvoltage": "AC overvoltage on slave",
+          "switch_over_protection": "Switch-over protection",
+          "time_sync_problem": "Time sync problem"
+        }
+      },
       "vebus_inverter_ignoreacin1_state": {
-        "name": "State of ignore AC-in-1",
+        "name": "AC input 1 ignored",
         "state": {
           "off": "[%key:common::state::off%]",
           "on": "[%key:common::state::on%]"
@@ -2593,6 +2832,9 @@
           "on": "[%key:common::state::on%]"
         }
       },
+      "vebus_inverter_number_of_phases": {
+        "name": "[%key:component::victron_gx::common::number_of_phases%]"
+      },
       "vebus_inverter_output_apparent_power_phase": {
         "name": "[%key:component::victron_gx::common::output_apparent_power_phase%]"
       },
@@ -2611,31 +2853,38 @@
       "vebus_inverter_state": {
         "name": "[%key:component::victron_gx::common::state%]",
         "state": {
-          "absorption": "[%key:component::victron_gx::common::absorption%]",
+          "absorption": "[%key:component::victron_gx::common::absorption_charging%]",
           "auto_equalize": "[%key:component::victron_gx::common::auto_equalize_recondition%]",
           "battery_safe": "[%key:component::victron_gx::common::battery_safe%]",
-          "bulk": "[%key:component::victron_gx::common::bulk%]",
+          "blocked": "[%key:component::victron_gx::common::blocked%]",
+          "bulk": "[%key:component::victron_gx::common::bulk_charging%]",
           "discharging": "[%key:common::state::discharging%]",
-          "equalize": "[%key:component::victron_gx::common::equalize%]",
+          "dynamic_ess": "[%key:component::victron_gx::common::dynamic_ess%]",
+          "equalize": "[%key:component::victron_gx::common::equalisation_charging%]",
           "external_control": "[%key:component::victron_gx::common::external_control%]",
-          "fault": "[%key:common::state::fault%]",
-          "float": "[%key:component::victron_gx::common::float%]",
+          "fault": "[%key:component::victron_gx::common::fault_condition%]",
+          "float": "[%key:component::victron_gx::common::float_charging%]",
           "inverting": "[%key:component::victron_gx::common::inverting%]",
-          "low_power": "[%key:component::victron_gx::common::low_power%]",
+          "load_detect": "[%key:component::victron_gx::common::load_detect%]",
+          "low_power": "[%key:component::victron_gx::common::aes_mode%]",
           "off": "[%key:common::state::off%]",
-          "passthrough": "[%key:component::victron_gx::common::passthrough%]",
-          "power_assist": "[%key:component::victron_gx::common::power_assist%]",
-          "power_supply": "[%key:component::victron_gx::common::power_supply%]",
-          "recharging": "[%key:component::victron_gx::common::recharging%]",
+          "passthrough": "[%key:component::victron_gx::common::pass_thru%]",
+          "power_assist": "[%key:component::victron_gx::common::assisting%]",
+          "power_supply": "[%key:component::victron_gx::common::power_supply_mode%]",
+          "recharging": "[%key:component::victron_gx::common::recharge%]",
           "repeated_absorption": "[%key:component::victron_gx::common::repeated_absorption%]",
           "reverse_charging": "[%key:component::victron_gx::common::reverse_charging%]",
           "reverse_charging_blocked": "[%key:component::victron_gx::common::reverse_charging_blocked%]",
-          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled_recharging%]",
-          "starting_up": "[%key:component::victron_gx::common::starting_up%]",
-          "storage": "[%key:component::victron_gx::common::storage%]",
+          "scheduled_recharging": "[%key:component::victron_gx::common::scheduled%]",
+          "starting_up": "[%key:component::victron_gx::common::wake_up%]",
+          "storage": "[%key:component::victron_gx::common::storage_mode%]",
           "sustain": "[%key:component::victron_gx::common::sustain%]",
-          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]"
+          "sustain_alt": "[%key:component::victron_gx::common::sustain_alt%]",
+          "test": "[%key:component::victron_gx::common::test%]"
         }
+      },
+      "vebus_max_feed_in_power_phase": {
+        "name": "Max feed-in power {phase}"
       },
       "vebus_microgrid_direct_drive_p_ref": {
         "name": "Microgrid grid-following active power reference"
@@ -2666,6 +2915,9 @@
     "switch": {
       "acsystem_pv_disable": {
         "name": "Disable PV"
+      },
+      "battery_relay_relay": {
+        "name": "[%key:component::victron_gx::common::relay_relay_state%]"
       },
       "dcgenset_enable_remote_start_mode": {
         "name": "Enable remote start mode"
@@ -2749,7 +3001,7 @@
         "name": "Disable all PV"
       },
       "system_relay_relay": {
-        "name": "Relay {relay} state"
+        "name": "[%key:component::victron_gx::common::relay_relay_state%]"
       },
       "system_settings_overvoltage_feedin": {
         "name": "DC-coupled PV - feed in excess"
@@ -2778,11 +3030,20 @@
       "vebus_inverter_ignoreacin1_onoff_control": {
         "name": "Control ignore AC-in-1"
       },
+      "vebus_inverter_power_assist_enabled": {
+        "name": "PowerAssist"
+      },
       "vebus_inverter_prefer_renewable_energy": {
         "name": "Prefer renewable energy"
       },
+      "vebus_inverter_remote_generator_select": {
+        "name": "Remote generator selection"
+      },
       "vebus_inverter_setting_alarm_grid_lost": {
         "name": "Grid lost alarm setting"
+      },
+      "vebus_inverter_ups_function": {
+        "name": "UPS function"
       },
       "vebus_pvinverter_disable": {
         "name": "Vebus PV inverter disable"

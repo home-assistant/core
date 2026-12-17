@@ -1,6 +1,7 @@
 """Setup the Reolink tests."""
 
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -54,6 +55,20 @@ TEST_DUO_MODEL = "Reolink Duo PoE"
 TEST_PRIVACY = True
 TEST_BC_PORT = 5678
 TEST_BC_CON = ConnectionEnum.tcp.value
+
+
+@pytest.fixture(autouse=True)
+def mock_hls_temp_dir(tmp_path: Path) -> Generator[None]:
+    """Use a separate temporary directory per test for the HLS playback files.
+
+    Setting up a config entry removes the leftover HLS files, which would also
+    remove the files of a test running in parallel in another pytest worker.
+    """
+    with patch(
+        "homeassistant.components.reolink.hls.tempfile.gettempdir",
+        return_value=str(tmp_path),
+    ):
+        yield
 
 
 @pytest.fixture
@@ -220,6 +235,7 @@ def _init_host_mock(host_mock: MagicMock) -> None:
     host_mock.baichuan.events_active = False
     host_mock.baichuan.webhook_subscribed = False
     host_mock.baichuan.login_sucess = True
+    host_mock.baichuan.lens_type.return_value = None
     host_mock.baichuan.subscribe_events = AsyncMock()
     host_mock.baichuan.unsubscribe_events = AsyncMock()
     host_mock.baichuan.check_subscribe_events = AsyncMock()
