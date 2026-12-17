@@ -158,7 +158,8 @@ class BondLight(BondBaseLight, BondEntity, LightEntity):
         if brightness := kwargs.get(ATTR_BRIGHTNESS):
             await self._bond.action(
                 self._device_id,
-                Action.set_brightness(round((brightness * 100) / 255)),
+                # Bond's documented range is 1-100; 0 is ignored by some devices
+                Action.set_brightness(max(1, round((brightness * 100) / 255))),
             )
             basic_on = False
 
