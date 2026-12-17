@@ -4,6 +4,14 @@
       "name": "[%key:component::notify::title%]"
     }
   },
+  "exceptions": {
+    "attachments_not_supported": {
+      "message": "Notify entity {entity_id} does not support attachments."
+    },
+    "local_attachments_only": {
+      "message": "Attachment {media_content_id} is not a local file. Only media sources that provide a local file are supported as attachments."
+    }
+  },
   "issues": {
     "migrate_notify": {
       "fix_flow": {
@@ -72,6 +80,10 @@
     "send_message": {
       "description": "Sends a notification message.",
       "fields": {
+        "attachments": {
+          "description": "Media to attach to your notification message.",
+          "name": "Attachments"
+        },
         "message": {
           "description": "Your notification message.",
           "name": "Message"
