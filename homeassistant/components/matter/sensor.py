@@ -1980,6 +1980,7 @@ DISCOVERY_SCHEMAS = [
             device_class=SensorDeviceClass.DURATION,
             native_unit_of_measurement=UnitOfTime.SECONDS,
             suggested_unit_of_measurement=UnitOfTime.MINUTES,
+            entity_registry_enabled_default=False,
         ),
         entity_class=MatterSensor,
         allow_none_value=True,
