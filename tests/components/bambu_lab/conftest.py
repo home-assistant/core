@@ -121,7 +121,7 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
 
 @pytest.fixture
 def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
-    """Return the client of a printer with an AMS 2 Pro and an AMS HT."""
+    """Return the client of a printer with an AMS 2 Pro, and an AMS HT that dries."""
     mock_bambu_lab_client.info = replace(
         mock_bambu_lab_client.info,
         ams={
@@ -142,7 +142,7 @@ def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
         },
     )
     mock_bambu_lab_client.ams_features.return_value = (
-        AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
+        AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE | AmsFeature.DRYING
     )
     mock_bambu_lab_client.state = replace(
         mock_bambu_lab_client.state,
@@ -152,6 +152,7 @@ def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
                 model=AmsModel.AMS_2_PRO,
                 humidity=17,
                 temperature=20.6,
+                drying_remaining_minutes=0,
                 trays={
                     0: AmsTray(
                         id=0,
@@ -177,6 +178,7 @@ def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
                 model=AmsModel.AMS_HT,
                 humidity=15,
                 temperature=18.5,
+                drying_remaining_minutes=90,
                 trays={
                     0: AmsTray(
                         id=0,

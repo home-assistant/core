@@ -1,5 +1,10 @@
 {
   "entity": {
+    "binary_sensor": {
+      "drying": {
+        "default": "mdi:heat-wave"
+      }
+    },
     "button": {
       "pause_print": {
         "default": "mdi:pause"
@@ -31,6 +36,9 @@
           "empty": "mdi:printer-3d-nozzle-off-outline",
           "pen": "mdi:pen"
         }
+      },
+      "job_name": {
+        "default": "mdi:file-outline"
       },
       "mounted_hotend": {
         "default": "mdi:printer-3d-nozzle",
