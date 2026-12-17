@@ -235,6 +235,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+YAML_IMPORT_FAILURES = {"ambiguous", "port_name_in_use", "unknown"}
+
+
 async def _async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
     """Import the new YAML bridges and ask to remove the YAML."""
     try:
@@ -242,7 +245,11 @@ async def _async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
     except Exception:
         _LOGGER.exception("Could not import the HomeKit bridges from YAML")
         failed_reasons = {"unknown"}
+    # Issues persist, and this start's outcome can differ from the last one
+    for reason in YAML_IMPORT_FAILURES - failed_reasons:
+        ir.async_delete_issue(hass, DOMAIN, f"deprecated_yaml_import_issue_{reason}")
     if failed_reasons:
+        ir.async_delete_issue(hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}")
         for reason in failed_reasons:
             ir.async_create_issue(
                 hass,

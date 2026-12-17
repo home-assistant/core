@@ -1,11 +1,15 @@
 """Test the Z-Wave JS number platform."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.sound_switch import DEFAULT_VOLUME_PROPERTY
 from zwave_js_server.event import Event
+from zwave_js_server.model.node import Node
 
+from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN
 from homeassistant.components.zwave_js import DOMAIN
 from homeassistant.const import STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
@@ -138,10 +142,19 @@ async def test_number_writeable(
 
 
 async def test_volume_number(
-    hass: HomeAssistant, client, aeotec_zw164_siren, integration
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client,
+    aeotec_zw164_siren,
+    integration,
 ) -> None:
     """Test the volume number entity."""
     node = aeotec_zw164_siren
+    entity_entry = entity_registry.async_get(VOLUME_NUMBER_ENTITY)
+    assert entity_entry
+    assert entity_entry.entity_category is None
+    assert entity_entry.disabled_by is None
+
     state = hass.states.get(VOLUME_NUMBER_ENTITY)
 
     assert state
@@ -216,6 +229,63 @@ async def test_volume_number(
 
     state = hass.states.get(VOLUME_NUMBER_ENTITY)
     assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("value_id_suffix", "entity_id"),
+    [
+        pytest.param("0-1", "number.keypad_v2_0_default_multilevel", id="key_1"),
+        pytest.param("0-3", None, id="key_3"),
+        pytest.param("0-4", None, id="key_4"),
+        pytest.param("0-5", None, id="key_5"),
+        pytest.param("0-9", "number.keypad_v2_0_default_sound_level", id="key_9"),
+    ],
+)
+async def test_indicator_number_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    ring_keypad: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test Indicator CC numbers are created for all property keys except 3 to 5."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{ring_keypad.node_id}"
+        f"-{CommandClass.INDICATOR}-0-{value_id_suffix}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(NUMBER_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "entity_id"),
+    [
+        pytest.param(1, "number.indoor_siren_6_default_volume", id="endpoint_1"),
+        pytest.param(2, None, id="endpoint_2_no_tone_id"),
+        pytest.param(8, "number.indoor_siren_6_default_volume_8", id="endpoint_8"),
+    ],
+)
+async def test_volume_number_requires_tone_id(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    aeotec_zw164_siren_no_tone_id_endpoint_2: Node,
+    integration: MockConfigEntry,
+    endpoint: int,
+    entity_id: str | None,
+) -> None:
+    """Test a default volume number is only created on endpoints with a tone ID value."""
+    unique_id = (
+        f"{client.driver.controller.home_id}"
+        f".{aeotec_zw164_siren_no_tone_id_endpoint_2.node_id}"
+        f"-{CommandClass.SOUND_SWITCH}-{endpoint}-{DEFAULT_VOLUME_PROPERTY}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(NUMBER_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
 
 
 async def test_config_parameter_number(

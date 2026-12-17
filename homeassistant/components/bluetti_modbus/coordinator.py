@@ -6,16 +6,23 @@ import logging
 from typing import Any, override
 
 from bluetti_modbus_lib import Balco260
-from modbus_connection import ModbusError
+from modbus_connection import ModbusConnectionError, ModbusError, ModbusProtocolError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+# A garbled reply counts: the library retries it, then drops the stuck link.
+_UNREACHABLE_ERRORS = (ModbusConnectionError, ModbusProtocolError, TimeoutError)
 
 type BluettiModbusConfigEntry = ConfigEntry[BluettiModbusRuntimeData]
 
@@ -52,6 +59,14 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             await self.device.async_update_with_retry()
         except ModbusError as err:
+            # The library wraps the backend error as the cause.
+            if isinstance(err, _UNREACHABLE_ERRORS) or isinstance(
+                err.__cause__, _UNREACHABLE_ERRORS
+            ):
+                raise UpdateFailedUnreachable(
+                    translation_domain=DOMAIN,
+                    translation_key="device_unreachable",
+                ) from err
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",

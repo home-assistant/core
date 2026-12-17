@@ -30,13 +30,21 @@ from homeassistant.components.homekit import (
     STATUS_WAIT,
     HomeKit,
 )
-from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
+from homeassistant.components.homekit.accessories import (
+    HomeBridge,
+    HomeDriver,
+    get_accessory,
+)
 from homeassistant.components.homekit.config_flow import HomeKitConfigFlow
 from homeassistant.components.homekit.const import (
     BRIDGE_NAME,
     BRIDGE_SERIAL_NUMBER,
     CHAR_CONFIGURED_NAME,
     CONF_ADVERTISE_IP,
+    CONF_ENTITY_CONFIG,
+    CONF_FILTER,
+    CONF_LOW_BATTERY_THRESHOLD,
+    DATA_MANAGER,
     DEFAULT_PORT,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
@@ -88,6 +96,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
+from homeassistant.helpers.entityfilter import CONF_INCLUDE_ENTITIES
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import async_setup_component
@@ -1720,6 +1729,78 @@ async def test_homekit_too_many_accessories(
         assert "would exceed" in caplog.text
 
 
+@pytest.mark.usefixtures("mock_async_zeroconf", "hk_driver")
+async def test_homekit_does_not_store_linked_sensors(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the sensors linked to an entity are not added to the entry options."""
+    config_entry = MockConfigEntry(domain="test", data={})
+    config_entry.add_to_hass(hass)
+    device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        model="Powerwall 2",
+        manufacturer="Tesla",
+        connections={(dr.CONNECTION_NETWORK_MAC, "12:34:56:AB:CD:EF")},
+    )
+    battery_sensor = entity_registry.async_get_or_create(
+        "sensor",
+        "powerwall",
+        "battery",
+        device_id=device_entry.id,
+        original_device_class=SensorDeviceClass.BATTERY,
+    )
+    light = entity_registry.async_get_or_create(
+        "light", "powerwall", "demo", device_id=device_entry.id
+    )
+    hass.states.async_set(
+        battery_sensor.entity_id,
+        30,
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.BATTERY},
+    )
+    hass.states.async_set(light.entity_id, STATE_ON)
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            CONF_FILTER: {CONF_INCLUDE_ENTITIES: [light.entity_id]},
+            CONF_ENTITY_CONFIG: {light.entity_id: {CONF_LOW_BATTERY_THRESHOLD: 15}},
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(f"{PATH_HOMEKIT}.get_accessory", wraps=get_accessory) as mock_get_acc:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+
+    mock_get_acc.assert_called_once_with(
+        hass,
+        ANY,
+        ANY,
+        ANY,
+        {
+            "manufacturer": "Tesla",
+            "model": "Powerwall 2",
+            "platform": "test",
+            "low_battery_threshold": 15,
+            "linked_battery_sensor": battery_sensor.entity_id,
+        },
+    )
+    assert hass.data[DATA_MANAGER].entity_config_for(entry.entry_id) == {
+        light.entity_id: {CONF_LOW_BATTERY_THRESHOLD: 15}
+    }
+
+    with (
+        patch("pyhap.accessory_driver.AccessoryDriver.async_start"),
+        patch(f"{PATH_HOMEKIT}.HomeKit.async_stop"),
+        patch(f"{PATH_HOMEKIT}.async_port_is_available"),
+    ):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
 @pytest.mark.usefixtures("mock_async_zeroconf")
 async def test_homekit_finds_linked_batteries(
     hass: HomeAssistant,
@@ -1885,7 +1966,7 @@ async def test_homekit_async_get_integration_fails(
 
 
 @pytest.mark.parametrize(
-    ("source", "data", "issue", "logged"),
+    ("source", "data", "issue", "logged", "stale"),
     [
         # The import reports the clash, so the YAML is not asked to be removed
         pytest.param(
@@ -1893,6 +1974,14 @@ async def test_homekit_async_get_integration_fails(
             {CONF_NAME: "Living room", CONF_PORT: 12345},
             (DOMAIN, "deprecated_yaml_import_issue_port_name_in_use"),
             ["Could not import the bridge Living room from YAML: port_name_in_use"],
+            [
+                (HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}", "deprecated_yaml"),
+                (
+                    DOMAIN,
+                    "deprecated_yaml_import_issue_unknown",
+                    "deprecated_yaml_import_issue_unknown",
+                ),
+            ],
             id="clashes_with_ui_bridge",
         ),
         pytest.param(
@@ -1905,6 +1994,13 @@ async def test_homekit_async_get_integration_fails(
             },
             (HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"),
             [],
+            [
+                (
+                    DOMAIN,
+                    "deprecated_yaml_import_issue_port_name_in_use",
+                    "deprecated_yaml_import_issue_port_name_in_use",
+                )
+            ],
             id="renamed_on_the_page",
         ),
     ],
@@ -1918,9 +2014,24 @@ async def test_yaml_adds_no_second_entry(
     data: dict[str, Any],
     issue: tuple[str, str],
     logged: list[str],
+    stale: list[tuple[str, str, str]],
 ) -> None:
     """Test YAML adds no bridge next to the entry that has its name or port."""
     MockConfigEntry(domain=DOMAIN, source=source, data=data).add_to_hass(hass)
+    # Left from an earlier start that went differently
+    for issue_domain, issue_id, translation_key in stale:
+        ir.async_create_issue(
+            hass,
+            issue_domain,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=translation_key,
+            translation_placeholders={
+                "domain": DOMAIN,
+                "integration_title": "HomeKit Bridge",
+            },
+        )
 
     with (
         patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
@@ -1939,6 +2050,10 @@ async def test_yaml_adds_no_second_entry(
 
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert issue_registry.async_get_issue(*issue)
+    assert not any(
+        issue_registry.async_get_issue(issue_domain, issue_id)
+        for issue_domain, issue_id, _ in stale
+    )
     # The issue does not name the bridge
     assert [
         record.getMessage()

@@ -2,6 +2,7 @@
 
 from typing import override
 
+from velbusaio.helpers import SELECT_PROGRAM_TRANSLATION_KEY
 from velbusaio.properties import SelectedProgram
 
 from homeassistant.components.select import SelectEntity
@@ -32,7 +33,7 @@ class VelbusSelect(VelbusEntity, SelectEntity):
 
     _channel: SelectedProgram
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_translation_key = "select_program"
+    _attr_translation_key = SELECT_PROGRAM_TRANSLATION_KEY
 
     def __init__(
         self,

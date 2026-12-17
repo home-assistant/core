@@ -97,6 +97,8 @@ async def async_take_over(manager: AppleHomeManager) -> None:
     # leave goes; also before reconcile, so new entities leave room for
     # them, and no bridge it adds takes Home Assistant's name
     names = _main_bridge_names(manager, plan.removed_bridges)
+    # The names it would take if it stayed, for one that cannot be removed
+    names_if_kept = _main_bridge_names(manager, ())
     for entry_id in devices.keys() | names.keys():
         _async_update_bridge(
             hass, entry_id, name=names.get(entry_id), devices=devices.get(entry_id, [])
@@ -108,6 +110,11 @@ async def async_take_over(manager: AppleHomeManager) -> None:
             _LOGGER.exception("Could not remove merged HomeKit bridge %s", entry_id)
             # Its buttons and doorbells are on the bridge they moved to
             _async_drop_devices(hass, entry_id, plan.device_moves)
+            # It still has the name the main bridge took
+            if entry_id in names_if_kept:
+                _async_update_bridge(
+                    hass, entry_id, name=names_if_kept[entry_id], devices=[]
+                )
             # Kept as a bridge that shares nothing, which the page shows
             await manager.async_keep_bridge_not_removed(entry_id)
             await manager.async_save()

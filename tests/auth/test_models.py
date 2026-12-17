@@ -1,5 +1,10 @@
 """Tests for the auth models."""
 
+from datetime import timedelta
+import logging
+
+import pytest
+
 from homeassistant.auth import models, permissions
 
 
@@ -61,3 +66,71 @@ def test_cache_cleared_on_group_change() -> None:
 
     user.is_active = False
     assert user.is_admin is False
+
+
+def test_refresh_token_repr_excludes_secrets() -> None:
+    """Test that refresh token representations do not expose secrets."""
+    user = models.User(name="Test User", perm_lookup=None)
+
+    refresh_token = models.RefreshToken(
+        user=user,
+        client_id=None,
+        access_token_expiration=timedelta(minutes=30),
+        token="synthetic-refresh-token",
+        jwt_key="synthetic-jwt-key",
+    )
+
+    representation = repr(refresh_token)
+
+    assert "synthetic-refresh-token" not in representation
+    assert "synthetic-jwt-key" not in representation
+
+
+def test_credentials_repr_excludes_sensitive_data() -> None:
+    """Test that credential representations do not expose sensitive data."""
+    credentials = models.Credentials(
+        auth_provider_type="test",
+        auth_provider_id=None,
+        data={"secret": "synthetic-credential-secret"},
+    )
+
+    assert "synthetic-credential-secret" not in repr(credentials)
+
+
+def test_user_repr_excludes_auth_secrets(
+    linked_auth_models: tuple[models.User, models.RefreshToken, models.Credentials],
+) -> None:
+    """Test that user representations do not expose authentication secrets."""
+    user, _, _ = linked_auth_models
+
+    representation = repr(user)
+
+    assert "credentials=" not in representation
+    assert "refresh_tokens=" not in representation
+
+    assert "synthetic-refresh-token" not in representation
+    assert "synthetic-jwt-key" not in representation
+    assert "synthetic-credential-secret" not in representation
+
+
+def test_auth_models_logging_excludes_secrets(
+    caplog: pytest.LogCaptureFixture,
+    linked_auth_models: tuple[models.User, models.RefreshToken, models.Credentials],
+) -> None:
+    """Test that logging auth models does not disclose secrets."""
+    user, refresh_token, credentials = linked_auth_models
+
+    logger = logging.getLogger(__name__)
+
+    with caplog.at_level(logging.ERROR):
+        logger.error(
+            "Test authentication diagnostic: %s %s %s",
+            user,
+            refresh_token,
+            credentials,
+        )
+
+    assert "Test authentication diagnostic" in caplog.text
+    assert "synthetic-refresh-token" not in caplog.text
+    assert "synthetic-jwt-key" not in caplog.text
+    assert "synthetic-credential-secret" not in caplog.text
