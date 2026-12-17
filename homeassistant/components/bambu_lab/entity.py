@@ -4,10 +4,10 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate, override
 
-from aiobambulab import Ams, BambuLabClient, BambuLabError
+from aiobambulab import Ams, BambuLabClient, BambuLabError, PrinterFeature, RackSlot
 
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN
@@ -99,3 +99,46 @@ class BambuLabAmsEntity(BambuLabEntity):
     def available(self) -> bool:
         """Return whether the printer is available and still has the AMS."""
         return super().available and self._ams_id in self._client.state.ams
+
+
+class BambuLabRackEntity(BambuLabEntity):
+    """Base class for the entities of the rack of a Bambu Lab printer."""
+
+    def __init__(self, client: BambuLabClient, printer_device_id: str) -> None:
+        """Initialize the entity."""
+        super().__init__(client)
+        self._changes_tools = PrinterFeature.TOOL_CHANGER in client.features
+        self._rack_key = f"{client.serial}_rack"
+        self._attr_device_info = ChildDeviceInfo(
+            identifiers={(DOMAIN, self._rack_key)},
+            parent_device_id=printer_device_id,
+            translation_key="tool_rack" if self._changes_tools else "hotend_rack",
+        )
+
+    @override
+    @property
+    def available(self) -> bool:
+        """Return whether the printer is available and reports its rack."""
+        return super().available and bool(self._client.state.nozzle_rack)
+
+
+class BambuLabRackSlotEntity(BambuLabRackEntity):
+    """Base class for the entities of a slot of the rack of a Bambu Lab printer."""
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, number: int
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(client, printer_device_id)
+        self._number = number
+
+    @property
+    def _slot(self) -> RackSlot:
+        """Return the state of the slot."""
+        return self._client.state.nozzle_rack[self._number]
+
+    @override
+    @property
+    def available(self) -> bool:
+        """Return whether the printer is available and the rack still has the slot."""
+        return super().available and self._number in self._client.state.nozzle_rack
