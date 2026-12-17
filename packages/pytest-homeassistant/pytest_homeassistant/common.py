@@ -48,7 +48,7 @@ from homeassistant.components import device_automation, persistent_notification 
 from homeassistant.components.device_automation import (
     _async_get_device_automation_capabilities as async_get_device_automation_capabilities,
 )
-from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN, SERVICE_SET_LEVEL
+from homeassistant.components.logger import DOMAIN as LOGGER_DOMAIN, LoggerService
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.logger.helpers import _clear_logger_overwrites
@@ -1765,7 +1765,7 @@ async def async_call_logger_set_level(
     with caplog.at_level(logging.NOTSET, logger):
         await hass.services.async_call(
             LOGGER_DOMAIN,
-            SERVICE_SET_LEVEL,
+            LoggerService.SET_LEVEL,
             {logger: level},
             blocking=True,
         )

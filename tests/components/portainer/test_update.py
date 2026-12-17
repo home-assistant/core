@@ -35,13 +35,17 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.portainer.const import DOMAIN
 from homeassistant.components.portainer.coordinator import DEFAULT_SCAN_INTERVAL
-from homeassistant.components.update import UpdateEntityStateAttribute
+from homeassistant.components.update import (
+    UpdateEntityFeature,
+    UpdateEntityStateAttribute,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -49,7 +53,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import setup_integration
+from . import CONTAINER_IMAGE_CASES, mock_container_images, setup_integration
 
 ENTITY_ID = "update.funny_chatelet_image_update_available"
 SERVER_UPDATE_ENTITY_ID = "update.portainer_test_update"
@@ -750,4 +754,35 @@ async def test_update_registry_digest_matches_other_repo_digest(
     assert (
         state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
         == "sha256:b69959407d21"
+    )
+
+
+@pytest.mark.parametrize(
+    ("config_image", "container_image", "is_portainer"), CONTAINER_IMAGE_CASES
+)
+async def test_update_portainer_container_not_installable(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    config_image: str | None,
+    container_image: str,
+    is_portainer: bool,
+) -> None:
+    """Test Portainer and its agent can't be updated through Portainer."""
+    mock_container_images(mock_portainer_client, config_image, container_image)
+
+    with patch(
+        "homeassistant.components.portainer._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == STATE_ON
+    assert (
+        bool(
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & UpdateEntityFeature.INSTALL
+        )
+        is not is_portainer
     )

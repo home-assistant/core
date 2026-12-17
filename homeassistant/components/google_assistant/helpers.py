@@ -240,8 +240,6 @@ class AbstractConfig(ABC):
         self, agent_user_id: str, event_id: str, payload: dict[str, Any]
     ) -> HTTPStatus:
         """Sync notifications to Google."""
-        # Remove any pending sync
-        self._google_sync_unsub.pop(agent_user_id, lambda: None)()
         status = await self.async_report_state(payload, agent_user_id, event_id)
         assert status is not None
         if status == HTTPStatus.NOT_FOUND:

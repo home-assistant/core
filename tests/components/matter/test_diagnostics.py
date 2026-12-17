@@ -49,14 +49,32 @@ def device_diagnostics_fixture() -> dict[str, Any]:
 async def test_matter_attribute_redact(device_diagnostics: dict[str, Any]) -> None:
     """Test the matter attribute redact helper."""
     assert device_diagnostics["attributes"]["0/40/6"] == "XX"
+    assert device_diagnostics["attributes"]["0/40/15"] == "TEST_SN"
+    assert device_diagnostics["attributes"]["0/40/18"] == "869D5F986B588B29"
+    assert device_diagnostics["attributes"]["0/49/1"] == []
+    assert device_diagnostics["attributes"]["0/49/6"] == "bVdMQU4yLjQ="
 
     redacted_device_diagnostics = redact_matter_attributes(device_diagnostics)
 
-    # Check that the correct attribute value is redacted.
+    # Check that the correct attribute values are redacted.
     assert redacted_device_diagnostics["attributes"]["0/40/6"] == "**REDACTED**"
+    assert redacted_device_diagnostics["attributes"]["0/40/15"] == "**REDACTED**"
+    assert redacted_device_diagnostics["attributes"]["0/40/18"] == "**REDACTED**"
+    assert redacted_device_diagnostics["attributes"]["0/49/1"] == "**REDACTED**"
+    assert redacted_device_diagnostics["attributes"]["0/49/6"] == "**REDACTED**"
 
     # Check that the other attribute values are not redacted.
     redacted_device_diagnostics["attributes"]["0/40/6"] = "XX"
+    redacted_device_diagnostics["attributes"]["0/40/15"] = "TEST_SN"
+    redacted_device_diagnostics["attributes"]["0/40/18"] = "869D5F986B588B29"
+    redacted_device_diagnostics["attributes"]["0/49/1"] = []
+    redacted_device_diagnostics["attributes"]["0/49/6"] = "bVdMQU4yLjQ="
+    redacted_device_diagnostics["attributes"]["0/53/2"] = device_diagnostics[
+        "attributes"
+    ]["0/53/2"]
+    redacted_device_diagnostics["attributes"]["0/53/4"] = device_diagnostics[
+        "attributes"
+    ]["0/53/4"]
     assert redacted_device_diagnostics == device_diagnostics
 
 
@@ -78,6 +96,37 @@ async def test_meter_identification_attribute_redact(hass: HomeAssistant) -> Non
     redacted_node_data["attributes"]["1/2822/1"] = "12345678901234"
     redacted_node_data["attributes"]["1/2822/2"] = "METER_001"
     redacted_node_data["attributes"]["0/40/6"] = node_data["attributes"]["0/40/6"]
+    redacted_node_data["attributes"]["0/40/15"] = node_data["attributes"]["0/40/15"]
+    redacted_node_data["attributes"]["0/40/18"] = node_data["attributes"]["0/40/18"]
+    assert redacted_node_data == node_data
+
+
+async def test_thread_network_attribute_redact(hass: HomeAssistant) -> None:
+    """Test that Thread network name and identifiers are redacted."""
+    node_data = await async_load_json_object_fixture(
+        hass, "nodes/mock_fan.json", DOMAIN
+    )
+    assert node_data["attributes"]["0/53/2"] == "ha-thread"
+    assert node_data["attributes"]["0/53/4"] == 5924944741529093989
+    assert node_data["attributes"]["0/49/1"] == [{"0": "J/YquJb4Ao4=", "1": True}]
+    assert node_data["attributes"]["0/49/6"] == "J/YquJb4Ao4="
+
+    redacted_node_data = redact_matter_attributes(node_data)
+
+    # NetworkName, ExtendedPanId, Networks and LastNetworkID identify the Thread
+    # network and are redacted.
+    assert redacted_node_data["attributes"]["0/53/2"] == "**REDACTED**"
+    assert redacted_node_data["attributes"]["0/53/4"] == "**REDACTED**"
+    assert redacted_node_data["attributes"]["0/49/1"] == "**REDACTED**"
+    assert redacted_node_data["attributes"]["0/49/6"] == "**REDACTED**"
+
+    # Check that the other attribute values are not redacted.
+    redacted_node_data["attributes"]["0/53/2"] = "ha-thread"
+    redacted_node_data["attributes"]["0/53/4"] = 5924944741529093989
+    redacted_node_data["attributes"]["0/49/1"] = [{"0": "J/YquJb4Ao4=", "1": True}]
+    redacted_node_data["attributes"]["0/49/6"] = "J/YquJb4Ao4="
+    redacted_node_data["attributes"]["0/40/15"] = node_data["attributes"]["0/40/15"]
+    redacted_node_data["attributes"]["0/40/18"] = node_data["attributes"]["0/40/18"]
     assert redacted_node_data == node_data
 
 

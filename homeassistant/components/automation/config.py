@@ -3,13 +3,18 @@
 from collections.abc import Collection, Mapping
 from contextlib import suppress
 from enum import StrEnum
+import os
 from typing import Any, Literal
 
 import probatio
 
 from homeassistant.components import blueprint
 from homeassistant.components.trace import TRACE_CONFIG_SCHEMA
-from homeassistant.config import config_per_platform, config_without_domain
+from homeassistant.config import (
+    config_per_platform,
+    config_without_domain,
+    find_annotation,
+)
 from homeassistant.const import (
     CONF_ACTION,
     CONF_ACTIONS,
@@ -30,6 +35,7 @@ from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.validation_errors import (
     ValidationErrorInfo,
+    ValidationErrorLocation,
     ValidationErrors,
     humanize_validation_errors,
     iter_validation_errors,
@@ -125,9 +131,31 @@ async def _async_validate_config_item(  # noqa: C901
 
     def _humanize(err: probatio.Invalid | HomeAssistantError) -> str:
         """Return the errors in err, with the values they are about as written."""
-        return humanize_validation_errors(
-            config if raw_config is None else raw_config, err
-        )
+        data: Any = config if raw_config is None else raw_config
+
+        def _locate(path: tuple[Any, ...]) -> ValidationErrorLocation | None:
+            """Return the file and the line the item at path is written at."""
+            annotation = None
+            if (
+                uses_blueprint
+                and (instance_path := blueprint_inputs.async_instance_path(path))
+                is not None
+            ):
+                # The value of an input is written in the blueprint instance
+                annotation = find_annotation(
+                    blueprint_inputs.config_with_inputs, list(instance_path)
+                )
+            if annotation is None:
+                # The raw config is a copy, which lacks the line of the config itself
+                annotation = find_annotation(config, list(path))
+            if annotation is None:
+                return None
+            return ValidationErrorLocation(
+                os.path.relpath(annotation[0], hass.config.config_dir),
+                annotation[1],
+            )
+
+        return humanize_validation_errors(data, err, locate=_locate)
 
     def _log_invalid_automation(
         err: probatio.Invalid | HomeAssistantError,

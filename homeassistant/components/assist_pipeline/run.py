@@ -11,12 +11,13 @@ import time
 from typing import Any, Protocol, override
 import wave
 
-from homeassistant.components import stt
+from homeassistant.components import conversation, stt, tts
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import chat_session
 from homeassistant.util import ulid as ulid_util
 from homeassistant.util.limited_size_dict import LimitedSizeDict
 
+from .agent_pipeline import _AgentPipelineProcessor
 from .const import (
     CONF_DEBUG_RECORDING_DIR,
     DATA_CONFIG,
@@ -49,37 +50,21 @@ _LOGGER = logging.getLogger(__name__)
 STORED_PIPELINE_RUNS = 10
 
 
-class _PipelineResponseAudio(Protocol):
-    """Response audio metadata exposed by a pipeline processor."""
-
-    @property
-    def token(self) -> str:
-        """Return the response audio token."""
-
-    @property
-    def url(self) -> str:
-        """Return the response audio URL."""
-
-    @property
-    def content_type(self) -> str:
-        """Return the response audio content type."""
-
-
 class _PipelineProcessor(Protocol):
     """Implementation boundary for processing a pipeline run."""
 
     @property
-    def response_audio(self) -> _PipelineResponseAudio | None:
+    def response_audio(self) -> tts.ResultStream | None:
         """Return the response audio stream."""
 
     @property
     def supports_streaming_response(self) -> bool | None:
         """Return whether response audio can be streamed."""
 
-    async def async_validate(self, request: _PipelineProcessorRequest) -> None:
+    async def async_validate(self, request: PipelineInput) -> None:
         """Validate pipeline input and prepare processing resources."""
 
-    async def async_execute(self, request: _PipelineProcessorRequest) -> None:
+    async def async_execute(self, request: PipelineInput) -> None:
         """Process pipeline input."""
 
     def invalidate(self) -> None:
@@ -87,22 +72,6 @@ class _PipelineProcessor(Protocol):
 
     def cleanup(self) -> None:
         """Clean up resources when a run stops early."""
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class _PipelineProcessorRequest:
-    """Input passed across the private pipeline processor boundary."""
-
-    session: chat_session.ChatSession
-    stt_metadata: stt.SpeechMetadata | None = None
-    stt_stream: AsyncIterable[bytes] | None = None
-    wake_word_phrase: str | None = None
-    wake_word_audio_ms: int | None = None
-    intent_input: str | None = None
-    tts_input: str | None = None
-    conversation_extra_system_prompt: str | None = None
-    device_id: str | None = None
-    satellite_id: str | None = None
 
 
 @dataclass
@@ -235,10 +204,9 @@ class PipelineRun:
 
     async def async_validate(self, pipeline_input: PipelineInput) -> None:
         """Validate input and prepare the pipeline processor."""
-        request = pipeline_input.create_processor_request()
-        self._set_request_identity(request)
+        self._set_request_identity(pipeline_input)
         try:
-            await self._processor.async_validate(request)
+            await self._processor.async_validate(pipeline_input)
         except BaseException:
             self._cleanup_failed_processor()
             self._unregister()
@@ -248,23 +216,22 @@ class PipelineRun:
         self, pipeline_input: PipelineInput, *, validate: bool = False
     ) -> None:
         """Run the pipeline processor with the Home Assistant lifecycle."""
-        request = pipeline_input.create_processor_request()
         validation_error: PipelineError | None = None
-        self._set_request_identity(request)
+        self._set_request_identity(pipeline_input)
 
         try:
             if validate:
                 try:
-                    await self._processor.async_validate(request)
+                    await self._processor.async_validate(pipeline_input)
                 except PipelineError as err:
                     validation_error = err
 
             self.start(
-                conversation_id=request.session.conversation_id,
-                device_id=request.device_id,
-                satellite_id=request.satellite_id,
+                conversation_id=pipeline_input.session.conversation_id,
+                device_id=pipeline_input.device_id,
+                satellite_id=pipeline_input.satellite_id,
             )
-            await self._async_process(request, validation_error)
+            await self._async_process(pipeline_input, validation_error)
         except PipelineError as err:
             self._cleanup_failed_processor()
             self.process_event(
@@ -281,7 +248,7 @@ class PipelineRun:
 
     async def _async_process(
         self,
-        request: _PipelineProcessorRequest,
+        request: PipelineInput,
         validation_error: PipelineError | None,
     ) -> None:
         """Execute a previously validated processor request."""
@@ -290,7 +257,7 @@ class PipelineRun:
         await self._processor.async_execute(request)
 
     @callback
-    def _set_request_identity(self, request: _PipelineProcessorRequest) -> None:
+    def _set_request_identity(self, request: PipelineInput) -> None:
         """Set identity used by controller-provided processor services."""
         self._device_id = request.device_id
         self._satellite_id = request.satellite_id
@@ -413,24 +380,42 @@ class PipelineInput:
         """Validate pipeline input against start stage."""
         await self.run.async_validate(self)
 
-    def create_processor_request(self) -> _PipelineProcessorRequest:
-        """Create the private request passed to the pipeline processor."""
-        return _PipelineProcessorRequest(
-            session=self.session,
-            stt_metadata=self.stt_metadata,
-            stt_stream=self.stt_stream,
-            wake_word_phrase=self.wake_word_phrase,
-            wake_word_audio_ms=self.wake_word_audio_ms,
-            intent_input=self.intent_input,
-            tts_input=self.tts_input,
-            conversation_extra_system_prompt=self.conversation_extra_system_prompt,
-            device_id=self.device_id,
-            satellite_id=self.satellite_id,
-        )
+
+@callback
+def _async_should_use_agent_pipeline(
+    hass: HomeAssistant,
+    pipeline: Pipeline,
+    start_stage: PipelineStage,
+    end_stage: PipelineStage,
+) -> bool:
+    """Return whether the run should use the agent pipeline."""
+    if (pipeline.stt_engine is not None) or (pipeline.tts_engine is not None):
+        return False
+    needs_agent_audio_input = (start_stage == PipelineStage.STT) and (
+        end_stage != PipelineStage.STT
+    )
+    needs_agent_audio_output = (
+        start_stage in (PipelineStage.STT, PipelineStage.INTENT)
+    ) and (end_stage == PipelineStage.TTS)
+    if not (needs_agent_audio_input or needs_agent_audio_output):
+        return False
+
+    agent_info = conversation.async_get_agent_info(
+        hass, pipeline.conversation_engine or conversation.HOME_ASSISTANT_AGENT
+    )
+    return (
+        (agent_info is not None)
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
+    )
 
 
 def _create_pipeline_processor(run: PipelineRun) -> _PipelineProcessor:
-    """Create the default pipeline processor."""
+    """Create the processor of the pipeline run."""
+    if _async_should_use_agent_pipeline(
+        run.hass, run.pipeline, run.start_stage, run.end_stage
+    ):
+        return _AgentPipelineProcessor(run)
     return _DefaultPipelineProcessor(run)
 
 

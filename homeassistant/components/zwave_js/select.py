@@ -3,7 +3,7 @@
 from typing import cast, override
 
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
-from zwave_js_server.const.command_class.lock import TARGET_MODE_PROPERTY
+from zwave_js_server.const.command_class.lock import TARGET_MODE_PROPERTY, DoorLockMode
 from zwave_js_server.const.command_class.protection import LOCAL_PROPERTY, RF_PROPERTY
 from zwave_js_server.const.command_class.sound_switch import (
     DEFAULT_TONE_ID_PROPERTY,
@@ -25,6 +25,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     DOMAIN,
     DOOR_LOCK_CURRENT_MODE_SCHEMA,
+    EVENT_METADATA_UPDATED,
     SIREN_TONE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
 )
@@ -123,15 +124,52 @@ class ZWaveDoorLockSelectEntity(ZwaveSelectEntity):
     ) -> None:
         """Initialize a ZWaveDoorLockSelectEntity entity."""
         super().__init__(config_entry, driver, info)
-        self._target_value = self.get_zwave_value(TARGET_MODE_PROPERTY)
+        target_value = self.get_zwave_value(TARGET_MODE_PROPERTY)
+        # We know we can assert because this value is part of the discovery schema
+        assert target_value is not None
+        self._target_value = target_value
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Call when entity is added."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.info.node.on(EVENT_METADATA_UPDATED, self._target_metadata_updated)
+        )
+
+    @callback
+    def _target_metadata_updated(self, event_data: dict) -> None:
+        """Write state when the target mode metadata changes the options."""
+        if event_data["value"].value_id != self._target_value.value_id:
+            return
+        self.async_write_ha_state()
+
+    @property
+    @override
+    def options(self) -> list[str]:
+        """Return a set of selectable options."""
+        return [
+            val
+            for key, val in self._target_value.metadata.states.items()
+            if int(key) != DoorLockMode.UNKNOWN
+        ]
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Return the selected entity option to represent the entity state."""
+        # Report no current option for modes that can't be set,
+        # so select next and previous start from the first and last option.
+        if (current_option := super().current_option) not in self.options:
+            return None
+        return current_option
 
     @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        assert self._target_value is not None
         key = next(
             key
-            for key, val in self.info.primary_value.metadata.states.items()
+            for key, val in self._target_value.metadata.states.items()
             if val == option
         )
         await self._async_set_value(self._target_value, int(key))
@@ -271,6 +309,13 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
     NewZWaveDiscoverySchema(
         platform=Platform.SELECT,
         primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.DOOR_LOCK},
+                property={TARGET_MODE_PROPERTY},
+                type={ValueType.NUMBER},
+            )
+        ],
         entity_description=SelectEntityDescription(key="door_lock_mode"),
         entity_class=ZWaveDoorLockSelectEntity,
     ),

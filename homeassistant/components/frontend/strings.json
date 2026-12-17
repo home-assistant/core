@@ -1,5 +1,11 @@
 {
   "preview_features": {
+    "new_states_tool": {
+      "description": "Replaces the States tool in Settings > Tools with a new version.\n\nWe're gathering feedback before it replaces the current States tool.",
+      "disable_confirmation": "The States tool will go back to the current version after a reload. You can re-enable the new one at any time in Labs settings.",
+      "enable_confirmation": "The new States tool will show after a reload. You can switch back at any time in Labs settings.",
+      "name": "New States tool"
+    },
     "winter_mode": {
       "description": "Adds falling snowflakes on your screen. Get your home ready for winter! ❄️\n\nIf you have animations disabled in your device accessibility settings, this feature will not work.",
       "disable_confirmation": "Snowflakes will no longer fall on your screen. You can re-enable this at any time in Labs settings.",

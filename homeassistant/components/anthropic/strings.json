@@ -75,6 +75,7 @@
           "data": {
             "code_execution": "[%key:component::anthropic::config_subentries::conversation::step::model::data::code_execution%]",
             "effort": "[%key:component::anthropic::config_subentries::conversation::step::model::data::effort%]",
+            "fast_mode": "[%key:component::anthropic::config_subentries::conversation::step::model::data::fast_mode%]",
             "max_tokens": "[%key:component::anthropic::config_subentries::conversation::step::model::data::max_tokens%]",
             "thinking_budget": "[%key:component::anthropic::config_subentries::conversation::step::model::data::thinking_budget%]",
             "thinking_type": "[%key:component::anthropic::config_subentries::conversation::step::model::data::thinking_type%]",
@@ -88,6 +89,7 @@
           "data_description": {
             "code_execution": "[%key:component::anthropic::config_subentries::conversation::step::model::data_description::code_execution%]",
             "effort": "[%key:component::anthropic::config_subentries::conversation::step::model::data_description::effort%]",
+            "fast_mode": "[%key:component::anthropic::config_subentries::conversation::step::model::data_description::fast_mode%]",
             "max_tokens": "[%key:component::anthropic::config_subentries::conversation::step::model::data_description::max_tokens%]",
             "thinking_budget": "[%key:component::anthropic::config_subentries::conversation::step::model::data_description::thinking_budget%]",
             "thinking_type": "[%key:component::anthropic::config_subentries::conversation::step::model::data_description::thinking_type%]",
@@ -141,6 +143,7 @@
           "data": {
             "code_execution": "Code execution",
             "effort": "Effort",
+            "fast_mode": "Fast mode",
             "max_tokens": "Maximum tokens to return in response",
             "thinking_budget": "Thinking budget",
             "thinking_type": "Thinking type",
@@ -154,6 +157,7 @@
           "data_description": {
             "code_execution": "Allow the model to execute code in a secure sandbox environment, enabling it to analyze data and perform complex calculations.",
             "effort": "Control how many tokens Claude uses when responding, trading off between response thoroughness and token efficiency",
+            "fast_mode": "Generate output faster. Billed at a higher rate than standard speed.",
             "max_tokens": "Limit the number of response tokens.",
             "thinking_budget": "Tokens available for extended thinking when the thinking type is enabled. Must be less than the maximum response tokens.",
             "thinking_type": "Controls when Claude spends additional tokens reasoning through requests or tool results.",

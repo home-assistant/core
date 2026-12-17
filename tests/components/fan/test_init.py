@@ -1,8 +1,15 @@
 """Tests for fan platforms."""
 
-import pytest
-from pytest_homeassistant.common import setup_test_component_platform
+from enum import StrEnum
+from types import ModuleType
 
+import pytest
+from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant_enum,
+    setup_test_component_platform,
+)
+
+from homeassistant.components import fan
 from homeassistant.components.fan import (
     DOMAIN,
     FanEntity,
@@ -151,3 +158,67 @@ async def test_preset_mode_validation(
     with pytest.raises(NotValidPresetModeError) as exc:
         await test_fan._valid_preset_mode_or_raise("invalid")
     assert exc.value.translation_key == "not_valid_preset_mode"
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(FanEntityStateAttribute.DIRECTION, "ATTR_", id="ATTR_DIRECTION"),
+        pytest.param(
+            FanEntityStateAttribute.OSCILLATING, "ATTR_", id="ATTR_OSCILLATING"
+        ),
+        pytest.param(FanEntityStateAttribute.PERCENTAGE, "ATTR_", id="ATTR_PERCENTAGE"),
+        pytest.param(
+            FanEntityStateAttribute.PERCENTAGE_STEP, "ATTR_", id="ATTR_PERCENTAGE_STEP"
+        ),
+        pytest.param(
+            FanEntityStateAttribute.PRESET_MODE, "ATTR_", id="ATTR_PRESET_MODE"
+        ),
+        pytest.param(
+            FanEntityCapabilityAttribute.PRESET_MODES, "ATTR_", id="ATTR_PRESET_MODES"
+        ),
+        pytest.param(
+            FanService.DECREASE_SPEED, "SERVICE_", id="SERVICE_DECREASE_SPEED"
+        ),
+        pytest.param(
+            FanService.INCREASE_SPEED, "SERVICE_", id="SERVICE_INCREASE_SPEED"
+        ),
+        pytest.param(FanService.OSCILLATE, "SERVICE_", id="SERVICE_OSCILLATE"),
+        pytest.param(FanService.SET_DIRECTION, "SERVICE_", id="SERVICE_SET_DIRECTION"),
+        pytest.param(
+            FanService.SET_PERCENTAGE, "SERVICE_", id="SERVICE_SET_PERCENTAGE"
+        ),
+        pytest.param(
+            FanService.SET_PRESET_MODE, "SERVICE_", id="SERVICE_SET_PRESET_MODE"
+        ),
+    ],
+)
+@pytest.mark.parametrize("module", [fan, fan.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: StrEnum,
+    constant_prefix: str,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(FanService.TOGGLE, id="SERVICE_TOGGLE"),
+        pytest.param(FanService.TURN_OFF, id="SERVICE_TURN_OFF"),
+        pytest.param(FanService.TURN_ON, id="SERVICE_TURN_ON"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture,
+    replacement: FanService,
+) -> None:
+    """Test the deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, fan, replacement, "SERVICE_", "2028.2.0"
+    )

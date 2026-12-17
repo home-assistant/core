@@ -1,0 +1,22 @@
+# serializer version: 1
+# name: test_import_errors
+  dict({
+    'config': '''
+      platform: smtp
+      name: notifier_name
+      sender: email@example.com
+      sender_name: Home Assistant
+      server: mail.example.com
+      port: 587
+      encryption: starttls
+      username: test-username
+      password: '**REDACTED**'
+      verify_ssl: true
+      recipient:
+      - recipient@example.com
+      debug: false
+  
+    ''',
+    'url': '/config/integrations/dashboard/add?domain=smtp',
+  })
+# ---
