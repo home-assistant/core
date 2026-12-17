@@ -988,8 +988,11 @@ def _deprecated_or_removed(
           is never changed
     """
 
-    def validator(config: dict) -> dict:
+    def validator(config: Any) -> dict:
         """Check if key is in config and log warning or error."""
+        if not isinstance(config, Mapping):
+            # Raises the error a dict schema gives
+            return probatio.AtMostOne(key)(config)
         copied = False
         if key in config:
             if option_removed:

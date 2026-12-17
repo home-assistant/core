@@ -1,7 +1,7 @@
 """Common entity for VeSync Component."""
 
 from collections.abc import Awaitable
-from typing import override
+from typing import Any, override
 
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import ConnectionStatus
@@ -15,7 +15,9 @@ from .const import DOMAIN
 from .coordinator import VeSyncDataCoordinator
 
 
-class VeSyncBaseEntity[T: VeSyncBaseDevice](CoordinatorEntity[VeSyncDataCoordinator]):
+class VeSyncBaseEntity[T: VeSyncBaseDevice[Any]](
+    CoordinatorEntity[VeSyncDataCoordinator]
+):
     """Base class for VeSync Entity Representations."""
 
     _attr_has_entity_name = True

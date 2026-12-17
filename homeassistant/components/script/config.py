@@ -1,7 +1,6 @@
 """Config validation helper for the script integration."""
 
 from collections.abc import Mapping
-from contextlib import suppress
 from enum import StrEnum
 import os
 from typing import Any
@@ -121,11 +120,10 @@ async def _async_validate_config_item(  # noqa: C901
     warn_on_errors: bool,
 ) -> ScriptConfig:
     """Validate config item."""
-    raw_config = None
+    # The schema reports a config which is not a mapping
+    raw_config = dict(config) if isinstance(config, Mapping) else None
     raw_blueprint_inputs = None
     uses_blueprint = False
-    with suppress(ValueError):  # Invalid config
-        raw_config = dict(config)
 
     def _humanize(data: Any, err: probatio.Invalid | HomeAssistantError) -> str:
         """Return the errors in err, with the values they are about in data."""

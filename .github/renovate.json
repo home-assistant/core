@@ -149,6 +149,8 @@
         "urllib3",
         "certifi",
         "orjson",
+        "meteorjson",
+        "meteorjson-orjson",
         "PyYAML",
         "Jinja2",
         "cryptography",

@@ -1,7 +1,7 @@
 """Conversation chat log."""
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -428,6 +428,7 @@ class ChatLog:
                     "?",
                     ";",  # Greek question mark
                     "？",  # Chinese question mark
+                    "؟",  # Arabic question mark
                 )
             )
         )
@@ -865,18 +866,25 @@ class ChatLog:
     async def async_provide_llm_data(
         self,
         llm_context: llm.LLMContext,
-        user_llm_hass_api: str | list[str] | llm.API | None = None,
+        user_llm_hass_api: str | Sequence[str | llm.API] | llm.API | None = None,
         user_llm_prompt: str | None = None,
         user_extra_system_prompt: str | None = None,
     ) -> None:
-        """Set the LLM system prompt."""
+        """Set the LLM system prompt.
+
+        The LLM API can be given as ids of registered APIs, API objects, or a
+        list that mixes both.
+        """
         llm_api: llm.APIInstance | None = None
         if isinstance(user_llm_hass_api, llm.API):
             api_ids: tuple[str, ...] = (user_llm_hass_api.id,)
         elif isinstance(user_llm_hass_api, str):
             api_ids = (user_llm_hass_api,)
         else:
-            api_ids = tuple(user_llm_hass_api or ())
+            api_ids = tuple(
+                api.id if isinstance(api, llm.API) else api
+                for api in user_llm_hass_api or ()
+            )
         llm_api_key = (
             llm_context.agent_id,
             llm_context.context.user_id if llm_context.context else None,

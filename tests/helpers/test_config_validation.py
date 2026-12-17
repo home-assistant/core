@@ -1806,6 +1806,36 @@ def test_deprecated_with_no_optionals(caplog: pytest.LogCaptureFixture, schema) 
     assert test_data == output
 
 
+@pytest.mark.parametrize(
+    "validator",
+    [
+        pytest.param(cv.deprecated("mars"), id="deprecated"),
+        pytest.param(
+            cv.deprecated("mars", replacement_key="jupiter"),
+            id="deprecated_with_replacement_key",
+        ),
+        pytest.param(cv.removed("mars"), id="removed"),
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(5, id="int"),
+        pytest.param(True, id="bool"),
+        pytest.param("mars", id="string"),
+        pytest.param(["mars"], id="list"),
+    ],
+)
+def test_deprecated_or_removed_not_a_mapping(
+    caplog: pytest.LogCaptureFixture, validator: Callable[[Any], Any], value: Any
+) -> None:
+    """Test a config which is not a mapping is a validation error."""
+    with pytest.raises(probatio.Invalid, match="^expected a mapping$"):
+        validator(value)
+    assert len(caplog.records) == 0
+
+
 def test_deprecated_or_removed_param_and_raise(
     caplog: pytest.LogCaptureFixture, schema
 ) -> None:

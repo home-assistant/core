@@ -5,6 +5,7 @@ from types import ModuleType
 
 import pytest
 from pytest_homeassistant.common import (
+    import_and_test_deprecated_constant,
     import_and_test_deprecated_constant_enum,
     setup_test_component_platform,
 )
@@ -17,6 +18,7 @@ from homeassistant.components.fan import (
     FanEntityFeature,
     FanEntityStateAttribute,
     FanService,
+    FanServiceArgument,
     NotValidPresetModeError,
 )
 from homeassistant.core import HomeAssistant
@@ -163,17 +165,6 @@ async def test_preset_mode_validation(
 @pytest.mark.parametrize(
     ("replacement", "constant_prefix"),
     [
-        pytest.param(FanEntityStateAttribute.DIRECTION, "ATTR_", id="ATTR_DIRECTION"),
-        pytest.param(
-            FanEntityStateAttribute.OSCILLATING, "ATTR_", id="ATTR_OSCILLATING"
-        ),
-        pytest.param(FanEntityStateAttribute.PERCENTAGE, "ATTR_", id="ATTR_PERCENTAGE"),
-        pytest.param(
-            FanEntityStateAttribute.PERCENTAGE_STEP, "ATTR_", id="ATTR_PERCENTAGE_STEP"
-        ),
-        pytest.param(
-            FanEntityStateAttribute.PRESET_MODE, "ATTR_", id="ATTR_PRESET_MODE"
-        ),
         pytest.param(
             FanEntityCapabilityAttribute.PRESET_MODES, "ATTR_", id="ATTR_PRESET_MODES"
         ),
@@ -221,4 +212,92 @@ def test_deprecated_core_constant_reexports(
     """Test the deprecated re-exports of core constants."""
     import_and_test_deprecated_constant_enum(
         caplog, fan, replacement, "SERVICE_", "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("module", "constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            fan,
+            "ATTR_DIRECTION",
+            "FanEntityStateAttribute.DIRECTION or FanServiceArgument.DIRECTION",
+            FanEntityStateAttribute.DIRECTION,
+            id="fan-ATTR_DIRECTION",
+        ),
+        pytest.param(
+            fan.const,
+            "ATTR_DIRECTION",
+            "FanEntityStateAttribute.DIRECTION or FanServiceArgument.DIRECTION",
+            FanEntityStateAttribute.DIRECTION,
+            id="fan.const-ATTR_DIRECTION",
+        ),
+        pytest.param(
+            fan,
+            "ATTR_OSCILLATING",
+            "FanEntityStateAttribute.OSCILLATING or FanServiceArgument.OSCILLATING",
+            FanEntityStateAttribute.OSCILLATING,
+            id="fan-ATTR_OSCILLATING",
+        ),
+        pytest.param(
+            fan.const,
+            "ATTR_OSCILLATING",
+            "FanEntityStateAttribute.OSCILLATING or FanServiceArgument.OSCILLATING",
+            FanEntityStateAttribute.OSCILLATING,
+            id="fan.const-ATTR_OSCILLATING",
+        ),
+        pytest.param(
+            fan,
+            "ATTR_PERCENTAGE",
+            "FanEntityStateAttribute.PERCENTAGE or FanServiceArgument.PERCENTAGE",
+            FanEntityStateAttribute.PERCENTAGE,
+            id="fan-ATTR_PERCENTAGE",
+        ),
+        pytest.param(
+            fan.const,
+            "ATTR_PERCENTAGE",
+            "FanEntityStateAttribute.PERCENTAGE or FanServiceArgument.PERCENTAGE",
+            FanEntityStateAttribute.PERCENTAGE,
+            id="fan.const-ATTR_PERCENTAGE",
+        ),
+        pytest.param(
+            fan,
+            "ATTR_PERCENTAGE_STEP",
+            "FanEntityStateAttribute.PERCENTAGE_STEP or FanServiceArgument.PERCENTAGE_STEP",
+            FanEntityStateAttribute.PERCENTAGE_STEP,
+            id="fan-ATTR_PERCENTAGE_STEP",
+        ),
+        pytest.param(
+            fan.const,
+            "ATTR_PERCENTAGE_STEP",
+            "FanEntityStateAttribute.PERCENTAGE_STEP or FanServiceArgument.PERCENTAGE_STEP",
+            FanEntityStateAttribute.PERCENTAGE_STEP,
+            id="fan.const-ATTR_PERCENTAGE_STEP",
+        ),
+        pytest.param(
+            fan,
+            "ATTR_PRESET_MODE",
+            "FanServiceArgument.PRESET_MODE or FanEntityStateAttribute.PRESET_MODE",
+            FanServiceArgument.PRESET_MODE,
+            id="fan-ATTR_PRESET_MODE",
+        ),
+        pytest.param(
+            fan.const,
+            "ATTR_PRESET_MODE",
+            "FanServiceArgument.PRESET_MODE or FanEntityStateAttribute.PRESET_MODE",
+            FanServiceArgument.PRESET_MODE,
+            id="fan.const-ATTR_PRESET_MODE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
     )
