@@ -546,6 +546,107 @@
     'state': 'Benchy',
   })
 # ---
+# name: test_ams_sensors[sensor.x1_carbon_loaded_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament',
+    'unique_id': '01P00A000000001_loaded_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_ams_sensors[sensor.x1_carbon_loaded_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
+# name: test_ams_sensors[sensor.x1_carbon_loaded_filament_type-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament type',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament type',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament_type',
+    'unique_id': '01P00A000000001_loaded_filament_type',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_ams_sensors[sensor.x1_carbon_loaded_filament_type-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament type',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
 # name: test_ams_sensors[sensor.x1_carbon_nozzle_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1385,6 +1486,107 @@
     'state': 'Benchy',
   })
 # ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_loaded_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament',
+    'unique_id': '01P00A000000001_loaded_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_loaded_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_loaded_filament_type-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament type',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament type',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament_type',
+    'unique_id': '01P00A000000001_loaded_filament_type',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_loaded_filament_type-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament type',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
 # name: test_hotend_rack_sensors[sensor.x1_carbon_nozzle_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1890,6 +2092,107 @@
     'state': 'Benchy',
   })
 # ---
+# name: test_sensors[sensor.x1_carbon_loaded_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament',
+    'unique_id': '01P00A000000001_loaded_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[sensor.x1_carbon_loaded_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
+# name: test_sensors[sensor.x1_carbon_loaded_filament_type-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament type',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament type',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament_type',
+    'unique_id': '01P00A000000001_loaded_filament_type',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[sensor.x1_carbon_loaded_filament_type-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament type',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
 # name: test_sensors[sensor.x1_carbon_nozzle_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -2393,6 +2696,107 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'Benchy',
+  })
+# ---
+# name: test_tool_rack_sensors[sensor.x1_carbon_loaded_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament',
+    'unique_id': '01P00A000000001_loaded_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_tool_rack_sensors[sensor.x1_carbon_loaded_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
+# name: test_tool_rack_sensors[sensor.x1_carbon_loaded_filament_type-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Loaded filament type',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Loaded filament type',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'loaded_filament_type',
+    'unique_id': '01P00A000000001_loaded_filament_type',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_tool_rack_sensors[sensor.x1_carbon_loaded_filament_type-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Loaded filament type',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_loaded_filament_type',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
   })
 # ---
 # name: test_tool_rack_sensors[sensor.x1_carbon_nozzle_temperature-entry]
@@ -3294,6 +3698,107 @@
     'state': 'Benchy',
   })
 # ---
+# name: test_two_extruders[sensor.x1_carbon_left_loaded_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_left_loaded_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Left loaded filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Left loaded filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'left_loaded_filament',
+    'unique_id': '01P00A000000001_left_loaded_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_left_loaded_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Left loaded filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_left_loaded_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_left_loaded_filament_type-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_left_loaded_filament_type',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Left loaded filament type',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Left loaded filament type',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'left_loaded_filament_type',
+    'unique_id': '01P00A000000001_left_loaded_filament_type',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_left_loaded_filament_type-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Left loaded filament type',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_left_loaded_filament_type',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
 # name: test_two_extruders[sensor.x1_carbon_left_nozzle_temperature-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -3527,6 +4032,107 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'printing',
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_right_loaded_filament-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_right_loaded_filament',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Right loaded filament',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Right loaded filament',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'right_loaded_filament',
+    'unique_id': '01P00A000000001_right_loaded_filament',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_right_loaded_filament-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      'color': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Right loaded filament',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_right_loaded_filament',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_right_loaded_filament_type-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
+    'entity_id': 'sensor.x1_carbon_right_loaded_filament_type',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Right loaded filament type',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Right loaded filament type',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'right_loaded_filament_type',
+    'unique_id': '01P00A000000001_right_loaded_filament_type',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_right_loaded_filament_type-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Right loaded filament type',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_right_loaded_filament_type',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'none',
   })
 # ---
 # name: test_two_extruders[sensor.x1_carbon_right_nozzle_temperature-entry]

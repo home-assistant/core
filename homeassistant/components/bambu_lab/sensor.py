@@ -24,7 +24,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -37,6 +37,7 @@ from .const import DOMAIN
 from .entity import (
     BambuLabAmsEntity,
     BambuLabEntity,
+    BambuLabLoadedFilamentEntity,
     BambuLabRackEntity,
     BambuLabRackSlotEntity,
 )
@@ -53,6 +54,7 @@ PRINT_IN_PROGRESS = {PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSE
 
 RACK_SLOT_EMPTY = "empty"
 RACK_NONE_MOUNTED = "none"
+NO_FILAMENT_LOADED = "none"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -209,7 +211,8 @@ async def async_setup_entry(
     descriptions = list(SENSORS)
     if client.state.chamber_temperature is not None:
         descriptions.append(CHAMBER_TEMPERATURE_SENSOR)
-    if len(client.state.extruders) > 1:
+    two_extruders = len(client.state.extruders) > 1
+    if two_extruders:
         descriptions.extend(DUAL_NOZZLE_SENSORS)
     elif client.state.extruders:
         descriptions.extend(NOZZLE_SENSORS)
@@ -222,6 +225,14 @@ async def async_setup_entry(
         *(BambuLabSensor(client, description) for description in descriptions),
         BambuLabPrintFinishSensor(client),
     ]
+    for position in client.state.extruders:
+        prefix = f"{position}_" if two_extruders else ""
+        entities += (
+            BambuLabLoadedFilamentSensor(client, position, f"{prefix}loaded_filament"),
+            BambuLabLoadedFilamentTypeSensor(
+                client, position, f"{prefix}loaded_filament_type"
+            ),
+        )
     for ams in client.state.ams.values():
         features = client.ams_features(ams.id)
         entities += (
@@ -296,6 +307,41 @@ class BambuLabPrintFinishSensor(BambuLabEntity, SensorEntity):
             self._finish = _finish_filter()
             return None
         return self._finish(state.remaining_minutes)
+
+
+class BambuLabLoadedFilamentSensor(BambuLabLoadedFilamentEntity, SensorEntity):
+    """The filament that is loaded in an extruder."""
+
+    _unrecorded_attributes = frozenset({"color"})
+
+    @override
+    @property
+    def native_value(self) -> str | None:
+        """Return the name of the filament, or that none is loaded."""
+        if not self._loaded:
+            return NO_FILAMENT_LOADED
+        return None if (filament := self._filament) is None else filament.label
+
+    @override
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Return the color of the filament."""
+        filament = self._filament
+        return {"color": f"#{filament.color}" if filament and filament.color else None}
+
+
+class BambuLabLoadedFilamentTypeSensor(BambuLabLoadedFilamentEntity, SensorEntity):
+    """The type of the filament that is loaded in an extruder."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @override
+    @property
+    def native_value(self) -> str | None:
+        """Return the type of the filament, like PLA, or that none is loaded."""
+        if not self._loaded:
+            return NO_FILAMENT_LOADED
+        return None if (filament := self._filament) is None else filament.type
 
 
 class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
