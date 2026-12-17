@@ -192,7 +192,7 @@ aioairq==0.4.8
 aioairzone-cloud==0.7.5
 
 # homeassistant.components.airzone
-aioairzone==1.2.1
+aioairzone==1.2.2
 
 # homeassistant.components.alexa_devices
 aioamazondevices==18.2.1
