@@ -263,24 +263,16 @@ async def test_import_flow(
     assert unnamed.data["name"] == "LaCrosse sensor 9"
 
 
-@pytest.mark.parametrize(
-    "unique_id",
-    [
-        pytest.param(None, id="without-unique-id"),
-        pytest.param("/dev/ttyUSB0", id="with-unique-id"),
-    ],
-)
 async def test_import_existing_receiver(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
-    unique_id: str | None,
 ) -> None:
     """Test importing an existing receiver does not create another entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=RECEIVER_DATA,
+        data={**RECEIVER_DATA, "device": "/dev/ttyUSB1"},
         source=config_entries.SOURCE_IMPORT,
-        unique_id=unique_id,
+        unique_id="/dev/ttyUSB0",
     )
     entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(

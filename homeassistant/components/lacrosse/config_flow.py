@@ -193,7 +193,7 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_TOGGLE_MASK: import_config.get(CONF_TOGGLE_MASK),
         }
         await self.async_set_unique_id(resolved_device)
-        self._async_abort_entries_match({CONF_DEVICE: resolved_device})
+        self._abort_if_unique_id_configured()
         if error := await _async_test_connection(self.hass, entry_input):
             return self.async_abort(reason=error)
 
@@ -220,7 +220,7 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
                 usb.get_serial_by_id, user_input[CONF_DEVICE]
             )
             await self.async_set_unique_id(user_input[CONF_DEVICE])
-            self._async_abort_entries_match({CONF_DEVICE: user_input[CONF_DEVICE]})
+            self._abort_if_unique_id_configured()
             data = _receiver_data(user_input)
             if error := await _async_test_connection(self.hass, data):
                 errors["base"] = error
