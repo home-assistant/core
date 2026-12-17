@@ -575,12 +575,12 @@ async def test_close_receiver_on_home_assistant_stop(
 
 
 @pytest.mark.parametrize(
-    ("scan_error", "expected_warnings"),
+    ("scan_error", "expected_debug"),
     [
         pytest.param(None, [], id="creation-succeeds"),
         pytest.param(
             SerialException("unavailable"),
-            ["Unable to create LaCrosse receiver after setup was cancelled"],
+            ["Unable to create LaCrosse receiver for cleanup"],
             id="creation-fails",
         ),
     ],
@@ -590,9 +590,10 @@ async def test_cancel_setup_during_receiver_creation(
     config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
     scan_error: SerialException | None,
-    expected_warnings: list[str],
+    expected_debug: list[str],
 ) -> None:
     """Test cancellation during receiver creation closes the receiver."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.lacrosse")
     receiver = MagicMock()
     receiver.start_scan.side_effect = scan_error
     open_started = threading.Event()
@@ -623,12 +624,18 @@ async def test_cancel_setup_during_receiver_creation(
 
     receiver.start_scan.assert_called_once()
     receiver.close.assert_called_once()
-    assert [
+    assert not [
         record.getMessage()
         for record in caplog.records
         if record.name == "homeassistant.components.lacrosse"
         and record.levelno >= logging.WARNING
-    ] == expected_warnings
+    ]
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage() == "Unable to create LaCrosse receiver for cleanup"
+        and record.levelno == logging.DEBUG
+    ] == expected_debug
 
 
 async def test_cancel_setup_again_during_cleanup(
