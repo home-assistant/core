@@ -1966,7 +1966,7 @@ async def test_homekit_async_get_integration_fails(
 
 
 @pytest.mark.parametrize(
-    ("source", "data", "issue", "logged"),
+    ("source", "data", "issue", "logged", "stale"),
     [
         # The import reports the clash, so the YAML is not asked to be removed
         pytest.param(
@@ -1974,6 +1974,14 @@ async def test_homekit_async_get_integration_fails(
             {CONF_NAME: "Living room", CONF_PORT: 12345},
             (DOMAIN, "deprecated_yaml_import_issue_port_name_in_use"),
             ["Could not import the bridge Living room from YAML: port_name_in_use"],
+            [
+                (HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}", "deprecated_yaml"),
+                (
+                    DOMAIN,
+                    "deprecated_yaml_import_issue_unknown",
+                    "deprecated_yaml_import_issue_unknown",
+                ),
+            ],
             id="clashes_with_ui_bridge",
         ),
         pytest.param(
@@ -1986,6 +1994,13 @@ async def test_homekit_async_get_integration_fails(
             },
             (HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"),
             [],
+            [
+                (
+                    DOMAIN,
+                    "deprecated_yaml_import_issue_port_name_in_use",
+                    "deprecated_yaml_import_issue_port_name_in_use",
+                )
+            ],
             id="renamed_on_the_page",
         ),
     ],
@@ -1999,9 +2014,24 @@ async def test_yaml_adds_no_second_entry(
     data: dict[str, Any],
     issue: tuple[str, str],
     logged: list[str],
+    stale: list[tuple[str, str, str]],
 ) -> None:
     """Test YAML adds no bridge next to the entry that has its name or port."""
     MockConfigEntry(domain=DOMAIN, source=source, data=data).add_to_hass(hass)
+    # Left from an earlier start that went differently
+    for issue_domain, issue_id, translation_key in stale:
+        ir.async_create_issue(
+            hass,
+            issue_domain,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=translation_key,
+            translation_placeholders={
+                "domain": DOMAIN,
+                "integration_title": "HomeKit Bridge",
+            },
+        )
 
     with (
         patch(f"{PATH_HOMEKIT}.HomeKit") as mock_homekit,
@@ -2020,6 +2050,10 @@ async def test_yaml_adds_no_second_entry(
 
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
     assert issue_registry.async_get_issue(*issue)
+    assert not any(
+        issue_registry.async_get_issue(issue_domain, issue_id)
+        for issue_domain, issue_id, _ in stale
+    )
     # The issue does not name the bridge
     assert [
         record.getMessage()
