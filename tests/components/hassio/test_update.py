@@ -42,7 +42,7 @@ from homeassistant.components.hassio.update import (
     SupervisorSupervisorUpdateEntity,
 )
 from homeassistant.components.homeassistant.const import CONTAINER_CORE_UPDATE_UNIQUE_ID
-from homeassistant.components.update.const import DATA_COMPONENT as UPDATE_COMPONENT
+from homeassistant.components.update import DATA_COMPONENT as UPDATE_COMPONENT
 from homeassistant.const import Platform, __version__ as HAVERSION
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -193,6 +193,8 @@ async def test_migrate_container_core_update(
                 container_hass, Platform.UPDATE, HOMEASSISTANT_DOMAIN, {}, {}
             )
             await container_hass.async_block_till_done()
+        # The entity_registry fixture belongs to the restored hass instance.
+        # pylint: disable-next=home-assistant-tests-registry-fixtures
         container_registry = er.async_get(container_hass)
         source = container_registry.async_get(CORE_UPDATE_ENTITY_ID)
         assert source is not None
