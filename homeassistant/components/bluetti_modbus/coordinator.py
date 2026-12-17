@@ -37,7 +37,7 @@ class BluettiModbusPack:
 
     @property
     def firmware(self) -> str | None:
-        """Return the firmware version, which a silent pack does not report."""
+        """Return the firmware version, if the pack reports one."""
         return self.values["b_ver_1"] if self.values["b_ver_count"] else None
 
 
@@ -62,7 +62,7 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pack_summary = pack_summary
         self._pack_summary_unavailable = False
         self._pack_devices = packs or {}
-        # The expansion packs that answered the last poll, by serial number.
+        # The expansion packs that reported in the last poll, by serial number.
         self.packs: dict[str, BluettiModbusPack] = {}
         self._unavailable_packs: set[int] = set()
         super().__init__(
@@ -149,16 +149,14 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.info("Battery pack at unit %s is back online", unit_id)
                 self._unavailable_packs.discard(unit_id)
             values = pack.values
-            if values["b_serial"]:
+            # An empty slot can still answer with a serial number and zeros.
+            if values["b_serial"] and pack_is_reporting(values):
                 packs[str(values["b_serial"])] = BluettiModbusPack(
                     unit_id=unit_id, values=values
                 )
         self.packs = packs
-        # An empty slot can still answer with a serial number, so a pack is only
-        # known to be gone once every counted one reports.
-        if len(packs) == count - 1 and all(
-            pack_is_reporting(pack.values) for pack in packs.values()
-        ):
+        # A counted pack that does not report could be any of the missing ones.
+        if len(packs) == count - 1:
             self._async_remove_stale_packs()
 
     @callback
@@ -177,10 +175,7 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return (
             isinstance(device, dr.DeviceEntry)
             and device.via_device_id is not None
-            and not any(
-                (DOMAIN, pack_serial) in device.identifiers
-                for pack_serial in self.packs
-            )
+            and device.serial_number not in self.packs
         )
 
 

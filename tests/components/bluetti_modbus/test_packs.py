@@ -1,5 +1,6 @@
 """Tests for the BLUETTI Modbus expansion packs."""
 
+from typing import Any
 from unittest.mock import patch
 
 from bluetti_modbus_lib import AGGREGATE_SLAVE_ID
@@ -34,6 +35,7 @@ from .conftest import SERIAL, SERIAL_ADDRESS, UNIT_ID, bluetti_data, seed_unit
 # The three-pack Balco 260 of bluetti-community/bluetti-modbus#55: the built-in
 # pack and three BC260 packs, the one at unit 41 not reporting.
 PACK_COUNT_ADDRESS = 51001
+FIRMWARE_ADDRESS = 51211
 PACK_SERIAL_ADDRESSES = ("51206", "51207", "51208", "51209")
 BUILT_IN_SOC_ENTITY = "sensor.balco_260_built_in_battery_soc"
 PACK_1_SOC_ENTITY = "sensor.expansion_pack_1_soc"
@@ -56,6 +58,18 @@ def three_packs(
     mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID).holding[PACK_COUNT_ADDRESS] = 4
 
 
+def _with_serial_of_pack_1(
+    registers: dict[str, Any], pack: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "holding": pack["holding"]
+        | {
+            address: registers["41"]["holding"][address]
+            for address in PACK_SERIAL_ADDRESSES
+        }
+    }
+
+
 @pytest.fixture
 def three_reporting_packs(
     three_packs: None, mock_modbus_connection: MockModbusConnection
@@ -65,14 +79,18 @@ def three_reporting_packs(
         "balco260_expansion_packs_registers.json", DOMAIN
     )
     mock_modbus_connection.for_unit(41).load_raw(
-        {
-            "holding": registers["42"]["holding"]
-            | {
-                address: registers["41"]["holding"][address]
-                for address in PACK_SERIAL_ADDRESSES
-            }
-        }
+        _with_serial_of_pack_1(registers, registers["42"])
     )
+
+
+def _device_identifiers(
+    device_registry: dr.DeviceRegistry, entry: MockConfigEntry
+) -> set[str]:
+    return {
+        identifier
+        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        for _, identifier in device.identifiers
+    }
 
 
 async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
@@ -112,15 +130,16 @@ async def test_expansion_packs(
 
 
 @pytest.mark.usefixtures("three_packs")
-async def test_silent_pack_is_unavailable(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+async def test_silent_pack_is_not_added(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A pack that answers only its serial number is unavailable, not 0 %."""
+    """A slot that answers only a serial number may be empty."""
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get(PACK_1_SOC_ENTITY)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
+    assert "4101" not in _device_identifiers(device_registry, mock_config_entry)
+    assert hass.states.get(PACK_1_SOC_ENTITY) is None
     state = hass.states.get(PACK_2_SOC_ENTITY)
     assert state is not None
     assert state.state == "85"
@@ -359,16 +378,6 @@ async def test_no_expansion_pack_is_not_read(
         assert not mock_modbus_connection.for_unit(unit_id).read_events
 
 
-def _device_identifiers(
-    device_registry: dr.DeviceRegistry, entry: MockConfigEntry
-) -> set[str]:
-    return {
-        identifier
-        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
-        for _, identifier in device.identifiers
-    }
-
-
 @pytest.mark.usefixtures("three_reporting_packs")
 async def test_detached_pack_is_removed(
     hass: HomeAssistant,
@@ -512,7 +521,7 @@ async def test_pack_is_kept_while_the_attached_packs_are_unknown(
     assert _device_identifiers(device_registry, mock_config_entry) == attached
 
 
-@pytest.mark.usefixtures("three_packs")
+@pytest.mark.usefixtures("three_reporting_packs")
 async def test_remove_a_detached_pack_by_hand(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -521,12 +530,18 @@ async def test_remove_a_detached_pack_by_hand(
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A detached pack can be removed while a silent one blocks the cleanup."""
+    """A pack whose empty slot still answers its serial number can be removed."""
     assert await async_setup_component(hass, "config", {})
     await setup_integration(hass, mock_config_entry)
-    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
-    summary.holding[PACK_COUNT_ADDRESS] = 3
+    registers = await async_load_json_object_fixture(
+        hass, "balco260_expansion_packs_registers.json", DOMAIN
+    )
+    mock_modbus_connection.for_unit(41).load_raw(registers["41"])
     await _tick(hass, freezer)
+
+    state = hass.states.get(PACK_1_SOC_ENTITY)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
     built_in = device_registry.async_get_child_device_by_identifier(
         (DOMAIN, f"{SERIAL}_battery"), mock_config_entry.entry_id
     )
@@ -536,27 +551,30 @@ async def test_remove_a_detached_pack_by_hand(
     )
 
     client = await hass_ws_client(hass)
-    removed = {
-        next(iter(device.identifiers))[1]: (await client.remove_device(device.id))[
-            "success"
-        ]
+    responses = {
+        next(iter(device.identifiers))[1]: await client.remove_device(device.id)
         for device in (*devices, built_in)
     }
 
-    assert removed == {
-        SERIAL: False,
-        f"{SERIAL}_battery": False,
-        "4101": False,
-        "4201": False,
-        "4301": True,
+    assert responses.pop("4101")["success"]
+    assert responses.keys() == {SERIAL, f"{SERIAL}_battery", "4201", "4301"}
+    # Rejected by the integration, not an error raised while checking.
+    assert {response["error"]["code"] for response in responses.values()} == {
+        "home_assistant_error"
     }
 
-    summary.holding[PACK_COUNT_ADDRESS] = 4
     await _tick(hass, freezer)
 
-    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert "4101" not in _device_identifiers(device_registry, mock_config_entry)
+
+    mock_modbus_connection.for_unit(41).load_raw(
+        _with_serial_of_pack_1(registers, registers["42"])
+    )
+    await _tick(hass, freezer)
+
+    state = hass.states.get(PACK_1_SOC_ENTITY)
     assert state is not None
-    assert state.state == "79"
+    assert state.state == "85"
 
 
 @pytest.mark.parametrize(
@@ -622,54 +640,38 @@ async def test_no_pack_is_removed_by_hand_while_not_loaded(
     assert response["error"]["code"] == "home_assistant_error"
 
 
-@pytest.mark.usefixtures("three_packs")
-async def test_silent_pack_gets_its_firmware_once_it_reports(
+@pytest.mark.usefixtures("three_reporting_packs")
+async def test_pack_firmware_version(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     device_registry: dr.DeviceRegistry,
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A pack first seen with its serial number only gets its firmware."""
+    """The firmware version follows an update, and is kept for a silent pack."""
     await setup_integration(hass, mock_config_entry)
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "4101"), mock_config_entry.entry_id
-    )
-    assert device is not None
-    assert (device.model, device.sw_version) == ("BC260", None)
-
-    # The pack at unit 41 starts reporting: the full block, its own serial kept.
     registers = await async_load_json_object_fixture(
         hass, "balco260_expansion_packs_registers.json", DOMAIN
     )
-    serial = {
-        address: registers["41"]["holding"][address]
-        for address in PACK_SERIAL_ADDRESSES
-    }
-    mock_modbus_connection.for_unit(41).load_raw(
-        {"holding": registers["42"]["holding"] | serial}
-    )
+    pack = mock_modbus_connection.for_unit(41)
+
+    def firmware() -> str | None:
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, "4101"), mock_config_entry.entry_id
+        )
+        assert device is not None
+        return device.sw_version
+
+    assert firmware() == "20113.01.06"
+
+    pack.holding[FIRMWARE_ADDRESS] += 1
     await _tick(hass, freezer)
+    assert firmware() == "20113.01.07"
 
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "4101"), mock_config_entry.entry_id
-    )
-    assert device is not None
-    assert (device.model, device.sw_version) == ("BC260", "20113.01.06")
-    state = hass.states.get(PACK_1_SOC_ENTITY)
-    assert state is not None
-    assert state.state == "85"
-
-    # Silent again across a reload, the device keeps what is known about it.
-    mock_modbus_connection.for_unit(41).load_raw(registers["41"])
+    pack.load_raw(registers["41"])
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "4101"), mock_config_entry.entry_id
-    )
-    assert device is not None
-    assert (device.model, device.sw_version) == ("BC260", "20113.01.06")
+    assert firmware() == "20113.01.07"
 
 
 @pytest.mark.usefixtures("three_packs")
@@ -683,7 +685,7 @@ async def test_pack_values_in_diagnostics(
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)
 
-    assert sorted(diag["packs"]) == ["41", "42", "43"]
+    assert sorted(diag["packs"]) == ["42", "43"]
     for values in diag["packs"].values():
         assert values["b_serial"] == "**REDACTED**"
     assert diag["packs"]["42"]["b_soc"] == 85

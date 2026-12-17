@@ -9,7 +9,6 @@ from bluetti_modbus_lib import (
     InverterStatus,
     PackChargingStatus,
     PvType,
-    pack_is_reporting,
 )
 
 from homeassistant.components.sensor import (
@@ -423,7 +422,7 @@ async def async_setup_entry(
             # A pack whose device was removed is added again once it is back.
             if device is None or pack_serial not in known_packs:
                 new_packs.append(pack_serial)
-            elif pack.firmware is not None:
+            else:
                 device_registry.async_update_device(device.id, sw_version=pack.firmware)
         known_packs.update(new_packs)
         async_add_entities(
@@ -513,18 +512,15 @@ class BluettiModbusPackSensor(BluettiModbusEntity, SensorEntity):
                 "number": str(pack.unit_id - EXPANSION_PACK_FIRST_SLAVE_ID + 1)
             },
             serial_number=pack_serial,
+            sw_version=pack.firmware,
             via_device_id=entry.runtime_data.device_id,
         )
-        # Left out when unknown, to keep the version the device already has.
-        if pack.firmware is not None:
-            self._attr_device_info.sw_version = pack.firmware
 
     @property
     @override
     def available(self) -> bool:
         """Return whether the pack reported data in the last poll."""
-        pack = self.coordinator.packs.get(self._pack_serial)
-        return super().available and pack is not None and pack_is_reporting(pack.values)
+        return super().available and self._pack_serial in self.coordinator.packs
 
     @property
     @override
