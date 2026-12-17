@@ -1226,7 +1226,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         """Stream a camera media source over WebRTC.
 
         Return False when it can't, so the caller plays the HLS stream instead,
-        unless a newer `play_media` call has the device by then.
+        unless a newer command took the device over by then.
         """
         call = self._takeovers
         item = media_source.MediaSourceItem.from_uri(
