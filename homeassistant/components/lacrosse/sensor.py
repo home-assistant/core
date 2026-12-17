@@ -1,5 +1,6 @@
 """Support for LaCrosse sensor components."""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 import logging
 from typing import Any, override
@@ -12,9 +13,10 @@ from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigSubentry
 from homeassistant.const import (
     CONF_DEVICE,
     CONF_ID,
@@ -48,7 +50,6 @@ from . import LaCrosseConfigEntry
 from .const import (
     CONF_BAUD,
     CONF_DATARATE,
-    CONF_DISABLED_BY_DEFAULT,
     CONF_EXPIRE_AFTER,
     CONF_FREQUENCY,
     CONF_JEELINK_LED,
@@ -61,7 +62,6 @@ from .const import (
     DOMAIN,
     SIGNAL_READING,
     TYPES,
-    LaCrosseSensorType,
     sensor_entity_key,
 )
 
@@ -96,42 +96,46 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up LaCrosse sensors from a config entry."""
-    for legacy in (True, False):
-        for subentry in entry.get_subentries_of_type("sensor"):
-            legacy_entity_keys = subentry.data.get(CONF_LEGACY_ENTITY_KEYS, {})
-            legacy_configured_types = subentry.data.get(CONF_LEGACY_CONFIGURED_TYPES)
-            sensors = {
-                entity_key: {
-                    CONF_ID: subentry.data[CONF_ID],
-                    CONF_TYPE: sensor_type.key,
-                    **(
-                        {CONF_DISABLED_BY_DEFAULT: True}
-                        if legacy_configured_types is not None
-                        and sensor_type.key not in legacy_configured_types
-                        else {}
-                    ),
-                    **(
-                        {CONF_NAME: subentry.data[CONF_NAME]}
-                        if CONF_NAME in subentry.data
-                        else {}
-                    ),
-                }
-                for sensor_type in LaCrosseSensorType
-                if bool(legacy_entity_keys.get(sensor_type.key)) == legacy
-                for entity_key in legacy_entity_keys.get(
-                    sensor_type.key,
-                    [sensor_entity_key(subentry.subentry_id, sensor_type.key)],
-                )
-            }
-            _add_sensors(
-                hass,
-                entry.entry_id,
-                subentry.subentry_id,
-                {**entry.data, **subentry.data, CONF_SENSORS: sensors},
-                lambda entities, subentry_id=subentry.subentry_id: async_add_entities(
-                    entities, config_subentry_id=subentry_id
-                ),
+    legacy_entities: dict[str, list[LaCrosseSensor]] = {}
+    new_entities: dict[str, list[LaCrosseSensor]] = {}
+    for subentry in entry.get_subentries_of_type("sensor"):
+        legacy_entity_keys = subentry.data.get(CONF_LEGACY_ENTITY_KEYS, {})
+        legacy_configured_types = subentry.data.get(CONF_LEGACY_CONFIGURED_TYPES)
+        for description, sensor_class in SENSOR_DESCRIPTIONS:
+            enabled_default = (
+                legacy_configured_types is None
+                or description.key in legacy_configured_types
             )
+            if entity_keys := legacy_entity_keys.get(description.key):
+                for entity_key in entity_keys:
+                    sensor = sensor_class(
+                        entry.entry_id,
+                        subentry,
+                        entity_key,
+                        description,
+                        enabled_default,
+                        expire_after=None,
+                    )
+                    sensor.entity_id = async_generate_entity_id(
+                        ENTITY_ID_FORMAT, entity_key, hass=hass
+                    )
+                    legacy_entities.setdefault(subentry.subentry_id, []).append(sensor)
+            else:
+                entity_key = sensor_entity_key(subentry.subentry_id, description.key)
+                new_entities.setdefault(subentry.subentry_id, []).append(
+                    sensor_class(
+                        entry.entry_id,
+                        subentry,
+                        entity_key,
+                        description,
+                        enabled_default,
+                        expire_after=None,
+                    )
+                )
+
+    for entities_by_subentry in (legacy_entities, new_entities):
+        for subentry_id, sensors in entities_by_subentry.items():
+            async_add_entities(sensors, config_subentry_id=subentry_id)
 
 
 async def async_setup_platform(
@@ -179,40 +183,7 @@ async def async_setup_platform(
     )
 
 
-def _add_sensors(
-    hass: HomeAssistant,
-    receiver_entry_id: str,
-    subentry_id: str,
-    config: ConfigType,
-    add_entities: AddEntitiesCallback,
-) -> None:
-    """Create entities for the configured LaCrosse sensors."""
-    sensors: list[LaCrosseSensor] = []
-    for device, device_config in config[CONF_SENSORS].items():
-        _LOGGER.debug("%s %s", device, device_config)
-
-        typ: str = device_config[CONF_TYPE]
-        sensor_class = TYPE_CLASSES[typ]
-        expire_after: int | None = device_config.get(CONF_EXPIRE_AFTER)
-        sensor = sensor_class(
-            hass,
-            receiver_entry_id,
-            subentry_id,
-            device,
-            None,
-            expire_after,
-            device_config,
-        )
-        if device in config.get(CONF_LEGACY_ENTITY_KEYS, {}).get(typ, []):
-            sensor.entity_id = async_generate_entity_id(
-                ENTITY_ID_FORMAT, device, hass=hass
-            )
-        sensors.append(sensor)
-
-    add_entities(sensors)
-
-
-def sensor_device_name(config: ConfigType) -> str:
+def sensor_device_name(config: Mapping[str, Any]) -> str:
     """Return the configured or default sensor device name."""
     if isinstance(name := config.get(CONF_NAME), str) and name.strip():
         return name
@@ -230,32 +201,29 @@ class LaCrosseSensor(SensorEntity):
 
     def __init__(
         self,
-        hass: HomeAssistant,
         receiver_entry_id: str,
-        subentry_id: str,
+        subentry: ConfigSubentry,
         device_id: str,
-        name: str | None,
+        description: SensorEntityDescription,
+        enabled_default: bool,
         expire_after: int | None,
-        config: ConfigType,
     ) -> None:
         """Initialize the sensor."""
-        self.hass = hass
-        self._attr_entity_registry_enabled_default = not config.get(
-            CONF_DISABLED_BY_DEFAULT, False
-        )
+        self.entity_description = description
+        self._attr_entity_registry_enabled_default = enabled_default
         self._expire_after = expire_after
         self._expiration_trigger: CALLBACK_TYPE | None = None
-        if name is not None:
-            self._attr_name = name
         self._attr_unique_id = f"{receiver_entry_id}_{device_id}"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, subentry_id)},
+            identifiers={(DOMAIN, subentry.subentry_id)},
             manufacturer="LaCrosse",
-            model=f"Sensor ID {config[CONF_ID]}",
-            name=sensor_device_name(config),
+            model=f"Sensor ID {subentry.data[CONF_ID]}",
+            name=sensor_device_name(subentry.data),
         )
 
-        self._signal = SIGNAL_READING.format(receiver_entry_id, int(config[CONF_ID]))
+        self._signal = SIGNAL_READING.format(
+            receiver_entry_id, int(subentry.data[CONF_ID])
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -312,10 +280,6 @@ class LaCrosseSensor(SensorEntity):
 class LaCrosseTemperature(LaCrosseSensor):
     """Implementation of a Lacrosse temperature sensor."""
 
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-
     @property
     @override
     def native_value(self) -> float | None:
@@ -326,10 +290,6 @@ class LaCrosseTemperature(LaCrosseSensor):
 class LaCrosseHumidity(LaCrosseSensor):
     """Implementation of a Lacrosse humidity sensor."""
 
-    _attr_native_unit_of_measurement = PERCENTAGE
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_device_class = SensorDeviceClass.HUMIDITY
-
     @property
     @override
     def native_value(self) -> int | None:
@@ -339,8 +299,6 @@ class LaCrosseHumidity(LaCrosseSensor):
 
 class LaCrosseBattery(LaCrosseSensor):
     """Implementation of a Lacrosse battery sensor."""
-
-    _attr_translation_key = "battery"
 
     @property
     @override
@@ -363,8 +321,29 @@ class LaCrosseBattery(LaCrosseSensor):
         return "mdi:battery"
 
 
-TYPE_CLASSES: dict[str, type[LaCrosseSensor]] = {
-    "temperature": LaCrosseTemperature,
-    "humidity": LaCrosseHumidity,
-    "battery": LaCrosseBattery,
-}
+SENSOR_DESCRIPTIONS: tuple[
+    tuple[SensorEntityDescription, type[LaCrosseSensor]], ...
+] = (
+    (
+        SensorEntityDescription(key="battery", translation_key="battery"),
+        LaCrosseBattery,
+    ),
+    (
+        SensorEntityDescription(
+            key="humidity",
+            device_class=SensorDeviceClass.HUMIDITY,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=PERCENTAGE,
+        ),
+        LaCrosseHumidity,
+    ),
+    (
+        SensorEntityDescription(
+            key="temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        ),
+        LaCrosseTemperature,
+    ),
+)
