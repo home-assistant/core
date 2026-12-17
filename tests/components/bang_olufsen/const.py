@@ -2,6 +2,13 @@
 
 from ipaddress import IPv4Address, IPv6Address
 
+from mozart_api.const import (
+    MDNS_FRIENDLY_NAME,
+    MDNS_ITEM_NUMBER,
+    MDNS_SERIAL_NUMBER,
+    MDNS_SERVICE_TYPE,
+    MDNS_TYPE_NUMBER,
+)
 from mozart_api.exceptions import ApiException
 from mozart_api.models import (
     Action,
@@ -23,14 +30,7 @@ from mozart_api.models import (
     VolumeState,
 )
 
-from homeassistant.components.bang_olufsen.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_ITEM_NUMBER,
-    ATTR_SERIAL_NUMBER,
-    ATTR_TYPE_NUMBER,
-    CONF_BEOLINK_JID,
-    BeoSource,
-)
+from homeassistant.components.bang_olufsen.const import CONF_BEOLINK_JID, BeoSource
 from homeassistant.const import CONF_HOST, CONF_MODEL, CONF_NAME
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -98,8 +98,7 @@ TEST_REMOTE_BATTERY_LEVEL_SENSOR_ENTITY_ID = (
 TEST_BUTTON_EVENT_ENTITY_ID = "event.living_room_balance_play_pause"
 
 TEST_HOSTNAME_ZEROCONF = TEST_NAME.replace(" ", "-") + ".local."
-TEST_TYPE_ZEROCONF = "_bangolufsen._tcp.local."
-TEST_NAME_ZEROCONF = TEST_NAME.replace(" ", "-") + "." + TEST_TYPE_ZEROCONF
+TEST_NAME_ZEROCONF = TEST_NAME.replace(" ", "-") + "." + MDNS_SERVICE_TYPE
 
 TEST_DATA_USER = {CONF_HOST: TEST_HOST, CONF_MODEL: TEST_MODEL_BALANCE}
 TEST_DATA_USER_INVALID = {CONF_HOST: TEST_HOST_INVALID, CONF_MODEL: TEST_MODEL_BALANCE}
@@ -137,13 +136,13 @@ TEST_DATA_ZEROCONF = ZeroconfServiceInfo(
     ip_addresses=[IPv4Address(TEST_HOST)],
     port=80,
     hostname=TEST_HOSTNAME_ZEROCONF,
-    type=TEST_TYPE_ZEROCONF,
+    type=MDNS_SERVICE_TYPE,
     name=TEST_NAME_ZEROCONF,
     properties={
-        ATTR_FRIENDLY_NAME: TEST_FRIENDLY_NAME,
-        ATTR_SERIAL_NUMBER: TEST_SERIAL_NUMBER,
-        ATTR_TYPE_NUMBER: TEST_TYPE_NUMBER,
-        ATTR_ITEM_NUMBER: TEST_ITEM_NUMBER,
+        MDNS_FRIENDLY_NAME.decode(): TEST_FRIENDLY_NAME,
+        MDNS_SERIAL_NUMBER.decode(): TEST_SERIAL_NUMBER,
+        MDNS_TYPE_NUMBER.decode(): TEST_TYPE_NUMBER,
+        MDNS_ITEM_NUMBER.decode(): TEST_ITEM_NUMBER,
     },
 )
 
@@ -152,9 +151,9 @@ TEST_DATA_ZEROCONF_NOT_MOZART = ZeroconfServiceInfo(
     ip_addresses=[IPv4Address(TEST_HOST)],
     port=80,
     hostname=TEST_HOSTNAME_ZEROCONF,
-    type=TEST_TYPE_ZEROCONF,
+    type=MDNS_SERVICE_TYPE,
     name=TEST_NAME_ZEROCONF,
-    properties={ATTR_SERIAL_NUMBER: TEST_SERIAL_NUMBER},
+    properties={MDNS_SERIAL_NUMBER.decode(): TEST_SERIAL_NUMBER},
 )
 
 TEST_DATA_ZEROCONF_IPV6 = ZeroconfServiceInfo(
@@ -162,13 +161,13 @@ TEST_DATA_ZEROCONF_IPV6 = ZeroconfServiceInfo(
     ip_addresses=[IPv6Address(TEST_HOST_IPV6)],
     port=80,
     hostname=TEST_HOSTNAME_ZEROCONF,
-    type=TEST_TYPE_ZEROCONF,
+    type=MDNS_SERVICE_TYPE,
     name=TEST_NAME_ZEROCONF,
     properties={
-        ATTR_FRIENDLY_NAME: TEST_FRIENDLY_NAME,
-        ATTR_SERIAL_NUMBER: TEST_SERIAL_NUMBER,
-        ATTR_TYPE_NUMBER: TEST_TYPE_NUMBER,
-        ATTR_ITEM_NUMBER: TEST_ITEM_NUMBER,
+        MDNS_FRIENDLY_NAME.decode(): TEST_FRIENDLY_NAME,
+        MDNS_SERIAL_NUMBER.decode(): TEST_SERIAL_NUMBER,
+        MDNS_TYPE_NUMBER.decode(): TEST_TYPE_NUMBER,
+        MDNS_ITEM_NUMBER.decode(): TEST_ITEM_NUMBER,
     },
 )
 
