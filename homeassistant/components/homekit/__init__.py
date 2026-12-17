@@ -493,6 +493,8 @@ class HomeKit:
         self.driver: HomeDriver | None = None
         self.bridge: HomeBridge | None = None
         self._reset_lock = asyncio.Lock()
+        # One options update at a time, so an older one cannot undo a newer one
+        self._entity_config_lock = asyncio.Lock()
         # Entities the bridge should share but could not add, already logged
         self.not_added: set[str] = set()
         self._cancel_reload_dispatcher: CALLBACK_TYPE | None = None
@@ -851,6 +853,12 @@ class HomeKit:
         self, entity_config: dict[str, dict[str, Any]]
     ) -> None:
         """Apply changed entity options, reloading only the affected accessories."""
+        async with self._entity_config_lock:
+            await self._async_update_entity_config(entity_config)
+
+    async def _async_update_entity_config(
+        self, entity_config: dict[str, dict[str, Any]]
+    ) -> None:
         old_config, self._entity_config = self._entity_config, entity_config
         changed = {
             entity_id
