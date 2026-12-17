@@ -13,8 +13,8 @@ from homeassistant.components.devolo_home_network.const import (
     SHORT_UPDATE_INTERVAL,
 )
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
     UpdateService,
 )
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
@@ -83,7 +83,7 @@ async def test_update_firmware(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
     assert mock_device.device.async_check_firmware_available.call_count == 1
 
     mock_device.device.async_check_firmware_available.return_value = (

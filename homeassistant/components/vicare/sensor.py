@@ -26,6 +26,7 @@ from homeassistant.const import (
     EntityCategory,
     UnitOfDensity,
     UnitOfElectricCurrent,
+    UnitOfElectricPotential,
     UnitOfEnergy,
     UnitOfMass,
     UnitOfPower,
@@ -60,6 +61,7 @@ from .utils import (
     get_condensers,
     get_evaporators,
     get_inverters,
+    get_photovoltaic_strings,
     get_rooms,
     is_supported,
     normalize_state,
@@ -1842,6 +1844,37 @@ ROOM_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
 )
 
 
+def _photovoltaic_string_sensors(
+    api: PyViCareDevice, string: int
+) -> tuple[ViCareSensorEntityDescription, ...]:
+    """Return the sensors of one photovoltaic string."""
+    name = str(string)
+    with suppress(PyViCareNotSupportedFeatureError):
+        name = api.getPhotovoltaicStringName(string)
+    return (
+        ViCareSensorEntityDescription(
+            key=f"photovoltaic_string_{string}_power",
+            translation_key="photovoltaic_string_power",
+            translation_placeholders={"string": name},
+            native_unit_of_measurement=UnitOfPower.KILO_WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+            value_getter=lambda api: api.getPhotovoltaicStringPower(string),
+            unit_getter=lambda api: api.getPhotovoltaicStringPowerUnit(string),
+        ),
+        ViCareSensorEntityDescription(
+            key=f"photovoltaic_string_{string}_voltage",
+            translation_key="photovoltaic_string_voltage",
+            translation_placeholders={"string": name},
+            device_class=SensorDeviceClass.VOLTAGE,
+            native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            entity_registry_enabled_default=False,
+            value_getter=lambda api: api.getPhotovoltaicStringVoltage(string),
+        ),
+    )
+
+
 def _build_entities(
     device_list: list[ViCareDevice],
 ) -> list[ViCareSensor]:
@@ -1858,6 +1891,16 @@ def _build_entities(
                 device,
             )
             for description in GLOBAL_SENSORS
+            if is_supported(description.key, description.value_getter, device.api)
+        )
+        entities.extend(
+            ViCareSensor(
+                device.coordinator,
+                description,
+                device,
+            )
+            for string in get_photovoltaic_strings(device.api)
+            for description in _photovoltaic_string_sensors(device.api, string)
             if is_supported(description.key, description.value_getter, device.api)
         )
         # add device-class-specific entities
