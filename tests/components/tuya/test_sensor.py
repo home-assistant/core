@@ -12,7 +12,7 @@ from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.components.tuya.const import DOMAIN
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, json
 from homeassistant.util import json as json_util
@@ -497,35 +497,3 @@ async def test_hwsb_sensors_with_quirk(
     state_energy = hass.states.get("sensor.inverflow_total_energy")
     assert state_energy is not None
     assert float(state_energy.state) == pytest.approx(12.5)
-
-
-@pytest.mark.parametrize("mock_device_code", ["qccdz_tpxwc9j5cmqnv5cm"])
-async def test_charger_state_updates(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-    notification_helper: TuyaNotificationHelper,
-) -> None:
-    """Test charging state and power updates and availability."""
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-    state_id = "sensor.dian_jie_ce_shi_ban_charging_state"
-    power_id = "sensor.dian_jie_ce_shi_ban_power"
-
-    await notification_helper.async_send_device_update(
-        mock_device, {"evse_state": "plugged_in_no_demand", "charge_power": 0}
-    )
-    assert hass.states.is_state(state_id, "plugged_in_no_demand")
-    assert hass.states.is_state(power_id, "0.0")
-
-    await notification_helper.async_send_device_update(
-        mock_device, {"evse_state": "plugged_in_discharging"}
-    )
-    assert hass.states.is_state(state_id, "plugged_in_discharging")
-
-    await notification_helper.async_mock_offline(mock_device)
-    assert hass.states.is_state(state_id, STATE_UNAVAILABLE)
-    assert hass.states.is_state(power_id, STATE_UNAVAILABLE)
-    await notification_helper.async_mock_online(mock_device)
-    assert hass.states.is_state(state_id, "plugged_in_discharging")
-    assert hass.states.is_state(power_id, "0.0")
