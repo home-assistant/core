@@ -15,14 +15,18 @@ async def async_migrate_entry(
     """Migrate old config entries."""
     if entry.version < 2:
         unique_id = entry.unique_id
+        title = entry.title
         if region_identifier := entry.data.get(CONF_REGION_IDENTIFIER):
             api = await hass.async_add_executor_job(
                 DwdWeatherWarningsAPI, region_identifier
             )
             if api and api.warncell_id is not None:
                 unique_id = str(api.warncell_id)
+                title = api.warncell_name
 
-        hass.config_entries.async_update_entry(entry, unique_id=unique_id, version=2)
+        hass.config_entries.async_update_entry(
+            entry, unique_id=unique_id, title=title, version=2
+        )
 
 
 async def async_setup_entry(

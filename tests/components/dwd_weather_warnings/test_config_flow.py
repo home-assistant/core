@@ -50,6 +50,7 @@ async def test_create_entry_region(
 
     mock_dwdwfsapi.__bool__.return_value = True
     mock_dwdwfsapi.warncell_id = 807111000
+    mock_dwdwfsapi.warncell_name = "Test region"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
     )
@@ -57,7 +58,7 @@ async def test_create_entry_region(
     # Test for successfully created entry.
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "807111000"
+    assert result["title"] == "Test region"
     assert result["data"] == {
         CONF_REGION_IDENTIFIER: "807111000",
     }
@@ -174,8 +175,9 @@ async def test_config_flow_already_configured(
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.usefixtures("mock_dwdwfsapi")
-async def test_config_flow_with_errors(hass: HomeAssistant) -> None:
+async def test_config_flow_with_errors(
+    hass: HomeAssistant, mock_dwdwfsapi: MagicMock
+) -> None:
     """Test error scenarios during the configuration."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -205,6 +207,8 @@ async def test_config_flow_with_errors(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "ambiguous_identifier"}
 
+    mock_dwdwfsapi.warncell_id = 807111000
+    mock_dwdwfsapi.warncell_name = "Test region"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
     )

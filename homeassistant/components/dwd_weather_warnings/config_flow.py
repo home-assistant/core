@@ -49,7 +49,9 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
                     await self.async_set_unique_id(str(api.warncell_id))
                     self._abort_if_unique_id_configured()
 
-                    return self.async_create_entry(title=identifier, data=user_input)
+                    return self.async_create_entry(
+                        title=api.warncell_name, data=user_input
+                    )
             else:  # CONF_REGION_DEVICE_TRACKER
                 device_tracker = user_input[CONF_REGION_DEVICE_TRACKER]
                 registry = er.async_get(self.hass)

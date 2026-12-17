@@ -70,7 +70,7 @@ async def test_migrate_region_identifier_entry(
         version=1,
     )
 
-    api = MagicMock(warncell_id=807111000)
+    api = MagicMock(warncell_id=807111000, warncell_name="Test region")
     with (
         patch(
             "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
@@ -86,6 +86,7 @@ async def test_migrate_region_identifier_entry(
 
     assert mock_identifier_entry.version == 2
     assert mock_identifier_entry.unique_id == "807111000"
+    assert mock_identifier_entry.title == "Test region"
 
 
 async def test_migrate_tracker_entry(
