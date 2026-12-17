@@ -13589,7 +13589,12 @@ def edit_flow_integration(hass: HomeAssistant) -> Generator[None]:
     """Mock an integration with a migration and flows which edit its entries."""
     mock_integration(
         hass,
-        MockModule("comp", async_migrate_entry=_async_migrate_host_to_address),
+        MockModule(
+            "comp",
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
+            async_migrate_entry=_async_migrate_host_to_address,
+        ),
     )
     mock_platform(hass, "comp.config_flow", None)
     with mock_config_flow("comp", _EditFlow):
@@ -13622,6 +13627,21 @@ async def _assert_edit_flows_abort(
     assert not hass.config_entries.subentries.async_progress()
 
 
+async def _assert_edit_flows_start(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Assert options, reconfigure and subentry flows start."""
+    results = [
+        await hass.config_entries.options.async_init(entry.entry_id),
+        await entry.start_reconfigure_flow(hass),
+        await hass.config_entries.subentries.async_init(
+            (entry.entry_id, "sub"),
+            context={"source": config_entries.SOURCE_USER},
+        ),
+        await entry.start_subentry_reconfigure_flow(hass, "sub_id"),
+    ]
+    for result in results:
+        assert result["type"] is FlowResultType.FORM
+
+
 def _edit_flow_entry(**kwargs: Any) -> MockConfigEntry:
     """Return an entry of the integration with edit flows."""
     return MockConfigEntry(
@@ -13642,14 +13662,14 @@ def _edit_flow_entry(**kwargs: Any) -> MockConfigEntry:
 
 @pytest.mark.usefixtures("edit_flow_integration")
 @pytest.mark.parametrize(
-    ("version", "data", "reason"),
+    ("version", "data"),
     [
-        pytest.param(2, {"address": "old-host"}, "entry_disabled", id="current"),
-        pytest.param(1, {"host": "old-host"}, "entry_disabled", id="not_migrated"),
+        pytest.param(2, {"address": "old-host"}, id="current"),
+        pytest.param(1, {"host": "old-host"}, id="not_migrated"),
     ],
 )
 async def test_edit_flows_abort_for_disabled_entry(
-    hass: HomeAssistant, version: int, data: dict[str, str], reason: str
+    hass: HomeAssistant, version: int, data: dict[str, str]
 ) -> None:
     """Test flows which edit a disabled entry abort, whatever its version."""
     entry = _edit_flow_entry(
@@ -13659,7 +13679,7 @@ async def test_edit_flows_abort_for_disabled_entry(
     )
     entry.add_to_hass(hass)
 
-    await _assert_edit_flows_abort(hass, entry, reason)
+    await _assert_edit_flows_abort(hass, entry, "entry_disabled")
 
 
 @pytest.mark.usefixtures("edit_flow_integration")
@@ -13670,6 +13690,7 @@ async def test_edit_flows_abort_for_entry_disabled_after_setup(
     entry = _edit_flow_entry(version=2, data={"address": "old-host"})
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
     await hass.config_entries.async_set_disabled_by(
         entry.entry_id, config_entries.ConfigEntryDisabler.USER
     )
@@ -13686,6 +13707,7 @@ async def test_edit_flows_abort_for_entry_not_set_up(hass: HomeAssistant) -> Non
     await _assert_edit_flows_abort(hass, entry, "entry_not_migrated")
 
     await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
     assert entry.version == 2
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
@@ -13708,6 +13730,7 @@ async def test_edit_flows_after_migration(hass: HomeAssistant) -> None:
     entry = _edit_flow_entry(version=1, data={"host": "old-host"})
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
     assert entry.version == 2
 
     result = await entry.start_reconfigure_flow(hass)
@@ -13725,3 +13748,27 @@ async def test_edit_flows_after_migration(hass: HomeAssistant) -> None:
         (entry.entry_id, "sub"), context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
+
+
+class _EditFlowMinorVersion2(_EditFlow):
+    """Config flow with a minor version its migration does not set."""
+
+    MINOR_VERSION = 2
+
+
+@pytest.mark.usefixtures("edit_flow_integration")
+async def test_edit_flows_for_set_up_entry_behind_minor_version(
+    hass: HomeAssistant,
+) -> None:
+    """Test flows start on a set up entry which stays behind the minor version."""
+    entry = _edit_flow_entry(version=2, minor_version=1, data={"address": "host"})
+    entry.add_to_hass(hass)
+
+    with mock_config_flow("comp", _EditFlowMinorVersion2):
+        await _assert_edit_flows_abort(hass, entry, "entry_not_migrated")
+
+        await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is config_entries.ConfigEntryState.LOADED
+        assert (entry.version, entry.minor_version) == (2, 1)
+
+        await _assert_edit_flows_start(hass, entry)

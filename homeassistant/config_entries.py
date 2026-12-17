@@ -1307,9 +1307,9 @@ class ConfigEntry[_DataT = Any]:
     def _async_check_flow_update(self) -> str | None:
         """Check if flows may update the entry, return the abort reason if not.
 
-        Flows store the current format. An entry which is disabled or was not set
-        up may be missing migrations, including those done in setup without a
-        version bump.
+        Flows store config entry data in the current format. An entry which is
+        disabled or was not set up may be missing migrations, including those done
+        in setup without a version bump.
         """
         if self.disabled_by:
             return "entry_disabled"

@@ -526,17 +526,32 @@ async def test_add_friend_flow_no_friends(
 
 
 @pytest.mark.usefixtures("mock_psnawpapi")
-async def test_add_friend_disabled_config_entry(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("disabled_by", "reason", "translation_domain"),
+    [
+        pytest.param(
+            ConfigEntryDisabler.USER,
+            "entry_disabled",
+            HOMEASSISTANT_DOMAIN,
+            id="disabled",
+        ),
+        pytest.param(None, "config_entry_disabled", None, id="not_loaded"),
+    ],
+)
+async def test_add_friend_config_entry_not_loaded(
+    hass: HomeAssistant,
+    disabled_by: ConfigEntryDisabler | None,
+    reason: str,
+    translation_domain: str | None,
 ) -> None:
-    """Test we abort add friend flow when parent entry is disabled."""
+    """Test we abort the add friend flow when the parent entry is not loaded."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         title="test-user",
         data={
             CONF_NPSSO: NPSSO_TOKEN,
         },
-        disabled_by=ConfigEntryDisabler.USER,
+        disabled_by=disabled_by,
         unique_id=PSN_ID,
     )
 
@@ -548,5 +563,5 @@ async def test_add_friend_disabled_config_entry(
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "entry_disabled"
-    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert result["reason"] == reason
+    assert result.get("translation_domain") == translation_domain

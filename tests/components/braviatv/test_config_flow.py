@@ -789,6 +789,36 @@ async def test_reconfigure_unique_id_mismatch(
     mock_braviatv_client.set_wol_mode.assert_not_called()
 
 
+async def test_reconfigure_entry_without_unique_id_or_mac(
+    hass: HomeAssistant, mock_braviatv_client: AsyncMock
+) -> None:
+    """Test reconfiguring an entry without unique ID or MAC can't verify the TV."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="",
+        minor_version=2,
+        data={
+            CONF_HOST: "bravia-host",
+            CONF_PIN: "1234",
+            CONF_MAC: "",
+            CONF_USE_PSK: True,
+            CONF_USE_SSL: False,
+        },
+        title="TV-Model",
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_HOST: "10.0.0.2"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"
+    assert config_entry.data[CONF_HOST] == "bravia-host"
+    mock_braviatv_client.set_wol_mode.assert_not_called()
+
+
 async def test_reconfigure_disabled_entry_without_unique_id_aborts(
     hass: HomeAssistant,
 ) -> None:
