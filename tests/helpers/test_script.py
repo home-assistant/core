@@ -1592,6 +1592,43 @@ async def test_wait_for_trigger_on_timeout_zero_timeout(hass: HomeAssistant) -> 
     assert list(trace.trace_get(clear=False)) == ["0", "0/on_timeout/0"]
 
 
+async def test_wait_for_trigger_branches_skipped_when_triggers_disabled(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test neither branch runs when every trigger is disabled."""
+    events = async_capture_events(hass, "test_event")
+    action = _wait_for_trigger_branches_action(5)
+    action["wait_for_trigger"]["enabled"] = False
+    sequence = cv.SCRIPT_SCHEMA([action])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    await script_obj.async_run(context=Context())
+    await hass.async_block_till_done()
+
+    assert events == []
+    assert "No triggers attached, skipping wait for trigger" in caplog.text
+    assert_action_trace(
+        {
+            "0": [
+                {
+                    "result": {
+                        "wait": {
+                            "completed": False,
+                            "trigger": None,
+                            "remaining": 5.0,
+                        },
+                        "triggers_attached": False,
+                    },
+                    "variables": {
+                        "wait": {"completed": False, "remaining": 5.0, "trigger": None}
+                    },
+                }
+            ],
+        }
+    )
+
+
 async def test_wait_for_trigger_branches_not_run_when_stopped(
     hass: HomeAssistant,
 ) -> None:
@@ -2147,7 +2184,12 @@ async def test_wait_for_trigger_bad(
             "0": [
                 {
                     "result": {
-                        "wait": {"completed": False, "trigger": None, "remaining": None}
+                        "wait": {
+                            "completed": False,
+                            "trigger": None,
+                            "remaining": None,
+                        },
+                        "triggers_attached": False,
                     },
                     "variables": {
                         "wait": {"completed": False, "remaining": None, "trigger": None}
@@ -2192,7 +2234,12 @@ async def test_wait_for_trigger_generated_exception(
             "0": [
                 {
                     "result": {
-                        "wait": {"completed": False, "trigger": None, "remaining": None}
+                        "wait": {
+                            "completed": False,
+                            "trigger": None,
+                            "remaining": None,
+                        },
+                        "triggers_attached": False,
                     },
                     "variables": {
                         "wait": {"completed": False, "remaining": None, "trigger": None}
@@ -8201,11 +8248,9 @@ async def test_async_unload_clears_wait_for_trigger_data(
     )
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
 
-    await script_obj.async_run(context=Context())
-    await hass.async_block_till_done()
+    wait_data = await script_obj._async_get_wait_for_trigger_data(0)
 
     assert len(script_obj._wait_for_trigger_data) == 1
-    wait_data = next(iter(script_obj._wait_for_trigger_data.values()))
     assert all(wait_data[branch] is None for branch in absent)
 
     with ExitStack() as stack:

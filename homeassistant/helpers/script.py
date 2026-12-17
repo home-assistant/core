@@ -9,7 +9,16 @@ from datetime import datetime, timedelta
 from functools import partial
 import itertools
 import logging
-from typing import Any, Literal, NamedTuple, TypedDict, cast, overload, override
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    NamedTuple,
+    TypedDict,
+    cast,
+    overload,
+    override,
+)
 
 import async_interrupt
 import probatio
@@ -1591,6 +1600,10 @@ class _ScriptRun:
             variables=variables,
         )
         if not remove_triggers:
+            if timeout_handle:
+                timeout_handle.cancel()
+            self._log("No triggers attached, skipping wait for trigger")
+            trace_update_result(triggers_attached=False)
             return
         self._changed()
         await self._async_wait_with_optional_timeout(
@@ -1606,11 +1619,14 @@ class _ScriptRun:
         self, branch: Literal["on_complete", "on_timeout"]
     ) -> None:
         """Run the on_complete or on_timeout actions of a wait_for_trigger."""
+        if branch not in self._action:
+            return
         wait_data = await self._script._async_get_wait_for_trigger_data(  # noqa: SLF001
             self._step
         )
-        if (script := wait_data[branch]) is None:
-            return
+        script = wait_data[branch]
+        if TYPE_CHECKING:
+            assert script is not None
         with trace_path(branch):
             await self._async_run_script(script)
 
