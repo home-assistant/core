@@ -173,7 +173,7 @@ async def test_coordinator_wait_ready_timeout(
         pytest.param(
             WORELAY_SWITCH_1PM_SERVICE_INFO,
             "relay_switch_1pm",
-            "SwitchbotRelaySwitch",
+            switchbot.SwitchbotRelaySwitch,
             {"battery": 50, "firmware": 3.4},
             "3.4",
             None,
@@ -182,7 +182,7 @@ async def test_coordinator_wait_ready_timeout(
         pytest.param(
             RELAY_SWITCH_2PM_SERVICE_INFO,
             "relay_switch_2pm",
-            "SwitchbotRelaySwitch2PM",
+            switchbot.SwitchbotRelaySwitch2PM,
             {1: {"isOn": True, "firmware": 1.2}, 2: {"isOn": False}},
             "1.2",
             None,
@@ -191,7 +191,7 @@ async def test_coordinator_wait_ready_timeout(
         pytest.param(
             KEYPAD_VISION_INFO,
             "keypad_vision",
-            "SwitchbotKeypadVision",
+            switchbot.SwitchbotKeypadVision,
             {"battery": 100, "firmware": 1.1, "hardware": 2},
             "1.1",
             "2",
@@ -200,7 +200,7 @@ async def test_coordinator_wait_ready_timeout(
         pytest.param(
             S10_VACUUM_SERVICE_INFO,
             "s10_vacuum",
-            "SwitchbotVacuum",
+            switchbot.SwitchbotVacuum,
             {"battery": 100, "firmware": 4},
             "1.1.005",
             None,
@@ -213,7 +213,7 @@ async def test_coordinator_updates_device_registry_versions(
     device_registry: dr.DeviceRegistry,
     service_info: BluetoothServiceInfoBleak,
     sensor_type: str,
-    device_class: str,
+    device_class: type[switchbot.SwitchbotDevice],
     basic_info: dict,
     expected_sw_version: str,
     expected_hw_version: str | None,
@@ -222,7 +222,7 @@ async def test_coordinator_updates_device_registry_versions(
     inject_bluetooth_service_info(hass, service_info)
 
     with patch.object(
-        getattr(switchbot, device_class),
+        device_class,
         "get_basic_info",
         new=AsyncMock(return_value=basic_info),
     ):
