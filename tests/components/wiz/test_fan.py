@@ -10,12 +10,10 @@ from pywizlight.exceptions import WizLightConnectionError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
     DOMAIN as FAN_DOMAIN,
+    FanEntityStateAttribute,
     FanService,
     FanServiceArgument,
 )
@@ -128,7 +126,7 @@ async def test_turn_on_off(hass: HomeAssistant) -> None:
     device.fan_turn_on.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_MODE_BREEZE
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == PRESET_MODE_BREEZE
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -144,8 +142,8 @@ async def test_turn_on_off(hass: HomeAssistant) -> None:
     device.fan_turn_on.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] is None
 
     await hass.services.async_call(
         FAN_DOMAIN, FanService.TURN_OFF, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
@@ -181,7 +179,7 @@ async def test_fan_set_preset_mode(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_MODE_BREEZE
+    assert state.attributes[FanEntityStateAttribute.PRESET_MODE] == PRESET_MODE_BREEZE
 
 
 async def test_fan_set_percentage(hass: HomeAssistant) -> None:
@@ -204,7 +202,7 @@ async def test_fan_set_percentage(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -218,7 +216,7 @@ async def test_fan_set_percentage(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_PERCENTAGE] == 50
+    assert state.attributes[FanEntityStateAttribute.PERCENTAGE] == 50
 
 
 async def test_fan_set_direction(hass: HomeAssistant) -> None:
@@ -244,7 +242,7 @@ async def test_fan_set_direction(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DIRECTION] == DIRECTION_REVERSE
+    assert state.attributes[FanEntityStateAttribute.DIRECTION] == DIRECTION_REVERSE
 
     await hass.services.async_call(
         FAN_DOMAIN,
@@ -263,7 +261,7 @@ async def test_fan_set_direction(hass: HomeAssistant) -> None:
     device.fan_set_state.reset_mock()
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_DIRECTION] == DIRECTION_FORWARD
+    assert state.attributes[FanEntityStateAttribute.DIRECTION] == DIRECTION_FORWARD
 
 
 async def test_fan_without_state(hass: HomeAssistant) -> None:

@@ -546,6 +546,11 @@
         }
       }
     },
+    "number": {
+      "battery_priority_cutoff_soc": {
+        "name": "Battery priority cut-off state of charge"
+      }
+    },
     "select": {
       "charger_use_mode": {
         "name": "Charger use mode",
@@ -1075,6 +1080,14 @@
       },
       "voltage_phase_l2n": {
         "name": "Voltage phase L2N"
+      }
+    },
+    "switch": {
+      "battery_priority": {
+        "name": "Battery priority"
+      },
+      "grid_charging": {
+        "name": "Grid charging"
       }
     }
   },

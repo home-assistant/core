@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate, override
 
-from aiobambulab import BambuLabClient, BambuLabError
+from aiobambulab import Ams, BambuLabClient, BambuLabError
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -31,6 +31,18 @@ def command[_EntityT: BambuLabEntity, **_P](
     return wrapper
 
 
+def printer_device_info(client: BambuLabClient) -> DeviceInfo:
+    """Return the device of the printer."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, client.serial)},
+        manufacturer="Bambu Lab",
+        model=client.info.model_name,
+        serial_number=client.serial,
+        sw_version=client.info.firmware_version,
+        hw_version=client.info.hardware_version,
+    )
+
+
 class BambuLabEntity(Entity):
     """Base class for the entities of a Bambu Lab printer."""
 
@@ -40,14 +52,7 @@ class BambuLabEntity(Entity):
     def __init__(self, client: BambuLabClient) -> None:
         """Initialize the entity."""
         self._client = client
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, client.serial)},
-            manufacturer="Bambu Lab",
-            model=client.info.model_name,
-            serial_number=client.serial,
-            sw_version=client.info.firmware_version,
-            hw_version=client.info.hardware_version,
-        )
+        self._attr_device_info = printer_device_info(client)
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -60,3 +65,37 @@ class BambuLabEntity(Entity):
     def available(self) -> bool:
         """Return whether the printer is available."""
         return super().available and self._client.available
+
+
+class BambuLabAmsEntity(BambuLabEntity):
+    """Base class for the entities of an AMS of a Bambu Lab printer."""
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, ams: Ams
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(client)
+        self._ams_id = ams.id
+        info = client.info.ams.get(ams.id)
+        self._ams_key = (info and info.serial) or f"{client.serial}_ams_{ams.id}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._ams_key)},
+            manufacturer="Bambu Lab",
+            model=ams.model.value if ams.model else None,
+            name=ams.label,
+            serial_number=info.serial if info else None,
+            sw_version=info.firmware_version if info else None,
+            hw_version=info.hardware_version if info else None,
+            via_device_id=printer_device_id,
+        )
+
+    @property
+    def _ams(self) -> Ams:
+        """Return the state of the AMS."""
+        return self._client.state.ams[self._ams_id]
+
+    @override
+    @property
+    def available(self) -> bool:
+        """Return whether the printer is available and still has the AMS."""
+        return super().available and self._ams_id in self._client.state.ams

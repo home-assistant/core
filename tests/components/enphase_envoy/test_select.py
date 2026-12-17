@@ -32,13 +32,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_OPTION,
-    SERVICE_SELECT_OPTION,
-    STATE_UNAVAILABLE,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -376,10 +370,10 @@ async def test_select_generator_exercise_day(
     mock_envoy.data.generator_schedule.exercise_day = day
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
-            ATTR_OPTION: day,
+            TargetKey.ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+            SelectServiceArgument.OPTION: day,
         },
         blocking=True,
     )
@@ -401,10 +395,10 @@ async def test_select_generator_exercise_day(
     mock_envoy.data.raw = {"changed": "1"}
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
+        SelectService.SELECT_OPTION,
         {
-            ATTR_ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
-            ATTR_OPTION: day,
+            TargetKey.ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+            SelectServiceArgument.OPTION: day,
         },
         blocking=True,
     )
@@ -448,10 +442,10 @@ async def test_select_generator_exercise_day_with_error(
     ):
         await hass.services.async_call(
             SELECT_DOMAIN,
-            SERVICE_SELECT_OPTION,
+            SelectService.SELECT_OPTION,
             {
-                ATTR_ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
-                ATTR_OPTION: "mon",
+                TargetKey.ENTITY_ID: GENERATOR_EXERCISE_DAY_ENTITY,
+                SelectServiceArgument.OPTION: "mon",
             },
             blocking=True,
         )

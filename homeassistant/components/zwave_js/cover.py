@@ -28,12 +28,11 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -229,7 +228,7 @@ class CoverPositionMixin(ZWaveBaseEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self._async_set_position_and_update_moving_state(
-            self.percent_to_zwave_position(kwargs[ATTR_POSITION])
+            self.percent_to_zwave_position(kwargs[CoverServiceArgument.POSITION])
         )
 
     @override
@@ -337,7 +336,7 @@ class CoverTiltMixin(ZWaveBaseEntity, CoverEntity):
         assert self._target_tilt_value
         await self._async_set_value(
             self._target_tilt_value,
-            self.percent_to_zwave_tilt(kwargs[ATTR_TILT_POSITION]),
+            self.percent_to_zwave_tilt(kwargs[CoverServiceArgument.TILT_POSITION]),
         )
 
     @override

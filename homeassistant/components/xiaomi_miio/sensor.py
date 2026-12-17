@@ -23,7 +23,6 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     ATTR_BATTERY_LEVEL,
-    ATTR_TEMPERATURE,
     CONF_DEVICE,
     CONF_HOST,
     CONF_MODEL,
@@ -129,6 +128,7 @@ ATTR_POWER = "power"
 ATTR_PRESSURE = "pressure"
 ATTR_PURIFY_VOLUME = "purify_volume"
 ATTR_SENSOR_STATE = "sensor_state"
+ATTR_TEMPERATURE = "temperature"
 ATTR_USE_TIME = "use_time"
 ATTR_WATER_LEVEL = "water_level"
 ATTR_DND_START = "start"

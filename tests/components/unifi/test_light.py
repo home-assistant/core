@@ -104,6 +104,16 @@ DEVICE_WITH_LED_NO_RGB = {
 }
 
 
+DEVICE_WITH_PWM_LED = DEVICE_WITH_LED | {
+    "device_id": "mock-id-5",
+    "mac": "10:00:00:00:01:05",
+    "model": "UAPA6A9",
+    "name": "Device with PWM LED",
+    "led_override_color_brightness": 10,
+    "hw_caps": 53248,
+}
+
+
 @pytest.mark.parametrize("device_payload", [[DEVICE_WITH_LED, DEVICE_WITHOUT_LED]])
 @pytest.mark.usefixtures("config_entry_setup")
 async def test_lights(
@@ -340,6 +350,44 @@ async def test_light_platform_snapshot(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
+@pytest.mark.parametrize("device_payload", [[DEVICE_WITH_PWM_LED]])
+async def test_light_pwm_brightness(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Test that PWM LEDs expose brightness and send it without color."""
+    entity_id = "light.device_with_pwm_led_led"
+    light = hass.states.get(entity_id)
+    assert light is not None
+    assert light.state == STATE_ON
+    assert light.attributes["supported_color_modes"] == ["brightness"]
+    assert light.attributes["color_mode"] == "brightness"
+    assert light.attributes["brightness"] == 26
+    assert "rgb_color" not in light.attributes
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}/rest/device/mock-id-5",
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.BRIGHTNESS_PCT: 25,
+        },
+        blocking=True,
+    )
+
+    assert aioclient_mock.call_count == 1
+    assert aioclient_mock.mock_calls[0][2] == {
+        "led_override": "on",
+        "led_override_color_brightness": 25,
+    }
+
+
 @pytest.mark.parametrize("device_payload", [[DEVICE_WITH_LED_NO_RGB]])
 @pytest.mark.usefixtures("config_entry_setup")
 async def test_light_onoff_mode_only(
@@ -351,7 +399,6 @@ async def test_light_onoff_mode_only(
     light_entity = hass.states.get("light.device_led_no_rgb_led")
     assert light_entity is not None
     assert light_entity.state == STATE_ON
-    # Device without LED ring support should not expose brightness or RGB
     assert light_entity.attributes.get("brightness") is None
     assert light_entity.attributes.get("rgb_color") is None
     assert light_entity.attributes.get("supported_color_modes") == ["onoff"]
@@ -417,7 +464,6 @@ async def test_light_rgb_vs_onoff_modes(
     assert rgb_light.attributes.get("brightness") == 204
     assert rgb_light.attributes.get("rgb_color") == (0, 0, 255)
 
-    # Device without LED ring support should have ONOFF mode
     onoff_light = hass.states.get("light.device_led_no_rgb_led")
     assert onoff_light is not None
     assert onoff_light.state == STATE_ON

@@ -34,15 +34,6 @@ from homeassistant.components.media_player import (
     MediaPlayerService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_UP,
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
@@ -262,10 +253,10 @@ async def test_supported_features(
 @pytest.mark.parametrize(
     ("service", "extra_data", "key"),
     [
-        (SERVICE_VOLUME_DOWN, None, KEY_VOLUME_DOWN),
-        (SERVICE_VOLUME_UP, None, KEY_VOLUME_UP),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": True}, KEY_MUTE_TOGGLE),
-        (SERVICE_VOLUME_MUTE, {"is_volume_muted": False}, KEY_MUTE_TOGGLE),
+        (MediaPlayerService.VOLUME_DOWN, None, KEY_VOLUME_DOWN),
+        (MediaPlayerService.VOLUME_UP, None, KEY_VOLUME_UP),
+        (MediaPlayerService.VOLUME_MUTE, {"is_volume_muted": True}, KEY_MUTE_TOGGLE),
+        (MediaPlayerService.VOLUME_MUTE, {"is_volume_muted": False}, KEY_MUTE_TOGGLE),
     ],
 )
 async def test_volume_services(
@@ -281,7 +272,7 @@ async def test_volume_services(
     mock_hdmi_device = MockHDMIDevice(logical_address=3, type=TYPE_AUDIO)
     await create_cec_entity(hdmi_network, mock_hdmi_device)
 
-    data = {ATTR_ENTITY_ID: "media_player.hdmi_3"}
+    data = {TargetKey.ENTITY_ID: "media_player.hdmi_3"}
     if extra_data:
         data |= extra_data
 
@@ -299,8 +290,8 @@ async def test_volume_services(
 @pytest.mark.parametrize(
     ("service", "key"),
     [
-        (SERVICE_MEDIA_NEXT_TRACK, KEY_FORWARD),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, KEY_BACKWARD),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, KEY_FORWARD),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, KEY_BACKWARD),
     ],
 )
 async def test_track_change_services(
@@ -318,7 +309,7 @@ async def test_track_change_services(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.hdmi_3"},
+        {TargetKey.ENTITY_ID: "media_player.hdmi_3"},
         blocking=True,
     )
 
@@ -330,15 +321,15 @@ async def test_track_change_services(
     ("service", "key", "expected_state"),
     [
         pytest.param(
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             KEY_PLAY,
             STATE_PLAYING,
             marks=pytest.mark.xfail(
                 reason="The wrong feature is defined, should be PLAY, not PLAY_MEDIA"
             ),
         ),
-        (SERVICE_MEDIA_PAUSE, KEY_PAUSE, STATE_PAUSED),
-        (SERVICE_MEDIA_STOP, KEY_STOP, STATE_IDLE),
+        (MediaPlayerService.MEDIA_PAUSE, KEY_PAUSE, STATE_PAUSED),
+        (MediaPlayerService.MEDIA_STOP, KEY_STOP, STATE_IDLE),
     ],
 )
 async def test_playback_services(
@@ -357,7 +348,7 @@ async def test_playback_services(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "media_player.hdmi_3"},
+        {TargetKey.ENTITY_ID: "media_player.hdmi_3"},
         blocking=True,
     )
 
