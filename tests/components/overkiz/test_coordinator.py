@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 import logging
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from aiohttp import ClientConnectorError, ServerDisconnectedError
 from freezegun.api import FrozenDateTimeFactory
@@ -37,6 +37,7 @@ from homeassistant.components.overkiz.const import (
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import OAuth2TokenRequestReauthError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import DEFAULT_SETUP_FIXTURE
@@ -214,17 +215,27 @@ async def test_rejected_credentials_at_setup_start_reauth_immediately(
     )
 
 
+@pytest.mark.parametrize(
+    "login_error",
+    [
+        TooManyRequestsError("Too many requests"),
+        MaintenanceError("Maintenance"),
+        ServiceUnavailableError("Service unavailable"),
+        SomfyServiceError("Somfy service error"),
+    ],
+)
 async def test_failed_relogin_keeps_the_retry_delay(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
     mock_client: MockOverkizClient,
     freezer: FrozenDateTimeFactory,
+    login_error: Exception,
 ) -> None:
-    """A rate limited relogin does not bring the polling back to the normal rate."""
+    """A relogin failing on the cloud side does not bring back the normal rate."""
     await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
 
     mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
-    mock_client.login.side_effect = TooManyRequestsError("Too many requests")
+    mock_client.login.side_effect = login_error
     mock_client.fetch_events.reset_mock()
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)
@@ -240,6 +251,52 @@ async def test_failed_relogin_keeps_the_retry_delay(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert mock_client.fetch_events.await_count == 2
+
+
+async def test_relogin_reauth_error_starts_reauth(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A permanent token failure during the relogin starts reauth at once."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = OAuth2TokenRequestReauthError(
+        request_info=MagicMock(), domain=DOMAIN
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
+
+
+async def test_rejected_credentials_retry_independently_of_slow_polling(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A hub polled hourly still retries rejected credentials every minute."""
+    await setup_overkiz_integration(fixture=RTS_SHUTTER.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    freezer.tick(UPDATE_INTERVAL_ALL_ASSUMED_STATE)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_client.fetch_events.side_effect = None
+    mock_client.fetch_events.return_value = []
+    mock_client.fetch_events.reset_mock()
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.fetch_events.await_count == 1
 
 
 async def test_persistently_rejected_credentials_start_reauth(

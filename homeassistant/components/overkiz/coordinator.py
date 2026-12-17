@@ -212,21 +212,29 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         if now - self._auth_failed_since >= AUTH_RETRY_WINDOW:
             raise ConfigEntryAuthFailed("Invalid authentication.") from exception
 
+        # Retry on its own schedule: an all-assumed-state hub polls hourly, which
+        # would leave the entities unavailable and overrun the window.
+        retry_after = RATE_LIMIT_RETRY_AFTER
         try:
             await self.client.login()
+        except OAuth2TokenRequestReauthError as err:
+            raise ConfigEntryAuthFailed("Invalid authentication.") from err
+        except TooManyRequestsError:
+            LOGGER.debug("Login rate limited, retrying", exc_info=True)
+            retry_after = max(RATE_LIMIT_RETRY_AFTER, self._default_update_interval)
         except (
             BadCredentialsError,
             NotAuthenticatedError,
-            TooManyRequestsError,
+            MaintenanceError,
+            ServiceUnavailableError,
+            SomfyServiceError,
             TimeoutError,
             ClientError,
         ):
             LOGGER.debug("Login still failing, retrying", exc_info=True)
         raise UpdateFailed(
             "Invalid authentication, retrying.",
-            retry_after=max(
-                RATE_LIMIT_RETRY_AFTER, self._default_update_interval
-            ).total_seconds(),
+            retry_after=retry_after.total_seconds(),
         ) from exception
 
     async def _get_devices(self) -> dict[str, Device]:
