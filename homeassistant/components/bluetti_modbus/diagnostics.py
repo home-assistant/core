@@ -22,23 +22,6 @@ SERIAL_ADDRESSES = frozenset(
 )
 
 
-def _active_codes(field: str, value: IntFlag) -> list[str]:
-    """Return the codes set in a bit field, and where any unnamed bit is.
-
-    The device can set codes that BLUETTI's table leaves out.
-    """
-    named = 0
-    for code in type(value):
-        named |= code.value
-    unnamed = value.value & ~named
-    address = getattr(Balco260, field).address
-    return [code.name for code in value if code.name is not None] + [
-        f"{address + bit // 16} bit {bit % 16}"
-        for bit in range(unnamed.bit_length())
-        if unnamed >> bit & 1
-    ]
-
-
 async def _async_raw_registers(device: Balco260) -> dict[str, Any]:
     """Read the device's registers, leaving out every serial number."""
     try:
@@ -72,7 +55,7 @@ async def async_get_config_entry_diagnostics(
     return {
         "last_update_success": coordinator.last_update_success,
         "active_codes": {
-            field: _active_codes(field, value)
+            field: [code.name for code in value]
             for field, value in coordinator.data.items()
             if isinstance(value, IntFlag)
         },

@@ -69,7 +69,6 @@ rules:
   entity-disabled-by-default:
     status: todo
     comment: >-
-      The binary sensor per fault or warning code is disabled by default.
       Several diagnostic entities (cell/cycle/NTC counts) are
       plausible candidates to disable by default; not yet triaged.
   entity-translations: done
