@@ -31,7 +31,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 @pytest.fixture(name="config_entry")
 def mock_config_entry() -> MockConfigEntry:
-    """Mock smtp configuration entry."""
+    """Mock XMPP configuration entry."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="jabber@example.com",

@@ -195,7 +195,7 @@ async def test_form_failed_auth(
 )
 @pytest.mark.usefixtures("mock_slixmpp", "mock_instance_id")
 async def test_form_subentry(
-    hass: HomeAssistant, config_entry: MockConfigEntry, subentry_type: XMPPSubentryType
+    hass: HomeAssistant, subentry_type: XMPPSubentryType
 ) -> None:
     """Test subentry flow form."""
     config_entry = MockConfigEntry(

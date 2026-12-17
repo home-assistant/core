@@ -105,8 +105,6 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> None:
         async with asyncio.timeout(30):
             await xmpp.connect(data.get(CONF_HOST), data.get(CONF_PORT))
             await login_result
-    except InvalidAuth:
-        raise
     except TimeoutError:
         raise
     except (NotConnectedError, ConnectionError, OSError) as err:
@@ -172,11 +170,11 @@ class XMPPConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_info: dict[str, Any]) -> ConfigFlowResult:
         """Import config from yaml."""
         errors: dict[str, str] = {}
-        import_info[CONF_NAME] = import_info.get(CONF_NAME) or "notify"
+
         self._async_abort_entries_match(
             {
                 CONF_SENDER: import_info[CONF_SENDER],
-                CONF_NAME: import_info[CONF_NAME],
+                CONF_NAME: import_info.get(CONF_NAME, "notify"),
             }
         )
 
