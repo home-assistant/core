@@ -21,6 +21,7 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -182,6 +183,8 @@ class ProwlNotificationEntity(NotifyEntity):
     This class is used for Prowl config entries.
     """
 
+    _attr_has_entity_name = True
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -193,8 +196,14 @@ class ProwlNotificationEntity(NotifyEntity):
         """Initialize the service."""
         self._hass = hass
         self._prowl = prowlpy.AsyncProwl(api_key, client=httpx_client)
-        self._attr_name = name
+        self._attr_name = None
         self._attr_unique_id = unique_id
+        self._attr_device_info = DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            name=name,
+            manufacturer="Prowl Solutions LLC",
+            identifiers={(DOMAIN, unique_id)},
+        )
 
     @override
     async def async_send_message(self, message: str, title: str | None = None) -> None:
