@@ -558,6 +558,11 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
                 # Empty TTS response
                 _LOGGER.debug("Empty TTS response")
                 self._tts_done.set()
+        elif event.type == PipelineEventType.RUN_END:
+            if not self._run_has_tts:
+                # A conversation entity that speaks itself can end without a
+                # response, for example after silence
+                self._tts_done.set()
         elif event.type == PipelineEventType.ERROR:
             # Play error tone instead of wait for TTS when pipeline is finished.
             self._pipeline_had_error = True

@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-from aiobambulab import PrintState
+from aiobambulab import AmsFeature, Extruder, ExtruderPosition, PrintState
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -18,6 +18,10 @@ from . import push_update, setup_integration
 
 PRINT_STATUS = "sensor.x1_carbon_print_status"
 PRINT_FINISH = "sensor.x1_carbon_print_finish"
+AMS_HUMIDITY = "sensor.ams_a_humidity"
+AMS_TEMPERATURE = "sensor.ams_a_temperature"
+AMS_HT_HUMIDITY = "sensor.ht_a_humidity"
+AMS_HT_TEMPERATURE = "sensor.ht_a_temperature"
 
 
 @pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
@@ -49,6 +53,73 @@ async def test_no_chamber_temperature(
 
     assert hass.states.get("sensor.x1_carbon_bed_temperature") is not None
     assert hass.states.get("sensor.x1_carbon_chamber_temperature") is None
+
+
+@pytest.fixture
+def mock_two_extruders(mock_bambu_lab_client: MagicMock) -> MagicMock:
+    """Return the client of a printer with two extruders, the right one printing."""
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        extruders={
+            ExtruderPosition.LEFT: Extruder(
+                position=ExtruderPosition.LEFT, temperature=38
+            ),
+            ExtruderPosition.RIGHT: Extruder(
+                position=ExtruderPosition.RIGHT, temperature=220, active=True
+            ),
+        },
+    )
+    return mock_bambu_lab_client
+
+
+@pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
+@pytest.mark.usefixtures("mock_two_extruders")
+async def test_two_extruders(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a printer with two extruders has the sensors of each nozzle."""
+    with patch("homeassistant.components.bambu_lab._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_switching_nozzle(
+    hass: HomeAssistant,
+    mock_two_extruders: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test no nozzle is active while the printer switches between them."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_two_extruders.state = replace(
+        mock_two_extruders.state,
+        extruders={
+            position: replace(extruder, active=False)
+            for position, extruder in mock_two_extruders.state.extruders.items()
+        },
+    )
+    push_update(mock_two_extruders)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.x1_carbon_active_nozzle").state == STATE_UNKNOWN
+
+
+async def test_no_extruders(
+    hass: HomeAssistant,
+    mock_bambu_lab_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a printer that reports no extruders has no nozzle temperature."""
+    mock_bambu_lab_client.state = replace(mock_bambu_lab_client.state, extruders={})
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.x1_carbon_bed_temperature") is not None
+    assert hass.states.get("sensor.x1_carbon_nozzle_temperature") is None
 
 
 async def test_update(
@@ -177,3 +248,77 @@ async def test_unavailable(
     await hass.async_block_till_done()
 
     assert hass.states.get(PRINT_STATUS).state == "printing"
+
+
+@pytest.mark.freeze_time("2026-11-15 12:00:00+00:00")
+@pytest.mark.usefixtures("mock_ams")
+async def test_ams_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the sensors of a printer with AMS units."""
+    with patch("homeassistant.components.bambu_lab._PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_ams_without_sensors(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an AMS only gets the sensors of what it measures."""
+    mock_ams.ams_features.side_effect = {
+        0: AmsFeature.TEMPERATURE,
+        128: AmsFeature.HUMIDITY,
+    }.__getitem__
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(AMS_HUMIDITY) is None
+    assert hass.states.get(AMS_TEMPERATURE) is not None
+    assert hass.states.get(AMS_HT_HUMIDITY) is not None
+    assert hass.states.get(AMS_HT_TEMPERATURE) is None
+
+
+async def test_ams_update(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the sensors of an AMS follow the printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(AMS_HUMIDITY)) is not None
+    assert state.state == "17"
+
+    ams = mock_ams.state.ams
+    mock_ams.state = replace(
+        mock_ams.state, ams={**ams, 0: replace(ams[0], humidity=21)}
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(AMS_HUMIDITY)) is not None
+    assert state.state == "21"
+
+
+async def test_ams_removed(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the sensors of an AMS are unavailable once the printer no longer has it."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_ams.state = replace(mock_ams.state, ams={128: mock_ams.state.ams[128]})
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(AMS_HUMIDITY)) is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert (state := hass.states.get(AMS_HT_HUMIDITY)) is not None
+    assert state.state == "15"

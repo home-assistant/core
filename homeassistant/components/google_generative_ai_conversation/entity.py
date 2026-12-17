@@ -286,6 +286,8 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
                 continue
             if schema.get("type") not in ("string", "number", "integer"):
                 continue
+        elif key == "enum":
+            val = [item for item in val if item is not None]
         elif key == "items":
             val = _format_schema(val)
         elif key == "properties":
@@ -818,6 +820,15 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
             )
 
             if not chat_log.unresponded_tool_results:
+                break
+
+            if not chat_request:
+                # The model replied to the tool results without any content.
+                # A chat only sends the new parts of a turn, so there is
+                # nothing to send: end the turn with a silent response.
+                chat_log.async_add_assistant_content_without_tools(
+                    conversation.AssistantContent(agent_id=self.entity_id, content="")
+                )
                 break
 
     def create_generate_content_config(

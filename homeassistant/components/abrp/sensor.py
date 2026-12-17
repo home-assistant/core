@@ -25,6 +25,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -97,6 +98,22 @@ SENSORS: tuple[AbrpTelemetrySensorEntityDescription, ...] = (
         value_fn=lambda t: _numeric(t.soc),
     ),
     AbrpTelemetrySensorEntityDescription(
+        key="charge_limit_ac",
+        translation_key="charge_limit_ac",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        metric=Metric.CHARGE_LIMIT_AC,
+        value_fn=lambda t: _numeric(t.charge_limit_ac),
+    ),
+    AbrpTelemetrySensorEntityDescription(
+        key="charge_limit_dc",
+        translation_key="charge_limit_dc",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        metric=Metric.CHARGE_LIMIT_DC,
+        value_fn=lambda t: _numeric(t.charge_limit_dc),
+    ),
+    AbrpTelemetrySensorEntityDescription(
         key="power",
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -106,6 +123,7 @@ SENSORS: tuple[AbrpTelemetrySensorEntityDescription, ...] = (
     ),
     AbrpTelemetrySensorEntityDescription(
         key="voltage",
+        entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.VOLTAGE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -115,6 +133,7 @@ SENSORS: tuple[AbrpTelemetrySensorEntityDescription, ...] = (
     ),
     AbrpTelemetrySensorEntityDescription(
         key="current",
+        entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.CURRENT,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
@@ -180,6 +199,7 @@ SENSORS: tuple[AbrpTelemetrySensorEntityDescription, ...] = (
     ),
     AbrpTelemetrySensorEntityDescription(
         key="soh",
+        entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         translation_key="soh",
         state_class=SensorStateClass.MEASUREMENT,

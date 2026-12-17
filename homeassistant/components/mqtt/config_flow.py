@@ -87,7 +87,6 @@ from homeassistant.const import (
     CONF_PAYLOAD_ON,
     CONF_PLATFORM,
     CONF_PORT,
-    CONF_PROTOCOL,
     CONF_STATE_TEMPLATE,
     CONF_TEMPERATURE_UNIT,
     CONF_UNIQUE_ID,
@@ -401,7 +400,6 @@ from .const import (
     DEFAULT_POSITION_CLOSED,
     DEFAULT_POSITION_OPEN,
     DEFAULT_PREFIX,
-    DEFAULT_PROTOCOL,
     DEFAULT_QOS,
     DEFAULT_SPEED_RANGE_MAX,
     DEFAULT_SPEED_RANGE_MIN,
@@ -420,7 +418,6 @@ from .const import (
     DOMAIN,
     REMOTE_CODE,
     REMOTE_CODE_TEXT,
-    SUPPORTED_PROTOCOLS,
     TRANSPORT_TCP,
     TRANSPORT_WEBSOCKETS,
     VALUES_ON_COMMAND_TYPE,
@@ -562,12 +559,6 @@ KEEPALIVE_SELECTOR = probatio.All(
 PORT_SELECTOR = probatio.All(
     NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, min=1, max=65535)),
     probatio.Coerce(int),
-)
-PROTOCOL_SELECTOR = SelectSelector(
-    SelectSelectorConfig(
-        options=SUPPORTED_PROTOCOLS,
-        mode=SelectSelectorMode.DROPDOWN,
-    )
 )
 PUBLISH_TOPIC_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT))
 SUPPORTED_TRANSPORTS = [
@@ -4018,7 +4009,6 @@ CONFIG_DATAFLOW_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_BROKER): TEXT_SELECTOR,
         probatio.Required(CONF_PORT, default=DEFAULT_PORT): PORT_SELECTOR,
-        probatio.Required(CONF_PROTOCOL, default=DEFAULT_PROTOCOL): PROTOCOL_SELECTOR,
         probatio.Optional(CONF_USERNAME): TEXT_SELECTOR,
         probatio.Optional(probatio.Secret(CONF_PASSWORD)): PASSWORD_SELECTOR,
         probatio.Required(OTHER_SETTINGS): section(
@@ -4143,7 +4133,6 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
             config: dict[str, Any] = {
                 CONF_BROKER: addon_discovery_config[CONF_HOST],
                 CONF_PORT: addon_discovery_config[CONF_PORT],
-                CONF_PROTOCOL: DEFAULT_PROTOCOL,
                 CONF_USERNAME: addon_discovery_config.get(CONF_USERNAME),
                 CONF_PASSWORD: addon_discovery_config.get(CONF_PASSWORD),
             }
@@ -4414,7 +4403,6 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             data: dict[str, Any] = self._hassio_discovery.copy()
             data[CONF_BROKER] = data.pop(CONF_HOST)
-            data[CONF_PROTOCOL] = DEFAULT_PROTOCOL
             can_connect = await self.hass.async_add_executor_job(
                 try_connection,
                 data,
@@ -4426,7 +4414,6 @@ class FlowHandler(ConfigFlow, domain=DOMAIN):
                     data={
                         CONF_BROKER: data[CONF_BROKER],
                         CONF_PORT: data[CONF_PORT],
-                        CONF_PROTOCOL: DEFAULT_PROTOCOL,
                         CONF_USERNAME: data.get(CONF_USERNAME),
                         CONF_PASSWORD: data.get(CONF_PASSWORD),
                     },

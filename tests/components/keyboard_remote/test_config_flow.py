@@ -105,6 +105,28 @@ async def test_user_step_creates_entry(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_step_offers_read_only_device(
+    hass: HomeAssistant, fake_input: FakeInput
+) -> None:
+    """Test the user step offers a device that can only be read."""
+    fake_input.add(
+        FAKE_DEVICE_REAL_PATH, FAKE_DEVICE_NAME, link=FAKE_DEVICE_PATH, read_only=True
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert _offered(result) == [
+        {
+            "value": FAKE_DEVICE_PATH,
+            "label": f"{FAKE_DEVICE_NAME} ({FAKE_BY_ID_BASENAME})",
+        }
+    ]
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_step_cannot_connect(
     hass: HomeAssistant, fake_input: FakeInput
 ) -> None:
@@ -689,6 +711,7 @@ def _legacy_import_entry(unique_id: str, data: dict[str, str]) -> MockConfigEntr
         unique_id=unique_id,
         title=data[CONF_DEVICE_NAME],
         data=data,
+        minor_version=2,
     )
 
 
@@ -1017,7 +1040,7 @@ async def test_options_flow_shows_device(
     expected_device: str,
 ) -> None:
     """Test the options flow names the device, by name if it has no path."""
-    entry = MockConfigEntry(domain=DOMAIN, data=data, options={})
+    entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data=data, options={})
     entry.add_to_hass(hass)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)

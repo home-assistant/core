@@ -6,9 +6,8 @@ import pytest
 import pywilight
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -202,7 +201,7 @@ async def test_dimmer_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 42
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 42
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -233,7 +232,7 @@ async def test_dimmer_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 100
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 100
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -282,10 +281,10 @@ async def test_color_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 42
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 42
     state_color = [
-        round(state.attributes.get(ATTR_HS_COLOR)[0]),
-        round(state.attributes.get(ATTR_HS_COLOR)[1]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[0]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[1]),
     ]
     assert state_color == [0, 100]
 
@@ -319,10 +318,10 @@ async def test_color_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 100
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 100
     state_color = [
-        round(state.attributes.get(ATTR_HS_COLOR)[0]),
-        round(state.attributes.get(ATTR_HS_COLOR)[1]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[0]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[1]),
     ]
     assert state_color == [270, 50]
 
@@ -367,8 +366,8 @@ async def test_color_light_state(
     assert state
     assert state.state == STATE_ON
     state_color = [
-        round(state.attributes.get(ATTR_HS_COLOR)[0]),
-        round(state.attributes.get(ATTR_HS_COLOR)[1]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[0]),
+        round(state.attributes.get(LightEntityStateAttribute.HS_COLOR)[1]),
     ]
     assert state_color == [0, 100]
 
@@ -387,4 +386,4 @@ async def test_color_light_state(
     state = hass.states.get("light.wl000000000099_1")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 60
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 60

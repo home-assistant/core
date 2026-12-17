@@ -14,9 +14,9 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     CONF_PLATFORM,
     CommonServiceArgument,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -48,7 +48,7 @@ async def setup_demo_lawn_mower(hass: HomeAssistant, lawn_mower_only: None):
 async def test_supported_features(hass: HomeAssistant) -> None:
     """Test lawn mower supported features."""
     state = hass.states.get("lawn_mower.my_lawn_mower")
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == 15
+    assert state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES) == 15
     assert state.state == LawnMowerActivity.DOCKED
 
 

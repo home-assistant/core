@@ -3,14 +3,10 @@
 from bluetti_modbus_lib import AGGREGATE_SLAVE_ID, Balco260
 from modbus_connection import ModbusError, ModbusTcpParams
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import (
-    ConfigEntryError,
-    ConfigEntryNotReady,
-    HomeAssistantError,
-)
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import (
@@ -28,7 +24,7 @@ from .coordinator import (
 from .device import bms_device, pack_summary, restricted_device
 from .entity import bluetti_modbus_device_info
 
-PLATFORMS = [Platform.NUMBER, Platform.SENSOR]
+PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
 
 async def async_setup_entry(
@@ -39,7 +35,7 @@ async def async_setup_entry(
     try:
         unit = async_get_unit(hass, entry, params, entry.data[CONF_UNIT_ID])
         summary_unit = async_get_unit(hass, entry, params, AGGREGATE_SLAVE_ID)
-    except HomeAssistantError as err:
+    except ModbusDeviceInUseError as err:
         # The device is already in use over different link settings, which
         # one shared connection cannot honour.
         raise ConfigEntryError(

@@ -19,7 +19,6 @@ from infrared_protocols.commands.daikin_ac import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     PRESET_BOOST,
     PRESET_ECO,
@@ -28,6 +27,7 @@ from homeassistant.components.climate import (
     SWING_ON,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.infrared import (
@@ -36,7 +36,7 @@ from homeassistant.components.infrared import (
     InfraredReceiverConsumerEntity,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -413,7 +413,7 @@ class DaikinAcClimate(InfraredEmitterConsumerEntity, ClimateEntity, RestoreEntit
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the setpoint, switching the HVAC mode first when one is given."""
         state = self._ac_state
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
             if hvac_mode is HVACMode.OFF:
                 state = replace(state, power=False)
@@ -425,7 +425,7 @@ class DaikinAcClimate(InfraredEmitterConsumerEntity, ClimateEntity, RestoreEntit
             low, high = TEMPERATURE_RANGES[state.mode]
             # Although the step is 1.0, converting from °F is more precise
             # when using half degrees, which the protocol supports
-            temperature = round(kwargs[ATTR_TEMPERATURE] * 2) / 2
+            temperature = round(kwargs[ClimateServiceArgument.TEMPERATURE] * 2) / 2
             state = replace(state, temperature=min(max(temperature, low), high))
         await self._async_send(state)
 
@@ -471,16 +471,17 @@ class DaikinAcClimateWithReceiver(DaikinAcClimate, InfraredReceiverConsumerEntit
 
     @override
     @callback
-    def _handle_signal(self, signal: InfraredReceivedSignal) -> None:
+    def _handle_signal(self, signal: InfraredReceivedSignal) -> bool:
         """Update the state from what the physical remote sent.
 
         A signal holds one frame or a whole transmission, depending on how long the
         receiver waits before ending a capture, so each part is applied on its own.
         """
         if (frames := DaikinAcFrames.from_raw_timings(signal.timings)) is None:
-            return
+            return False
         if frames.comfort is not None:
             self._comfort = frames.comfort
         if frames.state is not None:
             self._async_set_ac_state(frames.state)
             self.async_write_ha_state()
+        return True

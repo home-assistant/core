@@ -59,6 +59,7 @@ from . import (
     target as target_helpers,
     template,
 )
+from .field_visibility import VISIBLE_SCHEMA
 from .selector import TargetSelector
 from .typing import ConfigType, TemplateVarsType, VolDictType, VolSchemaType
 
@@ -175,23 +176,32 @@ _FIELD_SCHEMA = probatio.Schema(
                 probatio.All(str, validate_supported_feature)
             ],
         },
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
 _SECTION_SCHEMA = probatio.Schema(
     {
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
         probatio.Required("fields"): probatio.Schema({str: _FIELD_SCHEMA}),
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
+
+def _validate_field_or_section(value: Any) -> Any:
+    """Validate a section if the value has fields, otherwise a field."""
+    # An invalid section must not fall back to the field schema, which allows extra keys
+    if isinstance(value, dict) and "fields" in value:
+        return _SECTION_SCHEMA(value)
+    return _FIELD_SCHEMA(value)
+
+
 _SERVICE_SCHEMA = probatio.Schema(
     {
         probatio.Optional("target"): TargetSelector.CONFIG_SCHEMA,
-        probatio.Optional("fields"): probatio.Schema(
-            {str: probatio.Any(_SECTION_SCHEMA, _FIELD_SCHEMA)}
-        ),
+        probatio.Optional("fields"): probatio.Schema({str: _validate_field_or_section}),
     },
     extra=probatio.ALLOW_EXTRA,
 )
@@ -1111,6 +1121,7 @@ class ReloadServiceHelper[_T]:
     The helper has the following purposes:
     - Make sure reloads do not happen in parallel
     - Avoid redundant reloads of the same target
+    - Keep reloads running if the caller is cancelled
     """
 
     def __init__(
@@ -1126,6 +1137,17 @@ class ReloadServiceHelper[_T]:
         self._reload_targets_func = reload_targets_func
 
     async def execute_service(self, service_call: ServiceCall) -> None:
+        """Execute the reload independently of caller cancellation."""
+        # Reloading may remove and stop the automation that called the service.
+        await asyncio.shield(
+            service_call.hass.async_create_task(
+                self._execute_service(service_call),
+                f"reload {service_call.domain}.{service_call.service}",
+                eager_start=True,
+            )
+        )
+
+    async def _execute_service(self, service_call: ServiceCall) -> None:
         """Execute the service.
 
         If a previous reload task is currently in progress, wait for it to finish first.

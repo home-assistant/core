@@ -2,6 +2,7 @@
 
 from functools import partial
 import logging
+from typing import TYPE_CHECKING
 
 from bleak_smlight import SLZB_BLE_SERVER_PORT, connect_scanner
 from pysmlight import Api2, BleProxyClient, Info
@@ -9,6 +10,7 @@ from pysmlight import Api2, BleProxyClient, Info
 from homeassistant.components.bluetooth import (
     BluetoothScanningMode,
     async_register_scanner,
+    async_remote_scanner_enabled,
 )
 from homeassistant.const import CONF_HOST
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -91,6 +93,11 @@ async def async_setup_ble_scanner(
                 "SMLIGHT BLE proxy is enabled in Home Assistant options but disabled on the device. "
                 "Please reconfigure the integration options to align settings"
             )
+            return None
+
+        if TYPE_CHECKING:
+            assert entry.unique_id is not None
+        if not async_remote_scanner_enabled(hass, entry.unique_id, entry.entry_id):
             return None
 
         device_registry = dr.async_get(hass)

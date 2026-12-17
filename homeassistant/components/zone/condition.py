@@ -13,7 +13,6 @@ from homeassistant.components.person import (
     PersonEntityStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_GPS_ACCURACY,
     CONF_ENTITY_ID,
     CONF_FOR,
     CONF_OPTIONS,
@@ -28,7 +27,7 @@ from homeassistant.exceptions import ConditionErrorContainer, ConditionErrorMess
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.automation import (
     DomainSpec,
-    move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.condition import (
     ATTR_BEHAVIOR,
@@ -43,7 +42,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import async_is_improved_presence_detection_enabled, in_zone, zone_relation
 from .const import DOMAIN, ZoneRelation
-from .helpers import get_in_zones_attribute
+from .helpers import get_gps_accuracy_attribute, get_in_zones_attribute
 
 _OPTIONS_SCHEMA_DICT: dict[probatio.Marker, Any] = {
     probatio.Required(CONF_ENTITY_ID): cv.entity_ids,
@@ -112,7 +111,7 @@ def zone(
             "zone", f"entity {entity_id} has no 'longitude' attribute"
         )
 
-    radius = entity.attributes.get(ATTR_GPS_ACCURACY)
+    radius = entity.attributes.get(get_gps_accuracy_attribute(entity))
     # Legacy device trackers, which don't report in_zones, don't support
     # improved presence detection
     if (
@@ -138,10 +137,10 @@ class ZoneCondition(Condition):
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _OPTIONS_SCHEMA_DICT
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     @classmethod
     @override

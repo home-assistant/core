@@ -51,6 +51,13 @@ class MideaSensorEntityDescription(SensorEntityDescription):
 
 SENSOR_ENTITIES: list[MideaSensorEntityDescription] = [
     MideaSensorEntityDescription(
+        key="error_code",
+        translation_key="error_code",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        models=[DeviceType.A1, DeviceType.AC],
+    ),
+    MideaSensorEntityDescription(
         key="indoor_humidity",
         translation_key="indoor_humidity",
         device_class=SensorDeviceClass.HUMIDITY,

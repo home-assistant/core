@@ -12,7 +12,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant import core
 from homeassistant.components.bond.const import DOMAIN
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_HOST, STATE_UNAVAILABLE
-from homeassistant.setup import async_setup_component
 from homeassistant.util import utcnow
 
 
@@ -90,7 +89,7 @@ async def setup_platform(
         patch_bond_device_properties(return_value=props),
         patch_bond_device_state(return_value=state),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_entry.entry_id)
         await hass.async_block_till_done()
 
     return mock_entry

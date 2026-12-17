@@ -11,10 +11,11 @@ from homeassistant.components.lock import (
     LockEntity,
     LockEntityFeature,
     LockEntityStateAttribute,
+    LockServiceArgument,
     LockState,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_CODE, CONF_NAME, CONF_STATE, Platform
+from homeassistant.const import CONF_NAME, CONF_STATE, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError, TemplateError
 from homeassistant.helpers import config_validation as cv
@@ -245,7 +246,7 @@ class AbstractTemplateLock(AbstractTemplateEntity, LockEntity, RestoreEntity):
             self._set_state(LockState.LOCKED)
             self.async_write_ha_state()
 
-        tpl_vars = {ATTR_CODE: kwargs.get(ATTR_CODE) if kwargs else None}
+        tpl_vars = {"code": kwargs.get(LockServiceArgument.CODE) if kwargs else None}
 
         await self.async_run_script(
             self._action_scripts[CONF_LOCK],
@@ -264,7 +265,7 @@ class AbstractTemplateLock(AbstractTemplateEntity, LockEntity, RestoreEntity):
             self._set_state(LockState.UNLOCKED)
             self.async_write_ha_state()
 
-        tpl_vars = {ATTR_CODE: kwargs.get(ATTR_CODE) if kwargs else None}
+        tpl_vars = {"code": kwargs.get(LockServiceArgument.CODE) if kwargs else None}
 
         await self.async_run_script(
             self._action_scripts[CONF_UNLOCK],
@@ -283,7 +284,7 @@ class AbstractTemplateLock(AbstractTemplateEntity, LockEntity, RestoreEntity):
             self._set_state(LockState.OPEN)
             self.async_write_ha_state()
 
-        tpl_vars = {ATTR_CODE: kwargs.get(ATTR_CODE) if kwargs else None}
+        tpl_vars = {"code": kwargs.get(LockServiceArgument.CODE) if kwargs else None}
 
         await self.async_run_script(
             self._action_scripts[CONF_OPEN],
