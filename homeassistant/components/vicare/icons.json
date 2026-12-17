@@ -89,6 +89,9 @@
       }
     },
     "sensor": {
+      "boiler_operating_phase": {
+        "default": "mdi:fire"
+      },
       "burner_hours": {
         "default": "mdi:counter"
       },
@@ -163,6 +166,9 @@
       },
       "compressor_starts": {
         "default": "mdi:counter"
+      },
+      "device_status": {
+        "default": "mdi:information"
       },
       "ess_state_of_charge": {
         "default": "mdi:home-battery"

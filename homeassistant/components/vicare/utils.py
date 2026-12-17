@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from datetime import UTC, timedelta
 import logging
+import re
 from typing import Any
 
 from PyViCare.PyViCare import PyViCare
@@ -23,7 +24,7 @@ import requests
 from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import STORAGE_DIR
-from homeassistant.util import dt as dt_util
+from homeassistant.util import dt as dt_util, slugify
 
 from .const import DEFAULT_CACHE_DURATION, VICARE_TOKEN_FILENAME
 
@@ -230,6 +231,11 @@ def filter_state(state: str) -> str | None:
 def normalize_state(state: str) -> str:
     """Return the state with underscores instead of hyphens."""
     return state.replace("-", "_")
+
+
+def to_snake_case(state: str) -> str:
+    """Return a camelCase or free text state in snake_case."""
+    return slugify(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", state))
 
 
 def retry_after_from(error: PyViCareRateLimitError, floor: timedelta) -> float:

@@ -225,6 +225,23 @@
       },
       "timestamp": "2024-07-30T20:03:40.073Z",
       "uri": "https://api.viessmann.com/iot/v1/features/installations/#######/gateways/################/devices/0/features/heating.boiler.operating.phase"
+    },
+    {
+      "apiVersion": 1,
+      "commands": {},
+      "deviceId": "0",
+      "feature": "heating.device.status",
+      "gatewayId": "################",
+      "isEnabled": true,
+      "isReady": true,
+      "properties": {
+        "value": {
+          "type": "string",
+          "value": "buffer drawing"
+        }
+      },
+      "timestamp": "2024-07-30T20:03:40.073Z",
+      "uri": "https://api.viessmann.com/iot/v1/features/installations/#######/gateways/################/devices/0/features/heating.device.status"
     }
   ]
 }
