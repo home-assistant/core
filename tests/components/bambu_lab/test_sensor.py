@@ -60,10 +60,14 @@ def mock_two_extruders(mock_bambu_lab_client: MagicMock) -> MagicMock:
     """Return the client of a printer with two extruders, the right one printing."""
     mock_bambu_lab_client.state = replace(
         mock_bambu_lab_client.state,
-        extruders=(
-            Extruder(position=ExtruderPosition.RIGHT, temperature=220, active=True),
-            Extruder(position=ExtruderPosition.LEFT, temperature=38),
-        ),
+        extruders={
+            ExtruderPosition.LEFT: Extruder(
+                position=ExtruderPosition.LEFT, temperature=38
+            ),
+            ExtruderPosition.RIGHT: Extruder(
+                position=ExtruderPosition.RIGHT, temperature=220, active=True
+            ),
+        },
     )
     return mock_bambu_lab_client
 
@@ -93,10 +97,10 @@ async def test_switching_nozzle(
 
     mock_two_extruders.state = replace(
         mock_two_extruders.state,
-        extruders=tuple(
-            replace(extruder, active=False)
-            for extruder in mock_two_extruders.state.extruders
-        ),
+        extruders={
+            position: replace(extruder, active=False)
+            for position, extruder in mock_two_extruders.state.extruders.items()
+        },
     )
     push_update(mock_two_extruders)
     await hass.async_block_till_done()
@@ -110,7 +114,7 @@ async def test_no_extruders(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test a printer that reports no extruders has no nozzle temperature."""
-    mock_bambu_lab_client.state = replace(mock_bambu_lab_client.state, extruders=())
+    mock_bambu_lab_client.state = replace(mock_bambu_lab_client.state, extruders={})
 
     await setup_integration(hass, mock_config_entry)
 
@@ -291,8 +295,10 @@ async def test_ams_update(
     assert (state := hass.states.get(AMS_HUMIDITY)) is not None
     assert state.state == "17"
 
-    ams, ams_ht = mock_ams.state.ams
-    mock_ams.state = replace(mock_ams.state, ams=(replace(ams, humidity=21), ams_ht))
+    ams = mock_ams.state.ams
+    mock_ams.state = replace(
+        mock_ams.state, ams={**ams, 0: replace(ams[0], humidity=21)}
+    )
     push_update(mock_ams)
     await hass.async_block_till_done()
 
@@ -308,7 +314,7 @@ async def test_ams_removed(
     """Test the sensors of an AMS are unavailable once the printer no longer has it."""
     await setup_integration(hass, mock_config_entry)
 
-    mock_ams.state = replace(mock_ams.state, ams=mock_ams.state.ams[1:])
+    mock_ams.state = replace(mock_ams.state, ams={128: mock_ams.state.ams[128]})
     push_update(mock_ams)
     await hass.async_block_till_done()
 
