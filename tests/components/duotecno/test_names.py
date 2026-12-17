@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 from duotecno.unit import ControlUnit
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from .conftest import mock_unit, setup_units
@@ -21,4 +21,7 @@ async def test_line_breaks(
 
     state = hass.states.get("binary_sensor.ground_floor_breakfast_short")
     assert state is not None
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "Ground floor Breakfast short"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Ground floor Breakfast short"
+    )
