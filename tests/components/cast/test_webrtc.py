@@ -191,6 +191,31 @@ async def test_streaming(hass: HomeAssistant) -> None:
     assert on_update.call_count == 2
 
 
+async def test_pause_and_play(hass: HomeAssistant) -> None:
+    """Test the receiver is told to pause and to show the live picture again."""
+    on_update = MagicMock()
+    controller, send, session_id = await _start(hass, _camera(), on_update)
+    _receive(controller, session_id, type="playing")
+    await hass.async_block_till_done()
+    on_update.reset_mock()
+
+    await hass.async_add_executor_job(controller.set_paused, True)
+    await hass.async_block_till_done()
+    assert controller.is_paused
+    assert _sent(send)[-1] == {"type": "pause", "session_id": session_id}
+
+    await hass.async_add_executor_job(controller.set_paused, False)
+    await hass.async_block_till_done()
+    assert not controller.is_paused
+    assert _sent(send)[-1] == {"type": "play", "session_id": session_id}
+    assert on_update.call_count == 2
+
+    await hass.async_add_executor_job(controller.set_paused, True)
+    controller.channel_disconnected()
+    await hass.async_block_till_done()
+    assert not controller.is_paused
+
+
 async def test_playing_after_close(hass: HomeAssistant) -> None:
     """Test a first frame that arrives after the stream ended is ignored."""
     on_update = MagicMock()

@@ -16,6 +16,8 @@ Home Assistant sends:
 * `answer`: `answer`, the SDP of the camera's answer.
 * `candidate`: `candidate`, an ICE candidate of the camera.
 * `error`: `code` and `message`, the camera could not start the stream.
+* `pause`: the receiver stops showing the picture. The stream keeps flowing.
+* `play`: the receiver shows the live picture again.
 
 The receiver sends:
 
@@ -74,6 +76,7 @@ class CastWebRTCController(BaseController):
         self._camera = camera
         self._on_update = on_update
         self._playing = False
+        self._paused = False
         self._session_id = secure_ulid_now()
         self._started = False
         self._closed = False
@@ -88,6 +91,19 @@ class CastWebRTCController(BaseController):
     def is_streaming(self) -> bool:
         """Return if the receiver is showing the camera."""
         return self._playing and not self._closed
+
+    @property
+    def is_paused(self) -> bool:
+        """Return if the receiver is paused on a camera."""
+        return self._paused and self.is_streaming
+
+    def set_paused(self, paused: bool) -> None:
+        """Pause or resume the picture on the receiver (executor)."""
+        self._send(
+            {"type": "pause" if paused else "play", "session_id": self._session_id}
+        )
+        self._paused = paused
+        self._hass.loop.call_soon_threadsafe(self._on_update)
 
     def start(self) -> None:
         """Start the stream, launching the receiver first if needed (executor)."""

@@ -620,6 +620,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
     @override
     def media_play(self) -> None:
         """Send play command."""
+        if controller := self._streaming_controller:
+            controller.set_paused(False)
+            return
         media_controller = self._media_controller()
         media_controller.play()
 
@@ -627,6 +630,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
     @override
     def media_pause(self) -> None:
         """Send pause command."""
+        if controller := self._streaming_controller:
+            controller.set_paused(True)
+            return
         media_controller = self._media_controller()
         media_controller.pause()
 
@@ -634,7 +640,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
     @override
     def media_stop(self) -> None:
         """Send stop command."""
-        if self._webrtc_streaming:
+        if self._streaming_controller:
             self._quit_app()
             return
         media_controller = self._media_controller()
@@ -910,9 +916,16 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             # The display interface for the device has been turned off or switched away
             return MediaPlayerState.OFF
 
-        if self.app_id == CAST_APP_ID_HOMEASSISTANT_LOVELACE or self._webrtc_streaming:
+        if self.app_id == CAST_APP_ID_HOMEASSISTANT_LOVELACE:
             # The lovelace app loops media to prevent timing out, don't show that
             return MediaPlayerState.PLAYING
+
+        if controller := self._streaming_controller:
+            return (
+                MediaPlayerState.PAUSED
+                if controller.is_paused
+                else MediaPlayerState.PLAYING
+            )
 
         if (media_status := self._media_status()[0]) is not None:
             if media_status.player_state == MEDIA_PLAYER_STATE_PLAYING:
@@ -1101,8 +1114,12 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
             if media_status.supports_seek:
                 support |= MediaPlayerEntityFeature.SEEK
 
-        if self._webrtc_streaming:
-            support |= MediaPlayerEntityFeature.STOP
+        if self._streaming_controller:
+            support |= (
+                MediaPlayerEntityFeature.PAUSE
+                | MediaPlayerEntityFeature.PLAY
+                | MediaPlayerEntityFeature.STOP
+            )
 
         if "media_source" in self.hass.config.components:
             support |= MediaPlayerEntityFeature.BROWSE_MEDIA
@@ -1137,15 +1154,17 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         return self._media_status()[1]
 
     @property
-    def _webrtc_streaming(self) -> bool:
-        """Return if the Home Assistant receiver is showing a camera."""
+    def _streaming_controller(self) -> CastWebRTCController | None:
+        """Return the controller while the Home Assistant receiver shows a camera."""
         controller = self._webrtc_controller
-        return controller is not None and controller.is_streaming
+        return (
+            controller if controller is not None and controller.is_streaming else None
+        )
 
     @property
     def _streaming_camera(self) -> _CameraMedia | None:
         """Return what to show while a camera streams over WebRTC."""
-        return self._camera_media if self._webrtc_streaming else None
+        return self._camera_media if self._streaming_controller else None
 
     async def async_show_camera(
         self,

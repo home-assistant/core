@@ -2600,6 +2600,7 @@ def _webrtc_controller(
     controller = MagicMock()
     controller.is_streaming = streaming
     controller.device_failed = device_failed
+    controller.is_paused = False
     controller.async_wait_playing = AsyncMock(side_effect=wait_error)
     return controller
 
@@ -2902,10 +2903,38 @@ async def test_show_camera_streaming_state(hass: HomeAssistant) -> None:
     on_update()
     state = hass.states.get(entity_id)
     assert state.state == "playing"
-    assert state.attributes["supported_features"] & MediaPlayerEntityFeature.STOP
+    features = state.attributes["supported_features"]
+    assert (
+        features
+        & (
+            MediaPlayerEntityFeature.PAUSE
+            | MediaPlayerEntityFeature.PLAY
+            | MediaPlayerEntityFeature.STOP
+        )
+    ) == (
+        MediaPlayerEntityFeature.PAUSE
+        | MediaPlayerEntityFeature.PLAY
+        | MediaPlayerEntityFeature.STOP
+    )
     assert state.attributes["media_title"] == "Front door"
     assert state.attributes["media_content_id"] == f"media-source://camera/{FRONT_DOOR}"
     assert state.attributes["media_content_type"] == "video"
+
+    for service, paused in (
+        (MediaPlayerService.MEDIA_PAUSE, True),
+        (MediaPlayerService.MEDIA_PLAY, False),
+    ):
+        await hass.services.async_call(
+            media_player.DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+        controller.set_paused.assert_called_with(paused)
+        controller.is_paused = paused
+        on_update()
+        assert hass.states.get(entity_id).state == ("paused" if paused else "playing")
+    chromecast.media_controller.pause.assert_not_called()
 
     await hass.services.async_call(
         media_player.DOMAIN,
