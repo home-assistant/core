@@ -166,7 +166,6 @@ class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="evse_circuit_capacity_unknown",
-                translation_placeholders={"name": str(self.name)},
             )
         await self.send_device_command(
             clusters.EnergyEvse.Commands.EnableCharging(
@@ -599,7 +598,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterNumericSwitch,
         required_attributes=(
-            custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEnabled,
+            custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
         ),
         vendor_id=(4447,),
     ),

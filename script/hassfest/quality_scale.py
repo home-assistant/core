@@ -2066,6 +2066,12 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
     if not integration.core:
         return
 
+    if integration.config_flow and integration.quality_scale == "legacy":
+        integration.add_error(
+            "quality_scale",
+            "Integrations with a config flow cannot have a legacy quality scale.",
+        )
+
     declared_quality_scale = QUALITY_SCALE_TIERS.get(integration.quality_scale)
 
     iqs_file = integration.path / "quality_scale.yaml"
