@@ -13,6 +13,7 @@ from aiobambulab import (
     ExtruderPosition,
     NozzleModel,
     PrinterState,
+    PrintStage,
     PrintState,
     RackSlotState,
     ToolType,
@@ -73,6 +74,13 @@ SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[state.value for state in PrintState],
         value_fn=lambda state: state.print_state,
+    ),
+    BambuLabSensorEntityDescription(
+        key="current_stage",
+        translation_key="current_stage",
+        device_class=SensorDeviceClass.ENUM,
+        options=[stage.value for stage in PrintStage],
+        value_fn=lambda state: state.stage,
     ),
     BambuLabSensorEntityDescription(
         key="job_name",
