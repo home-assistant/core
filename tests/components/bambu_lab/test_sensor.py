@@ -14,6 +14,7 @@ from aiobambulab import (
     FilamentSource,
     Nozzle,
     PrinterFeature,
+    PrintStage,
     PrintState,
     RackSlot,
     RackSlotState,
@@ -27,10 +28,12 @@ from homeassistant.components.bambu_lab.const import DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
 
 from . import push_update, setup_integration
 
 PRINT_STATUS = "sensor.x1_carbon_print_status"
+CURRENT_STAGE = "sensor.x1_carbon_current_stage"
 PRINT_FINISH = "sensor.x1_carbon_print_finish"
 LOADED_FILAMENT = "sensor.x1_carbon_loaded_filament"
 LOADED_FILAMENT_TYPE = "sensor.x1_carbon_loaded_filament_type"
@@ -164,13 +167,39 @@ async def test_update(
     mock_bambu_lab_client.state = replace(
         mock_bambu_lab_client.state,
         print_state=PrintState.PAUSED,
+        stage=PrintStage.PAUSED_FILAMENT_RUNOUT,
         progress=43,
     )
     push_update(mock_bambu_lab_client)
     await hass.async_block_till_done()
 
     assert hass.states.get(PRINT_STATUS).state == "paused"
+    assert hass.states.get(CURRENT_STAGE).state == "paused_filament_runout"
     assert hass.states.get("sensor.x1_carbon_print_progress").state == "43"
+
+
+async def test_current_stage_unknown(
+    hass: HomeAssistant,
+    mock_bambu_lab_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the stage is unknown when the printer reports one that is not known."""
+    mock_bambu_lab_client.state = replace(mock_bambu_lab_client.state, stage=None)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(CURRENT_STAGE).state == STATE_UNKNOWN
+
+
+async def test_current_stage_translations(hass: HomeAssistant) -> None:
+    """Test every stage of the library has a name."""
+    translations = await async_get_translations(hass, "en", "entity", [DOMAIN])
+
+    assert {
+        key.rsplit(".", 1)[1]
+        for key in translations
+        if key.startswith(f"component.{DOMAIN}.entity.sensor.current_stage.state.")
+    } == set(PrintStage)
 
 
 async def test_print_finish(
