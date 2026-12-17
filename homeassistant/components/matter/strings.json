@@ -894,6 +894,9 @@
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
     },
+    "lock_failed_door_open": {
+      "message": "Unable to lock the door because it is open. Close the door completely and try again."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
     }
