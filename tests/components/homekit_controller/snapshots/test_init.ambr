@@ -16654,7 +16654,7 @@
           }),
           'state': dict({
             'attributes': dict({
-              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255.0,
+              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255,
               <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.COLOR_TEMP: 'color_temp'>,
               <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: 2732,
               <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Hue ambiance spot',
@@ -16803,7 +16803,7 @@
           }),
           'state': dict({
             'attributes': dict({
-              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255.0,
+              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255,
               <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.COLOR_TEMP: 'color_temp'>,
               <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: 2732,
               <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Hue ambiance spot',
@@ -19949,7 +19949,7 @@
           }),
           'state': dict({
             'attributes': dict({
-              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 170.85,
+              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 171,
               <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.BRIGHTNESS: 'brightness'>,
               <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'MSS565-28da Dimmer Switch',
               <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
@@ -21008,7 +21008,7 @@
           }),
           'state': dict({
             'attributes': dict({
-              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255.0,
+              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255,
               <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.HS: 'hs'>,
               <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: None,
               <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Nanoleaf Strip 3B32 Nanoleaf Light Strip',
@@ -24432,7 +24432,7 @@
           }),
           'state': dict({
             'attributes': dict({
-              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 76.5,
+              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 76,
               <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.BRIGHTNESS: 'brightness'>,
               <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SIMPLEconnect Fan-06F674 Hunter Light',
               <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
@@ -26117,7 +26117,7 @@
           }),
           'state': dict({
             'attributes': dict({
-              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 127.5,
+              <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 128,
               <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.HS: 'hs'>,
               <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: None,
               <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'VOCOlinc-Flowerbud-0d324b Mood Light',
