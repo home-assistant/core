@@ -11,6 +11,12 @@ from pytest_unordered import unordered
 
 from homeassistant import config_entries
 from homeassistant.components.template import DOMAIN, async_setup_entry
+from homeassistant.components.template.config_flow import (
+    OPTIONS_FLOW,
+    _section_fields,
+    config_schema,
+    options_schema,
+)
 from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
 )
@@ -1342,6 +1348,27 @@ async def test_options_remove_device_class(
         **extra_options,
     }
     assert "device_class" not in config_entry.options
+
+
+@pytest.mark.parametrize(
+    "template_type", [step for step in OPTIONS_FLOW if step != "init"]
+)
+def test_config_and_options_sections_match(template_type: str) -> None:
+    """Test the config and options flows have the same section fields.
+
+    Both flows flatten their input with the sections of the options schema.
+    """
+
+    def _fields(schema: probatio.Schema) -> dict[str, list[tuple[type, str]]]:
+        # Markers compare equal by key only, the marker type matters too
+        return {
+            section_key: [(type(field), field.schema) for field in fields]
+            for section_key, fields in _section_fields(schema).items()
+        }
+
+    assert _fields(config_schema(template_type)) == _fields(
+        options_schema(template_type)
+    )
 
 
 async def test_options_section_fields(hass: HomeAssistant) -> None:
