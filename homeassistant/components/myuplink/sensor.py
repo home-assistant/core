@@ -29,7 +29,7 @@ from homeassistant.helpers.typing import StateType
 
 from .const import DOMAIN, F_SERIES
 from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
-from .entity import MyUplinkEntity
+from .entity import MyUplinkEntity, async_add_device_entities
 from .helpers import (
     find_matching_platform,
     skip_entity,
@@ -235,65 +235,72 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up myUplink sensor."""
-
-    entities: list[SensorEntity] = []
     coordinator = config_entry.runtime_data
     entity_registry = er.async_get(hass)
 
-    # Setup device point sensors
-    for device_id, point_data in coordinator.data.points.items():
-        for point_id, device_point in point_data.items():
-            if skip_entity(device_point.category, device_point):
+    def _point_sensors(
+        device_id: str, point_id: str, device_point: DevicePoint
+    ) -> list[SensorEntity]:
+        description = get_description(device_point)
+        entity_class = MyUplinkDevicePointSensor
+        # Ignore sensors without a description that provide non-numeric values
+        if description is None and not isinstance(device_point.value, (int, float)):
+            return []
+        entities: list[SensorEntity] = []
+        if (
+            description is not None
+            and description.device_class == SensorDeviceClass.ENUM
+        ):
+            entities.append(
+                MyUplinkEnumRawSensor(
+                    coordinator=coordinator,
+                    device_id=device_id,
+                    device_point=device_point,
+                    entity_description=description,
+                    unique_id_suffix=f"{point_id}-raw",
+                )
+            )
+            entity_class = MyUplinkEnumSensor
+        entities.append(
+            entity_class(
+                coordinator=coordinator,
+                device_id=device_id,
+                device_point=device_point,
+                entity_description=description,
+                unique_id_suffix=point_id,
+            )
+        )
+        return entities
+
+    def _entities_for_devices(device_ids: set[str]) -> list[SensorEntity]:
+        entities: list[SensorEntity] = []
+        # Setup device point sensors
+        for device_id, point_data in coordinator.data.points.items():
+            if device_id not in device_ids:
                 continue
-            if find_matching_platform(device_point) == Platform.SENSOR:
-                description = get_description(device_point)
-                entity_class = MyUplinkDevicePointSensor
-                # Ignore sensors without a description that provide non-numeric values
-                if description is None and not isinstance(
-                    device_point.value, (int, float)
-                ):
+            for point_id, device_point in point_data.items():
+                if skip_entity(device_point.category, device_point):
                     continue
-                if (
-                    description is not None
-                    and description.device_class == SensorDeviceClass.ENUM
+                if find_matching_platform(device_point) == Platform.SENSOR:
+                    entities.extend(_point_sensors(device_id, point_id, device_point))
+                elif was_sensor_before_zero_limits(
+                    device_point, get_number_description(device_point)
+                ) and entity_registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{device_id}-{point_id}"
                 ):
+                    # Keep the old sensor for installs that have it, see the repair issue
                     entities.append(
-                        MyUplinkEnumRawSensor(
+                        MyUplinkDevicePointSensor(
                             coordinator=coordinator,
                             device_id=device_id,
                             device_point=device_point,
-                            entity_description=description,
-                            unique_id_suffix=f"{point_id}-raw",
+                            entity_description=None,
+                            unique_id_suffix=point_id,
                         )
                     )
-                    entity_class = MyUplinkEnumSensor
+        return entities
 
-                entities.append(
-                    entity_class(
-                        coordinator=coordinator,
-                        device_id=device_id,
-                        device_point=device_point,
-                        entity_description=description,
-                        unique_id_suffix=point_id,
-                    )
-                )
-            elif was_sensor_before_zero_limits(
-                device_point, get_number_description(device_point)
-            ) and entity_registry.async_get_entity_id(
-                Platform.SENSOR, DOMAIN, f"{device_id}-{point_id}"
-            ):
-                # Keep the old sensor for installs that have it, see the repair issue
-                entities.append(
-                    MyUplinkDevicePointSensor(
-                        coordinator=coordinator,
-                        device_id=device_id,
-                        device_point=device_point,
-                        entity_description=None,
-                        unique_id_suffix=point_id,
-                    )
-                )
-
-    async_add_entities(entities)
+    async_add_device_entities(config_entry, async_add_entities, _entities_for_devices)
 
 
 class MyUplinkDevicePointSensor(MyUplinkEntity, SensorEntity):
