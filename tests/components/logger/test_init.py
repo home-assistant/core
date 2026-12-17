@@ -168,6 +168,32 @@ async def test_log_filtering_include_children(
     assert "filterme mapping child" in caplog.text
 
 
+@pytest.mark.parametrize("root_key", ["", "root"])
+async def test_log_filtering_root_include_children(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, root_key: str
+) -> None:
+    """Test a root filter with include_children filters all loggers."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                "filters": {
+                    root_key: {"patterns": ["rootfilterme"], "include_children": True},
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    logging.getLogger("test.root_filter.child").error("rootfilterme child")
+    logging.getLogger("test.root_filter.child").error("rootkeep child")
+    logging.getLogger().error("rootfilterme root")
+
+    assert "rootfilterme" not in caplog.text
+    assert "rootkeep child" in caplog.text
+
+
 @pytest.mark.parametrize(
     "filters",
     [

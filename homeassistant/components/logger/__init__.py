@@ -93,6 +93,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     logger_config = config.get(DOMAIN, {})
     log_filter_config: dict[str, dict[str, Any]] = logger_config.get(LOGGER_FILTERS, {})
 
+    # Create all filters before the logger class is installed, so loggers on
+    # other threads never see child_filters change while they read it
     log_filters = {
         key: _create_log_filter(value[LOGGER_FILTER_PATTERNS])
         for key, value in log_filter_config.items()
@@ -116,11 +118,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     await settings.async_load()
 
+    # Set default log severity
     _async_check_renamed_loggers(hass, logger_config)
 
     if LOGGER_DEFAULT in logger_config:
         set_default_log_level(hass, logger_config[LOGGER_DEFAULT])
 
+    # Combine log levels configured in configuration.yaml
+    # with log levels set by frontend
     combined_logs = await settings.async_get_levels(hass)
     set_log_levels(hass, combined_logs)
 
@@ -175,13 +180,9 @@ def _create_log_filter(patterns: list[re.Pattern]) -> LogFilter:
     return filter_func
 
 
-def _add_log_filter(logger: logging.Logger, patterns: list[re.Pattern]) -> None:
-    """Add a Filter to the logger based on a regexp of the filter_str."""
-    logger.addFilter(_create_log_filter(patterns))
-
-
 def _is_child_logger(name: str, parent: str) -> bool:
     """Return True if name is a descendant of the parent logger."""
+    # Every logger is a descendant of the root logger ("" and "root")
     return parent in ("", logging.root.name) or name.startswith(f"{parent}.")
 
 
