@@ -150,15 +150,13 @@ def find_duplicate_strings(
             for kind in ("data", "data_description"):
                 for field, field_value in step.get(kind, {}).items():
                     if value := _literal(field_value):
-                        copies.setdefault((kind, field, value), []).append(
+                        copies.setdefault((kind, value), []).append(
                             (flow, "step", step_id, kind, field)
                         )
         for kind in ("abort", "error"):
             for key, message in flow_strings.get(kind, {}).items():
                 if value := _literal(message):
-                    copies.setdefault(("message", key, value), []).append(
-                        (flow, kind, key)
-                    )
+                    copies.setdefault(("message", value), []).append((flow, kind, key))
 
     for paths in copies.values():
         source, *duplicates = sorted(

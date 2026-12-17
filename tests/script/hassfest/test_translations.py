@@ -830,8 +830,33 @@ def test_homeassistant_schema_invalid_integration_connectivity(
                     "abort": {"connection_failed": "Failed"},
                 }
             },
-            [],
+            [
+                "config.step.reauth_confirm.data_description.token duplicates "
+                "config.step.user.data_description.api_key; use "
+                "[%key:component::test_integration::config::step::user"
+                "::data_description::api_key%]",
+                "config.error.cannot_connect duplicates "
+                "config.abort.connection_failed; use "
+                "[%key:component::test_integration::config::abort"
+                "::connection_failed%]",
+            ],
             id="different_key",
+        ),
+        pytest.param(
+            {
+                "config": {
+                    "step": {
+                        "user": {
+                            "description": "Host",
+                            "data": {"host": "Host"},
+                            "data_description": {"host": "Host"},
+                        }
+                    },
+                    "error": {"host": "Host"},
+                }
+            },
+            [],
+            id="different_kind",
         ),
         pytest.param(
             {
