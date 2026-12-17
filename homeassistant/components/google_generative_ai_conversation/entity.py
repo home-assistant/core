@@ -822,6 +822,15 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
             if not chat_log.unresponded_tool_results:
                 break
 
+            if not chat_request:
+                # The model replied to the tool results without any content.
+                # A chat only sends the new parts of a turn, so there is
+                # nothing to send: end the turn with a silent response.
+                chat_log.async_add_assistant_content_without_tools(
+                    conversation.AssistantContent(agent_id=self.entity_id, content="")
+                )
+                break
+
     def create_generate_content_config(
         self, default_max_tokens: int | None = None
     ) -> GenerateContentConfig:

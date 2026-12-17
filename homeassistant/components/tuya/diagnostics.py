@@ -2,8 +2,8 @@
 
 from typing import Any
 
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.helpers.diagnostics import customer_device_as_dict
-from tuya_sharing import CustomerDevice
 
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.core import HomeAssistant, callback
@@ -73,7 +73,7 @@ def _async_get_diagnostics(
 
 @callback
 def _async_device_as_dict(
-    hass: HomeAssistant, entry: TuyaConfigEntry, device: CustomerDevice
+    hass: HomeAssistant, entry: TuyaConfigEntry, device: TuyaDevice
 ) -> dict[str, Any]:
     """Represent a Tuya device as a dictionary."""
 
