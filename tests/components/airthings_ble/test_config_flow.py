@@ -158,6 +158,47 @@ async def test_bluetooth_discovery_airthings_ble_update_failed(
         pytest.param(SOURCE_USER, None, id="manual"),
     ],
 )
+@pytest.mark.parametrize(
+    ("exc", "error_name"),
+    [
+        (ValueError("private payload"), "ValueError"),
+        (struct.error("private payload"), "struct.error"),
+    ],
+)
+async def test_invalid_device_data_logging(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    source: str,
+    data: BluetoothServiceInfoBleak | None,
+    exc: Exception,
+    error_name: str,
+) -> None:
+    """Log the decoding error once without exposing the device payload."""
+    with (
+        patch(
+            "homeassistant.components.airthings_ble.config_flow.async_discovered_service_info",
+            return_value=[WAVE_SERVICE_INFO],
+        ),
+        patch_async_ble_device_from_address(WAVE_SERVICE_INFO),
+        patch_airthings_ble(side_effect=exc),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": source}, data=data
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unknown"
+    assert caplog.messages.count(f"Invalid Airthings data ({error_name})") == 1
+    assert "private payload" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("source", "data"),
+    [
+        pytest.param(SOURCE_BLUETOOTH, WAVE_SERVICE_INFO, id="discovery"),
+        pytest.param(SOURCE_USER, None, id="manual"),
+    ],
+)
 async def test_unexpected_device_error(
     hass: HomeAssistant, source: str, data: BluetoothServiceInfoBleak | None
 ) -> None:

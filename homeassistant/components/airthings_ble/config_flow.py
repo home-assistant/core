@@ -87,6 +87,12 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
         except UnsupportedDeviceError:
             _LOGGER.debug("Skipping unsupported device: %s", discovery_info.name)
             raise
+        except (ValueError, struct.error) as err:
+            _LOGGER.error(
+                "Invalid Airthings data (%s)",
+                "struct.error" if isinstance(err, struct.error) else type(err).__name__,
+            )
+            raise
         return device
 
     @override
@@ -106,8 +112,7 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         except UnsupportedDeviceError:
             return self.async_abort(reason="unsupported_device")
-        except (ValueError, struct.error) as err:
-            _LOGGER.error("Invalid Airthings data (%s)", type(err).__name__)
+        except ValueError, struct.error:
             return self.async_abort(reason="unknown")
 
         name = get_name(device)
@@ -195,8 +200,7 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
                     discovery_info.address,
                 )
                 continue
-            except (ValueError, struct.error) as err:
-                _LOGGER.error("Invalid Airthings data (%s)", type(err).__name__)
+            except ValueError, struct.error:
                 return self.async_abort(reason="unknown")
             name = get_name(device)
             _LOGGER.debug("Discovered Airthings device: %s (%s)", name, address)
