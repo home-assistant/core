@@ -14,6 +14,7 @@ from homeassistant.components.climate import (
 from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
@@ -39,7 +40,7 @@ async def async_setup_entry(
     )
 
 
-class DuotecnoClimate(DuotecnoEntity, ClimateEntity):
+class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
     """Representation of a Duotecno climate entity."""
 
     _unit: SensUnit
@@ -59,6 +60,23 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity):
     _can_cool = False
     # Mode shown while switched on but idle: the last active one.
     _last_active_mode = HVACMode.HEAT
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore what an idle thermostat can't tell after a restart."""
+        if (extra_data := await self.async_get_last_extra_data()) is not None:
+            data = extra_data.as_dict()
+            self._can_cool = data["can_cool"]
+            self._last_active_mode = HVACMode(data["last_active_mode"])
+        await super().async_added_to_hass()
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Return whether the thermostat cools and its last active mode."""
+        return RestoredExtraData(
+            {"can_cool": self._can_cool, "last_active_mode": self._last_active_mode}
+        )
 
     @property
     @override
