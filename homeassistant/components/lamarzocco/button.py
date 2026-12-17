@@ -18,27 +18,22 @@ from .coordinator import (
     LaMarzoccoConfigEntry,
     LaMarzoccoUpdateCoordinator,
 )
-from .entity import LaMarzoccoBaseEntity, LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .entity import LaMarzoccoEntity, LaMarzoccoEntityDescription
 
 PARALLEL_UPDATES = 1
 BACKFLUSH_ENABLED_DURATION = 15
 
 
 @dataclass(frozen=True, kw_only=True)
-class LaMarzoccoButtonEntityDescription(
+class LaMarzoccoButtonEntityDescription[
+    _CoordinatorT: LaMarzoccoUpdateCoordinator = LaMarzoccoUpdateCoordinator
+](
     LaMarzoccoEntityDescription,
     ButtonEntityDescription,
 ):
     """Description of a La Marzocco button."""
 
-    press_fn: Callable[[LaMarzoccoUpdateCoordinator], Coroutine[Any, Any, None]]
-
-
-@dataclass(frozen=True, kw_only=True)
-class LaMarzoccoBluetoothButtonEntityDescription(ButtonEntityDescription):
-    """Description of a La Marzocco Bluetooth connection button."""
-
-    press_fn: Callable[[LaMarzoccoBluetoothUpdateCoordinator], None]
+    press_fn: Callable[[_CoordinatorT], Coroutine[Any, Any, None]]
 
 
 async def async_backflush_and_update(coordinator: LaMarzoccoUpdateCoordinator) -> None:
@@ -52,6 +47,20 @@ async def async_backflush_and_update(coordinator: LaMarzoccoUpdateCoordinator) -
     await coordinator.async_request_refresh()
 
 
+async def async_connect_bluetooth(
+    coordinator: LaMarzoccoBluetoothUpdateCoordinator,
+) -> None:
+    """Keep the Bluetooth shot timer connected until disconnected."""
+    coordinator.async_keep_shot_timer_connected()
+
+
+async def async_disconnect_bluetooth(
+    coordinator: LaMarzoccoBluetoothUpdateCoordinator,
+) -> None:
+    """Disconnect the Bluetooth shot timer until the machine is turned on."""
+    coordinator.async_release_shot_timer()
+
+
 ENTITIES: tuple[LaMarzoccoButtonEntityDescription, ...] = (
     LaMarzoccoButtonEntityDescription(
         key="start_backflush",
@@ -60,16 +69,18 @@ ENTITIES: tuple[LaMarzoccoButtonEntityDescription, ...] = (
     ),
 )
 
-BLUETOOTH_ENTITIES: tuple[LaMarzoccoBluetoothButtonEntityDescription, ...] = (
-    LaMarzoccoBluetoothButtonEntityDescription(
+BLUETOOTH_ENTITIES: tuple[
+    LaMarzoccoButtonEntityDescription[LaMarzoccoBluetoothUpdateCoordinator], ...
+] = (
+    LaMarzoccoButtonEntityDescription(
         key="connect_bluetooth",
         translation_key="connect_bluetooth",
-        press_fn=lambda coordinator: coordinator.async_keep_shot_timer_connected(),
+        press_fn=async_connect_bluetooth,
     ),
-    LaMarzoccoBluetoothButtonEntityDescription(
+    LaMarzoccoButtonEntityDescription(
         key="disconnect_bluetooth",
         translation_key="disconnect_bluetooth",
-        press_fn=lambda coordinator: coordinator.async_release_shot_timer(),
+        press_fn=async_disconnect_bluetooth,
     ),
 )
 
@@ -95,10 +106,13 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class LaMarzoccoButtonEntity(LaMarzoccoEntity, ButtonEntity):
+class LaMarzoccoButtonEntity[
+    _CoordinatorT: LaMarzoccoUpdateCoordinator = LaMarzoccoUpdateCoordinator
+](LaMarzoccoEntity, ButtonEntity):
     """La Marzocco Button Entity."""
 
-    entity_description: LaMarzoccoButtonEntityDescription
+    coordinator: _CoordinatorT
+    entity_description: LaMarzoccoButtonEntityDescription[_CoordinatorT]
 
     @override
     async def async_press(self) -> None:
@@ -115,28 +129,13 @@ class LaMarzoccoButtonEntity(LaMarzoccoEntity, ButtonEntity):
             ) from exc
 
 
-class LaMarzoccoBluetoothButtonEntity(LaMarzoccoBaseEntity, ButtonEntity):
+class LaMarzoccoBluetoothButtonEntity(
+    LaMarzoccoButtonEntity[LaMarzoccoBluetoothUpdateCoordinator]
+):
     """Button connecting or disconnecting the Bluetooth shot timer."""
-
-    coordinator: LaMarzoccoBluetoothUpdateCoordinator
-    entity_description: LaMarzoccoBluetoothButtonEntityDescription
-
-    def __init__(
-        self,
-        coordinator: LaMarzoccoBluetoothUpdateCoordinator,
-        entity_description: LaMarzoccoBluetoothButtonEntityDescription,
-    ) -> None:
-        """Initialize the button."""
-        super().__init__(coordinator, entity_description.key)
-        self.entity_description = entity_description
 
     @property
     @override
     def available(self) -> bool:
         """Return True if the machine supports the Bluetooth shot timer."""
         return self.coordinator.shot_timer_supported
-
-    @override
-    async def async_press(self) -> None:
-        """Press button."""
-        self.entity_description.press_fn(self.coordinator)
