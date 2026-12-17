@@ -10,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.components.freebox import SCAN_INTERVAL
 from homeassistant.components.freebox.const import DOMAIN
+from homeassistant.components.freebox.router import STALE_HOST_DELAY
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import Entity
@@ -301,9 +302,20 @@ def _add_stale_devices(
     return stale.id, other.id, listed.id, home_node.id
 
 
+async def _wait_stale_host_delay(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Let the next update run once the missing hosts are stale."""
+    freezer.tick(STALE_HOST_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
 @pytest.mark.usefixtures("router")
-async def test_stale_devices_removed_on_setup(
-    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+async def test_stale_devices_removed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test the devices of hosts the Freebox no longer lists are removed."""
     entry = add_mock_entry(hass)
@@ -312,6 +324,11 @@ async def test_stale_devices_removed_on_setup(
     )
 
     await setup_platform(hass, DEVICE_TRACKER_DOMAIN, entry)
+
+    # A host missing for a short while may still be reconnecting
+    assert device_registry.async_get(stale_id) is not None
+
+    await _wait_stale_host_delay(hass, freezer)
 
     assert device_registry.async_get(stale_id) is None
     assert device_registry.async_get(other_id) is not None
@@ -331,6 +348,7 @@ async def test_stale_devices_removed_on_setup(
 )
 async def test_stale_devices_kept_without_hosts(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     router: Mock,
     device_registry: dr.DeviceRegistry,
     hosts: list | None,
@@ -342,6 +360,7 @@ async def test_stale_devices_kept_without_hosts(
     stale_id, *_ = _add_stale_devices(hass, device_registry, entry)
 
     await setup_platform(hass, DEVICE_TRACKER_DOMAIN, entry)
+    await _wait_stale_host_delay(hass, freezer)
 
     assert device_registry.async_get(stale_id) is not None
 
@@ -355,6 +374,7 @@ async def test_stale_devices_kept_without_hosts(
 )
 async def test_stale_devices_with_empty_interface(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     router: Mock,
     device_registry: dr.DeviceRegistry,
     guest_host_count: int,
@@ -372,19 +392,55 @@ async def test_stale_devices_with_empty_interface(
     stale_id, *_ = _add_stale_devices(hass, device_registry, entry)
 
     await setup_platform(hass, DEVICE_TRACKER_DOMAIN, entry)
+    await _wait_stale_host_delay(hass, freezer)
 
     assert (device_registry.async_get(stale_id) is None) is stale_removed
 
 
+async def test_stale_host_seen_in_partial_list(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    router: Mock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a host seen again in a partial host list is no longer missing."""
+    entry = add_mock_entry(hass)
+    stale_id, *_ = _add_stale_devices(hass, device_registry, entry)
+    await setup_platform(hass, DEVICE_TRACKER_DOMAIN, entry)
+    seen = {"l2ident": {"id": STALE_MAC.upper()}, "primary_name": "Seen"}
+
+    # Back in a partial list: the guest network counts hosts it does not list
+    router().lan.get_interfaces.return_value = [
+        {"name": "pub", "host_count": 4},
+        {"name": "wifiguest", "host_count": 1},
+    ]
+    router().lan.get_hosts_list.side_effect = lambda interface: (
+        [*DATA_LAN_GET_HOSTS_LIST, seen] if interface == "pub" else None
+    )
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # Missing again from a complete list, an hour after it first went missing
+    router().lan.get_interfaces.return_value = [{"name": "pub", "host_count": 4}]
+    router().lan.get_hosts_list.side_effect = lambda interface: DATA_LAN_GET_HOSTS_LIST
+    await _wait_stale_host_delay(hass, freezer)
+
+    assert device_registry.async_get(stale_id) is not None
+
+
 @pytest.mark.usefixtures("router_bridge_mode")
 async def test_stale_devices_kept_in_bridge_mode(
-    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test no device is removed when the Freebox has no host list."""
     entry = add_mock_entry(hass)
     stale_id, *_ = _add_stale_devices(hass, device_registry, entry)
 
     await setup_platform(hass, DEVICE_TRACKER_DOMAIN, entry)
+    await _wait_stale_host_delay(hass, freezer)
 
     assert device_registry.async_get(stale_id) is not None
 
@@ -437,6 +493,12 @@ async def test_forgotten_host_removed_and_added_again(
         freezer.tick(SCAN_INTERVAL)
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
+
+        # Missing for a short while, as after a Freebox reboot
+        assert device_registry.async_get(device.id) is not None
+        assert hass.states.get(tracker.entity_id) is not None
+
+        await _wait_stale_host_delay(hass, freezer)
 
         assert device_registry.async_get(device.id) is None
         # The other integration keeps its own device for the host
