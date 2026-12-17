@@ -1561,6 +1561,52 @@ async def test_yaml_accessory_pairs_what_it_paired_before(
     assert overview["accessories"][0]["entry_id"] == entry.entry_id
 
 
+async def test_yaml_accessory_pinned_before_the_bridges_share(
+    hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a YAML accessory picking by domain keeps its entity off the bridges.
+
+    Otherwise a bridge Home Assistant manages would share it too.
+    """
+    _set_states(hass)
+    rules = Rules(domains=frozenset({"light", "switch"}))
+    main = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "Main", CONF_PORT: 21063, CONF_UNIQUE_LINKED_SENSORS: False},
+        options={CONF_RULES: rules.as_dict()},
+    )
+    main.add_to_hass(hass)
+    accessory = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_IMPORT,
+        title="Fountain:21080",
+        data={CONF_NAME: "Fountain", CONF_PORT: 21080},
+        options={
+            CONF_HOMEKIT_MODE: HOMEKIT_MODE_ACCESSORY,
+            CONF_FILTER: {
+                CONF_INCLUDE_DOMAINS: ["switch"],
+                CONF_INCLUDE_ENTITIES: [],
+                CONF_EXCLUDE_DOMAINS: [],
+                CONF_EXCLUDE_ENTITIES: [],
+            },
+        },
+    )
+    accessory.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        main.entry_id, {main.entry_id: ["light.kitchen"]}, rules=rules.as_dict()
+    )
+    hass.set_state(CoreState.not_running)
+    await async_setup_homekit(hass)
+    # The accessory and bridges start together with Home Assistant
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    await async_reconcile(hass, freezer)
+
+    assert accessory.options[CONF_FILTER][CONF_INCLUDE_ENTITIES] == ["switch.fountain"]
+    assert bridged_entities(hass, main.entry_id) == {"light.kitchen", "light.porch"}
+
+
 async def test_yaml_bridges_keep_what_they_share(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
