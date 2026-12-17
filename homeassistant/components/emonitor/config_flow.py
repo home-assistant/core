@@ -20,7 +20,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 
-async def fetch_mac_and_title(hass: HomeAssistant, host):
+async def fetch_mac_and_title(hass: HomeAssistant, host: str) -> dict[str, str]:
     """Validate the user input allows us to connect."""
     session = aiohttp_client.async_get_clientsession(hass)
     emonitor = Emonitor(host, session)
@@ -111,6 +111,6 @@ class EmonitorConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-def short_mac(mac):
+def short_mac(mac: str) -> str:
     """Short version of the mac."""
     return "".join(mac.split(":")[3:]).upper()

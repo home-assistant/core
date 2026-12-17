@@ -4,14 +4,26 @@
       "ai_convertible": {
         "default": "mdi:brain"
       },
+      "app": {
+        "default": "mdi:apps"
+      },
       "asterisk": {
         "default": "mdi:asterisk"
       },
       "audio": {
         "default": "mdi:volume-high"
       },
+      "audio_description": {
+        "default": "mdi:account-voice"
+      },
       "audio_track": {
         "default": "mdi:volume-source"
+      },
+      "auto_config": {
+        "default": "mdi:auto-fix"
+      },
+      "av_mode": {
+        "default": "mdi:audio-video"
       },
       "back": {
         "default": "mdi:keyboard-backspace"
@@ -19,8 +31,14 @@
       "blue": {
         "default": "mdi:circle"
       },
+      "channel_list": {
+        "default": "mdi:format-list-bulleted"
+      },
       "clear": {
         "default": "mdi:close-circle-outline"
+      },
+      "dash": {
+        "default": "mdi:minus"
       },
       "diagnose": {
         "default": "mdi:stethoscope"
@@ -39,6 +57,12 @@
       },
       "fast_forward": {
         "default": "mdi:fast-forward"
+      },
+      "favorite": {
+        "default": "mdi:star"
+      },
+      "flashback": {
+        "default": "mdi:swap-horizontal"
       },
       "green": {
         "default": "mdi:circle"
@@ -76,8 +100,14 @@
       "light": {
         "default": "mdi:led-on"
       },
+      "live_menu": {
+        "default": "mdi:playlist-play"
+      },
       "menu": {
         "default": "mdi:menu"
+      },
+      "my_apps": {
+        "default": "mdi:apps-box"
       },
       "num_0": {
         "default": "mdi:numeric-0"
@@ -118,6 +148,12 @@
       "optical_tv_sound": {
         "default": "mdi:television-speaker"
       },
+      "picture_mode": {
+        "default": "mdi:image"
+      },
+      "pip": {
+        "default": "mdi:picture-in-picture-bottom-right"
+      },
       "power": {
         "default": "mdi:power"
       },
@@ -126,6 +162,12 @@
       },
       "power_on": {
         "default": "mdi:power-on"
+      },
+      "program_guide": {
+        "default": "mdi:television-guide"
+      },
+      "recent": {
+        "default": "mdi:history"
       },
       "record": {
         "default": "mdi:record-rec"
@@ -142,11 +184,17 @@
       "right": {
         "default": "mdi:arrow-right"
       },
+      "simplink": {
+        "default": "mdi:link-variant"
+      },
       "sleep": {
         "default": "mdi:sleep"
       },
       "sound_effect": {
         "default": "mdi:equalizer"
+      },
+      "sound_mode": {
+        "default": "mdi:music-note"
       },
       "speaker_level": {
         "default": "mdi:surround-sound"
@@ -157,11 +205,26 @@
       "swing_v_toggle": {
         "default": "mdi:arrow-up-down"
       },
+      "text_option": {
+        "default": "mdi:text-box-outline"
+      },
+      "three_d": {
+        "default": "mdi:video-3d"
+      },
       "title_popup": {
         "default": "mdi:menu-open"
       },
+      "tv": {
+        "default": "mdi:television-classic"
+      },
+      "tv_pc": {
+        "default": "mdi:television"
+      },
       "up": {
         "default": "mdi:arrow-up"
+      },
+      "user_guide": {
+        "default": "mdi:book-open-variant"
       },
       "viraat": {
         "default": "mdi:rocket-launch"

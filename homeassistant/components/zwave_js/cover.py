@@ -3,6 +3,7 @@
 from typing import Any, cast, override
 
 from zwave_js_server.const import (
+    CURRENT_STATE_PROPERTY,
     CURRENT_VALUE_PROPERTY,
     SET_VALUE_SUCCESS,
     TARGET_STATE_PROPERTY,
@@ -28,21 +29,34 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value as ZwaveValue
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
     CoverDeviceClass,
     CoverEntity,
+    CoverEntityDescription,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import COVER_POSITION_PROPERTY_KEYS, COVER_TILT_PROPERTY_KEYS, DOMAIN
+from .const import (
+    COVER_POSITION_PROPERTY_KEYS,
+    COVER_TILT_PROPERTY_KEYS,
+    DOMAIN,
+    WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
+    WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
+)
 from .discovery_data_template import CoverTiltDataTemplate
-from .entity import ZWaveBaseEntity
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
+from .models import (
+    NewZWaveDiscoverySchema,
+    ValueType,
+    ZwaveDiscoveryInfo,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -69,15 +83,13 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_cover(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_cover(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave cover."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
         entities: list[ZWaveBaseEntity] = []
-        if info.platform_hint == "window_covering":
-            entities.append(ZWaveWindowCovering(config_entry, driver, info))
-        elif info.platform_hint == "motorized_barrier":
-            entities.append(ZwaveMotorizedBarrier(config_entry, driver, info))
+        if isinstance(info, NewZwaveDiscoveryInfo):
+            entities.append(info.entity_class(config_entry, driver, info))
         elif info.platform_hint and info.platform_hint.endswith("tilt"):
             entities.append(ZWaveTiltCover(config_entry, driver, info))
         else:
@@ -229,7 +241,7 @@ class CoverPositionMixin(ZWaveBaseEntity, CoverEntity):
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         await self._async_set_position_and_update_moving_state(
-            self.percent_to_zwave_position(kwargs[ATTR_POSITION])
+            self.percent_to_zwave_position(kwargs[CoverServiceArgument.POSITION])
         )
 
     @override
@@ -337,7 +349,7 @@ class CoverTiltMixin(ZWaveBaseEntity, CoverEntity):
         assert self._target_tilt_value
         await self._async_set_value(
             self._target_tilt_value,
-            self.percent_to_zwave_tilt(kwargs[ATTR_TILT_POSITION]),
+            self.percent_to_zwave_tilt(kwargs[CoverServiceArgument.TILT_POSITION]),
         )
 
     @override
@@ -442,7 +454,10 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
     """Representation of a Z-Wave Window Covering cover device."""
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize."""
         super().__init__(config_entry, driver, info)
@@ -508,6 +523,10 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
         self._attr_name = self.generate_name(additional_info=additional_info)
         if tilt_value:
             self._attr_device_class = CoverDeviceClass.BLIND
+            self._attr_tilt_start_angle = -90
+            self._attr_tilt_end_angle = 90
+            # The open slat value 50 of the 0-99 scale reads back as 51
+            self._attr_open_tilt_position = self.zwave_to_percent_tilt(SlatStates.OPEN)
         elif pos_value and pos_value.property_key in HORIZONTAL_POSITION_PROPERTY_KEYS:
             self._attr_device_class = CoverDeviceClass.CURTAIN
         else:
@@ -602,7 +621,7 @@ class ZwaveMotorizedBarrier(ZWaveBaseEntity, CoverEntity):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZwaveMotorizedBarrier entity."""
         super().__init__(config_entry, driver, info)
@@ -652,3 +671,39 @@ class ZwaveMotorizedBarrier(ZWaveBaseEntity, CoverEntity):
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the garage door."""
         await self._async_set_value(self._target_state, BarrierState.CLOSED)
+
+
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Window Covering CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        primary_value=WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
+        entity_description=CoverEntityDescription(key="window_covering"),
+        entity_class=ZWaveWindowCovering,
+    ),
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        primary_value=WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
+        absent_values=[WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA],
+        entity_description=CoverEntityDescription(key="window_covering_slat"),
+        entity_class=ZWaveWindowCovering,
+    ),
+    # Barrier Operator CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.BARRIER_OPERATOR},
+            property={CURRENT_STATE_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.BARRIER_OPERATOR},
+                property={TARGET_STATE_PROPERTY},
+                type={ValueType.NUMBER},
+            ),
+        ],
+        entity_description=CoverEntityDescription(key="motorized_barrier"),
+        entity_class=ZwaveMotorizedBarrier,
+    ),
+]

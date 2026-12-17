@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from neopool_modbus import NeoPoolModbusClient
 from neopool_modbus.capabilities import (
@@ -32,10 +32,15 @@ from neopool_modbus.registers import (
     RelayKind,
     RelayMode,
     TimerRelayMode,
+    aux_relay_available,
     is_valid_relay_gpio,
 )
 
-from homeassistant.components.select import SelectEntity, SelectEntityDescription
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectEntity,
+    SelectEntityDescription,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -53,6 +58,7 @@ from .const import (
 )
 from .coordinator import NeoPoolConfigEntry, NeoPoolCoordinator
 from .entity import NeoPoolEntity
+from .helpers import cleanup_occupied_aux_entities
 
 PARALLEL_UPDATES = 1
 
@@ -74,7 +80,7 @@ class NeoPoolSelectEntityDescription(SelectEntityDescription):
     config_kind: ConfigKind | None = None
     fallback_suffix: str = ""
     supported_fn: Callable[[dict[str, Any]], bool] | None = None
-    write_fn: _WriteFn | None = None
+    write_fn: _WriteFn
     options_fn: _OptionsFn | None = None
     current_option_fn: _CurrentOptionFn | None = None
     translation_placeholders: dict[str, str] | None = None
@@ -110,7 +116,7 @@ def _cell_boost_options(data: dict[str, Any]) -> list[str]:
 def _decode_cell_boost(data: dict[str, Any]) -> str | None:
     """Surface the current cell boost mode via the lib decoder."""
     reg_val = data.get("MBF_CELL_BOOST")
-    if reg_val is None:  # pragma: no cover - register always present once polled
+    if reg_val is None:
         return None
     return decode_cell_boost(reg_val) or CELL_BOOST_MODE_LABELS[0]
 
@@ -124,18 +130,15 @@ def _make_filtration_speed_decoder(slot: int) -> _CurrentOptionFn:
     return _decode
 
 
-def _resolve_config_value(
-    desc: NeoPoolSelectEntityDescription, option: str
-) -> int | None:
-    """Reverse-lookup the option label to its register value, or None if unmapped."""
+def _resolve_config_value(desc: NeoPoolSelectEntityDescription, option: str) -> int:
+    """Reverse-lookup the option label to its register value.
+
+    An off-map device value is offered as its raw value plus the unit suffix.
+    """
     reverse_map = {v: k for k, v in desc.options_map.items()}
-    value = reverse_map.get(option)
-    if value is None:
-        try:  # pragma: no cover - mapped_register options cover every value
-            value = int(option.rstrip("ms"))
-        except ValueError:  # pragma: no cover - option list is numeric
-            return None
-    return value
+    if (value := reverse_map.get(option)) is not None:
+        return value
+    return int(option.removesuffix(desc.fallback_suffix))
 
 
 def _commit_config_value(entity: NeoPoolSelect, value: int) -> None:
@@ -150,11 +153,9 @@ async def _write_config_option(
 ) -> None:
     """Reverse-lookup the option label and write it through async_set_config_option."""
     desc = entity.entity_description
-    if desc.config_kind is None:  # pragma: no cover - description validated upstream
-        return
+    if TYPE_CHECKING:
+        assert desc.config_kind is not None
     value = _resolve_config_value(desc, option)
-    if value is None:  # pragma: no cover - mapped_register options cover every value
-        return
     await client.async_set_config_option(desc.config_kind, value)
     _commit_config_value(entity, value)
 
@@ -164,8 +165,6 @@ async def _write_relay_activation_delay(
 ) -> None:
     """Write the relay activation delay via the lib, which owns the +10 s offset."""
     value = _resolve_config_value(entity.entity_description, option)
-    if value is None:  # pragma: no cover - mapped_register options cover every value
-        return
     await client.async_set_relay_activation_delay(value)
     _commit_config_value(entity, value)
 
@@ -291,10 +290,7 @@ async def _write_filt_mode(
         # backwash is display-only, so reselecting it is a no-op.
         return
     await client.async_set_filtration_mode(option)
-    value = next(
-        (k for k, v in entity.entity_description.options_map.items() if v == option),
-        None,
-    )
+    value = {v: k for k, v in entity.entity_description.options_map.items()}[option]
     overrides = entity.apply_optimistic_update(value)
     entity.coordinator.async_set_updated_data({**entity.coordinator.data, **overrides})
     entity.coordinator.request_refresh_with_followup()
@@ -307,6 +303,11 @@ def _light_gpio_supported(data: dict[str, Any]) -> bool:
     without this gate the entity would be created and stay permanently unknown.
     """
     return is_valid_relay_gpio(data.get("MBF_PAR_LIGHTING_GPIO", 0) or 0)
+
+
+def _aux_available(n: int) -> Callable[[dict[str, Any]], bool]:
+    """Return a supported_fn gating an AUX select on relay availability."""
+    return lambda data: aux_relay_available(n, data)
 
 
 SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
@@ -471,6 +472,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "1", "subtimer": "1"},
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
+        supported_fn=_aux_available(1),
         write_fn=_write_timer_period,
     ),
     "relay_aux1b_period": NeoPoolSelectEntityDescription(
@@ -480,6 +482,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
         entity_registry_enabled_default=False,
+        supported_fn=_aux_available(1),
         write_fn=_write_timer_period,
     ),
     "relay_aux2_period": NeoPoolSelectEntityDescription(
@@ -488,6 +491,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "2", "subtimer": "1"},
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
+        supported_fn=_aux_available(2),
         write_fn=_write_timer_period,
     ),
     "relay_aux2b_period": NeoPoolSelectEntityDescription(
@@ -497,6 +501,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
         entity_registry_enabled_default=False,
+        supported_fn=_aux_available(2),
         write_fn=_write_timer_period,
     ),
     "relay_aux3_period": NeoPoolSelectEntityDescription(
@@ -505,6 +510,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "3", "subtimer": "1"},
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
+        supported_fn=_aux_available(3),
         write_fn=_write_timer_period,
     ),
     "relay_aux3b_period": NeoPoolSelectEntityDescription(
@@ -514,6 +520,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
         entity_registry_enabled_default=False,
+        supported_fn=_aux_available(3),
         write_fn=_write_timer_period,
     ),
     "relay_aux4_period": NeoPoolSelectEntityDescription(
@@ -522,6 +529,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "4", "subtimer": "1"},
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
+        supported_fn=_aux_available(4),
         write_fn=_write_timer_period,
     ),
     "relay_aux4b_period": NeoPoolSelectEntityDescription(
@@ -531,6 +539,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         entity_category=EntityCategory.CONFIG,
         select_type="timer_period",
         entity_registry_enabled_default=False,
+        supported_fn=_aux_available(4),
         write_fn=_write_timer_period,
     ),
     "relay_light_period": NeoPoolSelectEntityDescription(
@@ -547,6 +556,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "1"},
         options_map={1: "auto", 4: "manual"},
         select_type="relay_mode",
+        supported_fn=_aux_available(1),
         write_fn=_write_relay_mode,
     ),
     "relay_aux2_mode": NeoPoolSelectEntityDescription(
@@ -555,6 +565,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "2"},
         options_map={1: "auto", 4: "manual"},
         select_type="relay_mode",
+        supported_fn=_aux_available(2),
         write_fn=_write_relay_mode,
     ),
     "relay_aux3_mode": NeoPoolSelectEntityDescription(
@@ -563,6 +574,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "3"},
         options_map={1: "auto", 4: "manual"},
         select_type="relay_mode",
+        supported_fn=_aux_available(3),
         write_fn=_write_relay_mode,
     ),
     "relay_aux4_mode": NeoPoolSelectEntityDescription(
@@ -571,6 +583,7 @@ SELECT_DESCRIPTIONS: dict[str, NeoPoolSelectEntityDescription] = {
         translation_placeholders={"number": "4"},
         options_map={1: "auto", 4: "manual"},
         select_type="relay_mode",
+        supported_fn=_aux_available(4),
         write_fn=_write_relay_mode,
     ),
     "relay_light_mode": NeoPoolSelectEntityDescription(
@@ -612,6 +625,8 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     options = entry.options
 
+    cleanup_occupied_aux_entities(hass, entry.entry_id, SELECT_DOMAIN, coordinator.data)
+
     async_add_entities(
         NeoPoolSelect(coordinator, key, desc)
         for key, desc in SELECT_DESCRIPTIONS.items()
@@ -651,11 +666,10 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Handle option selection by dispatching to the description write_fn."""
-        write_fn = self.entity_description.write_fn
-        if write_fn is None:  # pragma: no cover - every description wires write_fn
-            return
         try:
-            await write_fn(self, self.coordinator.client, option)
+            await self.entity_description.write_fn(
+                self, self.coordinator.client, option
+            )
         except NeoPoolInvalidStateError as err:
             translation_key = (
                 _INVALID_STATE_TRANSLATION_KEY.get(err.reason, "invalid_state")
@@ -672,6 +686,15 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
                 translation_key="modbus_communication_error",
                 translation_placeholders={"error": str(err)},
             ) from err
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return False when the relay becomes occupied after setup."""
+        desc = self.entity_description
+        return super().available and (
+            desc.supported_fn is None or desc.supported_fn(self.coordinator.data)
+        )
 
     @property
     @override
@@ -701,9 +724,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
             value = data.get(f"{timer_name}_enable")
             if value == 0 and "disabled" not in options:
                 options = ["disabled", *options]
-            if (
-                value == 2 and "auto_linked" not in options
-            ):  # pragma: no cover - auto_linked out of scope
+            if value == 2 and "auto_linked" not in options:
                 options = ["auto_linked", *options]
             return options
 
@@ -711,9 +732,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
         if desc.select_type == "mapped_register":
             options = list(desc.options_map.values())
             value = data.get(self._key)
-            if (
-                isinstance(value, int) and value not in desc.options_map
-            ):  # pragma: no cover - device values stay within the mapped set
+            if isinstance(value, int) and value not in desc.options_map:
                 suffix = desc.fallback_suffix
                 return [f"{value}{suffix}", *options]
             return options
@@ -728,16 +747,9 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
 
         return list(desc.options_map.values())
 
-    def apply_optimistic_update(self, value: int | None) -> dict[str, Any]:
+    def apply_optimistic_update(self, value: int) -> dict[str, Any]:
         """Return the coordinator-data overrides for an optimistic state update."""
-        if value is None:  # pragma: no cover - callers pass a resolved value
-            return {}
-        desc = self.entity_description
-        if self._key == "MBF_PAR_FILT_MODE":
-            return {self._key: value}
-        if desc.select_type == "mapped_register":
-            return {self._key: value}
-        return {}  # pragma: no cover - selects without optimistic update
+        return {self._key: value}
 
     @property
     @override
@@ -751,7 +763,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
 
         if desc.select_type == "timer_period":
             value = data.get(self._key)
-            if value is None:  # pragma: no cover - timer block present once polled
+            if value is None:
                 return None
             int_value = int(value)
             if int_value == 0:
@@ -761,22 +773,20 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
         if desc.select_type == "relay_mode":
             timer_name = self._key.rsplit("_", 1)[0]
             value = data.get(f"{timer_name}_enable")
-            if value is None:  # pragma: no cover - enable key present once polled
+            if value is None:
                 return None
             int_value = int(value)
             if int_value == 0:
                 return "disabled"
-            if int_value == 2:  # pragma: no cover - auto_linked out of scope
+            if int_value == 2:
                 return "auto_linked"
             if int_value in (TimerRelayMode.ALWAYS_ON, TimerRelayMode.ALWAYS_OFF):
                 return "manual"
-            return desc.options_map.get(
-                int_value
-            )  # pragma: no cover - value is 0/2/manual
+            return desc.options_map.get(int_value)
 
         if desc.select_type == "filtvalve_mode":
             value = data.get(self._key)
-            if value is None:  # pragma: no cover - register present once polled
+            if value is None:
                 return None
             int_value = int(value)
             if int_value == 0:
@@ -787,12 +797,12 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
 
         if desc.select_type == "mapped_register":
             value = data.get(self._key)
-            if value is None:  # pragma: no cover - register present once polled
+            if value is None:
                 return None
             suffix = desc.fallback_suffix
             return desc.options_map.get(int(value), f"{value}{suffix}")
 
         value = data.get(self._key)
-        if value is None:  # pragma: no cover - register present once polled
+        if value is None:
             return None
         return desc.options_map.get(value)

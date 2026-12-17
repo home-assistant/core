@@ -25,17 +25,15 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.components.simplisafe import DOMAIN, WEBSOCKET_RETRY_DELAY
 from homeassistant.components.simplisafe.coordinator import DEFAULT_SCAN_INTERVAL
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 
 async def test_base_station_migration(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     api: Mock,
-    config: dict[str, str],
     config_entry: MockConfigEntry,
     patch_simplisafe_api,
 ) -> None:
@@ -49,7 +47,7 @@ async def test_base_station_migration(
         name="old",
     )
 
-    assert await async_setup_component(hass, DOMAIN, config)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert (
@@ -110,7 +108,10 @@ async def test_glass_break_device_class(
     assert entity_id
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.GLASS_BREAK
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.GLASS_BREAK
+    )
 
 
 async def test_coordinator_update_triggers_reauth_on_invalid_credentials(

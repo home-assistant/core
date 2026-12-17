@@ -78,6 +78,7 @@ async def test_stored_data_is_a_copy(
     mock_repository.data.topics = ["lights"]
     mock_repository.data.authors = ["@frenck"]
     mock_repository.data.integration_categories = ["lighting"]
+    mock_repository.data.connectivity = ["zigbee"]
     marketplace.repositories.register(mock_repository)
 
     marketplace.data.async_store_repository_data(mock_repository)
@@ -90,6 +91,8 @@ async def test_stored_data_is_a_copy(
         stored["integration_categories"]
         is not mock_repository.data.integration_categories
     )
+    assert stored["connectivity"] == ["zigbee"]
+    assert stored["connectivity"] is not mock_repository.data.connectivity
     assert stored["authors"] is not mock_repository.data.authors
     assert (
         stored["repository_manifest"]
@@ -142,6 +145,42 @@ async def test_restore(
     assert "Loading base repository information" not in caplog.text
 
 
+@pytest.mark.usefixtures("init_integration")
+async def test_restore_names_the_repository_of_an_invalid_manifest_value(
+    marketplace: MarketplaceManager,
+    config_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a stored hacs.json value that is left out names its repository.
+
+    Every repository in the catalog is stored, so the warning can be for one
+    that is not installed.
+    """
+    create_install_folders(config_dir, RESTORED_REPOSITORIES)
+    data = MarketplaceData(marketplace)
+    stored = {
+        entry: dict(repo_data) for entry, repo_data in RESTORED_REPOSITORIES.items()
+    }
+    assert stored["1296267"].get("installed", False) is False
+    stored["1296267"]["manifest"] = {"zip_release": "yes"}
+
+    async def mocked_load(hass: HomeAssistant, storage_key: str) -> Any:
+        """Return the stored repositories."""
+        return stored if storage_key == "repositories" else {}
+
+    with patch(
+        "homeassistant.components.marketplace.utils.data.async_load_from_storage",
+        side_effect=mocked_load,
+    ):
+        assert await data.restore()
+
+    full_name = stored["1296267"]["full_name"]
+    assert (
+        f"Ignoring zip_release in hacs.json of {full_name}, 'yes' is not valid"
+        in caplog.text
+    )
+
+
 @pytest.mark.parametrize(
     ("stored_categories", "expected"),
     [
@@ -178,6 +217,41 @@ async def test_restore_integration_categories(
         marketplace.repositories.get_by_id("1296269").data.integration_categories
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    ("stored_connectivity", "expected"),
+    [
+        pytest.param(["zigbee", "cloud"], ["zigbee", "cloud"], id="connectivity"),
+        pytest.param("zigbee", [], id="broken"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_restore_connectivity(
+    marketplace: MarketplaceManager,
+    config_dir: Path,
+    stored_connectivity: Any,
+    expected: list[str],
+) -> None:
+    """Test the connectivity of an integration survives a restart."""
+    create_install_folders(config_dir, RESTORED_REPOSITORIES)
+    data = MarketplaceData(marketplace)
+    stored = {
+        entry: dict(repo_data) for entry, repo_data in RESTORED_REPOSITORIES.items()
+    }
+    stored["1296269"]["connectivity"] = stored_connectivity
+
+    async def mocked_load(hass: HomeAssistant, storage_key: str) -> Any:
+        """Return the stored repositories."""
+        return stored if storage_key == "repositories" else {}
+
+    with patch(
+        "homeassistant.components.marketplace.utils.data.async_load_from_storage",
+        side_effect=mocked_load,
+    ):
+        assert await data.restore()
+
+    assert marketplace.repositories.get_by_id("1296269").data.connectivity == expected
 
 
 @pytest.mark.usefixtures("init_integration")

@@ -18,7 +18,7 @@
       "reconfigure": {
         "description": "Browsing and installing from the catalog work without GitHub. A connection is needed to add custom repositories and keep them up to date, and it raises the limit GitHub puts on requests from your network.\n\nNext, you get a code to enter on GitHub. You never enter your GitHub password in Home Assistant. The connection only reads public information, the same as anyone without an account, and you can revoke it at any time in your GitHub settings.",
         "submit": "Continue",
-        "title": "Connect GitHub"
+        "title": "[%key:component::marketplace::config::step::device::title%]"
       }
     }
   },
@@ -271,6 +271,12 @@
     "requires_newer_home_assistant": {
       "message": "This version requires Home Assistant {version} or newer."
     },
+    "resource_archive_unusable": {
+      "message": "{file} is not a valid ZIP archive."
+    },
+    "resource_archive_without_resource": {
+      "message": "{file} has no {resource} in its root or in a folder at its root."
+    },
     "restore_failed": {
       "message": "Could not read the stored data of the Marketplace."
     },
@@ -372,15 +378,18 @@
     },
     "removed_without_reason": {
       "description": "`{name}` was removed from the catalog. It stays installed, but no longer gets updates.\n\nUninstall it from its [page in the Marketplace](/marketplace/repository/{repository_id}).",
-      "title": "Repository removed from the catalog"
+      "title": "[%key:component::marketplace::issues::removed::title%]"
     },
     "restart_required": {
       "fix_flow": {
+        "create_entry": {
+          "default": "Home Assistant is restarting to finish installing {name}."
+        },
         "step": {
           "confirm_restart": {
-            "description": "Restart Home Assistant to finish installing or updating {name}.",
+            "description": "Restart Home Assistant to finish installing {name}.",
             "submit": "[%key:common::action::restart%]",
-            "title": "Restart required for {name}"
+            "title": "[%key:component::marketplace::issues::restart_required::title%]"
           }
         }
       },
@@ -388,15 +397,33 @@
     },
     "restart_required_uninstall": {
       "fix_flow": {
+        "create_entry": {
+          "default": "Home Assistant is restarting to finish uninstalling {name}."
+        },
         "step": {
           "confirm_restart": {
             "description": "Restart Home Assistant to finish uninstalling {name}. It is not fully removed until then.",
             "submit": "[%key:common::action::restart%]",
-            "title": "Restart required for {name}"
+            "title": "[%key:component::marketplace::issues::restart_required::title%]"
           }
         }
       },
-      "title": "Restart required for {name}"
+      "title": "[%key:component::marketplace::issues::restart_required::title%]"
+    },
+    "restart_required_update": {
+      "fix_flow": {
+        "create_entry": {
+          "default": "Home Assistant is restarting to finish updating {name}."
+        },
+        "step": {
+          "confirm_restart": {
+            "description": "Restart Home Assistant to finish updating {name}.",
+            "submit": "[%key:common::action::restart%]",
+            "title": "[%key:component::marketplace::issues::restart_required::title%]"
+          }
+        }
+      },
+      "title": "[%key:component::marketplace::issues::restart_required::title%]"
     }
   },
   "options": {

@@ -8,7 +8,7 @@ from homeassistant.components import script
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.components.script.const import DOMAIN, ScriptEntityStateAttribute
-from homeassistant.const import ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant, ServiceCall, callback
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -69,4 +69,4 @@ async def test_exclude_attributes(
             assert ScriptEntityStateAttribute.CURRENT not in state.attributes
             assert ScriptEntityStateAttribute.LAST_ACTION not in state.attributes
             assert ScriptEntityStateAttribute.MAX not in state.attributes
-            assert ATTR_FRIENDLY_NAME in state.attributes
+            assert EntityStateAttribute.FRIENDLY_NAME in state.attributes
