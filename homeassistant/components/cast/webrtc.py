@@ -22,7 +22,8 @@ The receiver sends:
 * `offer`: `sdp`.
 * `candidate`: `candidate`, an ICE candidate of the receiver.
 * `playing`: the first video frame is shown.
-* `failed`: `reason`, the connection failed. The receiver ends the stream.
+* `failed`: `reason`, the stream failed and the receiver ended it. The reason is
+  `media_loaded` when another sender loaded media on the receiver.
 """
 
 import asyncio
@@ -88,6 +89,13 @@ class CastWebRTCController(BaseController):
         """Return if the receiver is showing the camera."""
         return self._playing and not self._closed
 
+    def start(self) -> None:
+        """Start the stream, launching the receiver first if needed (executor)."""
+        if self.is_active:
+            self._hass.loop.call_soon_threadsafe(self.async_start)
+        else:
+            self.launch(callback_function=self._launched)
+
     @override
     def channel_connected(self) -> None:
         """Start the stream once the receiver is up (pychromecast thread).
@@ -97,7 +105,7 @@ class CastWebRTCController(BaseController):
         """
         self._hass.loop.call_soon_threadsafe(self.async_start)
 
-    def launched(self, success: bool, _response: dict | None) -> None:
+    def _launched(self, success: bool, _response: dict | None) -> None:
         """Stop when the receiver can't be launched (any thread)."""
         if not success:
             self.device_failed = True
@@ -136,7 +144,7 @@ class CastWebRTCController(BaseController):
     @callback
     def async_start(self) -> None:
         """Ask the receiver to open its peer connection."""
-        if self._started or self._closed:
+        if self._started:
             return
         self._started = True
         config = self._camera.async_get_webrtc_client_configuration()
@@ -181,7 +189,7 @@ class CastWebRTCController(BaseController):
         """Fail a caller that is still waiting for the stream to start."""
         if self._finished.is_set():
             return
-        _LOGGER.warning("Cast device could not show the camera stream: %s", reason)
+        _LOGGER.debug("Cast device could not show the camera stream: %s", reason)
         self._error = HomeAssistantError(
             translation_domain=DOMAIN, translation_key="webrtc_failed"
         )
@@ -199,10 +207,7 @@ class CastWebRTCController(BaseController):
                 sdp, self._session_id, self._on_camera_message
             )
         except HomeAssistantError as err:
-            self._fail(str(err))
-            await self._async_send(
-                {"type": "error", "code": "webrtc_offer_failed", "message": str(err)}
-            )
+            self._on_camera_message(WebRTCError("webrtc_offer_failed", str(err)))
 
     async def _async_candidate(self, data: dict) -> None:
         """Pass an ICE candidate from the receiver to the camera."""
@@ -244,7 +249,7 @@ class CastWebRTCController(BaseController):
         )
 
     async def _async_send(self, data: dict[str, Any]) -> None:
-        # The lock keeps the answer ahead of the candidates that follow it.
+        """Send a message to the receiver, in order."""
         async with self._send_lock:
             if self._closed:
                 return

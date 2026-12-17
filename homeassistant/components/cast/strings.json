@@ -26,7 +26,7 @@
       "message": "Google Cast is not loaded."
     },
     "webrtc_failed": {
-      "message": "The Google Cast device could not show the camera stream."
+      "message": "The camera stream could not be shown on the Google Cast device."
     },
     "webrtc_not_supported": {
       "message": "{camera} can't be streamed over WebRTC to this Google Cast device."

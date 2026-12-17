@@ -90,6 +90,8 @@ APP_IDS_UNRELIABLE_MEDIA_INFO = ("Netflix",)
 # After a failed WebRTC attempt, camera media sources play over HLS for this long.
 WEBRTC_RETRY_AFTER = timedelta(minutes=10)
 
+CAST_SPLASH = "https://www.home-assistant.io/images/cast/splash.png"
+
 
 class _CameraMedia(NamedTuple):
     """What the player shows while a camera streams over WebRTC."""
@@ -98,8 +100,6 @@ class _CameraMedia(NamedTuple):
     title: str
     image_url: str | None
 
-
-CAST_SPLASH = "https://www.home-assistant.io/images/cast/splash.png"
 
 type _FuncType[_T, **_P, _R] = Callable[Concatenate[_T, _P], _R]
 
@@ -635,7 +635,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
     def media_stop(self) -> None:
         """Send stop command."""
         if self._webrtc_streaming:
-            self._get_chromecast().quit_app()
+            self._quit_app()
             return
         media_controller = self._media_controller()
         media_controller.stop()
@@ -753,10 +753,9 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         chromecast = self._get_chromecast()
         extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
         self._play_media_calls += 1
-        call = self._play_media_calls
         # Handle media_source
         if media_source.is_media_source_id(media_id):
-            if await self._async_try_show_camera(media_id, extra, call):
+            if await self._async_try_show_camera(media_id, extra):
                 return
             sourced_media = await media_source.async_resolve_media(
                 self.hass, media_id, self.entity_id
@@ -1181,25 +1180,33 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
                     self._start_webrtc, previous, controller
                 )
             await controller.async_wait_playing()
-        except (HomeAssistantError, asyncio.CancelledError) as err:
-            # A newer camera has already unregistered this controller.
-            if self._webrtc_controller is controller:
-                self._webrtc_controller = None
-                await self.hass.async_add_executor_job(self._stop_webrtc, controller)
-                self.async_write_ha_state()
-            if isinstance(err, HomeAssistantError) and controller.device_failed:
+        except asyncio.CancelledError:
+            await self._async_drop_webrtc(controller)
+            raise
+        except HomeAssistantError:
+            if controller.device_failed:
                 self._webrtc_failed_at = dt_util.utcnow()
+            await self._async_drop_webrtc(controller)
             raise
         self._webrtc_failed_at = None
 
+    async def _async_drop_webrtc(self, controller: CastWebRTCController) -> None:
+        """Drop a controller whose stream didn't start, unless a newer one replaced it."""
+        if self._webrtc_controller is not controller:
+            return
+        self._webrtc_controller = None
+        await self.hass.async_add_executor_job(self._stop_webrtc, controller)
+        self.async_write_ha_state()
+
     async def _async_try_show_camera(
-        self, media_id: str, extra: dict[str, Any], call: int
+        self, media_id: str, extra: dict[str, Any]
     ) -> bool:
         """Stream a camera media source over WebRTC.
 
-        Return False when it can't, so the caller plays the HLS stream instead.
-        A newer `play_media` call has the device by then, so there is nothing left.
+        Return False when it can't, so the caller plays the HLS stream instead,
+        unless a newer `play_media` call has the device by then.
         """
+        call = self._play_media_calls
         item = media_source.MediaSourceItem.from_uri(
             self.hass, media_id, self.entity_id
         )
@@ -1213,7 +1220,13 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
                 item.identifier, extra.get("title"), extra.get("thumb")
             )
         except HomeAssistantError as err:
-            _LOGGER.debug("[%s] Using HLS for %s: %s", self.entity_id, media_id, err)
+            _LOGGER.debug(
+                "[%s %s] Using HLS for %s: %s",
+                self.entity_id,
+                self._cast_info.friendly_name,
+                media_id,
+                err,
+            )
             return call != self._play_media_calls
         return True
 
@@ -1228,14 +1241,10 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         if previous is not None:
             chromecast.unregister_handler(previous)
         chromecast.register_handler(controller)
-        if controller.is_active:
-            # The receiver is already running, for example after another camera.
-            self.hass.loop.call_soon_threadsafe(controller.async_start)
-        else:
-            # The controller starts the stream when the receiver is up.
-            controller.launch(callback_function=controller.launched)
+        controller.start()
 
     def _stop_webrtc(self, controller: CastWebRTCController) -> None:
+        """Unregister a controller (executor)."""
         if (chromecast := self._chromecast) is not None:
             chromecast.unregister_handler(controller)
 

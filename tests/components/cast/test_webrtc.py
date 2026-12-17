@@ -1,5 +1,7 @@
 """Tests for streaming a camera to the Cast receiver over WebRTC."""
 
+import asyncio
+from collections.abc import Callable
 from functools import partial
 import threading
 from typing import Any
@@ -59,6 +61,13 @@ async def _start(
     return controller, send, _sent(send)[0]["session_id"]
 
 
+def _socket_client(*namespaces: str) -> MagicMock:
+    """Return a socket client of a receiver running an app with `namespaces`."""
+    socket_client = MagicMock()
+    socket_client.app_namespaces = list(namespaces)
+    return socket_client
+
+
 def _receive(controller: CastWebRTCController, session_id: str, **message: Any) -> bool:
     return controller.receive_message(
         MagicMock(), {"session_id": session_id, **message}
@@ -110,26 +119,59 @@ async def test_signalling(hass: HomeAssistant) -> None:
     camera.close_webrtc_session.assert_called_once_with(session_id)
 
 
-async def test_start_once(hass: HomeAssistant) -> None:
-    """Test the receiver is started once, whichever way it came up."""
-    controller, send, _ = await _start(hass, _camera())
-
-    controller.channel_connected()
-    await hass.async_block_till_done()
-
-    send.assert_called_once()
-
-
-async def test_channel_connected_starts_stream(hass: HomeAssistant) -> None:
-    """Test the stream starts when the launched receiver is up."""
+async def test_channel_connected_starts_stream_once(hass: HomeAssistant) -> None:
+    """Test the stream starts when the receiver is up, however often it reports."""
     controller = CastWebRTCController(hass, _camera(), MagicMock())
-    socket_client = MagicMock()
+    socket_client = _socket_client()
     controller.registered(socket_client)
 
+    controller.channel_connected()
     controller.channel_connected()
     await hass.async_block_till_done()
 
     assert [msg["type"] for msg in _sent(socket_client.send_app_message)] == ["start"]
+
+
+async def test_start_launches_the_receiver(hass: HomeAssistant) -> None:
+    """Test the receiver is launched, and starts the stream once it is up."""
+    controller = CastWebRTCController(hass, _camera(), MagicMock())
+    socket_client = _socket_client()
+    controller.registered(socket_client)
+
+    await hass.async_add_executor_job(controller.start)
+    await hass.async_block_till_done()
+
+    socket_client.receiver_controller.launch_app.assert_called_once_with(
+        "B45F4572", force_launch=False, callback_function=controller._launched
+    )
+    socket_client.send_app_message.assert_not_called()
+
+
+async def test_start_with_the_receiver_running(hass: HomeAssistant) -> None:
+    """Test a receiver that already runs the app starts the stream at once."""
+    controller = CastWebRTCController(hass, _camera(), MagicMock())
+    socket_client = _socket_client(WEBRTC_NAMESPACE)
+    controller.registered(socket_client)
+
+    await hass.async_add_executor_job(controller.start)
+    await hass.async_block_till_done()
+
+    socket_client.receiver_controller.launch_app.assert_not_called()
+    assert [msg["type"] for msg in _sent(socket_client.send_app_message)] == ["start"]
+
+
+async def test_start_after_close(hass: HomeAssistant) -> None:
+    """Test a stream that ended doesn't start."""
+    controller = CastWebRTCController(hass, _camera(), MagicMock())
+    socket_client = _socket_client()
+    controller.registered(socket_client)
+    controller.channel_disconnected()
+    await hass.async_block_till_done()
+
+    controller.async_start()
+    await hass.async_block_till_done()
+
+    socket_client.send_app_message.assert_not_called()
 
 
 async def test_streaming(hass: HomeAssistant) -> None:
@@ -173,7 +215,7 @@ async def test_messages_keep_their_order(hass: HomeAssistant) -> None:
     def slow_answer(_namespace: str, data: dict[str, Any], **_kwargs: Any) -> None:
         if data["type"] == "answer":
             # Without the send lock the candidate is sent while this waits.
-            candidate_sent.wait(0.3)
+            candidate_sent.wait(0.05)
         else:
             candidate_sent.set()
         finished.append(data["type"])
@@ -204,48 +246,46 @@ async def test_unknown_message(hass: HomeAssistant) -> None:
     assert not controller.receive_message(MagicMock(), {"type": "unknown"})
 
 
-async def test_receiver_failed(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("reason", "device_failed"),
+    [("ice_connection_failed", True), ("media_loaded", False)],
+)
+async def test_receiver_failed(
+    hass: HomeAssistant, reason: str, device_failed: bool
+) -> None:
     """Test the receiver giving up before the first frame."""
     camera = _camera()
     controller, _, session_id = await _start(hass, camera)
 
-    _receive(controller, session_id, type="failed", reason="ice")
+    _receive(controller, session_id, type="failed", reason=reason)
 
     with pytest.raises(HomeAssistantError) as err:
         await controller.async_wait_playing()
     assert err.value.translation_key == "webrtc_failed"
-    assert controller.device_failed
+    assert controller.device_failed is device_failed
     camera.close_webrtc_session.assert_called_once_with(session_id)
-
-
-async def test_media_loaded_is_not_a_device_failure(hass: HomeAssistant) -> None:
-    """Test another sender loading media is not blamed on the device."""
-    controller, _, session_id = await _start(hass, _camera())
-
-    _receive(controller, session_id, type="failed", reason="media_loaded")
-
-    with pytest.raises(HomeAssistantError):
-        await controller.async_wait_playing()
-    assert not controller.device_failed
 
 
 async def test_receiver_closed_is_not_a_device_failure(hass: HomeAssistant) -> None:
     """Test the receiver closing before the first frame is not blamed on the device."""
-    controller, _, _ = await _start(hass, _camera())
+    camera = _camera()
+    controller, _, session_id = await _start(hass, camera)
 
+    controller.channel_disconnected()
     controller.channel_disconnected()
 
     with pytest.raises(HomeAssistantError):
         await controller.async_wait_playing()
     assert not controller.device_failed
+    await hass.async_block_till_done()
+    camera.close_webrtc_session.assert_called_once_with(session_id)
 
 
 async def test_launch_failed(hass: HomeAssistant) -> None:
     """Test a receiver that can't be launched fails the stream at once."""
-    camera = _camera()
-    controller = CastWebRTCController(hass, camera, MagicMock())
+    controller = CastWebRTCController(hass, _camera(), MagicMock())
 
-    await hass.async_add_executor_job(controller.launched, False, None)
+    await hass.async_add_executor_job(controller._launched, False, None)
 
     with pytest.raises(HomeAssistantError) as err:
         await controller.async_wait_playing()
@@ -258,7 +298,7 @@ async def test_launch_succeeded(hass: HomeAssistant) -> None:
     camera = _camera()
     controller = CastWebRTCController(hass, camera, MagicMock())
 
-    await hass.async_add_executor_job(controller.launched, True, None)
+    await hass.async_add_executor_job(controller._launched, True, None)
     await hass.async_block_till_done()
 
     camera.close_webrtc_session.assert_not_called()
@@ -276,20 +316,6 @@ async def test_receiver_failed_while_playing(hass: HomeAssistant) -> None:
 
     await controller.async_wait_playing()
     camera.close_webrtc_session.assert_called_once_with(session_id)
-
-
-async def test_unregistered(hass: HomeAssistant) -> None:
-    """Test a replaced stream ends the camera session, and is not a failure."""
-    camera = _camera()
-    on_update = MagicMock()
-    controller, _, session_id = await _start(hass, camera, on_update)
-
-    controller.unregistered()
-    await hass.async_block_till_done()
-
-    camera.close_webrtc_session.assert_called_once_with(session_id)
-    on_update.assert_not_called()
-    await controller.async_wait_playing()
 
 
 async def test_pychromecast_thread(hass: HomeAssistant) -> None:
@@ -327,18 +353,21 @@ async def test_pychromecast_thread(hass: HomeAssistant) -> None:
     on_update.assert_called()
 
 
-async def test_unregistered_thread(hass: HomeAssistant) -> None:
-    """Test a controller unregistered from another thread ends its session."""
+async def test_unregistered(hass: HomeAssistant) -> None:
+    """Test a replaced stream ends the camera session, and is not a failure."""
     camera = _camera()
+    on_update = MagicMock()
     camera.close_webrtc_session.side_effect = lambda _: hass.verify_event_loop_thread(
         "close"
     )
-    controller, _, session_id = await _start(hass, camera)
+    controller, _, session_id = await _start(hass, camera, on_update)
 
     await hass.async_add_executor_job(controller.unregistered)
     await hass.async_block_till_done()
 
     camera.close_webrtc_session.assert_called_once_with(session_id)
+    on_update.assert_not_called()
+    await controller.async_wait_playing()
 
 
 async def test_send_after_unregistered(hass: HomeAssistant) -> None:
@@ -369,31 +398,22 @@ async def test_send_error(hass: HomeAssistant) -> None:
     assert err.value.translation_key == "webrtc_failed"
 
 
-async def test_camera_error(hass: HomeAssistant) -> None:
+async def _offer_with_error(
+    offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
+) -> None:
+    send_message(WebRTCError("code", "camera went away"))
+
+
+@pytest.mark.parametrize(
+    "handle_offer",
+    [HomeAssistantError("no"), _offer_with_error],
+    ids=["raises", "reports"],
+)
+async def test_camera_error(
+    hass: HomeAssistant, handle_offer: HomeAssistantError | Callable[..., Any]
+) -> None:
     """Test a camera that refuses the offer."""
     camera = _camera()
-    camera.async_handle_async_webrtc_offer.side_effect = HomeAssistantError("no")
-    controller, send, session_id = await _start(hass, camera)
-
-    _receive(controller, session_id, type="offer", sdp="offer-sdp")
-    await hass.async_block_till_done()
-
-    assert _sent(send)[-1]["type"] == "error"
-    with pytest.raises(HomeAssistantError) as err:
-        await controller.async_wait_playing()
-    assert err.value.translation_key == "webrtc_failed"
-    assert not controller.device_failed
-
-
-async def test_camera_message_error(hass: HomeAssistant) -> None:
-    """Test an error the camera reports while negotiating."""
-    camera = _camera()
-
-    async def handle_offer(
-        offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
-    ) -> None:
-        send_message(WebRTCError("code", "camera went away"))
-
     camera.async_handle_async_webrtc_offer.side_effect = handle_offer
     controller, send, session_id = await _start(hass, camera)
 
@@ -405,6 +425,30 @@ async def test_camera_message_error(hass: HomeAssistant) -> None:
         await controller.async_wait_playing()
     assert err.value.translation_key == "webrtc_failed"
     assert not controller.device_failed
+
+
+async def test_camera_message_after_close(hass: HomeAssistant) -> None:
+    """Test an answer the camera sends after the stream ended is dropped."""
+    camera = _camera()
+    release = asyncio.Event()
+
+    async def late_answer(
+        offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
+    ) -> None:
+        await release.wait()
+        send_message(WebRTCAnswer("answer-sdp"))
+
+    camera.async_handle_async_webrtc_offer.side_effect = late_answer
+    controller, send, session_id = await _start(hass, camera)
+    _receive(controller, session_id, type="offer", sdp="offer-sdp")
+    await asyncio.sleep(0)
+    controller.channel_disconnected()
+    await asyncio.sleep(0)
+
+    release.set()
+    await hass.async_block_till_done()
+
+    assert [msg["type"] for msg in _sent(send)] == ["start"]
 
 
 async def test_offer_without_sdp(hass: HomeAssistant) -> None:

@@ -1,7 +1,8 @@
 """The tests for the Cast Media player platform."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from datetime import timedelta
 import json
 import threading
@@ -2498,6 +2499,11 @@ async def test_cast_platform_play_media_local_media(
     )
 
 
+SPEAKER = "media_player.speaker"
+FRONT_DOOR = "camera.front_door"
+SHOW_CAMERA_DATA = {"entity_id": SPEAKER, "camera_entity_id": FRONT_DOOR}
+
+
 async def _async_setup_camera_cast(
     hass: HomeAssistant, cast_type: str = CAST_TYPE_CHROMECAST
 ) -> MagicMock:
@@ -2518,15 +2524,34 @@ def _webrtc_camera(stream_types: set[StreamType]) -> MagicMock:
     return camera
 
 
+@contextmanager
+def _patched_camera(
+    *controllers: MagicMock, stream_types: set[StreamType] | None = None
+) -> Generator[MagicMock]:
+    """Patch the camera lookup and the controllers created for it."""
+    camera = _webrtc_camera(
+        {StreamType.WEB_RTC} if stream_types is None else stream_types
+    )
+    with (
+        patch(
+            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
+            return_value=camera,
+        ),
+        patch(
+            "homeassistant.components.cast.media_player.CastWebRTCController",
+            side_effect=list(controllers),
+        ) as controller_class,
+    ):
+        yield controller_class
+
+
 def _webrtc_controller(
     wait_error: Exception | None = None,
     *,
-    active: bool = False,
     streaming: bool = False,
     device_failed: bool = False,
 ) -> MagicMock:
     controller = MagicMock()
-    controller.is_active = active
     controller.is_streaming = streaming
     controller.device_failed = device_failed
     controller.async_wait_playing = AsyncMock(side_effect=wait_error)
@@ -2536,11 +2561,8 @@ def _webrtc_controller(
 async def test_show_camera(hass: HomeAssistant) -> None:
     """Test streaming a camera over WebRTC with the Home Assistant receiver."""
     chromecast = await _async_setup_camera_cast(hass)
-    first, second = _webrtc_controller(), _webrtc_controller(active=True)
-    data = {
-        "entity_id": "media_player.speaker",
-        "camera_entity_id": "camera.front_door",
-    }
+    first, second = _webrtc_controller(), _webrtc_controller()
+    data = SHOW_CAMERA_DATA
 
     with (
         patch(
@@ -2552,19 +2574,16 @@ async def test_show_camera(hass: HomeAssistant) -> None:
             side_effect=[first, second],
         ),
     ):
-        # The receiver is not running yet: launch it, it starts the stream.
         await hass.services.async_call("cast", "show_camera", data, blocking=True)
-        get_camera.assert_called_once_with(hass, "camera.front_door")
+        get_camera.assert_called_once_with(hass, FRONT_DOOR)
         chromecast.register_handler.assert_called_once_with(first)
-        first.launch.assert_called_once_with(callback_function=first.launched)
-        first.async_start.assert_not_called()
+        first.start.assert_called_once_with()
 
-        # The receiver is running: the new camera replaces the old one.
+        # A new camera replaces the one that is streaming.
         await hass.services.async_call("cast", "show_camera", data, blocking=True)
         chromecast.unregister_handler.assert_called_once_with(first)
-        await hass.async_block_till_done()
-        second.launch.assert_not_called()
-        second.async_start.assert_called_once_with()
+        chromecast.register_handler.assert_called_with(second)
+        second.start.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
@@ -2590,10 +2609,7 @@ async def test_show_camera_not_supported(
         await hass.services.async_call(
             "cast",
             "show_camera",
-            {
-                "entity_id": "media_player.speaker",
-                "camera_entity_id": "camera.front_door",
-            },
+            SHOW_CAMERA_DATA,
             blocking=True,
         )
 
@@ -2610,7 +2626,7 @@ async def test_show_camera_requires_a_camera(hass: HomeAssistant) -> None:
             "cast",
             "show_camera",
             {
-                "entity_id": "media_player.speaker",
+                "entity_id": SPEAKER,
                 "camera_entity_id": "light.kitchen",
             },
             blocking=True,
@@ -2625,14 +2641,7 @@ async def test_play_media_camera_webrtc(
     controller = _webrtc_controller()
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            return_value=controller,
-        ),
+        _patched_camera(controller),
         patch(
             "homeassistant.components.cast.media_player.media_source.async_resolve_media"
         ) as resolve_media,
@@ -2641,14 +2650,14 @@ async def test_play_media_camera_webrtc(
             media_player.DOMAIN,
             MediaPlayerService.PLAY_MEDIA,
             {
-                TargetKey.ENTITY_ID: "media_player.speaker",
+                TargetKey.ENTITY_ID: SPEAKER,
                 MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://camera/camera.front_door",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: f"media-source://camera/{FRONT_DOOR}",
             },
             blocking=True,
         )
 
-    controller.launch.assert_called_once_with(callback_function=controller.launched)
+    controller.start.assert_called_once_with()
     resolve_media.assert_not_called()
     quick_play_mock.assert_not_called()
 
@@ -2665,22 +2674,12 @@ async def test_show_camera_failed_after_replaced(hass: HomeAssistant) -> None:
 
     first = _webrtc_controller()
     first.async_wait_playing.side_effect = first_wait
-    first.launch.side_effect = lambda **_: launched.set()
+    first.start.side_effect = launched.set
     second = _webrtc_controller()
-    data = {
-        "entity_id": "media_player.speaker",
-        "camera_entity_id": "camera.front_door",
-    }
+    data = SHOW_CAMERA_DATA
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[first, second],
-        ),
+        _patched_camera(first, second),
     ):
         first_call = hass.async_create_task(
             hass.services.async_call("cast", "show_camera", data, blocking=True)
@@ -2714,23 +2713,16 @@ async def test_play_media_camera_replaced_while_starting(
 
     first = _webrtc_controller()
     first.async_wait_playing.side_effect = first_wait
-    first.launch.side_effect = lambda **_: launched.set()
+    first.start.side_effect = launched.set
     second = _webrtc_controller()
     data = {
-        TargetKey.ENTITY_ID: "media_player.speaker",
+        TargetKey.ENTITY_ID: SPEAKER,
         MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://camera/camera.front_door",
+        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: f"media-source://camera/{FRONT_DOOR}",
     }
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[first, second],
-        ),
+        _patched_camera(first, second),
     ):
         first_call = hass.async_create_task(
             hass.services.async_call(
@@ -2764,20 +2756,10 @@ async def test_show_camera_overlapping_calls(hass: HomeAssistant) -> None:
 
     chromecast.register_handler.side_effect = register_handler
     chromecast.unregister_handler.side_effect = registered.discard
-    data = {
-        "entity_id": "media_player.speaker",
-        "camera_entity_id": "camera.front_door",
-    }
+    data = SHOW_CAMERA_DATA
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[first, second],
-        ),
+        _patched_camera(first, second),
     ):
         call_a = hass.async_create_task(
             hass.services.async_call("cast", "show_camera", data, blocking=True)
@@ -2787,7 +2769,7 @@ async def test_show_camera_overlapping_calls(hass: HomeAssistant) -> None:
             hass.services.async_call("cast", "show_camera", data, blocking=True)
         )
         # Without the lock, the second call's executor job runs now.
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.05)
         release.set()
         await asyncio.gather(call_a, call_b)
 
@@ -2810,23 +2792,13 @@ async def test_show_camera_cancelled(
     next_cast = _webrtc_controller()
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[controller, next_cast],
-        ),
+        _patched_camera(controller, next_cast),
     ):
         call = hass.async_create_task(
             hass.services.async_call(
                 "cast",
                 "show_camera",
-                {
-                    "entity_id": "media_player.speaker",
-                    "camera_entity_id": "camera.front_door",
-                },
+                SHOW_CAMERA_DATA,
                 blocking=True,
             )
         )
@@ -2837,7 +2809,7 @@ async def test_show_camera_cancelled(
         await _async_play_camera_media(hass)
 
     chromecast.unregister_handler.assert_called_once_with(controller)
-    next_cast.launch.assert_called_once_with(callback_function=next_cast.launched)
+    next_cast.start.assert_called_once_with()
     quick_play_mock.assert_not_called()
 
 
@@ -2846,9 +2818,9 @@ async def _async_play_camera_media(hass: HomeAssistant) -> None:
         media_player.DOMAIN,
         MediaPlayerService.PLAY_MEDIA,
         {
-            TargetKey.ENTITY_ID: "media_player.speaker",
+            TargetKey.ENTITY_ID: SPEAKER,
             MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://camera/camera.front_door",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: f"media-source://camera/{FRONT_DOOR}",
         },
         blocking=True,
     )
@@ -2863,14 +2835,7 @@ async def test_play_media_camera_retry_after_failure(
     working = _webrtc_controller()
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[failing, working],
-        ) as controller_class,
+        _patched_camera(failing, working) as controller_class,
         patch(
             "homeassistant.components.cast.media_player.media_source.async_resolve_media",
             return_value=PlayMedia(
@@ -2887,7 +2852,7 @@ async def test_play_media_camera_retry_after_failure(
         await _async_play_camera_media(hass)
 
     assert controller_class.call_count == 2
-    working.launch.assert_called_once_with(callback_function=working.launched)
+    working.start.assert_called_once_with()
     assert quick_play_mock.call_count == 2
 
 
@@ -2901,14 +2866,7 @@ async def test_show_camera_success_ends_hls_only_period(
     next_cast = _webrtc_controller()
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[failing, working, next_cast],
-        ) as controller_class,
+        _patched_camera(failing, working, next_cast) as controller_class,
         patch(
             "homeassistant.components.cast.media_player.media_source.async_resolve_media",
             return_value=PlayMedia(
@@ -2920,22 +2878,19 @@ async def test_show_camera_success_ends_hls_only_period(
         await hass.services.async_call(
             "cast",
             "show_camera",
-            {
-                "entity_id": "media_player.speaker",
-                "camera_entity_id": "camera.front_door",
-            },
+            SHOW_CAMERA_DATA,
             blocking=True,
         )
         await _async_play_camera_media(hass)
 
     assert controller_class.call_count == 3
-    next_cast.launch.assert_called_once_with(callback_function=next_cast.launched)
+    next_cast.start.assert_called_once_with()
     assert quick_play_mock.call_count == 1
 
 
 async def test_show_camera_streaming_state(hass: HomeAssistant) -> None:
     """Test the player is playing while a camera streams, and stop ends it."""
-    entity_id = "media_player.speaker"
+    entity_id = SPEAKER
     chromecast = await _async_setup_camera_cast(hass)
     cast_status_cb, _, _ = get_status_callbacks(chromecast)
     chromecast.app_id = "B45F4572"
@@ -2944,23 +2899,16 @@ async def test_show_camera_streaming_state(hass: HomeAssistant) -> None:
     cast_status.volume_muted = False
     cast_status_cb(cast_status)
     await hass.async_block_till_done()
-    hass.states.async_set("camera.front_door", "idle", {"friendly_name": "Front door"})
+    hass.states.async_set(FRONT_DOOR, "idle", {"friendly_name": "Front door"})
     controller = _webrtc_controller()
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            return_value=controller,
-        ) as controller_class,
+        _patched_camera(controller) as controller_class,
     ):
         await hass.services.async_call(
             "cast",
             "show_camera",
-            {"entity_id": entity_id, "camera_entity_id": "camera.front_door"},
+            {"entity_id": entity_id, "camera_entity_id": FRONT_DOOR},
             blocking=True,
         )
     on_update = controller_class.call_args.args[2]
@@ -2976,10 +2924,7 @@ async def test_show_camera_streaming_state(hass: HomeAssistant) -> None:
     assert state.state == "playing"
     assert state.attributes["supported_features"] & MediaPlayerEntityFeature.STOP
     assert state.attributes["media_title"] == "Front door"
-    assert (
-        state.attributes["media_content_id"]
-        == "media-source://camera/camera.front_door"
-    )
+    assert state.attributes["media_content_id"] == f"media-source://camera/{FRONT_DOOR}"
     assert state.attributes["media_content_type"] == "video"
 
     await hass.services.async_call(
@@ -2999,20 +2944,13 @@ async def test_show_camera_streaming_state(hass: HomeAssistant) -> None:
 
 async def test_play_media_camera_media_info(hass: HomeAssistant) -> None:
     """Test the player shows the title and picture the media browser sends."""
-    entity_id = "media_player.speaker"
+    entity_id = SPEAKER
     chromecast = await _async_setup_camera_cast(hass)
     chromecast.app_id = "B45F4572"
     controller = _webrtc_controller(streaming=True)
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            return_value=controller,
-        ) as controller_class,
+        _patched_camera(controller) as controller_class,
     ):
         await hass.services.async_call(
             media_player.DOMAIN,
@@ -3020,10 +2958,10 @@ async def test_play_media_camera_media_info(hass: HomeAssistant) -> None:
             {
                 TargetKey.ENTITY_ID: entity_id,
                 MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "application/vnd.apple.mpegurl",
-                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://camera/camera.front_door",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: f"media-source://camera/{FRONT_DOOR}",
                 MediaPlayerServiceArgument.EXTRA: {
                     "title": "Doorbell",
-                    "thumb": "/api/camera_proxy/camera.front_door",
+                    "thumb": f"/api/camera_proxy/{FRONT_DOOR}",
                 },
             },
             blocking=True,
@@ -3032,28 +2970,21 @@ async def test_play_media_camera_media_info(hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.attributes["media_title"] == "Doorbell"
-    assert state.attributes["entity_picture"] == "/api/camera_proxy/camera.front_door"
+    assert state.attributes["entity_picture"] == f"/api/camera_proxy/{FRONT_DOOR}"
 
 
 async def test_show_camera_failed_while_streaming(hass: HomeAssistant) -> None:
     """Test a camera that fails to replace a streaming one updates the player."""
-    entity_id = "media_player.speaker"
+    entity_id = SPEAKER
     chromecast = await _async_setup_camera_cast(hass)
     chromecast.app_id = "B45F4572"
     streaming = _webrtc_controller(streaming=True)
     failing = _webrtc_controller(HomeAssistantError("failed"))
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[streaming, failing],
-        ) as controller_class,
+        _patched_camera(streaming, failing) as controller_class,
     ):
-        data = {"entity_id": entity_id, "camera_entity_id": "camera.front_door"}
+        data = {"entity_id": entity_id, "camera_entity_id": FRONT_DOOR}
         await hass.services.async_call("cast", "show_camera", data, blocking=True)
         controller_class.call_args.args[2]()
         assert hass.states.get(entity_id).state == "playing"
@@ -3069,26 +3000,16 @@ async def test_show_camera_launch_fails(hass: HomeAssistant) -> None:
     """Test a receiver that can't be launched is dropped."""
     chromecast = await _async_setup_camera_cast(hass)
     controller = _webrtc_controller()
-    controller.launch.side_effect = PyChromecastError
+    controller.start.side_effect = PyChromecastError
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            return_value=controller,
-        ),
+        _patched_camera(controller),
         pytest.raises(HomeAssistantError),
     ):
         await hass.services.async_call(
             "cast",
             "show_camera",
-            {
-                "entity_id": "media_player.speaker",
-                "camera_entity_id": "camera.front_door",
-            },
+            SHOW_CAMERA_DATA,
             blocking=True,
         )
 
@@ -3120,14 +3041,7 @@ async def test_play_media_camera_hls(
     controller = _webrtc_controller(wait_error)
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera(stream_types),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            return_value=controller,
-        ),
+        _patched_camera(controller, stream_types=stream_types),
         patch(
             "homeassistant.components.cast.media_player.media_source.async_resolve_media",
             return_value=PlayMedia(
@@ -3145,6 +3059,53 @@ async def test_play_media_camera_hls(
     assert app_data["stream_type"] == "LIVE"
 
 
+async def test_play_media_not_a_camera(
+    hass: HomeAssistant, quick_play_mock: MagicMock
+) -> None:
+    """Test other media sources don't use WebRTC."""
+    await _async_setup_camera_cast(hass)
+
+    with (
+        _patched_camera() as controller_class,
+        patch(
+            "homeassistant.components.cast.media_player.media_source.async_resolve_media",
+            return_value=PlayMedia("http://example.com/song.mp3", "audio/mp3"),
+        ),
+    ):
+        await hass.services.async_call(
+            media_player.DOMAIN,
+            MediaPlayerService.PLAY_MEDIA,
+            {
+                TargetKey.ENTITY_ID: SPEAKER,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio/mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "media-source://media_source/local/song.mp3",
+            },
+            blocking=True,
+        )
+
+    controller_class.assert_not_called()
+    quick_play_mock.assert_called_once()
+
+
+async def test_show_camera_device_gone_while_starting(hass: HomeAssistant) -> None:
+    """Test a device that goes away while its camera starts."""
+    chromecast = await _async_setup_camera_cast(hass)
+
+    async def wait() -> None:
+        hass.data[media_player.DATA_COMPONENT].get_entity(SPEAKER)._invalidate()
+        raise HomeAssistantError("receiver closed")
+
+    controller = _webrtc_controller()
+    controller.async_wait_playing.side_effect = wait
+
+    with _patched_camera(controller), pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "cast", "show_camera", SHOW_CAMERA_DATA, blocking=True
+        )
+
+    chromecast.unregister_handler.assert_not_called()
+
+
 async def test_play_media_camera_failure_of_the_camera(
     hass: HomeAssistant, quick_play_mock: MagicMock
 ) -> None:
@@ -3154,14 +3115,7 @@ async def test_play_media_camera_failure_of_the_camera(
     working = _webrtc_controller()
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            side_effect=[failing, working],
-        ) as controller_class,
+        _patched_camera(failing, working) as controller_class,
         patch(
             "homeassistant.components.cast.media_player.media_source.async_resolve_media",
             return_value=PlayMedia(
@@ -3173,7 +3127,7 @@ async def test_play_media_camera_failure_of_the_camera(
         await _async_play_camera_media(hass)
 
     assert controller_class.call_count == 2
-    working.launch.assert_called_once_with(callback_function=working.launched)
+    working.start.assert_called_once_with()
     assert quick_play_mock.call_count == 1
 
 
@@ -3191,17 +3145,10 @@ async def test_play_media_camera_failed_after_newer_play_media(
 
     controller = _webrtc_controller()
     controller.async_wait_playing.side_effect = wait
-    controller.launch.side_effect = lambda **_: launched.set()
+    controller.start.side_effect = launched.set
 
     with (
-        patch(
-            "homeassistant.components.cast.media_player.get_camera_from_entity_id",
-            return_value=_webrtc_camera({StreamType.WEB_RTC}),
-        ),
-        patch(
-            "homeassistant.components.cast.media_player.CastWebRTCController",
-            return_value=controller,
-        ),
+        _patched_camera(controller),
     ):
         camera_call = hass.async_create_task(_async_play_camera_media(hass))
         await hass.async_add_executor_job(launched.wait, 5)
@@ -3209,7 +3156,7 @@ async def test_play_media_camera_failed_after_newer_play_media(
             media_player.DOMAIN,
             MediaPlayerService.PLAY_MEDIA,
             {
-                TargetKey.ENTITY_ID: "media_player.speaker",
+                TargetKey.ENTITY_ID: SPEAKER,
                 MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "audio/mp3",
                 MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "http://example.com/song.mp3",
             },
