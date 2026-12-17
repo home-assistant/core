@@ -1,7 +1,8 @@
 """Binary sensor for Midea Lan."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from midealocal.const import DeviceType
 
@@ -23,10 +24,20 @@ PARALLEL_UPDATES = 0
 class MideaBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Description for a Midea binary sensor entity."""
 
+    attribute: str | None = None
     models: list[DeviceType] | None = None
+    is_on_fn: Callable[[Any], bool | None] | None = None
 
 
 BINARY_SENSORS: list[MideaBinarySensorEntityDescription] = [
+    MideaBinarySensorEntityDescription(
+        key="error",
+        attribute="error_code",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        models=[DeviceType.A1, DeviceType.AC],
+        is_on_fn=lambda code: code != 0 if isinstance(code, int) else None,
+    ),
     MideaBinarySensorEntityDescription(
         key="current_radar",
         device_class=BinarySensorDeviceClass.MOTION,
@@ -173,7 +184,7 @@ async def async_setup_entry(
     binary_sensors = [
         MideaBinarySensor(device, description)
         for description in BINARY_SENSORS
-        if description.key in device.attributes
+        if (description.attribute or description.key) in device.attributes
         and (description.models is None or device.device_type in description.models)
     ]
     async_add_entities(binary_sensors)
@@ -182,11 +193,17 @@ async def async_setup_entry(
 class MideaBinarySensor(MideaEntity, BinarySensorEntity):
     """Represent a Midea binary sensor."""
 
+    entity_description: MideaBinarySensorEntityDescription
+
     @property
     @override
     def is_on(self) -> bool | None:
         """Return true if sensor state is on."""
-        value = self._device.get_attribute(self.entity_description.key)
+        value = self._device.get_attribute(
+            self.entity_description.attribute or self.entity_description.key
+        )
+        if self.entity_description.is_on_fn is not None:
+            return self.entity_description.is_on_fn(value)
         if not isinstance(value, bool):
             return None
         return value

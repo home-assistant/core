@@ -3,7 +3,7 @@
 import astroid
 from astroid import nodes
 from pylint.testutils import MessageTest, UnittestLinter
-from pylint_home_assistant.checkers.redundant_entity_init import (
+from pylint_homeassistant.checkers.redundant_entity_init import (
     RedundantEntityInitChecker,
 )
 import pytest

@@ -390,6 +390,11 @@
         "name": "Timed out responses"
       }
     },
+    "switch": {
+      "beta_firmware": {
+        "name": "Beta firmware updates"
+      }
+    },
     "update": {
       "release_notes_messages": {
         "sleeping_device": "This is a battery powered sleeping device. You may need to wake it up manually for the update to begin.",

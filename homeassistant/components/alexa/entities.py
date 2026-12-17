@@ -1222,7 +1222,7 @@ class CameraCapabilities(AlexaEntity):
         if supported & camera.CameraEntityFeature.STREAM:
             if self._supports_webrtc():
                 yield AlexaRTCSessionController(self.entity)
-            if self._check_requirements():
+            if self._check_requirements() and self._supports_hls():
                 yield AlexaCameraStreamController(self.entity)
 
         yield AlexaEndpointHealth(self.hass, self.entity)
@@ -1242,6 +1242,24 @@ class CameraCapabilities(AlexaEntity):
 
         return (
             camera.StreamType.WEB_RTC
+            in camera_entity.camera_capabilities.frontend_stream_types
+        )
+
+    def _supports_hls(self) -> bool:
+        """Check if the camera can play an HLS stream.
+
+        A camera that only streams over WebRTC has no HLS stream.
+        """
+        if (
+            camera_entity := async_get_camera_entity(self.hass, self.entity_id)
+        ) is None:
+            _LOGGER.debug(
+                "%s not found for AlexaCameraStreamController", self.entity_id
+            )
+            return False
+
+        return (
+            camera.StreamType.HLS
             in camera_entity.camera_capabilities.frontend_stream_types
         )
 

@@ -8,9 +8,6 @@ from typing import Any, Self, override
 import probatio
 
 from homeassistant.components.device_tracker import (
-    ATTR_BATTERY,
-    ATTR_GPS,
-    ATTR_LOCATION_NAME,
     TrackerEntity,
     TrackerEntityStateAttribute,
 )
@@ -21,13 +18,7 @@ from homeassistant.components.zone import (
     async_is_improved_presence_detection_enabled,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_DEVICE_ID,
-    ATTR_GPS_ACCURACY,
-    STATE_HOME,
-    EntityStateAttribute,
-)
+from homeassistant.const import ATTR_DEVICE_ID, STATE_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -40,6 +31,10 @@ from .helpers import device_info
 
 _LOGGER = logging.getLogger(__name__)
 
+ATTR_BATTERY = "battery"
+ATTR_GPS = "gps"
+ATTR_GPS_ACCURACY = "gps_accuracy"
+ATTR_LOCATION_NAME = "location_name"
 ATTR_SPEED = "speed"
 ATTR_ALTITUDE = "altitude"
 ATTR_COURSE = "course"
@@ -120,12 +115,6 @@ class MobileAppEntity(TrackerEntity, RestoreEntity):
     def unique_id(self) -> str:
         """Return the unique ID."""
         return self._entry.data[ATTR_DEVICE_ID]
-
-    @property
-    @override
-    def battery_level(self) -> int | None:
-        """Return the battery level of the device."""
-        return self._data.get(ATTR_BATTERY)
 
     @property
     @override
@@ -246,7 +235,6 @@ class MobileAppEntity(TrackerEntity, RestoreEntity):
                 attr.get(EntityStateAttribute.LONGITUDE),
             ),
             ATTR_GPS_ACCURACY: attr.get(TrackerEntityStateAttribute.GPS_ACCURACY),
-            ATTR_BATTERY: attr.get(ATTR_BATTERY_LEVEL),
         }
         data.update({key: attr[key] for key in attr if key in ATTR_KEYS})
         self._data = data
