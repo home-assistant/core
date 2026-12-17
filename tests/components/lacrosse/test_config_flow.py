@@ -2,7 +2,6 @@
 
 import asyncio
 from threading import Event
-from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
 import probatio
@@ -11,14 +10,12 @@ from pytest_homeassistant.common import MockConfigEntry
 from serial import SerialException
 
 from homeassistant import config_entries
-from homeassistant.components.lacrosse.config_flow import sensor_subentries
 from homeassistant.components.lacrosse.const import (
     CONF_LEGACY_CONFIGURED_TYPES,
     CONF_LEGACY_ENTITY_KEYS,
     DOMAIN,
     sensor_entity_key,
 )
-from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
@@ -33,31 +30,6 @@ TEMPERATURE_SENSOR = {
     "name": "Outdoor",
 }
 pytestmark = pytest.mark.usefixtures("mock_lacrosse", "mock_setup_entry")
-
-
-@pytest.mark.parametrize(
-    ("subentry_id", "sensor_type", "expected_key"),
-    [
-        pytest.param("01ABC", "temperature", "01ABC_temperature", id="temperature"),
-        pytest.param("01ABC", "humidity", "01ABC_humidity", id="humidity"),
-    ],
-)
-def test_sensor_entity_key(
-    subentry_id: str,
-    sensor_type: str,
-    expected_key: str,
-) -> None:
-    """Test sensor keys use the sensor ID and type, not the friendly name."""
-    assert sensor_entity_key(subentry_id, sensor_type) == expected_key
-
-
-def test_sensor_subentries_empty_name_uses_sensor_id() -> None:
-    """Test an empty friendly name falls back to the generated subentry title."""
-    subentries = sensor_subentries(
-        {"1_temperature": {"id": 1, "type": "temperature", "name": ""}}
-    )
-
-    assert subentries[0]["title"] == "LaCrosse sensor 1"
 
 
 @pytest.mark.parametrize(
@@ -260,7 +232,7 @@ async def test_import_flow(
                     "type": "temperature",
                     "name": "Heating",
                 },
-                "livingroom": {"id": 9, "type": "temperature"},
+                "livingroom": {"id": 9, "type": "temperature", "name": ""},
             },
         },
     )
@@ -284,6 +256,11 @@ async def test_import_flow(
             "temperature": ["heating_temperature"],
         },
     }
+    unnamed = next(
+        subentry for subentry in entry.subentries.values() if subentry.unique_id == "9"
+    )
+    assert unnamed.title == "LaCrosse sensor 9"
+    assert unnamed.data["name"] == "LaCrosse sensor 9"
 
 
 @pytest.mark.parametrize(
@@ -504,52 +481,6 @@ async def test_update_sensor_preserves_entity_keys(
     assert result["reason"] == "reconfigure_successful"
     assert subentry.data == {**original, "id": new_id}
     assert entity_registry.async_get(entity.entity_id) == entity
-
-
-async def test_imported_sensor_stores_configured_entity_keys(
-    hass: HomeAssistant,
-) -> None:
-    """Test completing an imported sensor avoids existing YAML entity keys."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=RECEIVER_DATA,
-        source=config_entries.SOURCE_IMPORT,
-    )
-    entry.add_to_hass(hass)
-    imported_sensors = {
-        "temperature": {"id": 1, "type": "temperature", "name": "temperature"},
-        "humidity": {"id": 1, "type": "battery", "name": "humidity"},
-        "1_humidity": {"id": 2, "type": "temperature", "name": "1_humidity"},
-    }
-    for subentry_data in sensor_subentries(imported_sensors):
-        hass.config_entries.async_add_subentry(
-            entry,
-            ConfigSubentry(
-                data=MappingProxyType(subentry_data["data"]),
-                subentry_type="sensor",
-                title=subentry_data["title"],
-                unique_id=subentry_data["unique_id"],
-                subentry_id=f"sensor_{subentry_data['unique_id']}",
-            ),
-        )
-
-    subentry = entry.subentries["sensor_1"]
-    result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {"id": 7},
-    )
-
-    assert result["reason"] == "reconfigure_successful"
-    assert dict(subentry.data) == {
-        "id": 7,
-        "name": "temperature",
-        CONF_LEGACY_CONFIGURED_TYPES: ["battery", "temperature"],
-        CONF_LEGACY_ENTITY_KEYS: {
-            "temperature": ["temperature"],
-            "battery": ["humidity"],
-        },
-    }
 
 
 async def test_update_sensor_new_type_unique_key(

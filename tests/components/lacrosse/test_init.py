@@ -9,11 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from serial import SerialException
 
-from homeassistant.components.lacrosse.const import (
-    CONF_LEGACY_ENTITY_KEYS,
-    DOMAIN,
-    sensor_entity_key,
-)
+from homeassistant.components.lacrosse.const import DOMAIN, sensor_entity_key
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
     SOURCE_USER,
@@ -363,21 +359,50 @@ async def test_ui_sensors_on_yaml_entry_use_subentry_entity_ids(
             await hass.async_block_till_done()
 
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-    expected_unique_ids: set[str] = set()
-    for subentry in entry.subentries.values():
-        legacy_entity_keys = subentry.data.get(CONF_LEGACY_ENTITY_KEYS, {})
-        for sensor_type in ("temperature", "humidity", "battery"):
-            expected_unique_ids.update(
-                f"{entry.entry_id}_{entity_key}"
-                for entity_key in legacy_entity_keys.get(
-                    sensor_type,
-                    [sensor_entity_key(subentry.subentry_id, sensor_type)],
-                )
-            )
+    sensor_subentry_ids = {
+        subentry.unique_id: subentry.subentry_id
+        for subentry in entry.subentries.values()
+    }
+    expected_entity_ids = {
+        (f"{entry.entry_id}_battery", "sensor.battery"),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['1']}_temperature",
+            "sensor.battery_temperature",
+        ),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['1']}_humidity",
+            "sensor.battery_humidity",
+        ),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['2']}_temperature",
+            "sensor.outdoor_temperature",
+        ),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['2']}_humidity",
+            "sensor.outdoor_humidity",
+        ),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['2']}_battery",
+            "sensor.outdoor_battery",
+        ),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['3']}_temperature",
+            "sensor.outdoor_temperature_2",
+        ),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['3']}_humidity",
+            "sensor.outdoor_humidity_2",
+        ),
+        (
+            f"{entry.entry_id}_{sensor_subentry_ids['3']}_battery",
+            "sensor.outdoor_battery_2",
+        ),
+    }
 
-    assert {entity.unique_id for entity in entities} == expected_unique_ids
+    assert {
+        (entity.unique_id, entity.entity_id) for entity in entities
+    } == expected_entity_ids
     assert len(entities) == 9
-    assert entity_registry.async_get("sensor.battery") is not None
 
 
 async def test_remove_sensor_subentry(
