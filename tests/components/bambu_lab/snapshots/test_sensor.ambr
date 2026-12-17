@@ -1,4 +1,55 @@
 # serializer version: 1
+# name: test_ams_sensors[sensor.ams_a_drying_finish-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '19C0000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.ams_a_drying_finish',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Drying finish',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Drying finish',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'drying_finish',
+    'unique_id': '19C0000000001_drying_finish',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_ams_sensors[sensor.ams_a_drying_finish-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'AMS-A Drying finish',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.ams_a_drying_finish',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unknown',
+  })
+# ---
 # name: test_ams_sensors[sensor.ams_a_humidity-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -110,6 +161,57 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '20.6',
+  })
+# ---
+# name: test_ams_sensors[sensor.ht_a_drying_finish-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '19F0000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.ht_a_drying_finish',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Drying finish',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.TIMESTAMP: 'timestamp'>,
+    'original_icon': None,
+    'original_name': 'Drying finish',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'drying_finish',
+    'unique_id': '19F0000000001_drying_finish',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_ams_sensors[sensor.ht_a_drying_finish-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'HT-A Drying finish',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.ht_a_drying_finish',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2026-11-15T13:30:00+00:00',
   })
 # ---
 # name: test_ams_sensors[sensor.ht_a_humidity-entry]
@@ -392,6 +494,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '96',
+  })
+# ---
+# name: test_ams_sensors[sensor.x1_carbon_job_name-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Job name',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Job name',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'job_name',
+    'unique_id': '01P00A000000001_job_name',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_ams_sensors[sensor.x1_carbon_job_name-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Job name',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Benchy',
   })
 # ---
 # name: test_ams_sensors[sensor.x1_carbon_loaded_filament-entry]
@@ -1284,6 +1436,56 @@
     'state': '1',
   })
 # ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_job_name-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Job name',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Job name',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'job_name',
+    'unique_id': '01P00A000000001_job_name',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_hotend_rack_sensors[sensor.x1_carbon_job_name-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Job name',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Benchy',
+  })
+# ---
 # name: test_hotend_rack_sensors[sensor.x1_carbon_loaded_filament-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1840,6 +2042,56 @@
     'state': '96',
   })
 # ---
+# name: test_sensors[sensor.x1_carbon_job_name-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Job name',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Job name',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'job_name',
+    'unique_id': '01P00A000000001_job_name',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensors[sensor.x1_carbon_job_name-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Job name',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Benchy',
+  })
+# ---
 # name: test_sensors[sensor.x1_carbon_loaded_filament-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -2394,6 +2646,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '96',
+  })
+# ---
+# name: test_tool_rack_sensors[sensor.x1_carbon_job_name-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Job name',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Job name',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'job_name',
+    'unique_id': '01P00A000000001_job_name',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_tool_rack_sensors[sensor.x1_carbon_job_name-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Job name',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Benchy',
   })
 # ---
 # name: test_tool_rack_sensors[sensor.x1_carbon_loaded_filament-entry]
@@ -3344,6 +3646,56 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '96',
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_job_name-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('bambu_lab', '01P00A000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Job name',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Job name',
+    'platform': 'bambu_lab',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'job_name',
+    'unique_id': '01P00A000000001_job_name',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_two_extruders[sensor.x1_carbon_job_name-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'X1 Carbon Job name',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.x1_carbon_job_name',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Benchy',
   })
 # ---
 # name: test_two_extruders[sensor.x1_carbon_left_loaded_filament-entry]

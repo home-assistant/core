@@ -40,6 +40,8 @@ AMS_HUMIDITY = "sensor.ams_a_humidity"
 AMS_TEMPERATURE = "sensor.ams_a_temperature"
 AMS_HT_HUMIDITY = "sensor.ht_a_humidity"
 AMS_HT_TEMPERATURE = "sensor.ht_a_temperature"
+AMS_DRYING_FINISH = "sensor.ams_a_drying_finish"
+AMS_HT_DRYING_FINISH = "sensor.ht_a_drying_finish"
 MOUNTED_HOTEND = "sensor.x1_carbon_hotend_rack_mounted_hotend"
 HOTEND_1 = "sensor.x1_carbon_hotend_rack_hotend_1"
 HOTEND_2 = "sensor.x1_carbon_hotend_rack_hotend_2"
@@ -295,7 +297,7 @@ async def test_ams_without_sensors(
 ) -> None:
     """Test an AMS only gets the sensors of what it measures."""
     mock_ams.ams_features.side_effect = {
-        0: AmsFeature.TEMPERATURE,
+        0: AmsFeature.TEMPERATURE | AmsFeature.DRYING,
         128: AmsFeature.HUMIDITY,
     }.__getitem__
 
@@ -305,6 +307,8 @@ async def test_ams_without_sensors(
     assert hass.states.get(AMS_TEMPERATURE) is not None
     assert hass.states.get(AMS_HT_HUMIDITY) is not None
     assert hass.states.get(AMS_HT_TEMPERATURE) is None
+    assert hass.states.get(AMS_DRYING_FINISH) is not None
+    assert hass.states.get(AMS_HT_DRYING_FINISH) is None
 
 
 async def test_ams_update(
@@ -345,6 +349,41 @@ async def test_ams_removed(
     assert state.state == STATE_UNAVAILABLE
     assert (state := hass.states.get(AMS_HT_HUMIDITY)) is not None
     assert state.state == "15"
+
+
+async def test_ams_drying_finish(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the moment an AMS finishes drying is only known while it dries."""
+    freezer.move_to("2026-11-15 12:00:00+00:00")
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(AMS_DRYING_FINISH).state == STATE_UNKNOWN
+    assert hass.states.get(AMS_HT_DRYING_FINISH).state == "2026-11-15T13:30:00+00:00"
+
+    # The remaining time is in whole minutes, the moment must not move with it.
+    freezer.tick(timedelta(seconds=90))
+    ams = mock_ams.state.ams
+    mock_ams.state = replace(
+        mock_ams.state,
+        ams={**ams, 128: replace(ams[128], drying_remaining_minutes=89)},
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(AMS_HT_DRYING_FINISH).state == "2026-11-15T13:30:00+00:00"
+
+    mock_ams.state = replace(
+        mock_ams.state,
+        ams={**ams, 128: replace(ams[128], drying_remaining_minutes=0)},
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(AMS_HT_DRYING_FINISH).state == STATE_UNKNOWN
 
 
 PLA_TRAY = AmsTray(

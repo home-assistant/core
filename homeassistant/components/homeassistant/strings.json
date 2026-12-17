@@ -14,6 +14,8 @@
       "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]",
       "authorize_url_timeout": "[%key:common::config_flow::abort::oauth2_authorize_url_timeout%]",
       "cloud_not_connected": "[%key:common::config_flow::abort::cloud_not_connected%]",
+      "entry_disabled": "The entry is disabled. Enable it and try again.",
+      "entry_not_migrated": "The entry has not been migrated to the current version of the integration. It has not been set up yet, or its migration failed or is waiting to be retried. Try again once the entry is set up.",
       "missing_credentials": "[%key:common::config_flow::abort::oauth2_missing_credentials%]",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "no_url_available": "[%key:common::config_flow::abort::oauth2_no_url_available%]",
@@ -779,6 +781,13 @@
       "description": "This system is running Home Assistant outside a virtual environment or a Docker container. This is not supported and will not work after the release of Home Assistant 2026.11.",
       "title": "Deprecation notice: Installation method"
     }
+  },
+  "options": {
+    "abort": {
+      "entry_disabled": "[%key:component::homeassistant::config::abort::entry_disabled%]",
+      "entry_not_migrated": "[%key:component::homeassistant::config::abort::entry_not_migrated%]"
+    },
+    "step": {}
   },
   "services": {
     "check_config": {

@@ -35,6 +35,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "drying": {
+        "name": "Drying"
+      },
       "top_cover": {
         "name": "Top cover"
       }
@@ -92,6 +95,9 @@
       "current_layer": {
         "name": "Current layer"
       },
+      "drying_finish": {
+        "name": "Drying finish"
+      },
       "hotend": {
         "name": "Hotend {number}",
         "state": {
@@ -113,6 +119,9 @@
           "tpu_high_0_4": "TPU high flow 0.4 mm",
           "tpu_high_0_6": "TPU high flow 0.6 mm"
         }
+      },
+      "job_name": {
+        "name": "Job name"
       },
       "left_loaded_filament": {
         "name": "Left loaded filament",

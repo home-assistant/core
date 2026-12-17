@@ -1915,10 +1915,21 @@ async def test_flow_preview(
         hass,
         hass_ws_client,
         climate.DOMAIN,
-        {"name": "My template", "hvac_mode": "{{ 'heat' }}", **MINIMUM_REQUIREMENTS},
+        {
+            "name": "My template",
+            "hvac_mode_options": {
+                "hvac_mode": "{{ 'heat' }}",
+                **MINIMUM_REQUIREMENTS,
+            },
+            "temperature_options": {
+                "target_temperature": "{{ 21 }}",
+                "set_temperature": [],
+            },
+        },
     )
 
     assert state["state"] == HVACMode.HEAT
+    assert state["attributes"]["temperature"] == 21
 
 
 @pytest.mark.parametrize(

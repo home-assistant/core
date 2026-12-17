@@ -73,6 +73,11 @@ SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
         value_fn=lambda state: state.print_state,
     ),
     BambuLabSensorEntityDescription(
+        key="job_name",
+        translation_key="job_name",
+        value_fn=lambda state: state.job_name,
+    ),
+    BambuLabSensorEntityDescription(
         key="print_progress",
         translation_key="print_progress",
         native_unit_of_measurement=PERCENTAGE,
@@ -235,6 +240,10 @@ async def async_setup_entry(
             for description in AMS_SENSORS
             if description.feature in features
         )
+        if AmsFeature.DRYING in features:
+            entities.append(
+                BambuLabAmsDryingFinishSensor(client, printer_device_id, ams)
+            )
     if rack := client.state.nozzle_rack:
         entities.append(BambuLabRackActiveSensor(client, printer_device_id))
         entities += (
@@ -381,6 +390,31 @@ class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
     def native_value(self) -> StateType:
         """Return the value of the sensor."""
         return self.entity_description.value_fn(self._ams)
+
+
+class BambuLabAmsDryingFinishSensor(BambuLabAmsEntity, SensorEntity):
+    """The moment an AMS finishes drying its filament."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_translation_key = "drying_finish"
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, ams: Ams
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, ams)
+        self._attr_unique_id = f"{self._ams_key}_drying_finish"
+        self._finish = _finish_filter()
+
+    @override
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the moment the AMS finishes drying its filament."""
+        if not (minutes := self._ams.drying_remaining_minutes):
+            # The next drying must not start from the estimate of this one.
+            self._finish = _finish_filter()
+            return None
+        return self._finish(minutes)
 
 
 class BambuLabRackActiveSensor(BambuLabRackEntity, SensorEntity):
