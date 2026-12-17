@@ -112,7 +112,22 @@
     'state': 'idle',
   })
 # ---
-# name: test_yaml_import_failed
+# name: test_yaml_import_failed[custom_port]
+  dict({
+    'config': '''
+      media_player:
+        platform: emby
+        host: 192.168.1.10
+        api_key: '**REDACTED**'
+        ssl: true
+        port: 443
+  
+    ''',
+    'domain': 'emby',
+    'integration_title': 'Emby',
+  })
+# ---
+# name: test_yaml_import_failed[default_port]
   dict({
     'config': '''
       media_player:
@@ -120,6 +135,20 @@
         host: 192.168.1.10
         api_key: '**REDACTED**'
         ssl: false
+  
+    ''',
+    'domain': 'emby',
+    'integration_title': 'Emby',
+  })
+# ---
+# name: test_yaml_import_failed[default_ssl_port]
+  dict({
+    'config': '''
+      media_player:
+        platform: emby
+        host: 192.168.1.10
+        api_key: '**REDACTED**'
+        ssl: true
   
     ''',
     'domain': 'emby',

@@ -19,6 +19,8 @@ from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
     CONF_PLATFORM,
+    CONF_PORT,
+    CONF_SSL,
     STATE_UNAVAILABLE,
     EntityStateAttribute,
     TargetKey,
@@ -238,21 +240,35 @@ async def test_yaml_import(
     )
 
 
+@pytest.mark.parametrize(
+    ("extra_config", "port"),
+    [
+        pytest.param({}, 8096, id="default_port"),
+        pytest.param({CONF_SSL: True}, 8920, id="default_ssl_port"),
+        pytest.param({CONF_SSL: True, CONF_PORT: 443}, 443, id="custom_port"),
+    ],
+)
 async def test_yaml_import_failed(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     mock_emby_server: MagicMock,
     snapshot: SnapshotAssertion,
+    extra_config: dict[str, bool | int],
+    port: int,
 ) -> None:
-    """Test a failed YAML import creates an issue for the failure."""
+    """Test a failed YAML import creates an issue for the failed server."""
     mock_emby_server.get_server_info.side_effect = EmbyAuthError("rejected")
 
-    assert await async_setup_component(hass, MEDIA_PLAYER_DOMAIN, YAML_CONFIG)
+    assert await async_setup_component(
+        hass,
+        MEDIA_PLAYER_DOMAIN,
+        {MEDIA_PLAYER_DOMAIN: {**YAML_CONFIG[MEDIA_PLAYER_DOMAIN], **extra_config}},
+    )
     await hass.async_block_till_done()
 
     assert not hass.config_entries.async_entries(DOMAIN)
     issue = issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_invalid_auth"
+        DOMAIN, f"deprecated_yaml_import_issue_invalid_auth_192.168.1.10_{port}"
     )
     assert issue
     assert issue.translation_placeholders == snapshot
@@ -272,7 +288,7 @@ async def test_yaml_reimport_unreachable(
     await hass.async_block_till_done()
 
     assert not issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_cannot_connect"
+        DOMAIN, "deprecated_yaml_import_issue_cannot_connect_192.168.1.10_8096"
     )
     assert issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
