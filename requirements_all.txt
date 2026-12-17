@@ -783,7 +783,7 @@ boschshcpy==0.6.27
 boto3==1.43.117
 
 # homeassistant.components.bring
-bring-api==1.1.2
+bring-api==1.2.0
 
 # homeassistant.components.broadlink
 broadlink-async==1.4.1
