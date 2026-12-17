@@ -643,10 +643,7 @@ async def test_v1_api_max_device_type_mapped_to_max(
     assert devices["MOD123456"].device_type == "max"
     assert devices["MOD123456"].data["eacToday"] == 1.0
     assert devices["MOD123456"].data["eacTotal"] == 686.5
-    mock_growatt_v1_api.session.post.assert_called_once_with(
-        url="https://openapi.growatt.com/v1/device/max/max_last_data",
-        data={"max_sn": "MOD123456"},
-    )
+    mock_growatt_v1_api.max_energy.assert_called_once_with("MOD123456")
     mock_growatt_v1_api.min_detail.assert_not_called()
     assert "not supported in Open API V1" not in caplog.text
     # MAX sensors are set up and report the max_last_data values.
@@ -688,7 +685,7 @@ async def test_v1_api_max_rate_limited_marks_entities_unavailable(
         "devices": [{"device_sn": "MOD123456", "type": 4}]
     }
     # Rate-limited max_last_data calls return a string in "data".
-    mock_growatt_v1_api.process_response.side_effect = [
+    mock_growatt_v1_api.max_energy.side_effect = [
         {"eacToday": 1.0, "eacTotal": 686.5},
         "Too frequent, please try again later",
     ]
@@ -709,7 +706,7 @@ async def test_v1_api_max_rate_limited_marks_entities_unavailable(
     # The refresh made a second MAX request, which was rate limited, so
     # the update fails and entities become unavailable instead of
     # showing stale readings.
-    assert mock_growatt_v1_api.session.post.call_count == 2
+    assert mock_growatt_v1_api.max_energy.call_count == 2
     assert not coordinator.last_update_success
     assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
@@ -749,7 +746,7 @@ async def test_v1_api_max_api_error(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     coordinator = mock_config_entry.runtime_data.devices["MOD123456"]
 
-    mock_growatt_v1_api.process_response.side_effect = growattServer.GrowattV1ApiError(
+    mock_growatt_v1_api.max_energy.side_effect = growattServer.GrowattV1ApiError(
         message="MAX request failed",
         error_code=error_code,
         error_msg="dummy error",
@@ -758,7 +755,7 @@ async def test_v1_api_max_api_error(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert mock_growatt_v1_api.session.post.call_count == 2
+    assert mock_growatt_v1_api.max_energy.call_count == 2
     assert not coordinator.last_update_success
     flows = hass.config_entries.flow.async_progress()
     assert (
@@ -793,17 +790,14 @@ async def test_v1_api_max_rate_limited_first_response_retries_setup(
     }
     # A rate-limited string response is an update failure rather than a
     # successful empty update.
-    mock_growatt_v1_api.process_response.side_effect = (
-        lambda _response, _operation_name="": "Too frequent, please try again later"
+    mock_growatt_v1_api.max_energy.side_effect = lambda _device_sn: (
+        "Too frequent, please try again later"
     )
 
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    mock_growatt_v1_api.session.post.assert_called_once_with(
-        url="https://openapi.growatt.com/v1/device/max/max_last_data",
-        data={"max_sn": "MOD123456"},
-    )
+    mock_growatt_v1_api.max_energy.assert_called_once_with("MOD123456")
 
 
 async def test_migrate_version_bump(

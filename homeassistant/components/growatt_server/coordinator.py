@@ -209,17 +209,8 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _sync_update_max_data(self) -> dict[str, Any]:
         """Fetch MAX device data via the Open API V1."""
-        # Open API V1: MAX device. growattServer has no MAX device class
-        # yet, so call the endpoint through the library session, which
-        # carries the token header, timeout, and error handling.
         try:
-            response = self.api.session.post(
-                url=self.api.get_url("device/max/max_last_data"),
-                data={"max_sn": self.device_id},
-            )
-            max_info = self.api.process_response(
-                response.json(), "getting MAX inverter data"
-            )
+            max_info = self.api.max_energy(self.device_id)
         except growattServer.GrowattV1ApiError as err:
             if err.error_code == GrowattV1ApiErrorCode.NO_PRIVILEGE:
                 raise ConfigEntryAuthFailed(
