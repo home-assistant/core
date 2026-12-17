@@ -1,5 +1,6 @@
 """Lock platform for Xthings Cloud."""
 
+from datetime import datetime
 from typing import Any, override
 
 from homeassistant.components.lock import LockEntity
@@ -111,7 +112,7 @@ class XthingsCloudLock(XthingsCloudEntity, LockEntity):
             self._cancel_transition_timeout = None
 
     @callback
-    def _transition_timed_out(self, _now: Any) -> None:
+    def _transition_timed_out(self, _now: datetime) -> None:
         """Show the last known state if the lock never reported the change."""
         self._cancel_transition_timeout = None
         self._end_transition()
