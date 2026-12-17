@@ -537,17 +537,23 @@ def _installed(supervisor_client: AsyncMock) -> list[str | None]:
 
 
 @pytest.fixture
+def supervisor_update_available(supervisor_info: AsyncMock) -> AsyncMock:
+    """Offer a Supervisor update alongside the Core patch."""
+    supervisor_info.return_value = replace(
+        supervisor_info.return_value, version_latest="1.0.1", update_available=True
+    )
+    return supervisor_info
+
+
+@pytest.fixture
 async def pending_supervisor_restart(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
-    supervisor_info: AsyncMock,
+    supervisor_update_available: AsyncMock,
 ) -> None:
     """Start a scheduled Core update that requires a Supervisor update."""
-    supervisor_info.return_value = replace(
-        supervisor_info.return_value, version_latest="1.0.1", update_available=True
-    )
     await _setup_scheduled(
         hass,
         hass_storage,
@@ -558,8 +564,10 @@ async def pending_supervisor_restart(
 
     supervisor_client.supervisor.update.assert_awaited_once_with()
     supervisor_client.homeassistant.update.assert_not_awaited()
-    supervisor_info.return_value = replace(
-        supervisor_info.return_value, version="1.0.1", update_available=False
+    supervisor_update_available.return_value = replace(
+        supervisor_update_available.return_value,
+        version="1.0.1",
+        update_available=False,
     )
 
 
@@ -1073,6 +1081,7 @@ async def test_backup_may_run_past_window(
     assert _installed(supervisor_client) == ["2026.10.2"]
 
 
+@pytest.mark.usefixtures("supervisor_update_available")
 async def test_skipped_during_backup(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
@@ -1101,6 +1110,7 @@ async def test_skipped_during_backup(
         backup_done.set()
         await hass.async_block_till_done()
 
+    supervisor_client.supervisor.update.assert_not_called()
     supervisor_client.homeassistant.update.assert_not_called()
 
 
@@ -1242,6 +1252,7 @@ async def test_withdrawn_then_replaced(
     assert _installed(supervisor_client) == ["2026.10.3"]
 
 
+@pytest.mark.usefixtures("supervisor_update_available")
 async def test_turned_off_while_saving(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
@@ -1268,6 +1279,7 @@ async def test_turned_off_while_saving(
             first_seen={"2026.10.2": _local(19, 2)},
         )
 
+    supervisor_client.supervisor.update.assert_not_called()
     supervisor_client.homeassistant.update.assert_not_called()
 
 

@@ -461,12 +461,27 @@ class AutoUpdateManager:
         self._attempted_window = window
         await self._store.async_save(self._data_to_save())
 
-        backup = async_get_update_options(self._hass, self._entry)[
-            OPTION_CORE_BACKUP_BEFORE_UPDATE
-        ]
+        backup = bool(
+            async_get_update_options(self._hass, self._entry)[
+                OPTION_CORE_BACKUP_BEFORE_UPDATE
+            ]
+        )
+
+        @callback
+        def can_install() -> bool:
+            """Recheck the release and running jobs before each install."""
+            # The window only bounds the start. Supervisor may still list our
+            # backup job after the backup manager has returned to idle.
+            return (
+                self._async_eligible_version(dt_util.now()) == version
+                and not self._async_is_unsafe()
+                and not self._async_backup_manager_busy()
+                and (backup or not self._async_backup_job_running())
+            )
+
         try:
             supervisor_restarted = await async_prepare_core_update(
-                self._hass, bool(backup)
+                self._hass, backup, can_install=can_install
             )
             if supervisor_restarted:
                 # The startup event delays both refreshes past the safety check.
@@ -475,17 +490,7 @@ class AutoUpdateManager:
                     self._hass.data[JOBS_COORDINATOR].async_refresh(),
                 )
 
-            # The version can be skipped or pulled and other jobs can start
-            # during the backup or Supervisor update. The window only bounds
-            # the start, so preparation may run past its end. After our own
-            # backup, Supervisor's job for it may still show as running; the
-            # backup manager is idle again by the time it returns.
-            if (
-                self._async_eligible_version(dt_util.now()) != version
-                or self._async_is_unsafe()
-                or self._async_backup_manager_busy()
-                or (not backup and self._async_backup_job_running())
-            ):
+            if not can_install():
                 _LOGGER.info(
                     "Not installing Home Assistant %s automatically, "
                     "it is no longer due or safe to install",
