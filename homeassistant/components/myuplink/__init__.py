@@ -10,7 +10,7 @@ from myuplink import MyUplinkAPI, get_manufacturer, get_model, get_system_name
 from homeassistant.components.automation import automations_with_entity
 from homeassistant.components.script import scripts_with_entity
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import (
     config_validation as cv,
@@ -98,8 +98,18 @@ async def async_setup_entry(
     await coordinator.async_config_entry_first_refresh()
     config_entry.runtime_data = coordinator
 
-    # Update device registry
-    create_devices(hass, config_entry, coordinator)
+    # Add devices to the device registry, now and when new ones show up
+    known_devices: set[str] = set()
+
+    @callback
+    def _async_add_new_devices() -> None:
+        if not (new_devices := set(coordinator.data.devices) - known_devices):
+            return
+        known_devices.update(new_devices)
+        create_devices(hass, config_entry, coordinator, new_devices)
+
+    _async_add_new_devices()
+    config_entry.async_on_unload(coordinator.async_add_listener(_async_add_new_devices))
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
@@ -107,7 +117,26 @@ async def async_setup_entry(
     def _async_check_on_start(hass: HomeAssistant) -> None:
         _async_check_deprecated_setting_sensors(hass, config_entry)
 
-    async_at_started(hass, _async_check_on_start)
+    config_entry.async_on_unload(async_at_started(hass, _async_check_on_start))
+
+    @callback
+    def _async_entity_registry_updated(
+        event: Event[er.EventEntityRegistryUpdatedData],
+    ) -> None:
+        if event.data["action"] == "remove":
+            ir.async_delete_issue(
+                hass, DOMAIN, f"deprecated_setting_sensor_{event.data['entity_id']}"
+            )
+        elif (
+            event.data["action"] == "update" and "disabled_by" in event.data["changes"]
+        ):
+            _async_check_deprecated_setting_sensors(hass, config_entry)
+
+    config_entry.async_on_unload(
+        hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED, _async_entity_registry_updated
+        )
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MyUplinkConfigEntry) -> None:
@@ -120,14 +149,15 @@ def create_devices(
     hass: HomeAssistant,
     config_entry: MyUplinkConfigEntry,
     coordinator: MyUplinkDataCoordinator,
+    device_ids: set[str],
 ) -> None:
-    """Update all devices."""
+    """Add the given devices to the device registry."""
     device_registry = dr.async_get(hass)
 
     for system in coordinator.data.systems:
         devices_in_system = [x.id for x in system.devices]
         for device_id, device in coordinator.data.devices.items():
-            if device_id in devices_in_system:
+            if device_id in devices_in_system and device_id in device_ids:
                 device_registry.async_get_or_create(
                     config_entry_id=config_entry.entry_id,
                     identifiers={(DOMAIN, device_id)},

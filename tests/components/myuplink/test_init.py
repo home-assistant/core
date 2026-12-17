@@ -24,12 +24,14 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.myuplink.const import DOMAIN, OAUTH2_TOKEN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STARTED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
     Platform,
+    UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -571,3 +573,131 @@ async def test_deprecated_setting_sensor_issue(
     assert (
         "automation.sg_ready_without_an_id" in issue.translation_placeholders["items"]
     )
+
+    # Following the repair's advice clears it without a reload
+    entity_registry.async_update_entity(
+        sensor.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_setting_sensor_{sensor.entity_id}"
+    )
+
+    # So does removing the sensor
+    entity_registry.async_update_entity(sensor.entity_id, disabled_by=None)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_setting_sensor_{sensor.entity_id}"
+    )
+    entity_registry.async_remove(sensor.entity_id)
+    await hass.async_block_till_done()
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_setting_sensor_{sensor.entity_id}"
+    )
+
+
+@pytest.mark.parametrize(
+    "load_device_points_jv_file",
+    [
+        orjson.dumps(
+            [
+                _s320_point(
+                    "47100",
+                    "Operating time",
+                    parameterUnit="hrs",
+                    minValue=0.0,
+                    maxValue=9999.0,
+                )
+            ]
+        ).decode()
+    ],
+)
+async def test_deprecated_setting_sensor_keeps_description(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a kept sensor still has its unit, device class and state class."""
+    sensor = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        DOMAIN,
+        "robin-r-1234-20240201-123456-aa-bb-cc-dd-ee-ff-47100",
+        config_entry=mock_config_entry,
+        suggested_object_id="operating_time",
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(sensor.entity_id)
+    assert state
+    assert state.attributes["unit_of_measurement"] == UnitOfTime.HOURS
+    assert state.attributes["device_class"] == "duration"
+    assert state.attributes["state_class"] == "measurement"
+
+
+@pytest.mark.parametrize(
+    "load_device_points_jv_file",
+    [
+        orjson.dumps(
+            [
+                _s320_point(
+                    "47398",
+                    "Room sensor set point value",
+                    parameterUnit="DM",
+                    minValue="",
+                    maxValue="",
+                )
+            ]
+        ).decode()
+    ],
+)
+async def test_number_with_empty_limits(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a number whose limits are empty strings gets the default range."""
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.NUMBER,
+        DOMAIN,
+        "robin-r-1234-20240201-123456-aa-bb-cc-dd-ee-ff-47398",
+    )
+    assert entity_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["min"] == -30000
+    assert state.attributes["max"] == 30000
+
+
+@pytest.mark.parametrize("load_device_points_jv_file", [SG_READY_POINTS])
+async def test_unload_before_start(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    entity_registry: er.EntityRegistry,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that unloading before Home Assistant has started skips the check."""
+    entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        DOMAIN,
+        SG_READY_UNIQUE_ID,
+        config_entry=mock_config_entry,
+        suggested_object_id="sg_ready",
+    )
+    hass.set_state(CoreState.not_running)
+
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert "Error running job" not in caplog.text

@@ -289,15 +289,7 @@ async def async_setup_entry(
                     Platform.SENSOR, DOMAIN, f"{device_id}-{point_id}"
                 ):
                     # Keep the old sensor for installs that have it, see the repair issue
-                    entities.append(
-                        MyUplinkDevicePointSensor(
-                            coordinator=coordinator,
-                            device_id=device_id,
-                            device_point=device_point,
-                            entity_description=None,
-                            unique_id_suffix=point_id,
-                        )
-                    )
+                    entities.extend(_point_sensors(device_id, point_id, device_point))
         return entities
 
     async_add_device_entities(config_entry, async_add_entities, _entities_for_devices)

@@ -126,10 +126,10 @@ class MyUplinkNumber(MyUplinkEntity, NumberEntity):
         max_value = device_point.max_value
         step_value = device_point.step_value
         self._attr_native_min_value = (
-            min_value if min_value is not None else -30000
+            min_value if isinstance(min_value, int | float) else -30000
         ) * _scale
         self._attr_native_max_value = (
-            max_value if max_value is not None else 30000
+            max_value if isinstance(max_value, int | float) else 30000
         ) * _scale
         self._attr_native_step = (step_value or 1.0) * _scale
         if is_unit_setting(device_point):
