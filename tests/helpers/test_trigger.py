@@ -1545,6 +1545,9 @@ _MODERN_SUN_TRIGGERS = (
                     - sunrise
                     - sunset
             offset:
+              visible:
+                field: event
+                value: sunset
               selector:
                 time: null
         """,
@@ -1560,6 +1563,9 @@ _MODERN_SUN_TRIGGERS = (
                 select:
                   options: *anchor
             offset:
+              visible:
+                field: event
+                value: sunset
               selector:
                 time: null
         """,
@@ -1633,7 +1639,10 @@ async def test_async_get_all_descriptions(
                         }
                     },
                 },
-                "offset": {"selector": {"time": {}}},
+                "offset": {
+                    "selector": {"time": {}},
+                    "visible": {"field": "event", "value": "sunset"},
+                },
             }
         },
         # The modern sun triggers have no entry in the mocked triggers.yaml.
@@ -1753,16 +1762,44 @@ async def test_async_get_all_descriptions_with_yaml_error(
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
 
 
+@pytest.mark.parametrize(
+    ("sun_service_descriptions", "expected_error"),
+    [
+        pytest.param(
+            """
+            _:
+              fields: not_a_dict
+            """,
+            "expected a mapping at '_.fields'",
+            id="fields_not_a_dict",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  selector:
+                    duration:
+            """,
+            "value must be one of",
+            id="invalid_visible",
+        ),
+    ],
+)
 async def test_async_get_all_descriptions_with_bad_description(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    sun_service_descriptions: str,
+    expected_error: str,
 ) -> None:
     """Test async_get_all_descriptions."""
-    sun_service_descriptions = """
-        _:
-          fields: not_a_dict
-    """
-
     assert await async_setup_component(hass, SUN_DOMAIN, {})
     await hass.async_block_till_done()
 
@@ -1782,8 +1819,7 @@ async def test_async_get_all_descriptions_with_bad_description(
     assert descriptions == {SUN_DOMAIN: None, **dict.fromkeys(_MODERN_SUN_TRIGGERS)}
 
     assert (
-        "Unable to parse triggers.yaml for the sun integration: "
-        "expected a mapping at '_.fields'"
+        f"Unable to parse triggers.yaml for the sun integration: {expected_error}"
     ) in caplog.text
 
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
