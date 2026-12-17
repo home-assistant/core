@@ -15,7 +15,7 @@ from .exceptions import CoordinatesNotFoundError, EntityNotFoundError
 from .util import get_position_data
 
 EXCLUSIVE_OPTIONS = (CONF_REGION_IDENTIFIER, CONF_REGION_DEVICE_TRACKER)
-CONFIG_FLOW_LOCK = asyncio.Lock()
+CONFIG_FLOW_LOCK = "dwd_weather_warnings_config_flow_lock"
 
 
 class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -47,7 +47,9 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "invalid_identifier"
 
                 if not errors:
-                    async with CONFIG_FLOW_LOCK:
+                    async with self.hass.data.setdefault(
+                        CONFIG_FLOW_LOCK, asyncio.Lock()
+                    ):
                         await self.async_set_unique_id(identifier)
                         self._abort_if_unique_id_configured()
 
