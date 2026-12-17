@@ -1,9 +1,10 @@
 """Provides the constants needed for the component."""
 
 from enum import StrEnum
-from typing import Final
+from functools import partial
+from typing import TYPE_CHECKING, Final
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.const import (
     DEGREE,
@@ -40,6 +41,13 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
     UnitOfVolumetricFlux,
 )
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.unit_conversion import (
     ApparentPowerConverter,
     AreaConverter,
@@ -75,18 +83,18 @@ from homeassistant.util.unit_conversion import (
     VolumeFlowRateConverter,
 )
 
-ATTR_VALUE = "value"
-ATTR_MIN = "min"
-ATTR_MAX = "max"
-ATTR_STEP = "step"
+DOMAIN: Final = "number"
+
+if TYPE_CHECKING:
+    from homeassistant.helpers.entity_component import EntityComponent
+
+    from .entity import NumberEntity
+
+DATA_COMPONENT: HassKey[EntityComponent[NumberEntity]] = HassKey(DOMAIN)
 
 DEFAULT_MIN_VALUE = 0.0
 DEFAULT_MAX_VALUE = 100.0
 DEFAULT_STEP = 1.0
-
-DOMAIN = "number"
-
-SERVICE_SET_VALUE = "set_value"
 
 
 class NumberEntityCapabilityAttribute(StrEnum):
@@ -208,7 +216,7 @@ class NumberDeviceClass(StrEnum):
 
     Unit of measurement: `J`, `kJ`, `MJ`, `GJ`, `mWh`,
     `Wh`, `kWh`, `MWh`, `GWh`, `TWh`, `cal`, `kcal`,
-    `Mcal`, `Gcal`
+    `Mcal`, `Gcal`, `thm`
     """
 
     ENERGY_DISTANCE = "energy_distance"
@@ -231,7 +239,7 @@ class NumberDeviceClass(StrEnum):
 
     Unit of measurement: `J`, `kJ`, `MJ`, `GJ`, `mWh`,
     `Wh`, `kWh`, `MWh`, `GWh`, `TWh`, `cal`, `kcal`,
-    `Mcal`, `Gcal`
+    `Mcal`, `Gcal`, `thm`
     """
 
     FREQUENCY = "frequency"
@@ -480,7 +488,7 @@ class NumberDeviceClass(StrEnum):
 
     Unit of measurement: UnitOfVolumeFlowRate
     - SI / metric: `m³/h`, `m³/min`, `m³/s`, `L/h`, `L/min`, `L/s`, `mL/s`
-    - USCS / imperial: `ft³/min`, `gal/min`, `gal/d`
+    - USCS / imperial: `ft³/h`, `ft³/min`, `gal/h`, `gal/min`, `gal/d`
     """
 
     WATER = "water"
@@ -518,7 +526,9 @@ class NumberDeviceClass(StrEnum):
     """
 
 
-DEVICE_CLASSES_SCHEMA: Final = vol.All(vol.Lower, vol.Coerce(NumberDeviceClass))
+DEVICE_CLASSES_SCHEMA: Final = probatio.All(
+    probatio.Lower, probatio.Coerce(NumberDeviceClass)
+)
 DEVICE_CLASS_UNITS: dict[NumberDeviceClass, set[type[StrEnum] | str | None]] = {
     NumberDeviceClass.ABSOLUTE_HUMIDITY: {
         UnitOfDensity.GRAMS_PER_CUBIC_METER,
@@ -699,3 +709,36 @@ AMBIGUOUS_UNITS: dict[str | None, str] = {
     "VArh": UnitOfReactiveEnergy.VOLT_AMPERE_REACTIVE_HOUR,
     "kVArh": UnitOfReactiveEnergy.KILO_VOLT_AMPERE_REACTIVE_HOUR,
 }
+
+
+class NumberService(StrEnum):
+    """Store keys for number services."""
+
+    SET_VALUE = "set_value"
+
+
+class NumberServiceArgument(StrEnum):
+    """Store keys for number service arguments."""
+
+    VALUE = "value"
+
+
+_DEPRECATED_ATTR_MAX = DeprecatedConstantEnum(
+    NumberEntityCapabilityAttribute.MAX, "2028.2.0"
+)
+_DEPRECATED_ATTR_MIN = DeprecatedConstantEnum(
+    NumberEntityCapabilityAttribute.MIN, "2028.2.0"
+)
+_DEPRECATED_ATTR_STEP = DeprecatedConstantEnum(
+    NumberEntityCapabilityAttribute.STEP, "2028.2.0"
+)
+_DEPRECATED_ATTR_VALUE = DeprecatedConstantEnum(NumberServiceArgument.VALUE, "2028.2.0")
+_DEPRECATED_SERVICE_SET_VALUE = DeprecatedConstantEnum(
+    NumberService.SET_VALUE, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

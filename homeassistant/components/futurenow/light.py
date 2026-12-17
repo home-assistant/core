@@ -2,14 +2,14 @@
 
 from typing import Any, override
 
+import probatio
 import pyfnip
-import voluptuous as vol
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_DEVICES, CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -22,19 +22,19 @@ CONF_DRIVER_FNIP6X10AD = "FNIP6x10ad"
 CONF_DRIVER_FNIP8X10A = "FNIP8x10a"
 CONF_DRIVER_TYPES = [CONF_DRIVER_FNIP6X10AD, CONF_DRIVER_FNIP8X10A]
 
-DEVICE_SCHEMA = vol.Schema(
+DEVICE_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_NAME): cv.string,
-        vol.Optional("dimmable", default=False): cv.boolean,
+        probatio.Required(CONF_NAME): cv.string,
+        probatio.Optional("dimmable", default=False): cv.boolean,
     }
 )
 
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_DRIVER): vol.In(CONF_DRIVER_TYPES),
-        vol.Required(CONF_HOST): cv.string,
-        vol.Required(CONF_PORT): cv.port,
-        vol.Required(CONF_DEVICES): {cv.string: DEVICE_SCHEMA},
+        probatio.Required(CONF_DRIVER): probatio.In(CONF_DRIVER_TYPES),
+        probatio.Required(CONF_HOST): cv.string,
+        probatio.Required(CONF_PORT): probatio.Port(),
+        probatio.Required(CONF_DEVICES): {cv.string: DEVICE_SCHEMA},
     }
 )
 
@@ -107,7 +107,7 @@ class FutureNowLight(LightEntity):
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         if self._dimmable:
-            level = kwargs.get(ATTR_BRIGHTNESS, self._last_brightness)
+            level = kwargs.get(LightServiceArgument.BRIGHTNESS, self._last_brightness)
         else:
             level = 255
         self._light.turn_on(to_futurenow_level(level))

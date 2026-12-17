@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from zigpy.application import ControllerApplication
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.homeassistant_hardware import (
     DOMAIN as HOMEASSISTANT_HARDWARE_DOMAIN,
@@ -21,8 +21,6 @@ from homeassistant.components.zha.homeassistant_hardware import get_firmware_inf
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
 
 
 async def test_get_firmware_info_normal(hass: HomeAssistant) -> None:
@@ -98,10 +96,10 @@ async def test_get_firmware_info_errors(
     assert (get_firmware_info(hass, zha)) is None
 
 
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_hardware_firmware_info_provider_notification(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
-    mock_zigpy_connect: ControllerApplication,
 ) -> None:
     """Test that the ZHA gateway provides hardware and firmware information."""
     config_entry.add_to_hass(hass)

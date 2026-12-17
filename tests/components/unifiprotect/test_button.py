@@ -3,10 +3,13 @@
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from uiprotect.data import Sensor
 from uiprotect.data.devices import Camera, Chime
+from uiprotect.data.public_devices import SensorFeatureCapability
 
-from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION
-from homeassistant.const import ATTR_ATTRIBUTION, ATTR_ENTITY_ID, Platform
+from homeassistant.components.unifiprotect.button import SENSOR_BUTTONS
+from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
+from homeassistant.const import ATTR_ENTITY_ID, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -15,8 +18,10 @@ from .utils import (
     adopt_devices,
     assert_entity_counts,
     enable_entity,
+    ids_from_device_description,
     init_entry,
     remove_entities,
+    setup_public_sensor,
 )
 
 
@@ -66,7 +71,7 @@ async def test_chime_button(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     with patch.object(ufp.api, api_method, AsyncMock()) as mock_api_method:
         await hass.services.async_call(
@@ -111,7 +116,7 @@ async def test_adopt_button(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
     await hass.services.async_call(
         "button", "press", {ATTR_ENTITY_ID: entity_id}, blocking=True
@@ -143,3 +148,59 @@ async def test_adopt_button_removed(
     assert_entity_counts(hass, Platform.BUTTON, 4, 2)
     entity = entity_registry.async_get(entity_id)
     assert entity is None
+
+
+CLEAR_TAMPER = next(d for d in SENSOR_BUTTONS if d.key == "clear_tamper")
+
+
+async def test_button_sense_capability_creation_filter(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    sensor_all: Sensor,
+) -> None:
+    """The clear-tamper button is only created for a sensor advertising tampering."""
+    setup_public_sensor(ufp, capabilities={SensorFeatureCapability.TEMPERATURE})
+    await init_entry(hass, ufp, [sensor_all])
+
+    _, entity_id = await ids_from_device_description(
+        hass, Platform.BUTTON, sensor_all, CLEAR_TAMPER
+    )
+    assert entity_registry.async_get(entity_id) is None
+
+
+async def test_button_sense_capability_registry_cleanup(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    sensor_all: Sensor,
+) -> None:
+    """A console upgrade removes the clear-tamper button when unsupported."""
+    stale = entity_registry.async_get_or_create(
+        Platform.BUTTON,
+        DOMAIN,
+        f"{sensor_all.mac}_{CLEAR_TAMPER.key}",
+        config_entry=ufp.entry,
+    )
+    setup_public_sensor(ufp, capabilities={SensorFeatureCapability.TEMPERATURE})
+    await init_entry(hass, ufp, [sensor_all], regenerate_ids=False)
+
+    assert entity_registry.async_get(stale.entity_id) is None
+
+
+async def test_button_sense_no_capability_map_skips_clear_tamper(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ufp: MockUFPFixture,
+    sensor_all: Sensor,
+) -> None:
+    """A sensor without a capability map gets no clear tamper button."""
+    setup_public_sensor(ufp, capabilities=set())
+    await init_entry(hass, ufp, [sensor_all])
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BUTTON, DOMAIN, f"{sensor_all.mac}_{CLEAR_TAMPER.key}"
+        )
+        is None
+    )

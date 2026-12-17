@@ -8,6 +8,7 @@ import here_routing
 from here_routing import (
     HERERoutingApi,
     HERERoutingTooManyRequestsError,
+    HERERoutingUnauthorizedError,
     Return,
     RoutingMode,
     Spans,
@@ -21,12 +22,14 @@ from here_transit import (
     HERETransitDepartureArrivalTooCloseError,
     HERETransitNoRouteFoundError,
     HERETransitTooManyRequestsError,
+    HERETransitUnauthorizedError,
 )
-import voluptuous as vol
+import probatio
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MODE, UnitOfLength
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.location import find_coordinates
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -115,6 +118,10 @@ class HERERoutingDataUpdateCoordinator(DataUpdateCoordinator[HERETravelTimeData]
                 return_values=[Return.POLYINE, Return.SUMMARY],
                 spans=[Spans.NAMES],
             )
+        except HERERoutingUnauthorizedError as error:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from error
         except HERERoutingTooManyRequestsError as error:
             assert self.update_interval is not None
             _LOGGER.debug(
@@ -235,6 +242,10 @@ class HERETransitDataUpdateCoordinator(
                     here_transit.Return.TRAVEL_SUMMARY,
                 ],
             )
+        except HERETransitUnauthorizedError as error:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from error
         except HERETransitTooManyRequestsError as error:
             assert self.update_interval is not None
             _LOGGER.debug(
@@ -306,8 +317,8 @@ def prepare_parameters(
             raise UpdateFailed(f"Could not find entity {entity_id}")
         try:
             formatted_coordinates = coordinates.split(",")
-            vol.Schema(cv.gps(formatted_coordinates))
-        except (AttributeError, vol.ExactSequenceInvalid) as ex:
+            probatio.Schema(cv.gps(formatted_coordinates))
+        except (AttributeError, probatio.ExactSequenceInvalid) as ex:
             raise UpdateFailed(
                 f"{entity_id} does not have valid coordinates: {coordinates}"
             ) from ex
@@ -388,7 +399,8 @@ def build_hass_attribution(sections: list[dict[str, Any]]) -> str | None:
 
 def next_datetime(simple_time: time) -> datetime:
     """Take a time like 08:00:00 and combine it with the current date."""
-    combined = datetime.combine(dt_util.start_of_local_day(), simple_time)
-    if combined < datetime.now():  # pylint: disable=home-assistant-enforce-naive-now
+    start_of_day = dt_util.start_of_local_day()
+    combined = datetime.combine(start_of_day, simple_time, start_of_day.tzinfo)
+    if combined < dt_util.now():
         combined = combined + timedelta(days=1)
     return combined

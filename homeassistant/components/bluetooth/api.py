@@ -23,10 +23,15 @@ from home_assistant_bluetooth import BluetoothServiceInfoBleak
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback as hass_callback
 from homeassistant.helpers.singleton import singleton
 
-from .const import DATA_MANAGER
+from .const import CONF_SOURCE_CONFIG_ENTRY_ID, DATA_MANAGER, DOMAIN
 from .manager import HomeAssistantBluetoothManager
 from .match import BluetoothCallbackMatcher
-from .models import BluetoothCallback, BluetoothChange, ProcessAdvertisementCallback
+from .models import (
+    BluetoothCallback,
+    BluetoothCallbackReplay,
+    BluetoothChange,
+    ProcessAdvertisementCallback,
+)
 
 if TYPE_CHECKING:
     from bleak.backends.device import BLEDevice
@@ -143,6 +148,7 @@ def async_register_callback(
     *,
     scan_interval: float | None = None,
     scan_duration: float | None = None,
+    replay: BluetoothCallbackReplay = BluetoothCallbackReplay.OLDEST_FIRST,
 ) -> Callable[[], None]:
     """Register to receive a callback on bluetooth change.
 
@@ -155,10 +161,13 @@ def async_register_callback(
     values. Without an address in the matcher the active-scan request
     is skipped; the callback itself still fires normally.
 
+    ``replay`` controls which cached advertisements are replayed to the
+    callback on registration; defaults to OLDEST_FIRST.
+
     Returns a callback that can be used to cancel the registration.
     """
     return _get_manager(hass).async_register_callback(
-        callback, match_dict, mode, scan_interval, scan_duration
+        callback, match_dict, mode, scan_interval, scan_duration, replay
     )
 
 
@@ -207,6 +216,20 @@ def async_track_unavailable(
     Returns a callback that can be used to cancel the registration.
     """
     return _get_manager(hass).async_track_unavailable(callback, address, connectable)
+
+
+@hass_callback
+def async_register_advertisement_callback(
+    hass: HomeAssistant,
+    callback: Callable[[BluetoothServiceInfoBleak], None],
+    address: str,
+) -> Callable[[], None]:
+    """Register to receive every advertisement from an address.
+
+    Fires even when the advertisement data is unchanged, unlike
+    async_register_callback. Returns a callback to cancel the registration.
+    """
+    return _get_manager(hass).async_register_advertisement_callback(callback, address)
 
 
 @hass_callback
@@ -264,6 +287,33 @@ def async_register_scanner(
 
 
 @hass_callback
+def async_remote_scanner_enabled(
+    hass: HomeAssistant, source: str, source_config_entry_id: str
+) -> bool:
+    """Return if the Bluetooth config entry of a remote scanner allows its use.
+
+    Call this before connecting to the scanner, so a scanner whose entry
+    the user disabled does not hold the device. An entry that does not
+    exist yet counts as enabled, because the entry is created enabled
+    when the scanner registers.
+    """
+    entries = hass.config_entries
+    if not (entry := entries.async_entry_for_domain_unique_id(DOMAIN, source)):
+        # The entry can have an outdated address, find it by its source entry
+        entry = next(
+            (
+                entry
+                for entry in entries.async_entries(
+                    DOMAIN, include_ignore=False, include_disabled=True
+                )
+                if entry.data.get(CONF_SOURCE_CONFIG_ENTRY_ID) == source_config_entry_id
+            ),
+            None,
+        )
+    return entry is None or entry.disabled_by is None
+
+
+@hass_callback
 def async_remove_scanner(hass: HomeAssistant, source: str) -> None:
     """Permanently remove a BleakScanner by source address."""
     return _get_manager(hass).async_remove_scanner(source)
@@ -299,6 +349,22 @@ def async_set_fallback_availability_interval(
 ) -> None:
     """Override the fallback availability timeout for a MAC address."""
     _get_manager(hass).async_set_fallback_availability_interval(address, interval)
+
+
+@hass_callback
+def async_advertisement_restored(
+    hass: HomeAssistant, service_info: BluetoothServiceInfoBleak
+) -> bool:
+    """Return if an advertisement was restored rather than heard since start."""
+    return _get_manager(hass).async_advertisement_restored(service_info)
+
+
+@hass_callback
+def async_register_event_driven(
+    hass: HomeAssistant, address: str
+) -> Callable[[], None]:
+    """Take new payloads of an event-driven device from any scanner."""
+    return _get_manager(hass).async_register_event_driven(address)
 
 
 async def async_request_active_scan(

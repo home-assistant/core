@@ -1,5 +1,6 @@
 """Test the ESPHome bluetooth integration."""
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -10,10 +11,13 @@ from aioesphomeapi import (
     BluetoothScannerState,
     BluetoothScannerStateResponse,
 )
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothScanningMode
 from homeassistant.components.esphome.const import CONF_BLUETOOTH_SCANNING_MODE
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant, callback as hass_callback
 from homeassistant.helpers import device_registry as dr
 
@@ -67,6 +71,52 @@ async def test_bluetooth_connect_with_legacy_adv(
     assert scanner.scanning is True
 
 
+async def test_bluetooth_disabled_entry_skips_scanner(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_bluetooth_entry: MockBluetoothEntryType,
+) -> None:
+    """Test a disabled Bluetooth entry keeps the proxy free."""
+    MockConfigEntry(
+        domain="bluetooth",
+        unique_id="AA:BB:CC:DD:EE:FC",
+        disabled_by=ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
+    await mock_bluetooth_entry(bluetooth_proxy_feature_flags=_PROXY_WITH_STATE_AND_MODE)
+    await hass.async_block_till_done()
+
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is None
+    mock_client.subscribe_bluetooth_le_raw_advertisements.assert_not_called()
+    mock_client.subscribe_bluetooth_scanner_state.assert_not_called()
+    mock_client.subscribe_bluetooth_connections_free.assert_not_called()
+
+
+async def test_bluetooth_toggle_entry(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_bluetooth_entry_with_raw_adv: MockESPHomeDevice,
+) -> None:
+    """Test toggling the Bluetooth entry releases and reconnects the scanner."""
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is not None
+    entry = hass.config_entries.async_entry_for_domain_unique_id(
+        "bluetooth", "AA:BB:CC:DD:EE:FC"
+    )
+    assert entry is not None
+
+    mock_client.subscribe_bluetooth_le_raw_advertisements.reset_mock()
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is None
+    mock_client.subscribe_bluetooth_le_raw_advertisements.assert_not_called()
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert bluetooth.async_scanner_by_source(hass, "AA:BB:CC:DD:EE:FC") is not None
+    mock_client.subscribe_bluetooth_le_raw_advertisements.assert_called_once()
+
+
 async def test_bluetooth_device_linked_via_device(
     hass: HomeAssistant,
     mock_bluetooth_entry_with_raw_adv: MockESPHomeDevice,
@@ -79,17 +129,16 @@ async def test_bluetooth_device_linked_via_device(
         "bluetooth", "AA:BB:CC:DD:EE:FC"
     )
     assert entry is not None
-    esp_device = device_registry.async_get_device(
-        connections={
-            (
-                dr.CONNECTION_NETWORK_MAC,
-                mock_bluetooth_entry_with_raw_adv.device_info.mac_address,
-            )
-        }
+    esp_device = device_registry.async_get_device_by_connection(
+        (
+            dr.CONNECTION_NETWORK_MAC,
+            mock_bluetooth_entry_with_raw_adv.device_info.mac_address,
+        ),
+        mock_bluetooth_entry_with_raw_adv.entry.entry_id,
     )
     assert esp_device is not None
-    device = device_registry.async_get_device(
-        connections={(dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:FC")}
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_BLUETOOTH, "AA:BB:CC:DD:EE:FC"), entry.entry_id
     )
     assert device is not None
     assert device.via_device_id == esp_device.id
@@ -344,3 +393,22 @@ async def test_scanning_mode_default_pinned_before_register(
     # habluetooth auto-mode worker is spawned at registration time.
     set_mode_mock.assert_called_once_with(BluetoothScannerMode.PASSIVE)
     assert requested_at_register == [BluetoothScanningMode.AUTO]
+
+
+async def test_bluetooth_disconnect_fails_parked_slot_waiter(
+    hass: HomeAssistant, mock_bluetooth_entry_with_raw_adv: MockESPHomeDevice
+) -> None:
+    """Test a parked BLE slot waiter fails fast when the entry disconnects."""
+    entry_data = mock_bluetooth_entry_with_raw_adv.entry.runtime_data
+    bluetooth_device = entry_data.bluetooth_device
+    assert bluetooth_device is not None
+    task = hass.async_create_task(bluetooth_device.wait_for_ble_connections_free(60.0))
+    await asyncio.sleep(0)
+    assert not task.done()
+
+    await mock_bluetooth_entry_with_raw_adv.mock_disconnect(True)
+    await hass.async_block_till_done()
+
+    with pytest.raises(TimeoutError, match="Proxy became unavailable"):
+        await task
+    assert bluetooth_device.available is False

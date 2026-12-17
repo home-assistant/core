@@ -1,9 +1,10 @@
 """The tests for the GeoNet NZ Quakes Feed integration."""
 
-import datetime
+import datetime as dt
 from unittest.mock import patch
 
 from freezegun import freeze_time
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components import geonetnz_quakes
 from homeassistant.components.geonetnz_quakes import DEFAULT_SCAN_INTERVAL
@@ -16,18 +17,15 @@ from homeassistant.components.geonetnz_quakes.sensor import (
     ATTR_UPDATED,
 )
 from homeassistant.const import (
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_RADIUS,
     EVENT_HOMEASSISTANT_START,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import _generate_mock_feed_entry
-
-from tests.common import async_fire_time_changed
 
 CONFIG = {geonetnz_quakes.DOMAIN: {CONF_RADIUS: 200}}
 
@@ -42,7 +40,7 @@ async def test_setup(hass: HomeAssistant) -> None:
         (38.0, -3.0),
         locality="Locality 1",
         attribution="Attribution 1",
-        time=datetime.datetime(2018, 9, 22, 8, 0, tzinfo=datetime.UTC),
+        time=dt.datetime(2018, 9, 22, 8, 0, tzinfo=dt.UTC),
         magnitude=5.7,
         mmi=5,
         depth=10.5,
@@ -85,8 +83,8 @@ async def test_setup(hass: HomeAssistant) -> None:
         assert attributes[ATTR_LAST_UPDATE].tzinfo == dt_util.UTC
         assert attributes[ATTR_LAST_UPDATE_SUCCESSFUL].tzinfo == dt_util.UTC
         assert attributes[ATTR_LAST_UPDATE] == attributes[ATTR_LAST_UPDATE_SUCCESSFUL]
-        assert attributes[ATTR_UNIT_OF_MEASUREMENT] == "quakes"
-        assert attributes[ATTR_ICON] == "mdi:pulse"
+        assert attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "quakes"
+        assert attributes[EntityStateAttribute.ICON] == "mdi:pulse"
 
         # Simulate an update - two existing, one new entry, one outdated entry
         mock_feed_update.return_value = "OK", [mock_entry_1, mock_entry_4, mock_entry_3]

@@ -7,9 +7,8 @@ from typing import Any, override
 from notify_events import Message
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TITLE,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
@@ -19,6 +18,7 @@ from .const import DOMAIN
 
 ATTR_LEVEL = "level"
 ATTR_PRIORITY = "priority"
+ATTR_TITLE = "title"
 
 ATTR_FILES = "files"
 ATTR_IMAGES = "images"
@@ -125,7 +125,7 @@ class NotifyEventsNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str, **kwargs: Any) -> None:
         """Send a message."""
-        data = kwargs.get(ATTR_DATA) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
         token = data.get(ATTR_TOKEN, self.token)
 
         msg = self.prepare_message(message, data)

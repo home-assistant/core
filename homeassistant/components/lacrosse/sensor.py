@@ -4,9 +4,9 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
+import probatio
 import pylacrosse
 from serial import SerialException
-import voluptuous as vol
 
 from homeassistant.components.sensor import (
     ENTITY_ID_FORMAT,
@@ -27,6 +27,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, dispatcher_send
 from homeassistant.helpers.entity import async_generate_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -49,25 +50,27 @@ DEFAULT_EXPIRE_AFTER = 300
 
 TYPES = ["battery", "humidity", "temperature"]
 
-SENSOR_SCHEMA = vol.Schema(
+SIGNAL_READING = "lacrosse_reading_{}_{}"
+
+SENSOR_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_ID): cv.positive_int,
-        vol.Required(CONF_TYPE): vol.In(TYPES),
-        vol.Optional(CONF_EXPIRE_AFTER): cv.positive_int,
-        vol.Optional(CONF_NAME): cv.string,
+        probatio.Required(CONF_ID): cv.positive_int,
+        probatio.Required(CONF_TYPE): probatio.In(TYPES),
+        probatio.Optional(CONF_EXPIRE_AFTER): cv.positive_int,
+        probatio.Optional(CONF_NAME): cv.string,
     }
 )
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_SENSORS): cv.schema_with_slug_keys(SENSOR_SCHEMA),
-        vol.Optional(CONF_BAUD, default=DEFAULT_BAUD): cv.positive_int,
-        vol.Optional(CONF_DATARATE): cv.positive_int,
-        vol.Optional(CONF_DEVICE, default=DEFAULT_DEVICE): cv.string,
-        vol.Optional(CONF_FREQUENCY): cv.positive_int,
-        vol.Optional(CONF_JEELINK_LED): cv.boolean,
-        vol.Optional(CONF_TOGGLE_INTERVAL): cv.positive_int,
-        vol.Optional(CONF_TOGGLE_MASK): cv.positive_int,
+        probatio.Required(CONF_SENSORS): cv.schema_with_slug_keys(SENSOR_SCHEMA),
+        probatio.Optional(CONF_BAUD, default=DEFAULT_BAUD): cv.positive_int,
+        probatio.Optional(CONF_DATARATE): cv.positive_int,
+        probatio.Optional(CONF_DEVICE, default=DEFAULT_DEVICE): cv.string,
+        probatio.Optional(CONF_FREQUENCY): cv.positive_int,
+        probatio.Optional(CONF_JEELINK_LED): cv.boolean,
+        probatio.Optional(CONF_TOGGLE_INTERVAL): cv.positive_int,
+        probatio.Optional(CONF_TOGGLE_MASK): cv.positive_int,
     }
 )
 
@@ -105,6 +108,18 @@ def setup_platform(
     if CONF_TOGGLE_MASK in config:
         lacrosse.set_toggle_mask(config.get(CONF_TOGGLE_MASK))
 
+    # pylacrosse's register_callback stores callbacks in a dict shared by all
+    # receivers; register_all stores the callback on this receiver only.
+    def _dispatch_reading(
+        lacrosse_sensor: pylacrosse.LaCrosseSensor, user_data: None
+    ) -> None:
+        dispatcher_send(
+            hass,
+            SIGNAL_READING.format(usb_device, lacrosse_sensor.sensorid),
+            lacrosse_sensor,
+        )
+
+    lacrosse.register_all(_dispatch_reading)
     lacrosse.start_scan()
 
     sensors: list[LaCrosseSensor] = []
@@ -116,7 +131,7 @@ def setup_platform(
         name: str = device_config.get(CONF_NAME, device)
 
         sensors.append(
-            sensor_class(hass, lacrosse, device, name, expire_after, device_config)
+            sensor_class(hass, usb_device, device, name, expire_after, device_config)
         )
 
     add_entities(sensors)
@@ -133,7 +148,7 @@ class LaCrosseSensor(SensorEntity):
     def __init__(
         self,
         hass: HomeAssistant,
-        lacrosse: pylacrosse.LaCrosse,
+        usb_device: str,
         device_id: str,
         name: str,
         expire_after: int | None,
@@ -148,9 +163,13 @@ class LaCrosseSensor(SensorEntity):
         self._expire_after = expire_after
         self._expiration_trigger: CALLBACK_TYPE | None = None
         self._attr_name = name
+        self._signal = SIGNAL_READING.format(usb_device, int(config[CONF_ID]))
 
-        lacrosse.register_callback(
-            int(self._config[CONF_ID]), self._callback_lacrosse, None
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to readings of this sensor ID from its receiver."""
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._signal, self._callback_lacrosse)
         )
 
     @property
@@ -162,10 +181,9 @@ class LaCrosseSensor(SensorEntity):
             "new_battery": self._new_battery,
         }
 
-    def _callback_lacrosse(
-        self, lacrosse_sensor: pylacrosse.LaCrosseSensor, user_data: None
-    ) -> None:
-        """Handle a function that is called from pylacrosse with new values."""
+    @callback
+    def _callback_lacrosse(self, lacrosse_sensor: pylacrosse.LaCrosseSensor) -> None:
+        """Handle a reading from the receiver."""
         if self._expire_after is not None and self._expire_after > 0:
             # Reset old trigger
             if self._expiration_trigger:

@@ -1,19 +1,18 @@
 """Test the Xiaomi BLE events."""
 
 import pytest
-
-from homeassistant.components.event import ATTR_EVENT_TYPE
-from homeassistant.components.xiaomi_ble.const import DOMAIN
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
-
-from . import make_advertisement
-
-from tests.common import MockConfigEntry
-from tests.components.bluetooth import (
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     inject_bluetooth_service_info,
 )
+
+from homeassistant.components.event import EventEntityStateAttribute
+from homeassistant.components.xiaomi_ble.const import DOMAIN
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, EntityStateAttribute
+from homeassistant.core import HomeAssistant
+
+from . import make_advertisement
 
 
 @pytest.mark.parametrize(
@@ -29,8 +28,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.smoke_detector_9cbc_button",
-                    ATTR_FRIENDLY_NAME: "Smoke Detector 9CBC Button",
-                    ATTR_EVENT_TYPE: "press",
+                    EntityStateAttribute.FRIENDLY_NAME: "Smoke Detector 9CBC Button",
+                    EventEntityStateAttribute.EVENT_TYPE: "press",
                 }
             ],
         ),
@@ -44,8 +43,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.switch_double_button_1273_button_right",
-                    ATTR_FRIENDLY_NAME: "Switch (double button) 1273 Button right",
-                    ATTR_EVENT_TYPE: "press",
+                    EntityStateAttribute.FRIENDLY_NAME: "Switch (double button) 1273 Button right",
+                    EventEntityStateAttribute.EVENT_TYPE: "press",
                 }
             ],
         ),
@@ -59,8 +58,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.remote_control_5074_button_m",
-                    ATTR_FRIENDLY_NAME: "Remote Control 5074 Button M",
-                    ATTR_EVENT_TYPE: "long_press",
+                    EntityStateAttribute.FRIENDLY_NAME: "Remote Control 5074 Button M",
+                    EventEntityStateAttribute.EVENT_TYPE: "long_press",
                 }
             ],
         ),
@@ -74,8 +73,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.remote_control_5074_button_plus",
-                    ATTR_FRIENDLY_NAME: "Remote Control 5074 Button plus",
-                    ATTR_EVENT_TYPE: "press",
+                    EntityStateAttribute.FRIENDLY_NAME: "Remote Control 5074 Button plus",
+                    EventEntityStateAttribute.EVENT_TYPE: "press",
                 }
             ],
         ),
@@ -89,8 +88,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.nightlight_390c_motion",
-                    ATTR_FRIENDLY_NAME: "Nightlight 390C Motion",
-                    ATTR_EVENT_TYPE: "motion_detected",
+                    EntityStateAttribute.FRIENDLY_NAME: "Nightlight 390C Motion",
+                    EventEntityStateAttribute.EVENT_TYPE: "motion_detected",
                 }
             ],
         ),
@@ -104,8 +103,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.magic_cube_d354_cube",
-                    ATTR_FRIENDLY_NAME: "Magic Cube D354 Cube",
-                    ATTR_EVENT_TYPE: "rotate_left",
+                    EntityStateAttribute.FRIENDLY_NAME: "Magic Cube D354 Cube",
+                    EventEntityStateAttribute.EVENT_TYPE: "rotate_left",
                 }
             ],
         ),
@@ -119,8 +118,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.dimmer_switch_988b_dimmer",
-                    ATTR_FRIENDLY_NAME: "Dimmer Switch 988B Dimmer",
-                    ATTR_EVENT_TYPE: "rotate_left",
+                    EntityStateAttribute.FRIENDLY_NAME: "Dimmer Switch 988B Dimmer",
+                    EventEntityStateAttribute.EVENT_TYPE: "rotate_left",
                     "event_properties": {"steps": 1},
                 }
             ],
@@ -135,8 +134,8 @@ from tests.components.bluetooth import (
             [
                 {
                     "entity": "event.dimmer_switch_988b_dimmer",
-                    ATTR_FRIENDLY_NAME: "Dimmer Switch 988B Dimmer",
-                    ATTR_EVENT_TYPE: "press",
+                    EntityStateAttribute.FRIENDLY_NAME: "Dimmer Switch 988B Dimmer",
+                    EventEntityStateAttribute.EVENT_TYPE: "press",
                     "event_properties": {"duration": 2},
                 }
             ],
@@ -173,8 +172,14 @@ async def test_events(
     for meas in result:
         state = hass.states.get(meas["entity"])
         attributes = state.attributes
-        assert attributes[ATTR_FRIENDLY_NAME] == meas[ATTR_FRIENDLY_NAME]
-        assert attributes[ATTR_EVENT_TYPE] == meas[ATTR_EVENT_TYPE]
+        assert (
+            attributes[EntityStateAttribute.FRIENDLY_NAME]
+            == meas[EntityStateAttribute.FRIENDLY_NAME]
+        )
+        assert (
+            attributes[EventEntityStateAttribute.EVENT_TYPE]
+            == meas[EventEntityStateAttribute.EVENT_TYPE]
+        )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -197,8 +202,14 @@ async def test_events(
     for meas in result:
         state = hass.states.get(meas["entity"])
         attributes = state.attributes
-        assert attributes[ATTR_FRIENDLY_NAME] == meas[ATTR_FRIENDLY_NAME]
-        assert attributes[ATTR_EVENT_TYPE] == meas[ATTR_EVENT_TYPE]
+        assert (
+            attributes[EntityStateAttribute.FRIENDLY_NAME]
+            == meas[EntityStateAttribute.FRIENDLY_NAME]
+        )
+        assert (
+            attributes[EventEntityStateAttribute.EVENT_TYPE]
+            == meas[EventEntityStateAttribute.EVENT_TYPE]
+        )
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -230,17 +241,22 @@ async def test_xiaomi_fingerprint(hass: HomeAssistant) -> None:
     sensor = hass.states.get("sensor.door_lock_8a91_key_id")
     sensor_attr = sensor.attributes
     assert sensor.state == "unknown operator"
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Door Lock 8A91 Key id"
+    assert sensor_attr[EntityStateAttribute.FRIENDLY_NAME] == "Door Lock 8A91 Key id"
 
     binary_sensor = hass.states.get("binary_sensor.door_lock_8a91_fingerprint")
     binary_sensor_attribtes = binary_sensor.attributes
     assert binary_sensor.state == STATE_ON
-    assert binary_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Door Lock 8A91 Fingerprint"
+    assert (
+        binary_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Door Lock 8A91 Fingerprint"
+    )
 
     event = hass.states.get("event.door_lock_8a91_fingerprint")
     event_attr = event.attributes
-    assert event_attr[ATTR_FRIENDLY_NAME] == "Door Lock 8A91 Fingerprint"
-    assert event_attr[ATTR_EVENT_TYPE] == "match_successful"
+    assert (
+        event_attr[EntityStateAttribute.FRIENDLY_NAME] == "Door Lock 8A91 Fingerprint"
+    )
+    assert event_attr[EventEntityStateAttribute.EVENT_TYPE] == "match_successful"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -272,23 +288,28 @@ async def test_xiaomi_lock(hass: HomeAssistant) -> None:
 
     event = hass.states.get("event.door_lock_8a91_lock")
     event_attr = event.attributes
-    assert event_attr[ATTR_FRIENDLY_NAME] == "Door Lock 8A91 Lock"
-    assert event_attr[ATTR_EVENT_TYPE] == "unlock_outside_the_door"
+    assert event_attr[EntityStateAttribute.FRIENDLY_NAME] == "Door Lock 8A91 Lock"
+    assert event_attr[EventEntityStateAttribute.EVENT_TYPE] == "unlock_outside_the_door"
 
     sensor = hass.states.get("sensor.door_lock_8a91_lock_method")
     sensor_attr = sensor.attributes
     assert sensor.state == "biometrics"
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Door Lock 8A91 Lock method"
+    assert (
+        sensor_attr[EntityStateAttribute.FRIENDLY_NAME] == "Door Lock 8A91 Lock method"
+    )
 
     sensor = hass.states.get("sensor.door_lock_8a91_key_id")
     sensor_attr = sensor.attributes
     assert sensor.state == "Fingerprint key id 2"
-    assert sensor_attr[ATTR_FRIENDLY_NAME] == "Door Lock 8A91 Key id"
+    assert sensor_attr[EntityStateAttribute.FRIENDLY_NAME] == "Door Lock 8A91 Key id"
 
     binary_sensor = hass.states.get("binary_sensor.door_lock_8a91_lock")
     binary_sensor_attribtes = binary_sensor.attributes
     assert binary_sensor.state == STATE_ON
-    assert binary_sensor_attribtes[ATTR_FRIENDLY_NAME] == "Door Lock 8A91 Lock"
+    assert (
+        binary_sensor_attribtes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Door Lock 8A91 Lock"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

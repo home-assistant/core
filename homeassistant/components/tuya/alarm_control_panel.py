@@ -1,16 +1,18 @@
 """Support for Tuya Alarm."""
 
+from dataclasses import dataclass
 from typing import override
 
 from tuya_device_handlers.definition.alarm_control_panel import (
     AlarmControlPanelDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.helpers.homeassistant import (
     TuyaAlarmControlPanelAction,
     TuyaAlarmControlPanelState,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntity,
@@ -24,14 +26,22 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
-from .entity import TuyaEntity
+from .entity import TuyaEntity, TuyaEntityDescription
 
-ALARM: dict[DeviceCategory, AlarmControlPanelEntityDescription] = {
-    DeviceCategory.MAL: AlarmControlPanelEntityDescription(
+
+@dataclass(frozen=True)
+class TuyaAlarmControlPanelEntityDescription(
+    TuyaEntityDescription, AlarmControlPanelEntityDescription
+):
+    """Describes a Tuya alarm control panel entity."""
+
+
+ALARM: dict[str, TuyaAlarmControlPanelEntityDescription] = {
+    DeviceCategory.MAL: TuyaAlarmControlPanelEntityDescription(
         key=DPCode.MASTER_MODE,
         name="Alarm",
     ),
-    DeviceCategory.WG2: AlarmControlPanelEntityDescription(
+    DeviceCategory.WG2: TuyaAlarmControlPanelEntityDescription(
         key=DPCode.MASTER_MODE,
         name="Alarm",
     ),
@@ -59,14 +69,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya alarm dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya siren."""
         entities: list[TuyaAlarmEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if (description := ALARM.get(device.category)) and (
                 definition := get_default_definition(device)
             ):
@@ -75,7 +86,7 @@ async def async_setup_entry(
                 )
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -90,9 +101,9 @@ class TuyaAlarmEntity(TuyaEntity, AlarmControlPanelEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
-        description: AlarmControlPanelEntityDescription,
+        description: TuyaAlarmControlPanelEntityDescription,
         definition: AlarmControlPanelDefinition,
     ) -> None:
         """Init Tuya Alarm."""

@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, override
 
+from mozart_api.const import WebSocketEventTypes
 from mozart_api.models import PairedRemote
 
 from homeassistant.components.event import EventDeviceClass, EventEntity
@@ -19,7 +20,6 @@ from .const import (
     DEVICE_BUTTON_EVENTS,
     DOMAIN,
     BeoModel,
-    WebsocketNotification,
 )
 from .entity import BeoEntity
 from .util import get_device_buttons, get_remote_keys, get_remotes
@@ -55,16 +55,12 @@ async def async_setup_entry(
     # As it has to be removed from the device on the app.
 
     device_registry = dr.async_get(hass)
-    devices = device_registry.devices.get_devices_for_config_entry_id(
-        config_entry.entry_id
-    )
+    devices = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
     for device in devices:
         if device.model == BeoModel.BEOREMOTE_ONE and device.serial_number not in {
             remote.serial_number for remote in remotes
         }:
-            device_registry.async_update_device(
-                device.id, remove_config_entry_id=config_entry.entry_id
-            )
+            device_registry.async_remove_device(device.id)
 
     async_add_entities(new_entities=entities)
 
@@ -115,7 +111,7 @@ class BeoButtonEvent(BeoEvent):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BUTTON}_{self._button_type}",
+                f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.BUTTON}_{self._button_type}",
                 self._async_handle_event,
             )
         )
@@ -161,7 +157,7 @@ class BeoRemoteKeyEvent(BeoEvent):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BEO_REMOTE_BUTTON}_{self._key_type}",
+                f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.BEO_REMOTE_BUTTON}_{self._key_type}",
                 self._async_handle_event,
             )
         )

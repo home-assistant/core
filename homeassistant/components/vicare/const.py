@@ -12,6 +12,7 @@ PLATFORMS = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
     Platform.WATER_HEATER,
 ]
 
@@ -32,6 +33,9 @@ VIESSMANN_DEVELOPER_PORTAL = "https://app.developer.viessmann-climatesolutions.c
 CONF_CIRCUIT = "circuit"
 
 DEFAULT_CACHE_DURATION = 60
+
+HOLIDAY_PROGRAM_HOLIDAY = "holiday"
+HOLIDAY_PROGRAM_AT_HOME = "holiday_at_home"
 
 VICARE_BAR = "bar"
 VICARE_CELSIUS = "celsius"

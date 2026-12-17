@@ -23,8 +23,6 @@ from homeassistant.const import (
     DEGREE,
     LIGHT_LUX,
     REVOLUTIONS_PER_MINUTE,
-    SERVICE_LOCK,
-    SERVICE_UNLOCK,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     STATE_CLOSED,
     STATE_CLOSING,
@@ -58,7 +56,7 @@ from homeassistant.const import (
     UnitOfVolumetricFlux,
 )
 
-_LOGGER = logging.getLogger(__package__)
+LOGGER = logging.getLogger(__package__)
 
 DOMAIN = "isy994"
 
@@ -79,6 +77,8 @@ DEFAULT_VAR_SENSOR_STRING = "HA."
 
 KEY_ACTIONS = "actions"
 KEY_STATUS = "status"
+
+EVENT_ISY994_CONTROL = "isy994_control"
 
 NODE_PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -106,10 +106,15 @@ PROGRAM_PLATFORMS = [
 ROOT_NODE_PLATFORMS = [Platform.BUTTON]
 VARIABLE_PLATFORMS = [Platform.NUMBER, Platform.SENSOR]
 
+# Platforms that classify in parallel with NODE_PLATFORMS — a node placed in
+# one of these still falls through to its primary platform classification.
+NODE_PARALLEL_PLATFORMS = [Platform.EVENT]
+
 # Set of all platforms used by integration
 PLATFORMS = {
     *NODE_PLATFORMS,
     *NODE_AUX_PROP_PLATFORMS,
+    *NODE_PARALLEL_PLATFORMS,
     *PROGRAM_PLATFORMS,
     *ROOT_NODE_PLATFORMS,
     *VARIABLE_PLATFORMS,
@@ -314,6 +319,49 @@ NODE_FILTERS: dict[Platform, dict[str, list[str]]] = {
         FILTER_NODE_DEF_ID: ["TempLinc", "Thermostat"],
         FILTER_INSTEON_TYPE: ["4.8", TYPE_CATEGORY_CLIMATE],
         FILTER_ZWAVE_CAT: ["140"],
+    },
+    # Additive: a node matching here still gets its primary classification.
+    Platform.EVENT: {
+        FILTER_UOM: [],
+        FILTER_STATES: [],
+        FILTER_NODE_DEF_ID: [
+            "BallastRelayLampSwitch",
+            "BallastRelayLampSwitch_ADV",
+            "DimmerLampSwitch",
+            "DimmerLampSwitch_ADV",
+            "DimmerSwitchOnly",
+            "DimmerSwitchOnly_ADV",
+            "KeypadButton",
+            "KeypadButton_ADV",
+            "KeypadDimmer",
+            "KeypadDimmer_ADV",
+            "KeypadRelay",
+            "KeypadRelay_ADV",
+            "RelayLampOnly",
+            "RelayLampOnly_ADV",
+            "RelayLampSwitch",
+            "RelayLampSwitch_ADV",
+            "RelaySwitchOnlyPlusQuery",
+            "RelaySwitchOnlyPlusQuery_ADV",
+            "RemoteLinc2",
+            "RemoteLinc2_ADV",
+        ],
+        # Type prefixes derived from observed eisy node families
+        # (SwitchLinc / KeypadLinc / InLineLinc / BallastLinc) — catches
+        # legacy non-_ADV firmware variants of the same hardware.
+        FILTER_INSTEON_TYPE: [
+            "1.14.",
+            "1.32.",
+            "1.45.",
+            "1.65.",
+            "1.66.",
+            "2.42.",
+            "2.44.",
+            "2.55.",
+            "2.57.",
+            "3.32.",
+        ],
+        FILTER_ZWAVE_CAT: [],
     },
 }
 NODE_AUX_FILTERS: dict[str, Platform] = {
@@ -539,7 +587,7 @@ UOM_TO_STATES = {
         7: "up/down circulation",
         8: "quiet circulation",
     },
-    "84": {0: SERVICE_LOCK, 1: SERVICE_UNLOCK},  # Secure Mode
+    "84": {0: "lock", 1: "unlock"},  # Secure Mode
     "93": {  # Power Management Alarm
         1: "power applied",
         2: "ac mains disconnected",

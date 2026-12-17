@@ -1,18 +1,26 @@
 """The tests for the Template update platform."""
 
+from enum import StrEnum
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    assert_setup_component,
+    mock_restore_cache_with_extra_data,
+)
+from pytest_homeassistant.plugins import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import template, update
+from homeassistant.components.template.update import DEFAULT_NAME, SCRIPT_FIELDS
+from homeassistant.components.update import UpdateService
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_ICON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.exceptions import HomeAssistantError
@@ -24,20 +32,18 @@ from .conftest import (
     ConfigurationStyle,
     TemplatePlatformSetup,
     assert_action,
+    assert_attributes_template,
+    assert_extra_template_attributes,
+    assert_invalid_config_entry_actions_do_not_create_entities,
+    assert_invalid_yaml_actions_do_not_create_entities,
     async_get_flow_preview_state,
+    async_trigger,
     make_test_action,
     make_test_trigger,
     setup_and_test_nested_unique_id,
     setup_and_test_unique_id,
     setup_entity,
 )
-
-from tests.common import (
-    MockConfigEntry,
-    assert_setup_component,
-    mock_restore_cache_with_extra_data,
-)
-from tests.conftest import WebSocketGenerator
 
 TEST_INSTALLED_SENSOR = "sensor.installed_update"
 TEST_LATEST_SENSOR = "sensor.latest_update"
@@ -184,7 +190,7 @@ async def test_device_id(
     assert await hass.config_entries.async_setup(template_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    template_entity = entity_registry.async_get(TEST_UPDATE.entity_id)
+    template_entity = entity_registry.async_get("update.mock_title_template_update")
     assert template_entity is not None
     assert template_entity.device_id == device_entry.id
 
@@ -400,7 +406,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
 
     await hass.services.async_call(
         update.DOMAIN,
-        update.SERVICE_INSTALL,
+        UpdateService.INSTALL,
         {"entity_id": TEST_UPDATE.entity_id},
         blocking=True,
     )
@@ -417,7 +423,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             update.DOMAIN,
-            update.SERVICE_INSTALL,
+            UpdateService.INSTALL,
             {"entity_id": TEST_UPDATE.entity_id},
             blocking=True,
         )
@@ -440,7 +446,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
         (
             "picture",
             "{% if is_state('sensor.installed_update', 'on') %}something{% endif %}",
-            ATTR_ENTITY_PICTURE,
+            EntityStateAttribute.ENTITY_PICTURE,
             "something",
         ),
         (
@@ -449,7 +455,7 @@ async def test_install_action(hass: HomeAssistant, calls: list[ServiceCall]) -> 
                 "{% if is_state('sensor.installed_update', 'on') %}"
                 "mdi:something{% endif %}"
             ),
-            ATTR_ICON,
+            EntityStateAttribute.ICON,
             "mdi:something",
         ),
     ],
@@ -496,7 +502,7 @@ async def test_entity_picture_uses_default(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_UPDATE.entity_id)
-    assert state.attributes[ATTR_ENTITY_PICTURE] == "foo.png"
+    assert state.attributes[EntityStateAttribute.ENTITY_PICTURE] == "foo.png"
 
     state = hass.states.async_set(TEST_INSTALLED_SENSOR, STATE_OFF)
     await hass.async_block_till_done()
@@ -504,7 +510,7 @@ async def test_entity_picture_uses_default(hass: HomeAssistant) -> None:
     state = hass.states.get(TEST_UPDATE.entity_id)
 
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE]
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
         == "/api/brands/integration/template/icon.png"
     )
 
@@ -790,7 +796,7 @@ async def test_supported_features(
 
     await hass.services.async_call(
         update.DOMAIN,
-        update.SERVICE_INSTALL,
+        UpdateService.INSTALL,
         {"entity_id": TEST_UPDATE.entity_id, **action_data},
         blocking=True,
     )
@@ -980,3 +986,120 @@ async def test_flow_preview(
     assert state["state"] == STATE_ON
     assert state["attributes"]["installed_version"] == "1.0"
     assert state["attributes"]["latest_version"] == "2.0"
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize("action", SCRIPT_FIELDS)
+async def test_invalid_yaml_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    action: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid yaml actions do not create entities."""
+    await assert_invalid_yaml_actions_do_not_create_entities(
+        hass, TEST_UPDATE, style, TEST_UPDATE_CONFIG, action, caplog
+    )
+
+
+@pytest.mark.parametrize("action", SCRIPT_FIELDS)
+async def test_invalid_config_entry_actions_do_not_create_entities(
+    hass: HomeAssistant,
+    action: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test invalid config entry actions do not create entities."""
+    await assert_invalid_config_entry_actions_do_not_create_entities(
+        hass, TEST_UPDATE, TEST_UPDATE_CONFIG, action, caplog
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_extra_template_attributes(
+    hass: HomeAssistant, style: ConfigurationStyle
+) -> None:
+    """Test extra attributes."""
+    await assert_extra_template_attributes(
+        hass,
+        TEST_UPDATE,
+        style,
+        TEST_UPDATE_CONFIG,
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    [*list(update.UpdateEntityStateAttribute), "device_class"],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_blocked_template_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked extra attributes."""
+    await setup_entity(
+        hass,
+        TEST_UPDATE,
+        style,
+        0,
+        {
+            **TEST_UPDATE_CONFIG,
+            "attributes": {str(attribute): "{{ 'does not matter' }}"},
+        },
+    )
+    assert (
+        f"Unsupported attribute(s) found for {DEFAULT_NAME}: {attribute}" in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test attributes as a single template."""
+    await assert_attributes_template(
+        hass, TEST_UPDATE, style, TEST_UPDATE_CONFIG, caplog
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    [*list(update.UpdateEntityStateAttribute), "device_class"],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_blocked_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute: StrEnum | str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked attributes for a single attributes template."""
+    await setup_entity(
+        hass,
+        TEST_UPDATE,
+        style,
+        1,
+        {
+            **TEST_UPDATE_CONFIG,
+            "attributes": f"{{{{ dict({attribute}='does not matter') }}}}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    error = f"Unsupported attribute(s) found for {TEST_UPDATE.entity_id}: {attribute}"
+    assert error in caplog.text

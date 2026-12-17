@@ -4,28 +4,34 @@ from datetime import timedelta
 import time
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.bluetooth import (
+    inject_bluetooth_service_info,
+    inject_bluetooth_service_info_bleak,
+    patch_all_discovered_devices,
+    patch_bluetooth_time,
+)
 
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
     async_address_present,
 )
 from homeassistant.components.oralb.const import DOMAIN
-from homeassistant.const import ATTR_ASSUMED_STATE, ATTR_FRIENDLY_NAME
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import (
+    ORALB_IO_POST_BRUSHING_SMART_ADAPT_SERVICE_INFO,
     ORALB_IO_SERIES_4_SERVICE_INFO,
     ORALB_IO_SERIES_6_SERVICE_INFO,
+    ORALB_IO_SIX_SECTORS_LAST_SECTOR_SERVICE_INFO,
+    ORALB_IO_SIX_SECTORS_SECTOR_5_SERVICE_INFO,
     ORALB_SERVICE_INFO,
-)
-
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.components.bluetooth import (
-    inject_bluetooth_service_info,
-    inject_bluetooth_service_info_bleak,
-    patch_all_discovered_devices,
-    patch_bluetooth_time,
 )
 
 
@@ -50,8 +56,19 @@ async def test_sensors(hass: HomeAssistant) -> None:
     toothbrush_sensor = hass.states.get("sensor.triumph_d36_48be")
     toothbrush_sensor_attrs = toothbrush_sensor.attributes
     assert toothbrush_sensor.state == "running"
-    assert toothbrush_sensor_attrs[ATTR_FRIENDLY_NAME] == "Triumph D36 48BE"
-    assert ATTR_ASSUMED_STATE not in toothbrush_sensor_attrs
+    assert (
+        toothbrush_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "Triumph D36 48BE"
+    )
+    assert EntityStateAttribute.ASSUMED_STATE not in toothbrush_sensor_attrs
+
+    # The duration is the elapsed time of the current session and the brush
+    # resets it shortly after the session ends, so it is a measurement.
+    duration_sensor = hass.states.get("sensor.triumph_d36_48be_duration")
+    assert (
+        duration_sensor.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        is SensorStateClass.MEASUREMENT
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -103,9 +120,10 @@ async def test_sensors_io_series_4(hass: HomeAssistant) -> None:
     toothbrush_sensor_attrs = toothbrush_sensor.attributes
     assert toothbrush_sensor.state == "gum_care"
     assert (
-        toothbrush_sensor_attrs[ATTR_FRIENDLY_NAME] == "IO Series 4 48BE Brushing mode"
+        toothbrush_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "IO Series 4 48BE Brushing mode"
     )
-    assert ATTR_ASSUMED_STATE not in toothbrush_sensor_attrs
+    assert EntityStateAttribute.ASSUMED_STATE not in toothbrush_sensor_attrs
 
     # Fast-forward time without BLE advertisements
     monotonic_now = start_monotonic + FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS + 1
@@ -135,7 +153,83 @@ async def test_sensors_io_series_4(hass: HomeAssistant) -> None:
     # Sleepy devices should keep their state over time
     assert toothbrush_sensor.state == "gum_care"
     toothbrush_sensor_attrs = toothbrush_sensor.attributes
-    assert toothbrush_sensor_attrs[ATTR_ASSUMED_STATE] is True
+    assert toothbrush_sensor_attrs[EntityStateAttribute.ASSUMED_STATE] is True
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sector_sensor_six_sectors(hass: HomeAssistant) -> None:
+    """Test the sector sensor while brushing with a six sector routine."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=ORALB_IO_SIX_SECTORS_SECTOR_5_SERVICE_INFO.address,
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    inject_bluetooth_service_info(hass, ORALB_IO_SIX_SECTORS_SECTOR_5_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    sector_sensor = hass.states.get("sensor.io_series_48be_sector")
+    assert sector_sensor.state == "sector_5"
+    assert sector_sensor.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "no_sector",
+        "sector_1",
+        "sector_2",
+        "sector_3",
+        "sector_4",
+        "sector_5",
+        "sector_6",
+        "sector_7",
+    ]
+
+    number_of_sectors_sensor = hass.states.get(
+        "sensor.io_series_48be_number_of_sectors"
+    )
+    assert number_of_sectors_sensor.state == "6"
+
+    # The "last sector" sentinel resolves to the sector count (sector 6)
+    inject_bluetooth_service_info(hass, ORALB_IO_SIX_SECTORS_LAST_SECTOR_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    sector_sensor = hass.states.get("sensor.io_series_48be_sector")
+    assert sector_sensor.state == "sector_6"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors_post_brushing_smart_adapt(hass: HomeAssistant) -> None:
+    """Test the post-brushing statistics state and the Smart Adapt mode."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=ORALB_IO_POST_BRUSHING_SMART_ADAPT_SERVICE_INFO.address,
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    inject_bluetooth_service_info(hass, ORALB_IO_POST_BRUSHING_SMART_ADAPT_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    toothbrush_sensor = hass.states.get("sensor.io_series_48be")
+    assert toothbrush_sensor.state == "post_brushing_statistics"
+    assert (
+        "post_brushing_statistics"
+        in toothbrush_sensor.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+    )
+
+    mode_sensor = hass.states.get("sensor.io_series_48be_brushing_mode")
+    assert mode_sensor.state == "smart_adapt"
+    assert (
+        "smart_adapt" in mode_sensor.attributes[SensorEntityCapabilityAttribute.OPTIONS]
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

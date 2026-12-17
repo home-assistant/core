@@ -59,6 +59,12 @@ class MatterBinarySensor(MatterEntity, BinarySensorEntity):
         self._attr_is_on = value
 
 
+class MatterContactSensor(MatterBinarySensor):
+    """Representation of a Matter contact (door/window) sensor as the device's primary entity."""
+
+    _platform_translation_key = "door"
+
+
 _PUMP_STATUS = clusters.PumpConfigurationAndControl.Bitmaps.PumpStatusBitmap
 _VALVE_FAULT = clusters.ValveConfigurationAndControl.Bitmaps.ValveFaultBitmap
 
@@ -112,8 +118,6 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterBinarySensor,
         required_attributes=(clusters.PowerSource.Attributes.BatChargeLevel,),
-        # only add binary battery sensor if a regular percentage based is not available
-        absent_attributes=(clusters.PowerSource.Attributes.BatPercentRemaining,),
     ),
     # BooleanState sensors (tied to device type)
     MatterDiscoverySchema(
@@ -124,7 +128,7 @@ DISCOVERY_SCHEMAS = [
             # value is inverted on matter to what we expect
             device_to_ha=lambda x: not x,
         ),
-        entity_class=MatterBinarySensor,
+        entity_class=MatterContactSensor,
         required_attributes=(clusters.BooleanState.Attributes.StateValue,),
         device_type=(device_types.ContactSensor,),
     ),

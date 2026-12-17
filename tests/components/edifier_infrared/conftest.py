@@ -3,8 +3,13 @@
 from collections.abc import Generator
 from unittest.mock import patch
 
-from infrared_protocols.codes.edifier.models import EdifierCommandSet, EdifierModel
+from infrared_protocols.codes.edifier.models import MODEL_TO_COMMAND_SET, EdifierModel
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.infrared import (
+    EMITTER_ENTITY_ID as MOCK_INFRARED_EMITTER_ENTITY_ID,
+)
+from pytest_homeassistant.components.infrared.common import MockInfraredEmitterEntity
 
 from homeassistant.components.edifier_infrared import PLATFORMS
 from homeassistant.components.edifier_infrared.const import (
@@ -15,26 +20,31 @@ from homeassistant.components.edifier_infrared.const import (
 from homeassistant.const import CONF_MODEL, Platform
 from homeassistant.core import HomeAssistant
 
-from tests.common import MockConfigEntry
-from tests.components.infrared import (
-    EMITTER_ENTITY_ID as MOCK_INFRARED_EMITTER_ENTITY_ID,
-)
-from tests.components.infrared.common import MockInfraredEmitterEntity
+
+@pytest.fixture
+def model(request: pytest.FixtureRequest) -> EdifierModel:
+    """Return the Edifier model to use for the config entry.
+
+    Override with ``@pytest.mark.parametrize("model", [...], indirect=True)``.
+    """
+    return getattr(request, "param", EdifierModel.R1700BTS)
 
 
 @pytest.fixture
-def mock_config_entry() -> MockConfigEntry:
+def mock_config_entry(model: EdifierModel) -> MockConfigEntry:
     """Return a mock config entry."""
+    command_set = MODEL_TO_COMMAND_SET[model]
     return MockConfigEntry(
         domain=DOMAIN,
         entry_id="01JTEST0000000000000000000",
-        title="Edifier R1700BT via Test IR emitter",
+        title=f"Edifier {model.value} via Test IR emitter",
         data={
             CONF_INFRARED_ENTITY_ID: MOCK_INFRARED_EMITTER_ENTITY_ID,
-            CONF_MODEL: EdifierModel.R1700BT.value,
-            CONF_COMMAND_SET: EdifierCommandSet.R1700BT.value,
+            CONF_MODEL: model.value,
+            CONF_COMMAND_SET: command_set.value,
         },
-        unique_id=f"r1700bt_{MOCK_INFRARED_EMITTER_ENTITY_ID}",
+        unique_id=f"{command_set.value}_{MOCK_INFRARED_EMITTER_ENTITY_ID}",
+        version=4,
     )
 
 
@@ -53,7 +63,12 @@ def mock_edifier_code_to_command() -> Generator[None]:
     """
     with (
         patch(
-            "infrared_protocols.codes.edifier.r1700bt.EdifierR1700BTCode.to_command",
+            "infrared_protocols.codes.edifier.r1700bt_pre_2017.EdifierR1700BTPre2017Code.to_command",
+            autospec=True,
+            side_effect=lambda self: self,
+        ),
+        patch(
+            "infrared_protocols.codes.edifier.r1700bts.EdifierR1700BTsCode.to_command",
             autospec=True,
             side_effect=lambda self: self,
         ),
@@ -74,6 +89,26 @@ def mock_edifier_code_to_command() -> Generator[None]:
         ),
         patch(
             "infrared_protocols.codes.edifier.rc20g.EdifierRC20GCode.to_command",
+            autospec=True,
+            side_effect=lambda self: self,
+        ),
+        patch(
+            "infrared_protocols.codes.edifier.rc80b.EdifierRC80BCode.to_command",
+            autospec=True,
+            side_effect=lambda self: self,
+        ),
+        patch(
+            "infrared_protocols.codes.edifier.r2600.EdifierR2600Code.to_command",
+            autospec=True,
+            side_effect=lambda self: self,
+        ),
+        patch(
+            "infrared_protocols.codes.edifier.s3000pro.EdifierS3000ProCode.to_command",
+            autospec=True,
+            side_effect=lambda self: self,
+        ),
+        patch(
+            "infrared_protocols.codes.edifier.s1000w.EdifierS1000WCode.to_command",
             autospec=True,
             side_effect=lambda self: self,
         ),

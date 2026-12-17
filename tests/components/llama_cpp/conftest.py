@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import conversation
 from homeassistant.components.llama_cpp.const import (
@@ -20,8 +21,6 @@ from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import chat_session, llm
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,7 +51,7 @@ async def mock_setup_integration(
 ) -> AsyncGenerator[None]:
     """Set up the integration."""
     with patch(f"homeassistant.components.{DOMAIN}.PLATFORMS", platforms):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         yield
 
@@ -92,6 +91,13 @@ def mock_config_entry_fixture(
                 title=DEFAULT_CONVERSATION_NAME,
                 unique_id=None,
             ),
+            ConfigSubentryData(
+                data={},
+                subentry_id="ai_task_subentry_id",
+                subentry_type="ai_task_data",
+                title="Gpt 3.5 Turbo AI task",
+                unique_id=None,
+            ),
         ],
     )
     config_entry.add_to_hass(hass)
@@ -127,7 +133,7 @@ class MockChatLog(conversation.ChatLog):
                 raise ValueError(
                     f"Tool {tool_input.id} not found ({self._mock_tool_results})"
                 )
-            return self._mock_tool_results[tool_input.id]
+            return llm.ToolResult(data=self._mock_tool_results[tool_input.id])
 
         self._llm_api.async_call_tool = async_call_tool
 
@@ -141,7 +147,9 @@ def mock_chat_log(hass: HomeAssistant) -> Generator[conversation.ChatLog]:
             "homeassistant.components.conversation.chat_log.ChatLog",
             MockChatLog,
         ),
-        chat_session.async_get_chat_session(hass, "mock-conversation-id") as session,
+        chat_session.async_get_chat_session(
+            hass, "mock-conversation-id", context=None
+        ) as session,
         conversation.async_get_chat_log(hass, session) as chat_log,
     ):
         yield chat_log

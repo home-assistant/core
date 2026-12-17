@@ -1,12 +1,14 @@
 """Support for Tuya siren."""
 
+from dataclasses import dataclass
 from typing import Any, override
 
 from tuya_device_handlers.definition.siren import (
     SirenDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.siren import (
     SirenEntity,
@@ -20,38 +22,47 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
-from .entity import TuyaEntity
+from .entity import TuyaEntity, TuyaEntityDescription
 
-SIRENS: dict[DeviceCategory, tuple[SirenEntityDescription, ...]] = {
+
+@dataclass(frozen=True)
+class TuyaSirenEntityDescription(TuyaEntityDescription, SirenEntityDescription):
+    """Describes a Tuya siren entity."""
+
+
+SIRENS: dict[str, tuple[TuyaSirenEntityDescription, ...]] = {
     DeviceCategory.CO2BJ: (
-        SirenEntityDescription(
+        TuyaSirenEntityDescription(
             key=DPCode.ALARM_SWITCH,
             entity_category=EntityCategory.CONFIG,
             translation_key="siren",
         ),
     ),
+    DeviceCategory.DGHSXJ: (
+        TuyaSirenEntityDescription(
+            key=DPCode.SIREN_SWITCH,
+            translation_key="siren",
+        ),
+    ),
     DeviceCategory.DGNBJ: (
-        SirenEntityDescription(
+        TuyaSirenEntityDescription(
             key=DPCode.ALARM_SWITCH,
             translation_key="siren",
         ),
     ),
     DeviceCategory.SGBJ: (
-        SirenEntityDescription(
+        TuyaSirenEntityDescription(
             key=DPCode.ALARM_SWITCH,
             name=None,
         ),
     ),
     DeviceCategory.SP: (
-        SirenEntityDescription(
+        TuyaSirenEntityDescription(
             key=DPCode.SIREN_SWITCH,
             translation_key="siren",
         ),
     ),
 }
-
-# Smart Camera - Low power consumption camera (duplicate of `sp`)
-SIRENS[DeviceCategory.DGHSXJ] = SIRENS[DeviceCategory.SP]
 
 
 async def async_setup_entry(
@@ -60,14 +71,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya siren dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya siren."""
         entities: list[TuyaSirenEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := SIRENS.get(device.category):
                 entities.extend(
                     TuyaSirenEntity(device, manager, description, definition)
@@ -77,7 +89,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -91,9 +103,9 @@ class TuyaSirenEntity(TuyaEntity, SirenEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
-        description: SirenEntityDescription,
+        description: TuyaSirenEntityDescription,
         definition: SirenDefinition,
     ) -> None:
         """Init Tuya Siren."""

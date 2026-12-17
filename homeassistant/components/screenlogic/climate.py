@@ -11,21 +11,22 @@ from screenlogicpy.device_const.heat import HEAT_MODE
 from screenlogicpy.device_const.system import EQUIPMENT_FLAG
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .coordinator import ScreenLogicConfigEntry
 from .entity import ScreenLogicPushEntity, ScreenLogicPushEntityDescription
-from .types import ScreenLogicConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,20 +103,20 @@ class ScreenLogicClimate(ScreenLogicPushEntity, ClimateEntity, RestoreEntity):
 
     @property
     @override
-    def current_temperature(self) -> float:
+    def native_current_temperature(self) -> float:
         """Return water temperature."""
         return self.entity_data[VALUE.LAST_TEMPERATURE][ATTR.VALUE]
 
     @property
     @override
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float:
         """Target temperature."""
         return self.entity_data[VALUE.HEAT_SETPOINT][ATTR.VALUE]
 
     @property
     @override
-    def temperature_unit(self) -> str:
-        """Return the unit of measurement."""
+    def native_temperature_unit(self) -> str:
+        """Return the native unit of measurement."""
         if self.gateway.temperature_unit == UNIT.CELSIUS:
             return UnitOfTemperature.CELSIUS
         return UnitOfTemperature.FAHRENHEIT
@@ -149,8 +150,8 @@ class ScreenLogicClimate(ScreenLogicPushEntity, ClimateEntity, RestoreEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Change the setpoint of the heater."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
-            raise ValueError(f"Expected attribute {ATTR_TEMPERATURE}")
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
+            raise ValueError(f"Expected attribute {ClimateServiceArgument.TEMPERATURE}")
 
         try:
             await self.gateway.async_set_heat_temp(
@@ -212,9 +213,12 @@ class ScreenLogicClimate(ScreenLogicPushEntity, ClimateEntity, RestoreEntity):
         prev_state = await self.async_get_last_state()
         if (
             prev_state is not None
-            and prev_state.attributes.get(ATTR_PRESET_MODE) is not None
+            and prev_state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
+            is not None
         ):
-            mode = HEAT_MODE.parse(prev_state.attributes.get(ATTR_PRESET_MODE))
+            mode = HEAT_MODE.parse(
+                prev_state.attributes.get(ClimateEntityStateAttribute.PRESET_MODE)
+            )
             _LOGGER.debug(
                 "Startup setting last_preset to %s from prev_state",
                 mode.name,

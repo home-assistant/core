@@ -7,16 +7,15 @@ from openrgb.orgb import Device
 from openrgb.utils import ModeColors, ModeData, RGBColor
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -99,7 +98,11 @@ class OpenRGBLight(CoordinatorEntity[OpenRGBCoordinator], LightEntity):
             model=f"{self.device.metadata.description} ({self.device.type.name})",
             sw_version=self.device.metadata.version,
             serial_number=self.device.metadata.serial,
-            via_device=(DOMAIN, coordinator.entry_id),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                coordinator.hass,
+                (DOMAIN, coordinator.entry_id),
+                config_entry_id=coordinator.entry_id,
+            ),
         )
 
         modes = [mode.name for mode in self.device.modes]
@@ -314,8 +317,8 @@ class OpenRGBLight(CoordinatorEntity[OpenRGBCoordinator], LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
         mode = None
-        if ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs[LightServiceArgument.EFFECT]
             if self._attr_effect_list is None or effect not in self._attr_effect_list:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
@@ -343,7 +346,8 @@ class OpenRGBLight(CoordinatorEntity[OpenRGBCoordinator], LightEntity):
             mode_supports_color = mode in self._supports_color_modes
 
         color_or_brightness_requested = (
-            ATTR_RGB_COLOR in kwargs or ATTR_BRIGHTNESS in kwargs
+            LightServiceArgument.RGB_COLOR in kwargs
+            or LightServiceArgument.BRIGHTNESS in kwargs
         )
         if color_or_brightness_requested and not mode_supports_color:
             raise ServiceValidationError(
@@ -373,8 +377,8 @@ class OpenRGBLight(CoordinatorEntity[OpenRGBCoordinator], LightEntity):
 
         if need_to_apply_color:
             brightness = None
-            if ATTR_BRIGHTNESS in kwargs:
-                brightness = kwargs[ATTR_BRIGHTNESS]
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             elif self._attr_brightness is None:
                 # Restore previous brightness when turning on
                 brightness = self._previous_brightness
@@ -383,8 +387,8 @@ class OpenRGBLight(CoordinatorEntity[OpenRGBCoordinator], LightEntity):
                 brightness = self._attr_brightness or DEFAULT_BRIGHTNESS
 
             color = None
-            if ATTR_RGB_COLOR in kwargs:
-                color = kwargs[ATTR_RGB_COLOR]
+            if LightServiceArgument.RGB_COLOR in kwargs:
+                color = kwargs[LightServiceArgument.RGB_COLOR]
             elif self._attr_rgb_color is None:
                 # Restore previous color when turning on
                 color = self._previous_rgb_color
@@ -402,7 +406,12 @@ class OpenRGBLight(CoordinatorEntity[OpenRGBCoordinator], LightEntity):
         if self._supports_off_mode:
             await self._async_apply_mode(OpenRGBMode.OFF)
         else:
-            # If the device does not support Off mode, set color to black
+            # If the device does not support Off mode, set color to black.
+            # Color writes are ignored while a mode without PER_LED color
+            # support (e.g. a firmware effect) is active — switch to the
+            # preferred no-effect mode first so the black actually lands.
+            if self._mode not in self._supports_color_modes:
+                await self._async_apply_mode(self._preferred_no_effect_mode)
             await self._async_apply_color(OFF_COLOR, 0)
 
         await self._async_refresh_data()

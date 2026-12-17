@@ -1,0 +1,9 @@
+{
+  "ambient_temperature": 20,
+  "set_temperature": 22,
+  "current_power": 0,
+  "control_signal": 0,
+  "raw_ambient_temperature": 20,
+  "operation_mode": "Control individually",
+  "lock_active": "No lock"
+}

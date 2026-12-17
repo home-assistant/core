@@ -1,25 +1,22 @@
 """Govee light local."""
 
-from datetime import datetime
 import logging
 from typing import Any, override
 
 from govee_local_api import GoveeDevice, GoveeLightFeatures
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DEVICE_TIMEOUT, DOMAIN, MANUFACTURER
 from .coordinator import GoveeLocalApiCoordinator, GoveeLocalConfigEntry
@@ -47,7 +44,7 @@ async def async_setup_entry(
         GoveeLight(coordinator, device) for device in coordinator.devices
     )
 
-    await coordinator.set_discovery_callback(discovery_callback)
+    coordinator.set_discovery_callback(discovery_callback)
 
 
 class GoveeLight(CoordinatorEntity[GoveeLocalApiCoordinator], LightEntity):
@@ -89,8 +86,8 @@ class GoveeLight(CoordinatorEntity[GoveeLocalApiCoordinator], LightEntity):
                 color_modes.add(ColorMode.RGB)
             if GoveeLightFeatures.COLOR_KELVIN_TEMPERATURE & capabilities.features:
                 color_modes.add(ColorMode.COLOR_TEMP)
-                self._attr_max_color_temp_kelvin = 9000
-                self._attr_min_color_temp_kelvin = 2000
+                self._attr_max_color_temp_kelvin = device.temperature_range.max_kelvin
+                self._attr_min_color_temp_kelvin = device.temperature_range.min_kelvin
             if GoveeLightFeatures.BRIGHTNESS & capabilities.features:
                 color_modes.add(ColorMode.BRIGHTNESS)
 
@@ -129,7 +126,7 @@ class GoveeLight(CoordinatorEntity[GoveeLocalApiCoordinator], LightEntity):
         """
         if not super().available:
             return False
-        return datetime.now() - self._device.lastseen < DEVICE_TIMEOUT  # pylint: disable=home-assistant-enforce-naive-now
+        return dt_util.utcnow() - self._device.lastseen < DEVICE_TIMEOUT
 
     @property
     @override
@@ -175,24 +172,26 @@ class GoveeLight(CoordinatorEntity[GoveeLocalApiCoordinator], LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        if ATTR_BRIGHTNESS in kwargs:
-            brightness: int = int((float(kwargs[ATTR_BRIGHTNESS]) / 255.0) * 100.0)
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness: int = int(
+                (float(kwargs[LightServiceArgument.BRIGHTNESS]) / 255.0) * 100.0
+            )
             await self.coordinator.set_brightness(self._device, brightness)
 
-        if ATTR_RGB_COLOR in kwargs:
+        if LightServiceArgument.RGB_COLOR in kwargs:
             self._attr_color_mode = ColorMode.RGB
             self._attr_effect = None
             self._last_color_state = None
-            red, green, blue = kwargs[ATTR_RGB_COLOR]
+            red, green, blue = kwargs[LightServiceArgument.RGB_COLOR]
             await self.coordinator.set_rgb_color(self._device, red, green, blue)
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             self._attr_color_mode = ColorMode.COLOR_TEMP
             self._attr_effect = None
             self._last_color_state = None
-            temperature: float = kwargs[ATTR_COLOR_TEMP_KELVIN]
+            temperature: float = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             await self.coordinator.set_temperature(self._device, int(temperature))
-        elif ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
+        elif LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs[LightServiceArgument.EFFECT]
             if effect and self._attr_effect_list and effect in self._attr_effect_list:
                 if effect == _NONE_SCENE:
                     self._attr_effect = None

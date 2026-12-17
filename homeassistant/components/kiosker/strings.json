@@ -2,7 +2,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]"
+      "wrong_device": "The device does not match the configured device."
     },
     "error": {
       "bad_request": "Invalid request. Check your configuration.",
@@ -13,6 +13,16 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_token": "[%key:common::config_flow::data::api_token%]"
+        },
+        "data_description": {
+          "api_token": "[%key:component::kiosker::config::step::user::data_description::api_token%]"
+        },
+        "description": "Re-authenticate {name} with Home Assistant. Generate a new API token in the Kiosker app settings.",
+        "title": "Re-authenticate Kiosker"
+      },
       "user": {
         "data": {
           "api_token": "[%key:common::config_flow::data::api_token%]",
@@ -38,8 +48,8 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "api_token": "The API token for the Kiosker App. This can be generated in the app API settings.",
-          "verify_ssl": "Verify SSL certificate. Enable for valid certificates only."
+          "api_token": "[%key:component::kiosker::config::step::user::data_description::api_token%]",
+          "verify_ssl": "[%key:component::kiosker::config::step::user::data_description::verify_ssl%]"
         },
         "description": "You are about to pair `{name}` at `{host}` with Home Assistant.\n\nPlease provide the API token to complete setup.",
         "submit": "Pair",

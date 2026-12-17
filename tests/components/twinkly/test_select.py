@@ -5,16 +5,22 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, STATE_UNAVAILABLE, Platform
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectServiceArgument,
+)
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 
 @pytest.mark.usefixtures("mock_twinkly_client")
@@ -47,8 +53,8 @@ async def test_select_mode(
         SELECT_DOMAIN,
         "select_option",
         {
-            ATTR_ENTITY_ID: "select.tree_1_mode",
-            ATTR_OPTION: "movie",
+            TargetKey.ENTITY_ID: "select.tree_1_mode",
+            SelectServiceArgument.OPTION: "movie",
         },
         blocking=True,
     )

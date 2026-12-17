@@ -3,6 +3,10 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator
+import requests
 from syrupy.assertion import SnapshotAssertion
 from tuya_device_handlers import TUYA_QUIRKS_REGISTRY
 from tuya_sharing import CustomerDevice, Manager
@@ -15,7 +19,8 @@ from homeassistant.components.tuya.const import (
     DOMAIN,
 )
 from homeassistant.components.tuya.diagnostics import _REDACTED_DPCODES
-from homeassistant.const import Platform
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -26,8 +31,6 @@ from . import (
     create_manager,
     initialize_entry,
 )
-
-from tests.common import MockConfigEntry, async_load_json_object_fixture
 
 
 async def test_registry_cleanup(
@@ -115,7 +118,6 @@ async def test_device_registry(
     mock_config_entry: MockConfigEntry,
     mock_devices: list[CustomerDevice],
     device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Validate device registry snapshots for all devices."""
@@ -134,31 +136,27 @@ async def test_device_registry(
             name=list(device_registry_entry.identifiers)[0][1]
         )
 
-        # Ensure model is suffixed with "(unsupported)" when no entities are generated
-        assert (" (unsupported)" in device_registry_entry.model) == (
-            not er.async_entries_for_device(
-                entity_registry,
-                device_registry_entry.id,
-                include_disabled_entities=True,
-            )
+    for child_device_entry in dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    ):
+        assert child_device_entry == snapshot(
+            name=list(child_device_entry.identifiers)[0][1]
         )
 
 
 @pytest.mark.parametrize(
     ("mock_device_code", "platforms", "manufacturer", "model", "model_id", "quirks"),
     [
-        # Ensure model is suffixed with "(unsupported)" when no entities
-        # are generated
+        # Device information is registered even when no entities are generated
         (
             "mal_gyitctrjj1kefxp2",
             [],
             "Tuya",
-            "Multifunction alarm (unsupported)",
+            "Multifunction alarm",
             "gyitctrjj1kefxp2",
             {},
         ),
-        # Ensure model is not suffixed with "(unsupported)" when entities
-        # are generated
+        # Creating entities does not alter the registered device information
         (
             "mal_gyitctrjj1kefxp2",
             [Platform.ALARM_CONTROL_PANEL],
@@ -168,8 +166,7 @@ async def test_device_registry(
             {},
         ),
         # With a quirk that has manufacturer, model and model_id are
-        # taken from quirk (and not suffixed with "(unsupported)" even if
-        # no entities are generated)
+        # taken from quirk
         (
             "mal_gyitctrjj1kefxp2",
             [],
@@ -206,7 +203,7 @@ async def test_device_registry(
             "mal_gyitctrjj1kefxp2",
             [],
             "Tuya",
-            "Multifunction alarm (unsupported)",
+            "Multifunction alarm",
             "gyitctrjj1kefxp2",
             {
                 "gyitctrjj1kefxp2": MagicMock(
@@ -314,6 +311,7 @@ async def test_dynamic_remove_device(
     mock_manager: Manager,
     notification_helper: TuyaNotificationHelper,
     device_registry: dr.DeviceRegistry,
+    hass_client: ClientSessionGenerator,
 ) -> None:
     """Ensure remove device event works correctly."""
     # Initialize with two devices
@@ -326,6 +324,13 @@ async def test_dynamic_remove_device(
         device_registry, mock_config_entry.entry_id
     )
     assert len(all_entries) == 2
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [device["id"] for device in diagnostics["devices"]] == [
+        main_device.id,
+        second_device.id,
+    ]
 
     # Trigger remove second device from the manager
     await notification_helper.async_send_remove_device(second_device)
@@ -336,9 +341,15 @@ async def test_dynamic_remove_device(
     )
     assert len(all_entries) == 1
     assert (
-        device_registry.async_get_device(identifiers={(DOMAIN, main_device.id)})
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, main_device.id), mock_config_entry.entry_id
+        )
         in all_entries
     )
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [device["id"] for device in diagnostics["devices"]] == [main_device.id]
 
 
 async def test_fixtures_valid(hass: HomeAssistant) -> None:
@@ -369,3 +380,54 @@ async def test_fixtures_valid(hass: HomeAssistant) -> None:
                         f"Please mark `data['status']['{key}']` as `**REDACTED**`"
                         f" in {device_code}.json"
                     )
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(
+            requests.exceptions.ConnectionError("Failed to resolve 'apigw.tuyaeu.com'"),
+            id="connection_error",
+        ),
+        pytest.param(
+            requests.exceptions.ReadTimeout(
+                "HTTPSConnectionPool(host='apigw.tuyaeu.com', port=443):"
+                " Read timed out. (read timeout=60)"
+            ),
+            id="read_timeout",
+        ),
+    ],
+)
+async def test_network_error_retries_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    exception: requests.RequestException,
+) -> None:
+    """Test a network error during setup results in a setup retry."""
+    manager = create_manager()
+    manager.update_device_cache.side_effect = exception
+
+    await initialize_entry(hass, manager, mock_config_entry, [])
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+
+
+async def test_mq_stopped_on_home_assistant_stop(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the MQ thread is stopped when Home Assistant stops.
+
+    Config entries are not unloaded on shutdown, and the thread is not a daemon,
+    so it would otherwise keep the process alive.
+    """
+    await initialize_entry(hass, mock_manager, mock_config_entry, [])
+    # A refresh of the MQ replaces it, the current one is the one to stop
+    mock_manager.mq = MagicMock()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+
+    mock_manager.mq.stop.assert_called_once_with()

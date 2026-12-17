@@ -5,10 +5,11 @@ from typing import Any, override
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -35,7 +36,7 @@ class BAFAutoComfort(BAFEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.FAN_ONLY]
     _attr_translation_key = "auto_comfort"
 
@@ -47,8 +48,8 @@ class BAFAutoComfort(BAFEntity, ClimateEntity):
         auto_on = device.auto_comfort_enable
         self._attr_hvac_mode = HVACMode.FAN_ONLY if auto_on else HVACMode.OFF
         self._attr_hvac_action = HVACAction.FAN if device.speed else HVACAction.OFF
-        self._attr_target_temperature = device.comfort_ideal_temperature
-        self._attr_current_temperature = device.temperature
+        self._attr_native_target_temperature = device.comfort_ideal_temperature
+        self._attr_native_current_temperature = device.temperature
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -60,4 +61,6 @@ class BAFAutoComfort(BAFEntity, ClimateEntity):
         """Set the target temperature."""
         if not self._device.auto_comfort_enable:
             self._device.auto_comfort_enable = True
-        self._device.comfort_ideal_temperature = kwargs[ATTR_TEMPERATURE]
+        self._device.comfort_ideal_temperature = kwargs[
+            ClimateServiceArgument.TEMPERATURE
+        ]

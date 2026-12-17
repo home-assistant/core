@@ -5,24 +5,17 @@ from unittest.mock import patch
 import pytest
 
 from homeassistant.components.update import (
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_SUMMARY,
-    ATTR_RELEASE_URL,
-    ATTR_TITLE,
-    ATTR_UPDATE_PERCENTAGE,
     DOMAIN as UPDATE_DOMAIN,
-    SERVICE_INSTALL,
     UpdateDeviceClass,
+    UpdateEntityStateAttribute,
+    UpdateService,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
     STATE_OFF,
     STATE_ON,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
@@ -53,71 +46,102 @@ def test_setup_params(hass: HomeAssistant) -> None:
     state = hass.states.get("update.demo_update_no_install")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_TITLE] == "Awesomesoft Inc."
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.0.1"
+    assert state.attributes[UpdateEntityStateAttribute.TITLE] == "Awesomesoft Inc."
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.1"
     assert (
-        state.attributes[ATTR_RELEASE_SUMMARY] == "Awesome update, fixing everything!"
+        state.attributes[UpdateEntityStateAttribute.RELEASE_SUMMARY]
+        == "Awesome update, fixing everything!"
     )
-    assert state.attributes[ATTR_RELEASE_URL] == "https://www.example.com/release/1.0.1"
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE] == "/api/brands/integration/demo/icon.png"
+        state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
+        == "https://www.example.com/release/1.0.1"
+    )
+    assert (
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
+        == "/api/brands/integration/demo/icon.png"
     )
 
     state = hass.states.get("update.demo_no_update")
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_TITLE] == "AdGuard Home"
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_RELEASE_SUMMARY] is None
-    assert state.attributes[ATTR_RELEASE_URL] is None
+    assert state.attributes[UpdateEntityStateAttribute.TITLE] == "AdGuard Home"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_SUMMARY] is None
+    assert state.attributes[UpdateEntityStateAttribute.RELEASE_URL] is None
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE] == "/api/brands/integration/demo/icon.png"
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
+        == "/api/brands/integration/demo/icon.png"
     )
 
     state = hass.states.get("update.demo_add_on")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_TITLE] == "AdGuard Home"
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.0.0"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.0.1"
+    assert state.attributes[UpdateEntityStateAttribute.TITLE] == "AdGuard Home"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.0.0"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.0.1"
     assert (
-        state.attributes[ATTR_RELEASE_SUMMARY] == "Awesome update, fixing everything!"
+        state.attributes[UpdateEntityStateAttribute.RELEASE_SUMMARY]
+        == "Awesome update, fixing everything!"
     )
-    assert state.attributes[ATTR_RELEASE_URL] == "https://www.example.com/release/1.0.1"
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE] == "/api/brands/integration/demo/icon.png"
+        state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
+        == "https://www.example.com/release/1.0.1"
+    )
+    assert (
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
+        == "/api/brands/integration/demo/icon.png"
     )
 
     state = hass.states.get("update.demo_living_room_bulb_update")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_TITLE] == "Philips Lamps Firmware"
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.93.3"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.94.2"
-    assert state.attributes[ATTR_RELEASE_SUMMARY] == "Added support for effects"
     assert (
-        state.attributes[ATTR_RELEASE_URL] == "https://www.example.com/release/1.93.3"
+        state.attributes[UpdateEntityStateAttribute.TITLE] == "Philips Lamps Firmware"
     )
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.93.3"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.94.2"
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE] == "/api/brands/integration/demo/icon.png"
+        state.attributes[UpdateEntityStateAttribute.RELEASE_SUMMARY]
+        == "Added support for effects"
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
+        == "https://www.example.com/release/1.93.3"
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
+    assert (
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
+        == "/api/brands/integration/demo/icon.png"
     )
 
     state = hass.states.get("update.demo_update_with_progress")
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_TITLE] == "Philips Lamps Firmware"
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.93.3"
-    assert state.attributes[ATTR_LATEST_VERSION] == "1.94.2"
-    assert state.attributes[ATTR_RELEASE_SUMMARY] == "Added support for effects"
     assert (
-        state.attributes[ATTR_RELEASE_URL] == "https://www.example.com/release/1.93.3"
+        state.attributes[UpdateEntityStateAttribute.TITLE] == "Philips Lamps Firmware"
     )
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "1.93.3"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "1.94.2"
     assert (
-        state.attributes[ATTR_ENTITY_PICTURE] == "/api/brands/integration/demo/icon.png"
+        state.attributes[UpdateEntityStateAttribute.RELEASE_SUMMARY]
+        == "Added support for effects"
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.RELEASE_URL]
+        == "https://www.example.com/release/1.93.3"
+    )
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
+    assert (
+        state.attributes[EntityStateAttribute.ENTITY_PICTURE]
+        == "/api/brands/integration/demo/icon.png"
     )
 
 
@@ -135,8 +159,8 @@ async def test_update_with_progress(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     events = []
     async_track_state_change_event(
@@ -149,8 +173,8 @@ async def test_update_with_progress(
     with patch("homeassistant.components.demo.update.FAKE_INSTALL_SLEEP_TIME", new=0):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: entity_id},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -158,12 +182,12 @@ async def test_update_with_progress(
     for i, event in enumerate(events[:steps]):
         new_state = event.data["new_state"]
         assert new_state.state == STATE_ON
-        assert new_state.attributes[ATTR_UPDATE_PERCENTAGE] == pytest.approx(
-            100 / steps * i
-        )
+        assert new_state.attributes[
+            UpdateEntityStateAttribute.UPDATE_PERCENTAGE
+        ] == pytest.approx(100 / steps * i)
     new_state = events[steps].data["new_state"]
-    assert new_state.attributes[ATTR_IN_PROGRESS] is False
-    assert new_state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert new_state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert new_state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
     assert new_state.state == STATE_OFF
 
 
@@ -181,8 +205,8 @@ async def test_update_with_progress_raising(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_IN_PROGRESS] is False
-    assert state.attributes[ATTR_UPDATE_PERCENTAGE] is None
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
 
     events = []
     async_track_state_change_event(
@@ -201,8 +225,8 @@ async def test_update_with_progress_raising(
     ):
         await hass.services.async_call(
             UPDATE_DOMAIN,
-            SERVICE_INSTALL,
-            {ATTR_ENTITY_ID: entity_id},
+            UpdateService.INSTALL,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
     await hass.async_block_till_done()
@@ -212,9 +236,17 @@ async def test_update_with_progress_raising(
     for i, event in enumerate(events[:5]):
         new_state = event.data["new_state"]
         assert new_state.state == STATE_ON
-        assert new_state.attributes[ATTR_UPDATE_PERCENTAGE] == pytest.approx(
-            100 / steps * i
-        )
-    assert events[5].data["new_state"].attributes[ATTR_IN_PROGRESS] is False
-    assert events[5].data["new_state"].attributes[ATTR_UPDATE_PERCENTAGE] is None
+        assert new_state.attributes[
+            UpdateEntityStateAttribute.UPDATE_PERCENTAGE
+        ] == pytest.approx(100 / steps * i)
+    assert (
+        events[5].data["new_state"].attributes[UpdateEntityStateAttribute.IN_PROGRESS]
+        is False
+    )
+    assert (
+        events[5]
+        .data["new_state"]
+        .attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE]
+        is None
+    )
     assert events[5].data["new_state"].state == STATE_ON

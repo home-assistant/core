@@ -2,17 +2,16 @@
 
 from typing import Any, override
 
+import probatio
 import pyads
-import voluptuous as vol
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.const import CONF_NAME
@@ -35,20 +34,20 @@ STATE_KEY_COLOR_TEMP_KELVIN = "color_temp_kelvin"
 DEFAULT_NAME = "ADS Light"
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_ADS_VAR): cv.string,
-        vol.Optional(CONF_ADS_VAR_BRIGHTNESS): cv.string,
-        vol.Optional(CONF_ADS_VAR_COLOR_TEMP_KELVIN): cv.string,
-        vol.Optional(CONF_MIN_COLOR_TEMP_KELVIN): cv.positive_int,
-        vol.Optional(CONF_MAX_COLOR_TEMP_KELVIN): cv.positive_int,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Required(CONF_ADS_VAR): cv.string,
+        probatio.Optional(CONF_ADS_VAR_BRIGHTNESS): cv.string,
+        probatio.Optional(CONF_ADS_VAR_COLOR_TEMP_KELVIN): cv.string,
+        probatio.Optional(CONF_MIN_COLOR_TEMP_KELVIN): cv.positive_int,
+        probatio.Optional(CONF_MAX_COLOR_TEMP_KELVIN): cv.positive_int,
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
     }
 )
 
 
-def setup_platform(
+async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
-    add_entities: AddEntitiesCallback,
+    async_add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Set up the light platform for ADS."""
@@ -61,7 +60,7 @@ def setup_platform(
     max_color_temp_kelvin: int | None = config.get(CONF_MAX_COLOR_TEMP_KELVIN)
     name: str = config[CONF_NAME]
 
-    add_entities(
+    async_add_entities(
         [
             AdsLight(
                 ads_hub,
@@ -160,8 +159,8 @@ class AdsLight(AdsEntity, LightEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the light on or set a specific dimmer value."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        color_temp = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        color_temp = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
 
         self._ads_hub.write_by_name(self._ads_var, True, pyads.PLCTYPE_BOOL)
 

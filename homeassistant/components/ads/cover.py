@@ -2,16 +2,16 @@
 
 from typing import Any, override
 
+import probatio
 import pyads
-import voluptuous as vol
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     DEVICE_CLASSES_SCHEMA,
     PLATFORM_SCHEMA as COVER_PLATFORM_SCHEMA,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.const import CONF_DEVICE_CLASS, CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -35,22 +35,22 @@ STATE_KEY_POSITION = "position"
 
 PLATFORM_SCHEMA = COVER_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_ADS_VAR): cv.string,
-        vol.Optional(CONF_ADS_VAR_POSITION): cv.string,
-        vol.Optional(CONF_ADS_VAR_SET_POS): cv.string,
-        vol.Optional(CONF_ADS_VAR_CLOSE): cv.string,
-        vol.Optional(CONF_ADS_VAR_OPEN): cv.string,
-        vol.Optional(CONF_ADS_VAR_STOP): cv.string,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
+        probatio.Required(CONF_ADS_VAR): cv.string,
+        probatio.Optional(CONF_ADS_VAR_POSITION): cv.string,
+        probatio.Optional(CONF_ADS_VAR_SET_POS): cv.string,
+        probatio.Optional(CONF_ADS_VAR_CLOSE): cv.string,
+        probatio.Optional(CONF_ADS_VAR_OPEN): cv.string,
+        probatio.Optional(CONF_ADS_VAR_STOP): cv.string,
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
     }
 )
 
 
-def setup_platform(
+async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
-    add_entities: AddEntitiesCallback,
+    async_add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Set up the cover platform for ADS."""
@@ -65,7 +65,7 @@ def setup_platform(
     name: str = config[CONF_NAME]
     device_class: CoverDeviceClass | None = config.get(CONF_DEVICE_CLASS)
 
-    add_entities(
+    async_add_entities(
         [
             AdsCover(
                 ads_hub,
@@ -158,7 +158,7 @@ class AdsCover(AdsEntity, CoverEntity):
     @override
     def set_cover_position(self, **kwargs: Any) -> None:
         """Set cover position."""
-        position = kwargs[ATTR_POSITION]
+        position = kwargs[CoverServiceArgument.POSITION]
         if self._ads_var_pos_set is not None:
             self._ads_hub.write_by_name(
                 self._ads_var_pos_set, position, pyads.PLCTYPE_BYTE

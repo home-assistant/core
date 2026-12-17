@@ -6,21 +6,23 @@ from typing import Any, override
 from pyatmo import modules as NaModules
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_URL_CONTROL, NETATMO_CREATE_COVER
-from .data_handler import HOME, SIGNAL_NAME, NetatmoConfigEntry, NetatmoDevice
-from .entity import NetatmoModuleEntity
+from .coordinator import HOME, SIGNAL_NAME, NetatmoConfigEntry, NetatmoDevice
+from .entity import NetatmoReachabilityEntity
 from .helper import device_type_to_str
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -41,7 +43,7 @@ async def async_setup_entry(
     )
 
 
-class NetatmoCover(NetatmoModuleEntity, CoverEntity):
+class NetatmoCover(NetatmoReachabilityEntity, CoverEntity):
     """Representation of a Netatmo cover device."""
 
     _attr_supported_features = (
@@ -97,11 +99,15 @@ class NetatmoCover(NetatmoModuleEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover shutter to a specific position."""
-        await self.device.async_set_target_position(kwargs[ATTR_POSITION])
+        await self.device.async_set_target_position(
+            kwargs[CoverServiceArgument.POSITION]
+        )
 
     @callback
     @override
     def async_update_callback(self) -> None:
         """Update the entity's state."""
-        self._attr_is_closed = self.device.current_position == 0
-        self._attr_current_cover_position = self.device.current_position
+        if self.device.reachable is not False:
+            self._attr_is_closed = self.device.current_position == 0
+            self._attr_current_cover_position = self.device.current_position
+        self.async_write_ha_state()

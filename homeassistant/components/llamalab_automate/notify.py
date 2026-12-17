@@ -4,13 +4,13 @@ from http import HTTPStatus
 import logging
 from typing import Any, override
 
+import probatio
 import requests
-import voluptuous as vol
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_API_KEY, CONF_DEVICE
 from homeassistant.core import HomeAssistant
@@ -26,9 +26,9 @@ CONF_TO = "to"
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_API_KEY): cv.string,
-        vol.Required(CONF_TO): cv.string,
-        vol.Optional(CONF_DEVICE): cv.string,
+        probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string,
+        probatio.Required(CONF_TO): cv.string,
+        probatio.Optional(CONF_DEVICE): cv.string,
     }
 )
 
@@ -60,7 +60,7 @@ class AutomateNotificationService(BaseNotificationService):
         """Send a message to a user."""
 
         # Extract params from data dict
-        data = dict(kwargs.get(ATTR_DATA) or {})
+        data = dict(kwargs.get(NotifyServiceArgument.DATA) or {})
         priority = data.get(ATTR_PRIORITY, "normal").lower()
 
         _LOGGER.debug(

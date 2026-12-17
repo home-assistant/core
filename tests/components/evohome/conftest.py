@@ -1,27 +1,33 @@
 """Fixtures and helpers for the evohome tests."""
 
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta, timezone
 from http import HTTPMethod
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from evohomeasync2 import ControlSystem, EvohomeClient, HotWater, Zone
 from evohomeasync2.auth import AbstractTokenManager, Auth
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    load_json_array_fixture,
+    load_json_object_fixture,
+)
 
 from homeassistant.components.evohome.const import DOMAIN
+from homeassistant.components.evohome.coordinator import EvoData
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.json import JsonArrayType, JsonObjectType
 
-from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID, USERNAME
-
-from tests.common import load_json_array_fixture, load_json_object_fixture
+from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID, USER_ID, USERNAME
 
 
 def user_account_config_fixture(install: str) -> JsonObjectType:
@@ -30,6 +36,11 @@ def user_account_config_fixture(install: str) -> JsonObjectType:
         return load_json_object_fixture(f"{install}/user_account.json", DOMAIN)
     except FileNotFoundError:
         return load_json_object_fixture("default/user_account.json", DOMAIN)
+
+
+def user_id_fixture(install: str) -> str:
+    """Return the user id of a user's account (the config entry's unique id)."""
+    return user_account_config_fixture(install)["userId"]  # type: ignore[return-value]
 
 
 def user_locations_config_fixture(install: str) -> JsonArrayType:
@@ -79,7 +90,10 @@ def mock_post_request(install: str) -> Callable:
             }
 
         if "session" in url:
-            return {"sessionId": f"new_{SESSION_ID}"}
+            return {
+                "sessionId": f"new_{SESSION_ID}",
+                "userInfo": {"userID": int(USER_ID), "username": USERNAME},
+            }
 
         pytest.fail(f"Unexpected request: {HTTPMethod.POST} {url}")
 
@@ -100,25 +114,25 @@ def mock_make_request(install: str) -> Callable:
         await self._headers()
 
         # assume a valid GET, and return the JSON for that web API
-        if url == "accountInfo":  # /v0/accountInfo
+        if url == "accountInfo":  # v1, accountInfo
             return {}  # will throw a KeyError -> BadApiResponseError
 
-        if url.startswith("locations/"):  # /v0/locations?userId={id}&allData=True
+        if url.startswith("locations"):  # v1, locations?userId={id}&allData=True
             return []  # user has no locations
 
-        if url == "userAccount":  # /v2/userAccount
+        if url == "userAccount":  # v2, userAccount
             return user_account_config_fixture(install)
 
         if url.startswith("location/"):
-            if "installationInfo" in url:  # /v2/location/installationInfo?userId={id}
+            if "installationInfo" in url:  # v2, location/installationInfo?userId={id}
                 return user_locations_config_fixture(install)
-            if "status" in url:  # /v2/location/{id}/status
-                return location_status_fixture(install)
+            if "status" in url:  # v2, location/{id}/status
+                return location_status_fixture(install, url.split("/")[1])
 
         elif "schedule" in url:
-            if url.startswith("domesticHotWater"):  # /v2/domesticHotWater/{id}/schedule
+            if url.startswith("domesticHotWater"):  # v2, domesticHotWater/{id}/schedule
                 return dhw_schedule_fixture(install, url[16:23])
-            if url.startswith("temperatureZone"):  # /v2/temperatureZone/{id}/schedule
+            if url.startswith("temperatureZone"):  # v2, temperatureZone/{id}/schedule
                 return zone_schedule_fixture(install, url[16:23])
 
         pytest.fail(f"Unexpected request: {HTTPMethod.GET} {url}")
@@ -126,47 +140,86 @@ def mock_make_request(install: str) -> Callable:
     return make_request
 
 
+@contextmanager
+def mock_evohome_api(install: str) -> Iterator[None]:
+    """Mock the vendor's web API (authentication and GETs) for an installation."""
+
+    with (
+        patch(
+            "evohomeasync2.auth.CredentialsManagerBase._post_request",
+            mock_post_request(install),
+        ),
+        patch("_evohome.auth.AbstractAuth._make_request", mock_make_request(install)),
+    ):
+        yield
+
+
 @pytest.fixture
-def config() -> dict[str, str]:
-    "Return a default/minimal configuration."
+def config() -> ConfigType:
+    "Return a default/minimal configuration (the config entry's data)."
     return {
         CONF_USERNAME: USERNAME,
         CONF_PASSWORD: "password",
     }
 
 
+def create_config_entry(
+    config: ConfigType, install: str = "default"
+) -> MockConfigEntry:
+    """Return a config entry of the evohome integration, for an installation."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=config[CONF_USERNAME],
+        data=config,
+        unique_id=user_id_fixture(install),
+    )
+
+
+@pytest.fixture
+def mock_config_entry(config: ConfigType) -> MockConfigEntry:
+    """Return a config entry of the evohome integration (not yet added to hass)."""
+    return create_config_entry(config)
+
+
+@pytest.fixture
+def mock_token_request() -> Iterator[AsyncMock]:
+    """Spy on the access token requests of the vendor's web API."""
+    with patch.object(
+        AbstractTokenManager,
+        "_post_access_token_request",
+        autospec=True,
+        side_effect=AbstractTokenManager._post_access_token_request,
+    ) as mock:
+        yield mock
+
+
+def get_evo_data(hass: HomeAssistant) -> EvoData:
+    """Return the runtime data of the (single) evohome config entry."""
+    return hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+
+
 async def setup_evohome(
     hass: HomeAssistant,
-    config: dict[str, str],
+    config: ConfigType,
     install: str = "default",
 ) -> AsyncGenerator[MagicMock]:
-    """Set up the evohome integration and return its client.
+    """Set up the evohome integration from a config entry, and return its client.
 
     The class is mocked here to check the client was instantiated with the correct args.
     """
 
-    # set the time zone as for the active evohome location
-    loc_idx: int = config.get("location_idx", 0)  # type: ignore[assignment]
-
-    try:
-        locn = user_locations_config_fixture(install)[loc_idx]
-    except IndexError:
-        if loc_idx == 0:
-            raise
-        locn = user_locations_config_fixture(install)[0]
+    # set the time zone as for the (first) evohome location
+    locn = user_locations_config_fixture(install)[0]
 
     utc_offset: int = locn["locationInfo"]["timeZone"]["currentOffsetMinutes"]  # type: ignore[assignment, call-overload, index]
     dt_util.set_default_time_zone(timezone(timedelta(minutes=utc_offset)))
 
+    config_entry = create_config_entry(config, install)
+    config_entry.add_to_hass(hass)
+
     with (
-        # patch("homeassistant.components.evohome.ec1.EvohomeClient",
-        #       return_value=None),
         patch("homeassistant.components.evohome.ec2.EvohomeClient") as mock_client,
-        patch(
-            "evohomeasync2.auth.CredentialsManagerBase._post_request",
-            mock_post_request(install),
-        ),
-        patch("_evohome.auth.AbstractAuth._make_request", mock_make_request(install)),
+        mock_evohome_api(install),
     ):
         evo: EvohomeClient | None = None
 
@@ -177,9 +230,10 @@ async def setup_evohome(
 
         mock_client.side_effect = evohome_client
 
-        assert await async_setup_component(hass, DOMAIN, {DOMAIN: config})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
+        assert config_entry.state is ConfigEntryState.LOADED
         mock_client.assert_called_once()
 
         assert isinstance(evo, EvohomeClient)
@@ -195,7 +249,7 @@ async def setup_evohome(
 @pytest.fixture
 async def evohome(
     hass: HomeAssistant,
-    config: dict[str, str],
+    config: ConfigType,
     freezer: FrozenDateTimeFactory,
     install: str,
 ) -> AsyncGenerator[MagicMock]:
@@ -208,33 +262,36 @@ async def evohome(
 
 
 @pytest.fixture
-def ctl_id(evohome: MagicMock, entity_id: Callable[[Platform, str], str]) -> str:
-    """Return the entity_id of evohome's controller (a Climate entity)."""
+def tcs(evohome: MagicMock) -> ControlSystem:
+    """Return the TCS of the first location that has one."""
 
     evo: EvohomeClient = evohome.return_value
-    tcs: ControlSystem = evo.tcs
+    tcs = next((loc.tcs for loc in evo.locations if loc.tcs), None)
+    assert tcs is not None, "Fixture has no TCS"
+    return tcs
+
+
+@pytest.fixture
+def ctl_id(tcs: ControlSystem, entity_id: Callable[[Platform, str], str]) -> str:
+    """Return the entity_id of evohome's controller (a Climate entity)."""
 
     return entity_id(Platform.CLIMATE, tcs.id)
 
 
 @pytest.fixture
-def zone_id(evohome: MagicMock, entity_id: Callable[[Platform, str], str]) -> str:
+def zone_id(tcs: ControlSystem, entity_id: Callable[[Platform, str], str]) -> str:
     """Return the entity_id of evohome's first zone (a Climate entity)."""
 
-    evo: EvohomeClient = evohome.return_value
-    tcs: ControlSystem = evo.tcs
-
-    zone: Zone = evo.tcs.zones[0]
+    zone: Zone = tcs.zones[0]
 
     return entity_id(Platform.CLIMATE, f"{zone.id}z" if zone.id == tcs.id else zone.id)
 
 
 @pytest.fixture
-def dhw_id(evohome: MagicMock, entity_id: Callable[[Platform, str], str]) -> str:
+def dhw_id(tcs: ControlSystem, entity_id: Callable[[Platform, str], str]) -> str:
     """Return the entity_id of Evohome's DHW controller (a WaterHeater entity)."""
 
-    evo: EvohomeClient = evohome.return_value
-    dhw: HotWater | None = evo.tcs.hotwater
+    dhw: HotWater | None = tcs.hotwater
 
     assert dhw is not None, "Fixture has no DHW zone"
 

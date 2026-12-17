@@ -15,10 +15,13 @@ from aiontfy.exceptions import (
     NtfyUnauthorizedAuthenticationError,
 )
 from aiontfy.update import LatestRelease, UpdateChecker, UpdateCheckerError
+from yarl import URL
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -40,7 +43,7 @@ class BaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
     """Ntfy base coordinator."""
 
     config_entry: NtfyConfigEntry
-    update_interval: timedelta
+    _update_interval: timedelta
 
     def __init__(
         self, hass: HomeAssistant, config_entry: NtfyConfigEntry, ntfy: Ntfy
@@ -51,10 +54,21 @@ class BaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=self.update_interval,
+            update_interval=self._update_interval,
         )
 
         self.ntfy = ntfy
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return device info of the ntfy account service device."""
+        return DeviceInfo(
+            entry_type=DeviceEntryType.SERVICE,
+            manufacturer="ntfy LLC",
+            model="ntfy",
+            configuration_url=URL(self.config_entry.data[CONF_URL]) / "app",
+            identifiers={(DOMAIN, self.config_entry.entry_id)},
+        )
 
     @abstractmethod
     async def async_update_data(self) -> _DataT:
@@ -88,7 +102,7 @@ class BaseDataUpdateCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
 class NtfyDataUpdateCoordinator(BaseDataUpdateCoordinator[NtfyAccount]):
     """Ntfy data update coordinator."""
 
-    update_interval = timedelta(minutes=15)
+    _update_interval = timedelta(minutes=15)
 
     @override
     async def async_update_data(self) -> NtfyAccount:
@@ -106,7 +120,7 @@ class NtfyDataUpdateCoordinator(BaseDataUpdateCoordinator[NtfyAccount]):
 class NtfyVersionDataUpdateCoordinator(BaseDataUpdateCoordinator[Version | None]):
     """Ntfy data update coordinator."""
 
-    update_interval = timedelta(hours=3)
+    _update_interval = timedelta(hours=3)
 
     @override
     async def async_update_data(self) -> Version | None:

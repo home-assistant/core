@@ -5,17 +5,11 @@ from unittest.mock import AsyncMock, PropertyMock
 
 import blebox_uniapi
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.switch import SwitchDeviceClass
+from homeassistant.components.switch import SwitchDeviceClass, SwitchService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -27,8 +21,6 @@ from .conftest import (
     mock_only_feature,
     setup_product_mock,
 )
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture(name="switchbox")
@@ -48,6 +40,7 @@ def switchbox_fixture():
     product = feature.product
     type(product).name = PropertyMock(return_value="My switch box")
     type(product).model = PropertyMock(return_value="switchBox")
+    type(product).product = PropertyMock(return_value="switchBox")
     return (feature, "switch.my_switch_box")
 
 
@@ -64,7 +57,9 @@ async def test_switchbox_init(
     state = hass.states.get(entity_id)
     assert state.name == "My switch box"
 
-    assert state.attributes[ATTR_DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    )
 
     assert state.state == STATE_OFF
 
@@ -110,7 +105,7 @@ async def test_switchbox_on(switchbox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "switch",
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -127,7 +122,7 @@ async def test_switchbox_off(switchbox, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "switch",
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         {"entity_id": entity_id},
         blocking=True,
     )
@@ -162,8 +157,10 @@ def switchbox_d_fixture():
 
     type(product).name = PropertyMock(return_value="My relays")
     type(product).model = PropertyMock(return_value="switchBoxD")
+    type(product).product = PropertyMock(return_value="switchBoxD")
     type(product).brand = PropertyMock(return_value="BleBox")
     type(product).firmware_version = PropertyMock(return_value="1.23")
+    type(product).hardware_version = PropertyMock(return_value="0.1")
     type(product).unique_id = PropertyMock(return_value="abcd0123ef5678")
 
     type(relay1).product = product
@@ -189,7 +186,9 @@ async def test_switchbox_d_init(
 
     state = hass.states.get(entity_ids[0])
     assert state.name == "My relays"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    )
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -205,7 +204,9 @@ async def test_switchbox_d_init(
 
     state = hass.states.get(entity_ids[1])
     assert state.name == "My relays"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SwitchDeviceClass.SWITCH
+    )
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -254,7 +255,7 @@ async def test_switchbox_d_turn_first_on(switchbox_d, hass: HomeAssistant) -> No
 
     await hass.services.async_call(
         "switch",
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         {"entity_id": entity_ids[0]},
         blocking=True,
     )
@@ -272,7 +273,7 @@ async def test_switchbox_d_second_on(switchbox_d, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "switch",
-        SERVICE_TURN_ON,
+        SwitchService.TURN_ON,
         {"entity_id": entity_ids[1]},
         blocking=True,
     )
@@ -290,7 +291,7 @@ async def test_switchbox_d_first_off(switchbox_d, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "switch",
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         {"entity_id": entity_ids[0]},
         blocking=True,
     )
@@ -308,7 +309,7 @@ async def test_switchbox_d_second_off(switchbox_d, hass: HomeAssistant) -> None:
 
     await hass.services.async_call(
         "switch",
-        SERVICE_TURN_OFF,
+        SwitchService.TURN_OFF,
         {"entity_id": entity_ids[1]},
         blocking=True,
     )
@@ -333,6 +334,7 @@ async def test_switchbox_with_name(hass: HomeAssistant) -> None:
     product = feature.product
     type(product).name = PropertyMock(return_value="My switch box")
     type(product).model = PropertyMock(return_value="switchBoxD")
+    type(product).product = PropertyMock(return_value="switchBoxD")
 
     await async_setup_entity(hass, "switch.my_switch_box_garden_lights")
     state = hass.states.get("switch.my_switch_box_garden_lights")

@@ -4,8 +4,10 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components import (
+    climate,
     conversation,
     cover,
     light,
@@ -14,19 +16,35 @@ from homeassistant.components import (
     vacuum,
     valve,
 )
+from homeassistant.components.climate import (
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    intent as climate_intent,
+)
 from homeassistant.components.conversation import DOMAIN
-from homeassistant.components.cover import intent as cover_intent
+from homeassistant.components.cover import (
+    CoverService,
+    CoverServiceArgument,
+    intent as cover_intent,
+)
 from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
+from homeassistant.components.light import LightService
 from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     intent as media_player_intent,
 )
-from homeassistant.components.vacuum import intent as vaccum_intent
+from homeassistant.components.vacuum import VacuumService, intent as vaccum_intent
+from homeassistant.components.valve import ValveService, ValveServiceArgument
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
     STATE_CLOSED,
+    STATE_OFF,
+    STATE_ON,
     STATE_PAUSED,
     STATE_PLAYING,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
@@ -37,8 +55,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import async_mock_service
 
 
 class MockTodoListEntity(todo.TodoListEntity):
@@ -82,7 +98,7 @@ async def test_cover_set_position(
     async_expose_entity(hass, conversation.DOMAIN, entity_id, True)
 
     # open
-    calls = async_mock_service(hass, cover.DOMAIN, cover.SERVICE_OPEN_COVER)
+    calls = async_mock_service(hass, cover.DOMAIN, CoverService.OPEN)
     result = await conversation.async_converse(
         hass, "open the garage door", None, Context(), None
     )
@@ -96,7 +112,7 @@ async def test_cover_set_position(
     assert call.data == {"entity_id": entity_id}
 
     # close
-    calls = async_mock_service(hass, cover.DOMAIN, cover.SERVICE_CLOSE_COVER)
+    calls = async_mock_service(hass, cover.DOMAIN, CoverService.CLOSE)
     result = await conversation.async_converse(
         hass, "close garage door", None, Context(), None
     )
@@ -110,7 +126,7 @@ async def test_cover_set_position(
     assert call.data == {"entity_id": entity_id}
 
     # set position
-    calls = async_mock_service(hass, cover.DOMAIN, cover.SERVICE_SET_COVER_POSITION)
+    calls = async_mock_service(hass, cover.DOMAIN, CoverService.SET_POSITION)
     result = await conversation.async_converse(
         hass, "set garage door to 50%", None, Context(), None
     )
@@ -121,7 +137,7 @@ async def test_cover_set_position(
     assert response.speech["plain"]["speech"] == "Position set"
     assert len(calls) == 1
     call = calls[0]
-    assert call.data == {"entity_id": entity_id, cover.ATTR_POSITION: 50}
+    assert call.data == {"entity_id": entity_id, CoverServiceArgument.POSITION: 50}
 
 
 async def test_cover_device_class(
@@ -148,7 +164,7 @@ async def test_cover_device_class(
     async_expose_entity(hass, conversation.DOMAIN, kitchen_window.entity_id, True)
 
     # Open service
-    calls = async_mock_service(hass, cover.DOMAIN, cover.SERVICE_OPEN_COVER)
+    calls = async_mock_service(hass, cover.DOMAIN, CoverService.OPEN)
     result = await conversation.async_converse(
         hass, "open the window in the kitchen", None, Context(), None, device_id=None
     )
@@ -172,7 +188,7 @@ async def test_valve_intents(
     async_expose_entity(hass, conversation.DOMAIN, entity_id, True)
 
     # open
-    calls = async_mock_service(hass, valve.DOMAIN, valve.SERVICE_OPEN_VALVE)
+    calls = async_mock_service(hass, valve.DOMAIN, ValveService.OPEN)
     result = await conversation.async_converse(
         hass, "open the main valve", None, Context(), None
     )
@@ -186,7 +202,7 @@ async def test_valve_intents(
     assert call.data == {"entity_id": entity_id}
 
     # close
-    calls = async_mock_service(hass, valve.DOMAIN, valve.SERVICE_CLOSE_VALVE)
+    calls = async_mock_service(hass, valve.DOMAIN, ValveService.CLOSE)
     result = await conversation.async_converse(
         hass, "close main valve", None, Context(), None
     )
@@ -200,7 +216,7 @@ async def test_valve_intents(
     assert call.data == {"entity_id": entity_id}
 
     # set position
-    calls = async_mock_service(hass, valve.DOMAIN, valve.SERVICE_SET_VALVE_POSITION)
+    calls = async_mock_service(hass, valve.DOMAIN, ValveService.SET_POSITION)
     result = await conversation.async_converse(
         hass, "set main valve position to 25", None, Context(), None
     )
@@ -211,7 +227,7 @@ async def test_valve_intents(
     assert response.speech["plain"]["speech"] == "Position set"
     assert len(calls) == 1
     call = calls[0]
-    assert call.data == {"entity_id": entity_id, valve.ATTR_POSITION: 25}
+    assert call.data == {"entity_id": entity_id, ValveServiceArgument.POSITION: 25}
 
 
 async def test_vacuum_intents(
@@ -226,14 +242,14 @@ async def test_vacuum_intents(
         entity_id,
         STATE_CLOSED,
         {
-            ATTR_SUPPORTED_FEATURES: vacuum.VacuumEntityFeature.START
+            EntityStateAttribute.SUPPORTED_FEATURES: vacuum.VacuumEntityFeature.START
             | vacuum.VacuumEntityFeature.RETURN_HOME
         },
     )
     async_expose_entity(hass, conversation.DOMAIN, entity_id, True)
 
     # start
-    calls = async_mock_service(hass, vacuum.DOMAIN, vacuum.SERVICE_START)
+    calls = async_mock_service(hass, vacuum.DOMAIN, VacuumService.START)
     result = await conversation.async_converse(
         hass, "start rover", None, Context(), None
     )
@@ -247,7 +263,7 @@ async def test_vacuum_intents(
     assert call.data == {"entity_id": entity_id}
 
     # return to base
-    calls = async_mock_service(hass, vacuum.DOMAIN, vacuum.SERVICE_RETURN_TO_BASE)
+    calls = async_mock_service(hass, vacuum.DOMAIN, VacuumService.RETURN_TO_BASE)
     result = await conversation.async_converse(
         hass, "return rover to base", None, Context(), None
     )
@@ -270,7 +286,7 @@ async def test_media_player_intents(
 
     entity_id = f"{media_player.DOMAIN}.tv"
     attributes = {
-        ATTR_SUPPORTED_FEATURES: MediaPlayerEntityFeature.PAUSE
+        EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.NEXT_TRACK
         | MediaPlayerEntityFeature.VOLUME_SET
     }
@@ -280,7 +296,7 @@ async def test_media_player_intents(
 
     # pause
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PAUSE
+        hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PAUSE
     )
     result = await conversation.async_converse(hass, "pause tv", None, Context(), None)
     await hass.async_block_till_done()
@@ -296,9 +312,7 @@ async def test_media_player_intents(
     hass.states.async_set(entity_id, STATE_PAUSED, attributes=attributes)
 
     # unpause
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_PLAY
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.MEDIA_PLAY)
     result = await conversation.async_converse(
         hass, "unpause tv", None, Context(), None
     )
@@ -316,7 +330,7 @@ async def test_media_player_intents(
 
     # next
     calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_MEDIA_NEXT_TRACK
+        hass, media_player.DOMAIN, MediaPlayerService.MEDIA_NEXT_TRACK
     )
     result = await conversation.async_converse(
         hass, "next item on tv", None, Context(), None
@@ -331,9 +345,7 @@ async def test_media_player_intents(
     assert call.data == {"entity_id": entity_id}
 
     # volume
-    calls = async_mock_service(
-        hass, media_player.DOMAIN, media_player.SERVICE_VOLUME_SET
-    )
+    calls = async_mock_service(hass, media_player.DOMAIN, MediaPlayerService.VOLUME_SET)
     result = await conversation.async_converse(
         hass, "set tv volume to 75 percent", None, Context(), None
     )
@@ -346,7 +358,7 @@ async def test_media_player_intents(
     call = calls[0]
     assert call.data == {
         "entity_id": entity_id,
-        media_player.ATTR_MEDIA_VOLUME_LEVEL: 0.75,
+        MediaPlayerServiceArgument.VOLUME_LEVEL: 0.75,
     }
 
 
@@ -404,7 +416,7 @@ async def test_turn_floor_lights_on_off(
     hass.states.async_set(bedroom_light.entity_id, "off")
 
     # Target by floor
-    on_calls = async_mock_service(hass, light.DOMAIN, light.SERVICE_TURN_ON)
+    on_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_ON)
     result = await conversation.async_converse(
         hass, "turn on all lights downstairs", None, Context(), None
     )
@@ -427,7 +439,7 @@ async def test_turn_floor_lights_on_off(
         bedroom_light.entity_id
     }
 
-    off_calls = async_mock_service(hass, light.DOMAIN, light.SERVICE_TURN_OFF)
+    off_calls = async_mock_service(hass, light.DOMAIN, LightService.TURN_OFF)
     result = await conversation.async_converse(
         hass, "turn upstairs lights off", None, Context(), None
     )
@@ -445,6 +457,8 @@ async def test_todo_add_item_fr(
 ) -> None:
     """Test that wildcard matches prioritize results with more literal text matched."""
     assert await async_setup_component(hass, todo.DOMAIN, {})
+    # The todo intent handlers are registered by a background task
+    await hass.async_block_till_done()
     hass.states.async_set("todo.liste_des_courses", 0, {})
 
     with (
@@ -461,6 +475,79 @@ async def test_todo_add_item_fr(
         assert mock_handle.call_args.args
         intent_obj = mock_handle.call_args.args[0]
         assert intent_obj.slots.get("item", {}).get("value", "").strip() == "farine"
+
+
+async def test_climate_turn_on_off(
+    hass: HomeAssistant,
+    init_components,
+) -> None:
+    """Test turning a climate device on and off."""
+    entity_id = f"{climate.DOMAIN}.thermostat"
+    attributes = {
+        EntityStateAttribute.SUPPORTED_FEATURES: climate.ClimateEntityFeature.TURN_ON
+        | climate.ClimateEntityFeature.TURN_OFF
+    }
+
+    hass.states.async_set(entity_id, STATE_OFF, attributes=attributes)
+    async_expose_entity(hass, conversation.DOMAIN, entity_id, True)
+
+    # turn on
+    on_calls = async_mock_service(hass, climate.DOMAIN, ClimateService.TURN_ON)
+    result = await conversation.async_converse(
+        hass, "turn on the thermostat", None, Context(), None
+    )
+    await hass.async_block_till_done()
+
+    response = result.response
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(on_calls) == 1
+    call = on_calls[0]
+    assert call.data == {"entity_id": [entity_id]}
+
+    hass.states.async_set(entity_id, STATE_ON, attributes=attributes)
+
+    # turn off
+    off_calls = async_mock_service(hass, climate.DOMAIN, ClimateService.TURN_OFF)
+    result = await conversation.async_converse(
+        hass, "turn off the thermostat", None, Context(), None
+    )
+    await hass.async_block_till_done()
+
+    response = result.response
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(off_calls) == 1
+    call = off_calls[0]
+    assert call.data == {"entity_id": [entity_id]}
+
+
+@pytest.mark.usefixtures("init_components")
+async def test_climate_set_fan_mode(hass: HomeAssistant) -> None:
+    """Test setting the fan mode of a climate device by name."""
+    await climate_intent.async_setup_intents(hass)
+
+    entity_id = f"{climate.DOMAIN}.thermostat"
+    hass.states.async_set(
+        entity_id,
+        climate.HVACMode.COOL,
+        attributes={
+            EntityStateAttribute.SUPPORTED_FEATURES: climate.ClimateEntityFeature.FAN_MODE,
+            ClimateEntityStateAttribute.FAN_MODE: "low",
+            ClimateEntityCapabilityAttribute.FAN_MODES: ["auto", "low", "high"],
+        },
+    )
+    async_expose_entity(hass, conversation.DOMAIN, entity_id, True)
+
+    calls = async_mock_service(hass, climate.DOMAIN, ClimateService.SET_FAN_MODE)
+    result = await conversation.async_converse(
+        hass, "set thermostat fan to high", None, Context(), None
+    )
+    await hass.async_block_till_done()
+
+    response = result.response
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(calls) == 1
+    call = calls[0]
+    assert call.data == {"entity_id": entity_id, "fan_mode": "high"}
 
 
 @pytest.mark.freeze_time(
