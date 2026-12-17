@@ -9,6 +9,7 @@ from bluetti_modbus_lib import (
 from modbus_connection import ModbusError, ModbusTcpParams
 
 from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
@@ -127,3 +128,18 @@ async def async_unload_entry(
 ) -> None:
     """Unload a BLUETTI Modbus config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: BluettiModbusConfigEntry, device: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removing a detached pack while another one blocks the cleanup."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    coordinator = entry.runtime_data.coordinator
+    # Without the pack summary, which packs are attached is unknown.
+    return (
+        coordinator.last_update_success
+        and "d_num_battery_packs" in coordinator.data
+        and coordinator.is_detached_pack(device)
+    )

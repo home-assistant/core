@@ -168,12 +168,20 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for device in dr.async_entries_for_config_entry(
             device_registry, self.config_entry.entry_id
         ):
-            # Only the packs are connected through the power station.
-            if device.via_device_id is not None and not any(
+            if self.is_detached_pack(device):
+                device_registry.async_remove_device(device.id)
+
+    def is_detached_pack(self, device: dr.AnyDeviceEntry) -> bool:
+        """Return whether the device is a pack that missed the last poll."""
+        # Only the packs are connected through the power station.
+        return (
+            isinstance(device, dr.DeviceEntry)
+            and device.via_device_id is not None
+            and not any(
                 (DOMAIN, pack_serial) in device.identifiers
                 for pack_serial in self.packs
-            ):
-                device_registry.async_remove_device(device.id)
+            )
+        )
 
 
 @dataclass(kw_only=True)
