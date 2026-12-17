@@ -10,10 +10,10 @@
     "step": {
       "reconfigure": {
         "data": {
-          "locations": "Locations"
+          "locations": "[%key:component::london_air::config::step::user::data::locations%]"
         },
         "data_description": {
-          "locations": "Select the London boroughs to track."
+          "locations": "[%key:component::london_air::config::step::user::data_description::locations%]"
         }
       },
       "user": {
