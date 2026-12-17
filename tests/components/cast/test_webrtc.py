@@ -132,18 +132,27 @@ async def test_channel_connected_starts_stream_once(hass: HomeAssistant) -> None
     assert [msg["type"] for msg in _sent(socket_client.send_app_message)] == ["start"]
 
 
-async def test_start_launches_the_receiver(hass: HomeAssistant) -> None:
-    """Test the receiver is launched, and starts the stream once it is up."""
-    controller = CastWebRTCController(hass, _camera(), MagicMock())
+async def _launch(
+    hass: HomeAssistant, camera: MagicMock
+) -> tuple[CastWebRTCController, MagicMock, Callable[[bool, dict | None], None]]:
+    """Start a stream on a receiver that isn't running, return the launch callback."""
+    controller = CastWebRTCController(hass, camera, MagicMock())
     socket_client = _socket_client()
     controller.registered(socket_client)
 
     await hass.async_add_executor_job(controller.start)
     await hass.async_block_till_done()
 
-    socket_client.receiver_controller.launch_app.assert_called_once_with(
-        "B45F4572", force_launch=False, callback_function=controller._launched
-    )
+    launch_app = socket_client.receiver_controller.launch_app
+    launch_app.assert_called_once()
+    assert launch_app.call_args.args == ("B45F4572",)
+    return controller, socket_client, launch_app.call_args.kwargs["callback_function"]
+
+
+async def test_start_launches_the_receiver(hass: HomeAssistant) -> None:
+    """Test the receiver is launched, and starts the stream once it is up."""
+    _, socket_client, _ = await _launch(hass, _camera())
+
     socket_client.send_app_message.assert_not_called()
 
 
@@ -308,9 +317,9 @@ async def test_receiver_closed_is_not_a_device_failure(hass: HomeAssistant) -> N
 
 async def test_launch_failed(hass: HomeAssistant) -> None:
     """Test a receiver that can't be launched fails the stream at once."""
-    controller = CastWebRTCController(hass, _camera(), MagicMock())
+    controller, _, launched = await _launch(hass, _camera())
 
-    await hass.async_add_executor_job(controller._launched, False, None)
+    await hass.async_add_executor_job(launched, False, None)
 
     with pytest.raises(HomeAssistantError) as err:
         await controller.async_wait_playing()
@@ -321,9 +330,9 @@ async def test_launch_failed(hass: HomeAssistant) -> None:
 async def test_launch_succeeded(hass: HomeAssistant) -> None:
     """Test a launched receiver is left to start the stream."""
     camera = _camera()
-    controller = CastWebRTCController(hass, camera, MagicMock())
+    controller, _, launched = await _launch(hass, camera)
 
-    await hass.async_add_executor_job(controller._launched, True, None)
+    await hass.async_add_executor_job(launched, True, None)
     await hass.async_block_till_done()
 
     camera.close_webrtc_session.assert_not_called()
