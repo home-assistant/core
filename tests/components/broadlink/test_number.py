@@ -6,7 +6,6 @@ from typing import Any
 import pytest
 from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
-from homeassistant.components.broadlink.const import BROADLINK_DATA
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
@@ -185,11 +184,14 @@ async def test_setpoint_limits_concurrent(hass: HomeAssistant) -> None:
     assert (status["svl"], status["svh"]) == (10, 30)
 
 
+NUMBER_ENTITY_ID = "number.garage_custom_rf_learning_frequency"
+
+
 async def test_rf_learn_custom_frequency_number(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test the RF learning custom frequency on an RM4 pro, and only there."""
+    """Test the custom RF learning frequency of an RM4 pro."""
     mock_setup = await get_device("Garage").setup_entry(hass)
     numbers = [
         entry
@@ -198,31 +200,47 @@ async def test_rf_learn_custom_frequency_number(
         )
         if entry.domain == Platform.NUMBER
     ]
-    assert len(numbers) == 1
-    number = numbers[0]
-    assert number.entity_category is EntityCategory.CONFIG
-    assert number.translation_key == "rf_learn_custom_frequency"
+    assert [number.entity_id for number in numbers] == [NUMBER_ENTITY_ID]
+    assert numbers[0].entity_category is EntityCategory.CONFIG
+    assert numbers[0].translation_key == "rf_learn_custom_frequency"
 
-    state = hass.states.get(number.entity_id)
+    state = hass.states.get(NUMBER_ENTITY_ID)
     assert float(state.state) == 433.92
     assert state.attributes["unit_of_measurement"] == "MHz"
     assert state.attributes["min"] == 305.0
     assert state.attributes["max"] == 438.0
-    device = hass.data[BROADLINK_DATA].devices[mock_setup.entry.entry_id]
-    # A custom value only counts once custom is chosen.
-    assert device.rf_learn_frequency is None
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {TargetKey.ENTITY_ID: number.entity_id, NumberServiceArgument.VALUE: 310.0},
+        {TargetKey.ENTITY_ID: NUMBER_ENTITY_ID, NumberServiceArgument.VALUE: 310.0},
         blocking=True,
     )
-    assert float(hass.states.get(number.entity_id).state) == 310.0
-    assert device.rf_learn_custom_frequency == 310.0
-    device.rf_learn_option = "custom"
-    assert device.rf_learn_frequency == 310.0
+    assert float(hass.states.get(NUMBER_ENTITY_ID).state) == 310.0
+    # Setting the frequency talks to nothing; it applies to the next learn.
     assert mock_setup.api.find_rf_packet.call_count == 0
+
+
+@pytest.mark.parametrize("value", [335.001, 400.0, 433.419])
+async def test_rf_learn_custom_frequency_refuses_the_gap(
+    hass: HomeAssistant, value: float
+) -> None:
+    """Test a frequency between the two bands is refused when it is set."""
+    await get_device("Garage").setup_entry(hass)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {
+                TargetKey.ENTITY_ID: NUMBER_ENTITY_ID,
+                NumberServiceArgument.VALUE: value,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "rf_learn_frequency_not_supported"
+    assert float(hass.states.get(NUMBER_ENTITY_ID).state) == 433.92
 
 
 @pytest.mark.parametrize("name", ["Office", "Entrance"])
@@ -248,7 +266,7 @@ async def test_rf_learn_custom_frequency_restored(hass: HomeAssistant) -> None:
         hass,
         [
             (
-                State("number.garage_rf_learning_custom_frequency", "303.875"),
+                State(NUMBER_ENTITY_ID, "315.5"),
                 {
                     "native_max_value": 438.0,
                     "native_min_value": 305.0,
@@ -260,9 +278,6 @@ async def test_rf_learn_custom_frequency_restored(hass: HomeAssistant) -> None:
         ],
     )
 
-    mock_setup = await get_device("Garage").setup_entry(hass)
+    await get_device("Garage").setup_entry(hass)
 
-    state = hass.states.get("number.garage_rf_learning_custom_frequency")
-    assert float(state.state) == 315.5
-    device = hass.data[BROADLINK_DATA].devices[mock_setup.entry.entry_id]
-    assert device.rf_learn_custom_frequency == 315.5
+    assert float(hass.states.get(NUMBER_ENTITY_ID).state) == 315.5

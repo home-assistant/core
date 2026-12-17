@@ -60,7 +60,7 @@
         "name": "Minimum setpoint"
       },
       "rf_learn_custom_frequency": {
-        "name": "RF learning custom frequency"
+        "name": "Custom RF learning frequency"
       }
     },
     "radio_frequency": {
@@ -135,7 +135,7 @@
       "message": "Failed to learn commands {commands}: {error}"
     },
     "rf_learn_frequency_not_supported": {
-      "message": "{frequency} MHz is outside the frequencies this Broadlink can learn on. Choose a frequency between 305 and 335 MHz, or between 431 and 438 MHz."
+      "message": "This device can't learn RF codes on {frequency} MHz, only on {ranges}"
     },
     "rf_not_supported": {
       "message": "{entity_id} doesn't support RF commands"

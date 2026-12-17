@@ -4,9 +4,10 @@ from base64 import b64decode
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN
+from .const import DOMAIN, RM4_PRO_RF_LEARN_RANGES
 
 
 def data_packet(value):
@@ -48,3 +49,23 @@ def import_device(hass, host):
             data={CONF_HOST: host},
         )
         hass.async_create_task(task)
+
+
+def validate_rf_learn_frequency(frequency: float) -> None:
+    """Raise if an RM4 pro can't learn RF codes on this frequency in MHz."""
+    if any(
+        low <= round(frequency * 1_000_000) <= high
+        for low, high in RM4_PRO_RF_LEARN_RANGES
+    ):
+        return
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="rf_learn_frequency_not_supported",
+        translation_placeholders={
+            "frequency": f"{frequency:g}",
+            "ranges": ", ".join(
+                f"{low / 1_000_000:g}-{high / 1_000_000:g} MHz"
+                for low, high in RM4_PRO_RF_LEARN_RANGES
+            ),
+        },
+    )

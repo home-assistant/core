@@ -38,9 +38,9 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import BROADLINK_DATA, DOMAIN, RM4_PRO_FREQUENCY_RANGES
+from .const import BROADLINK_DATA, DOMAIN
 from .entity import BroadlinkEntity
-from .helpers import data_packet
+from .helpers import data_packet, validate_rf_learn_frequency
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -421,15 +421,8 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         device = self._device
 
         swept = (frequency := device.rf_learn_frequency) is None
-        if not swept and not any(
-            low <= round(frequency * 1_000_000) <= high
-            for low, high in RM4_PRO_FREQUENCY_RANGES
-        ):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="rf_learn_frequency_not_supported",
-                translation_placeholders={"frequency": f"{frequency:g}"},
-            )
+        if not swept:
+            validate_rf_learn_frequency(frequency)
         if swept:
             frequency = await self._async_sweep_rf_frequency(command)
             await asyncio.sleep(1)
@@ -477,7 +470,7 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
                 self.hass, notification_id="learn_command"
             )
 
-    async def _async_sweep_rf_frequency(self, command) -> float:
+    async def _async_sweep_rf_frequency(self, command: str) -> float:
         """Sweep for the remote's carrier while its button is held."""
         device = self._device
 

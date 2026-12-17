@@ -89,6 +89,12 @@ class BroadlinkRfLearnFrequency(BroadlinkEntity, SelectEntity, RestoreEntity):
 
         self._attr_unique_id = f"{device.unique_id}-rf_learn_frequency"
 
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True: the choice is kept here, not on the device."""
+        return True
+
     @override
     async def async_added_to_hass(self) -> None:
         """Restore the last chosen option."""

@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import BROADLINK_DATA, DOMAIN, RM4_PRO_FREQUENCY_RANGES
+from .const import BROADLINK_DATA, DOMAIN
 from .device import BroadlinkDevice
 from .entity import BroadlinkEntity
 
@@ -37,6 +37,12 @@ _RF_433_RANGE = (433_050_000, 434_790_000)
 _RF_315_RANGE = (314_950_000, 315_250_000)
 
 SUPPORTED_FREQUENCY_RANGES: list[tuple[int, int]] = [_RF_433_RANGE, _RF_315_RANGE]
+
+# Measured on an RM4 Pro: the outermost frequencies it was heard sending on.
+RM4_PRO_FREQUENCY_RANGES: list[tuple[int, int]] = [
+    (305_000_000, 335_000_000),
+    (431_000_000, 438_000_000),
+]
 
 
 def _type_byte_for_frequency(frequency: int) -> int:

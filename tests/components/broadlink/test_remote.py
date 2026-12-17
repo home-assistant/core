@@ -15,9 +15,12 @@ from broadlink_async.exceptions import (
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 
-from homeassistant.components.broadlink.const import BROADLINK_DATA, DOMAIN
+from homeassistant.components.broadlink.const import DOMAIN
 from homeassistant.components.broadlink.remote import CODE_SAVE_DELAY, FLAG_SAVE_DELAY
 from homeassistant.components.broadlink.updater import BroadlinkRMUpdateManager
 from homeassistant.components.number import (
@@ -39,7 +42,7 @@ from homeassistant.const import (
     Platform,
     TargetKey,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -541,6 +544,8 @@ async def test_remote_learn_rf_command(
 
     assert mock_setup.api.sweep_frequency.call_count == 1
     assert mock_setup.api.find_rf_packet.call_args == call(433.92)
+    # A learn that got its code has nothing to cancel.
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 0
     codes = hass_storage[f"broadlink_remote_{device.mac}_codes"]["data"]
     assert codes == {SUBDEVICE: {"light": b64encode(RF_PACKET).decode()}}
 
@@ -753,23 +758,58 @@ async def test_remote_learn_rf_command_at_custom_frequency(
     assert codes == {SUBDEVICE: {"light": b64encode(RF_PACKET).decode()}}
 
 
-@pytest.mark.parametrize("value", [340.0, 430.5, 305.0 - 0.001])
-async def test_remote_learn_rf_command_custom_frequency_out_of_range(
+@pytest.mark.parametrize("value", [305.0, 335.0, 433.42, 438.0])
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_custom_frequency_bounds(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     value: float,
 ) -> None:
-    """Test a custom frequency the device can't use is refused before learning."""
+    """Test the ends of the ranges an RM4 pro receives on can be learned on."""
     device = get_device("Garage")
     mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
     await _async_set_rf_learn_frequency(
         hass, entity_registry, mock_setup.entry.entry_id, "custom"
     )
-    # The number's own limits stop values below 305; set the device directly
-    # to reach the learn's check as well.
-    hass.data[BROADLINK_DATA].devices[
-        mock_setup.entry.entry_id
-    ].rf_learn_custom_frequency = value
+    await _async_set_rf_learn_custom_frequency(
+        hass, entity_registry, mock_setup.entry.entry_id, value
+    )
+    mock_setup.api.check_data.return_value = RF_PACKET
+
+    await _async_call_remote(
+        hass, RemoteService.LEARN_COMMAND, entity_id, command="light", command_type="rf"
+    )
+
+    assert mock_setup.api.find_rf_packet.call_args_list == [call(value)]
+
+
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_restored_frequency_out_of_range(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a custom frequency saved before the ranges changed is refused."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("select.garage_rf_learning_frequency", "custom"),
+                {},
+            ),
+            (
+                State("number.garage_custom_rf_learning_frequency", "432"),
+                {
+                    "native_max_value": 438.0,
+                    "native_min_value": 305.0,
+                    "native_step": 0.001,
+                    "native_unit_of_measurement": "MHz",
+                    "native_value": 432.0,
+                },
+            ),
+        ],
+    )
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await _async_call_remote(
@@ -781,8 +821,125 @@ async def test_remote_learn_rf_command_custom_frequency_out_of_range(
         )
 
     assert exc_info.value.translation_key == "rf_learn_frequency_not_supported"
+    assert exc_info.value.translation_placeholders == {
+        "frequency": "432",
+        "ranges": "305-335 MHz, 433.42-438 MHz",
+    }
     assert mock_setup.api.find_rf_packet.call_count == 0
     assert mock_setup.api.sweep_frequency.call_count == 0
+
+
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_alternative_at_frequency(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test learning an alternative code on a chosen frequency learns twice."""
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    await _async_set_rf_learn_frequency(
+        hass, entity_registry, mock_setup.entry.entry_id, "433_92"
+    )
+    mock_setup.api.check_data.return_value = RF_PACKET
+
+    await _async_call_remote(
+        hass,
+        RemoteService.LEARN_COMMAND,
+        entity_id,
+        command="light",
+        command_type="rf",
+        alternative=True,
+    )
+
+    assert mock_setup.api.sweep_frequency.call_count == 0
+    assert mock_setup.api.find_rf_packet.call_args_list == [call(433.92)] * 2
+    code = b64encode(RF_PACKET).decode()
+    codes = hass_storage[f"broadlink_remote_{device.mac}_codes"]["data"]
+    assert codes == {SUBDEVICE: {"light": [code, code]}}
+
+
+@pytest.mark.parametrize(
+    ("option", "sweeping", "prompt"),
+    [
+        pytest.param("sweep", True, "Press the 'light' button again.", id="sweep"),
+        pytest.param("433_92", False, "Press the 'light' button.", id="at_frequency"),
+    ],
+)
+async def test_remote_learn_rf_command_prompts(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    option: str,
+    sweeping: bool,
+    prompt: str,
+) -> None:
+    """Test what the user is asked to do, and the pause only after a sweep."""
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    await _async_set_rf_learn_frequency(
+        hass, entity_registry, mock_setup.entry.entry_id, option
+    )
+    mock_setup.api.check_frequency.return_value = (True, 433.92)
+    mock_setup.api.check_data.return_value = RF_PACKET
+
+    with (
+        # Poll without waiting, so the only one-second sleep is the pause.
+        patch("homeassistant.components.broadlink.remote.LEARNING_POLL_INTERVAL", 0),
+        patch("homeassistant.components.broadlink.remote.asyncio.sleep") as mock_sleep,
+        patch(
+            "homeassistant.components.broadlink.remote.persistent_notification"
+        ) as mock_notification,
+    ):
+        await _async_call_remote(
+            hass,
+            RemoteService.LEARN_COMMAND,
+            entity_id,
+            command="light",
+            command_type="rf",
+        )
+
+    created = [
+        (create.kwargs["notification_id"], create.args[1])
+        for create in mock_notification.async_create.call_args_list
+    ]
+    dismissed = [
+        dismiss.kwargs["notification_id"]
+        for dismiss in mock_notification.async_dismiss.call_args_list
+    ]
+    if sweeping:
+        assert created == [
+            ("sweep_frequency", "Press and hold the 'light' button."),
+            ("learn_command", prompt),
+        ]
+        assert dismissed == ["sweep_frequency", "learn_command"]
+        # The settling pause between the sweep and the learn.
+        assert call(1) in mock_sleep.call_args_list
+    else:
+        assert created == [("learn_command", prompt)]
+        assert dismissed == ["learn_command"]
+        assert call(1) not in mock_sleep.call_args_list
+
+
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_rm_pro_sweeps(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test an RM pro, which has no frequency setting, still sweeps."""
+    device = get_device("Office")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    mock_setup.api.check_frequency.return_value = (True, 433.92)
+    mock_setup.api.check_data.return_value = RF_PACKET
+
+    await _async_call_remote(
+        hass, RemoteService.LEARN_COMMAND, entity_id, command="light", command_type="rf"
+    )
+
+    assert mock_setup.api.sweep_frequency.call_count == 1
+    assert mock_setup.api.find_rf_packet.call_args_list == [call(433.92)]
+    codes = hass_storage[f"broadlink_remote_{device.mac}_codes"]["data"]
+    assert codes == {SUBDEVICE: {"light": b64encode(RF_PACKET).decode()}}
 
 
 @pytest.mark.parametrize(

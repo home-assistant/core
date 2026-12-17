@@ -19,6 +19,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import BROADLINK_DATA, DOMAIN, RF_LEARN_DEFAULT_CUSTOM_MHZ
 from .device import BroadlinkDevice
 from .entity import BroadlinkEntity
+from .helpers import validate_rf_learn_frequency
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -133,8 +134,8 @@ class BroadlinkRfLearnCustomFrequency(BroadlinkEntity, RestoreNumber):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_device_class = NumberDeviceClass.FREQUENCY
     _attr_native_unit_of_measurement = UnitOfFrequency.MEGAHERTZ
-    # The outermost frequencies an RM4 pro was measured on; the learn checks
-    # the gap between its two bands.
+    # The outermost frequencies an RM4 pro was measured receiving on. A value
+    # in the gap between its two bands is refused when it is set.
     _attr_native_min_value = 305.0
     _attr_native_max_value = 438.0
     _attr_native_step = 0.001
@@ -147,6 +148,12 @@ class BroadlinkRfLearnCustomFrequency(BroadlinkEntity, RestoreNumber):
         super().__init__(device)
 
         self._attr_unique_id = f"{device.unique_id}-rf_learn_custom_frequency"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True: the value is kept here, not on the device."""
+        return True
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -161,6 +168,7 @@ class BroadlinkRfLearnCustomFrequency(BroadlinkEntity, RestoreNumber):
     @override
     async def async_set_native_value(self, value: float) -> None:
         """Change the custom carrier. Nothing is sent to the device."""
+        validate_rf_learn_frequency(value)
         self._device.rf_learn_custom_frequency = value
         self._attr_native_value = value
         self.async_write_ha_state()
