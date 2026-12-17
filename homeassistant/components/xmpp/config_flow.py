@@ -171,11 +171,9 @@ class XMPPConfigFlow(ConfigFlow, domain=DOMAIN):
         """Import config from yaml."""
         errors: dict[str, str] = {}
 
+        import_info.setdefault(CONF_NAME, "notify")
         self._async_abort_entries_match(
-            {
-                CONF_SENDER: import_info[CONF_SENDER],
-                CONF_NAME: import_info.get(CONF_NAME, "notify"),
-            }
+            {CONF_SENDER: import_info[CONF_SENDER], CONF_NAME: import_info[CONF_NAME]}
         )
 
         try:
@@ -191,7 +189,6 @@ class XMPPConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected exception")
             errors["base"] = "unknown"
         else:
-            title = import_info.get(CONF_NAME) or import_info[CONF_SENDER]
             subentries = [
                 ConfigSubentryData(
                     subentry_type=XMPPSubentryType.CHAT,
@@ -213,7 +210,7 @@ class XMPPConfigFlow(ConfigFlow, domain=DOMAIN):
             import_info.pop(CONF_PLATFORM, None)
             resource = import_info.pop(CONF_RESOURCE, DEFAULT_RESOURCE)
             return self.async_create_entry(
-                title=title,
+                title=import_info[CONF_NAME],
                 data=import_info,
                 options={CONF_RESOURCE: resource},
                 subentries=subentries,
