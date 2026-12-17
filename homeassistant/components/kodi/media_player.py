@@ -77,7 +77,7 @@ async def async_setup_entry(
         uid = config_entry.entry_id
 
     entity = KodiEntity(config_entry.runtime_data, name, uid)
-    async_add_entities([entity])
+    async_add_entities([entity], update_before_add=True)
 
 
 def cmd[_KodiEntityT: KodiEntity, **_P](
@@ -225,40 +225,44 @@ class KodiEntity(MediaPlayerEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Subscribe to the notifications of Kodi and read the first state."""
-        if self._connection.can_subscribe:
-            for notification, handler in (
-                ("Player.OnPause", self.async_on_speed_event),
-                ("Player.OnPlay", self.async_on_speed_event),
-                ("Player.OnAVStart", self.async_on_speed_event),
-                ("Player.OnAVChange", self.async_on_speed_event),
-                ("Player.OnResume", self.async_on_speed_event),
-                ("Player.OnSpeedChanged", self.async_on_speed_event),
-                ("Player.OnSeek", self.async_on_speed_event),
-                ("Player.OnStop", self.async_on_stop),
-                ("Application.OnVolumeChanged", self.async_on_volume_changed),
-                ("Other.OnKeyPress", self.async_on_key_press),
-            ):
-                self.async_on_remove(self._connection.subscribe(notification, handler))
-            self.async_on_remove(
-                self._manager.async_add_listener(self._async_connection_changed)
-            )
-            if self._manager.version is None:
-                return
-            self._async_update_device()
+        """Subscribe to the notifications of Kodi."""
+        if not self._connection.can_subscribe:
+            return
 
-        # The first state is written when this returns, so it waits for Kodi
-        await self.async_device_update(warning=False)
+        for notification, handler in (
+            ("Player.OnPause", self.async_on_speed_event),
+            ("Player.OnPlay", self.async_on_speed_event),
+            ("Player.OnAVStart", self.async_on_speed_event),
+            ("Player.OnAVChange", self.async_on_speed_event),
+            ("Player.OnResume", self.async_on_speed_event),
+            ("Player.OnSpeedChanged", self.async_on_speed_event),
+            ("Player.OnSeek", self.async_on_speed_event),
+            ("Player.OnStop", self.async_on_stop),
+            ("Application.OnVolumeChanged", self.async_on_volume_changed),
+            ("Other.OnKeyPress", self.async_on_key_press),
+        ):
+            self.async_on_remove(self._connection.subscribe(notification, handler))
+        self.async_on_remove(
+            self._manager.async_add_listener(self._async_connection_changed)
+        )
+
+        # Kodi can change between the first update and the subscriptions
+        self._async_connection_changed()
 
     @callback
     def _async_connection_changed(self) -> None:
         """Refresh the state after a connect, reset it when Kodi is gone."""
-        if self._manager.version is None:
+        if (sw_version := self._manager.version) is None:
             self._reset_state()
             self.async_write_ha_state()
             return
 
-        self._async_update_device()
+        if self.device_entry:
+            dr.async_get(self.hass).async_update_device(
+                self.device_entry.id, sw_version=sw_version
+            )
+            self._device_id = self.device_entry.id
+
         self._async_request_refresh()
 
     @callback
@@ -271,15 +275,6 @@ class KodiEntity(MediaPlayerEntity):
     async def async_will_remove_from_hass(self) -> None:
         """Drop a refresh requested before the notifications were removed."""
         self._refresh_requested = False
-
-    @callback
-    def _async_update_device(self) -> None:
-        """Store the Kodi version on the device."""
-        if self.device_entry:
-            dr.async_get(self.hass).async_update_device(
-                self.device_entry.id, sw_version=self._manager.version
-            )
-            self._device_id = self.device_entry.id
 
     async def async_update(self) -> None:
         """Retrieve latest state."""

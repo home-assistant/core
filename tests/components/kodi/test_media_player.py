@@ -798,8 +798,8 @@ async def test_websocket_playback_starts_during_refresh(
         await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID).state == MediaPlayerState.PLAYING
-    # The setup, the refresh that was held, and one more for both notifications
-    assert mock_kodi.get_players.await_count == 3
+    # Two for the setup, the refresh that was held, and one for both notifications
+    assert mock_kodi.get_players.await_count == 4
 
 
 @websocket
@@ -941,29 +941,67 @@ async def test_websocket_pause_during_first_refresh(
 
 
 @websocket
+@pytest.mark.parametrize("request_name", REFRESH_REQUESTS)
 @pytest.mark.parametrize(
-    "request_name",
-    ["get_players", "get_player_properties", "get_playing_item_properties"],
+    ("notification", "expected_state"),
+    [
+        pytest.param(stop_playback, MediaPlayerState.IDLE, id="stop"),
+        pytest.param(quit_kodi, MediaPlayerState.OFF, id="quit"),
+    ],
 )
-async def test_websocket_stop_during_first_refresh(
+async def test_websocket_reset_during_first_refresh(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_connection: MagicMock,
     mock_kodi: MagicMock,
     request_name: str,
+    notification: Callable[[MagicMock], Awaitable[None]],
+    expected_state: MediaPlayerState,
 ) -> None:
-    """Test a stop while the first refresh waits for a reply."""
+    """Test a stop or quit while the first refresh waits for a reply."""
     await set_playing(hass, mock_kodi)
     requested, released = hold_request(mock_kodi, request_name)
+    events = async_capture_events(hass, EVENT_STATE_CHANGED)
 
     async with asyncio.timeout(5):
         setup = hass.async_create_task(setup_integration(hass, mock_config_entry))
         await requested.wait()
-        await stop_playback(mock_connection)
+        set_idle(mock_kodi)
+        await notification(mock_connection)
         released.set()
         await setup
 
-    assert hass.states.get(ENTITY_ID).state == MediaPlayerState.IDLE
+    assert entity_states(events) == [expected_state]
+
+
+@websocket
+async def test_websocket_disable_during_first_refresh(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_connection: MagicMock,
+    mock_kodi: MagicMock,
+) -> None:
+    """Test an entity disabled during its first refresh gets no state."""
+    allow_connect(mock_connection)
+    await set_playing(hass, mock_kodi)
+    await setup_integration(hass, mock_config_entry)
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    requested, released = hold_request(mock_kodi, "get_player_properties")
+
+    async with asyncio.timeout(5):
+        setup = hass.async_create_task(
+            hass.config_entries.async_setup(mock_config_entry.entry_id)
+        )
+        await requested.wait()
+        entity_registry.async_update_entity(
+            ENTITY_ID, disabled_by=er.RegistryEntryDisabler.USER
+        )
+        released.set()
+        await setup
+        await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
 
 
 @websocket
@@ -1001,8 +1039,8 @@ async def test_websocket_volume_after_stop_during_refresh(
     assert state.state == MediaPlayerState.IDLE
     assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.35
     assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
-    # The setup and the refresh that was held
-    assert mock_kodi.get_players.await_count == 2
+    # Two for the setup and the refresh that was held
+    assert mock_kodi.get_players.await_count == 3
 
 
 @websocket
@@ -1041,8 +1079,8 @@ async def test_websocket_no_refresh_after_disable(
         released.set()
         await hass.async_block_till_done()
 
-    # The setup and the refresh that was held
-    assert mock_kodi.get_players.await_count == 2
+    # Two for the setup and the refresh that was held
+    assert mock_kodi.get_players.await_count == 3
 
 
 @websocket
