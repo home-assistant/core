@@ -77,7 +77,7 @@ async def async_setup_platform(
         result["type"] is FlowResultType.ABORT
         and result["reason"] != "already_configured"
     ):
-        async_create_import_failed_issue(hass, result["reason"])
+        async_create_import_failed_issue(hass, result["reason"], config)
     else:
         async_create_deprecated_yaml_issue(hass)
 

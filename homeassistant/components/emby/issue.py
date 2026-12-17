@@ -1,7 +1,12 @@
 """Issues for the deprecated Emby YAML configuration."""
 
+from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.redact import async_redact_data
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import yaml as yaml_util
 
 from .const import DOMAIN
 
@@ -25,7 +30,9 @@ def async_create_deprecated_yaml_issue(hass: HomeAssistant) -> None:
 
 
 @callback
-def async_create_import_failed_issue(hass: HomeAssistant, reason: str) -> None:
+def async_create_import_failed_issue(
+    hass: HomeAssistant, reason: str, config: ConfigType
+) -> None:
     """Create an issue for a YAML configuration that failed to import."""
     ir.async_create_issue(
         hass,
@@ -36,5 +43,11 @@ def async_create_import_failed_issue(hass: HomeAssistant, reason: str) -> None:
         issue_domain=DOMAIN,
         severity=ir.IssueSeverity.WARNING,
         translation_key=f"deprecated_yaml_import_issue_{reason}",
-        translation_placeholders={"domain": DOMAIN, "integration_title": "Emby"},
+        translation_placeholders={
+            "domain": DOMAIN,
+            "integration_title": "Emby",
+            "config": yaml_util.dump(
+                async_redact_data({MEDIA_PLAYER_DOMAIN: config}, {CONF_API_KEY})
+            ),
+        },
     )

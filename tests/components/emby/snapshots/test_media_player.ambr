@@ -112,3 +112,17 @@
     'state': 'idle',
   })
 # ---
+# name: test_yaml_import_failed
+  dict({
+    'config': '''
+      media_player:
+        platform: emby
+        host: 192.168.1.10
+        api_key: '**REDACTED**'
+        ssl: false
+  
+    ''',
+    'domain': 'emby',
+    'integration_title': 'Emby',
+  })
+# ---

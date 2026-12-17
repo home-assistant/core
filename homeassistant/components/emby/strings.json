@@ -41,15 +41,15 @@
   },
   "issues": {
     "deprecated_yaml_import_issue_cannot_connect": {
-      "description": "Configuring {integration_title} using the YAML media player platform is deprecated.\n\nThe Emby server could not be reached, so the configuration could not be imported. Make sure the server is running and reachable, then restart Home Assistant, or remove the {domain} media player YAML and add the integration from the UI.",
+      "description": "Configuring {integration_title} using the YAML media player platform is deprecated.\n\nThe Emby server could not be reached, so the configuration could not be imported. Make sure the server is running and reachable, then restart Home Assistant, or remove the {domain} media player YAML and add the integration from the UI.\n\n**Configuration that could not be imported:**\n\n```\n{config}```",
       "title": "The {integration_title} YAML configuration import failed"
     },
     "deprecated_yaml_import_issue_invalid_auth": {
-      "description": "Configuring {integration_title} using the YAML media player platform is deprecated.\n\nThe Emby server rejected the API key, so the configuration could not be imported. Correct the API key and restart Home Assistant, or remove the {domain} media player YAML and add the integration from the UI.",
+      "description": "Configuring {integration_title} using the YAML media player platform is deprecated.\n\nThe Emby server rejected the API key, so the configuration could not be imported. Correct the API key and restart Home Assistant, or remove the {domain} media player YAML and add the integration from the UI.\n\n**Configuration that could not be imported:**\n\n```\n{config}```",
       "title": "[%key:component::emby::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_unknown": {
-      "description": "Configuring {integration_title} using the YAML media player platform is deprecated.\n\nAn unexpected error occurred, so the configuration could not be imported. Restart Home Assistant to try again, or remove the {domain} media player YAML and add the integration from the UI.",
+      "description": "Configuring {integration_title} using the YAML media player platform is deprecated.\n\nAn unexpected error occurred, so the configuration could not be imported. Restart Home Assistant to try again, or remove the {domain} media player YAML and add the integration from the UI.\n\n**Configuration that could not be imported:**\n\n```\n{config}```",
       "title": "[%key:component::emby::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     }
   }

@@ -242,6 +242,7 @@ async def test_yaml_import_failed(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
     mock_emby_server: MagicMock,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test a failed YAML import creates an issue for the failure."""
     mock_emby_server.get_server_info.side_effect = EmbyAuthError("rejected")
@@ -250,9 +251,11 @@ async def test_yaml_import_failed(
     await hass.async_block_till_done()
 
     assert not hass.config_entries.async_entries(DOMAIN)
-    assert issue_registry.async_get_issue(
+    issue = issue_registry.async_get_issue(
         DOMAIN, "deprecated_yaml_import_issue_invalid_auth"
     )
+    assert issue
+    assert issue.translation_placeholders == snapshot
 
 
 async def test_yaml_reimport_unreachable(
