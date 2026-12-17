@@ -296,6 +296,103 @@ async def test_successful_relogin_refreshes_devices_and_executions(
     assert mock_client.fetch_events.await_count == 1
 
 
+async def test_failed_device_refresh_after_relogin_is_retried(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The devices are fetched again before resuming events after a relogin."""
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = ServiceUnavailableError("Unavailable")
+    mock_client.get_devices.reset_mock()
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.get_devices.await_count == 1
+
+    mock_client.fetch_events.side_effect = None
+    mock_client.fetch_events.return_value = []
+    mock_client.get_devices.side_effect = mock_client._async_get_devices
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.get_devices.await_count == 2
+    assert hass.states.get(SHUTTER.entity_id).state != CoverState.OPENING
+
+
+async def test_device_removed_during_auth_outage(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A device removed while the login was rejected is removed on relogin."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+    device_id = entity_registry.async_get(TEMPERATURE_SENSOR.entity_id).device_id
+    base_device_url = TEMPERATURE_SENSOR.device_url.split("#", maxsplit=1)[0]
+    remaining = [
+        device
+        for device in mock_client.setup.devices
+        if device.device_url.split("#", maxsplit=1)[0] != base_device_url
+    ]
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = None
+    mock_client.get_devices.return_value = remaining
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(device_id) is None
+    assert entity_registry.async_get(TEMPERATURE_SENSOR.entity_id) is None
+
+
+async def test_execution_started_during_resync_is_kept(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Only the executions from before the relogin are dropped."""
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+
+    async def open_garage_while_fetching(refresh: bool = False) -> list:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: GARAGE.entity_id},
+            blocking=True,
+        )
+        return mock_client.setup.devices
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = open_garage_while_fetching
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHUTTER.entity_id).state != CoverState.OPENING
+    assert hass.states.get(GARAGE.entity_id).state == CoverState.OPENING
+
+
 async def test_relogin_reauth_error_starts_reauth(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
