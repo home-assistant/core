@@ -240,6 +240,14 @@ async def test_packs_that_swap_slots_keep_their_readings(
     mock_modbus_connection.for_unit(42).load_raw(registers["43"])
     mock_modbus_connection.for_unit(43).load_raw(registers["42"])
     await _tick(hass, freezer)
+
+    state = hass.states.get(PACK_2_SOC_ENTITY)
+    assert state is not None
+    assert state.state == "85"
+    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert state is not None
+    assert state.state == "79"
+
     # A reload builds the pack entities again, from the slots they are in now.
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
