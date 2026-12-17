@@ -15,6 +15,7 @@ from pytest_homeassistant.common import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator
 import respx
+import steam.api
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.steam_online.const import DOMAIN, STEAM_API_URL
@@ -136,3 +137,58 @@ async def test_load_image_from_url(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert steam_api.return_value.GetItems.call_count == 2
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(
+            steam.api.HTTPError("Server connection failed: Forbidden (403)"),
+            id="forbidden",
+        ),
+        pytest.param(steam.api.HTTPTimeoutError, id="timeout"),
+    ],
+)
+@pytest.mark.freeze_time("2013-12-13 12:13:12")
+async def test_store_assets_unavailable(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    steam_api: MagicMock,
+    exception: Exception,
+) -> None:
+    """Test images fall back to the fixed paths while the store fails."""
+
+    respx.get(f"{STEAM_API_URL}20900/capsule_616x353.jpg").respond(
+        status_code=HTTPStatus.OK, content_type="image/jpg", content=b"Fixed"
+    )
+    respx.get(
+        f"{STEAM_API_URL}20900/0123456789abcdef0123456789abcdef01234567/capsule_616x353.jpg?t=1700000000"
+    ).respond(status_code=HTTPStatus.OK, content_type="image/jpg", content=b"Hashed")
+    get_items = steam_api.return_value.GetItems
+    get_items.side_effect = exception
+
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # A store failure must not fail the update, nor start a reauthentication
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert not hass.config_entries.flow.async_progress()
+
+    assert (state := hass.states.get("image.testaccount1_main_capsule"))
+    client = await hass_client()
+    resp = await client.get(state.attributes["entity_picture"])
+    assert await resp.read() == b"Fixed"
+
+    get_items.side_effect = None
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert get_items.call_count == 2
+    assert (state := hass.states.get("image.testaccount1_main_capsule"))
+    resp = await client.get(state.attributes["entity_picture"])
+    assert await resp.read() == b"Hashed"

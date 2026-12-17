@@ -93,18 +93,28 @@ class SteamDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PlayerData]]):
 
     def _fetch_game_assets(self, gameids: set[str]) -> None:
         """Fetch the store asset paths of games, which can be in hashed folders."""
-        items = self.store_interface.GetItems(
-            input_json=json.dumps(
-                {
-                    "ids": [{"appid": int(gameid)} for gameid in gameids],
-                    "context": {"country_code": "US"},
-                    "data_request": {"include_assets": True},
-                }
+        try:
+            response = self.store_interface.GetItems(
+                input_json=json.dumps(
+                    {
+                        "ids": [{"appid": int(gameid)} for gameid in gameids],
+                        "context": {"country_code": "US"},
+                        "data_request": {"include_assets": True},
+                    }
+                )
+            )["response"]
+        except steam.api.HTTPError:
+            # The images use the old fixed paths until a later update succeeds
+            _LOGGER.debug("Fetching store assets failed", exc_info=True)
+        else:
+            found = {
+                str(item["id"]): item.get("assets", {})
+                for item in response.get("store_items", [])
+            }
+            # Games without assets are cached too, so they aren't requested again
+            self.game_assets.update(
+                {gameid: found.get(gameid, {}) for gameid in gameids}
             )
-        )["response"].get("store_items", [])
-        found = {str(item["id"]): item.get("assets", {}) for item in items}
-        # Games without assets are cached too, so they aren't requested again
-        self.game_assets.update({gameid: found.get(gameid, {}) for gameid in gameids})
 
     def _update(self) -> dict[str, PlayerData]:
         """Fetch data from API endpoint."""
