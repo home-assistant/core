@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any, override
 
 import pyflume
-from pyflume import FlumeAuth, FlumeData, FlumeDeviceList
+from pyflume import FlumeData, FlumeDeviceList
 from requests import Session
 
 from homeassistant.config_entries import ConfigEntry
@@ -18,6 +18,7 @@ from .const import (
     LOGGER,
     NOTIFICATION_SCAN_INTERVAL,
 )
+from .util import FlumeAuth
 
 
 @dataclass
@@ -90,12 +91,13 @@ class FlumeDeviceConnectionUpdateCoordinator(DataUpdateCoordinator[None]):
         )
 
         self.flume_devices = flume_devices
+        self.auth = config_entry.runtime_data.auth
         self.connected: dict[str, bool] = {}
         self.battery_level: dict[str, str] = {}
 
     def _update_device_status(self) -> None:
         """Update device connectivity and battery level."""
-        self.config_entry.runtime_data.auth.verify_token()
+        self.auth.verify_token()
         devices = self.flume_devices.get_devices()
         self.connected = {device["id"]: device["connected"] for device in devices}
         # Only sensors report a battery level; bridges omit the key entirely.

@@ -87,5 +87,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> Non
 
 async def async_unload_entry(hass: HomeAssistant, entry: FlumeConfigEntry) -> None:
     """Unload a config entry."""
-    entry.runtime_data.http_session.close()
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    # Cancelling a poll does not stop its executor thread. A reload must wait
+    # for any in-flight refresh to save the replacement token before setup.
+    await hass.async_add_executor_job(entry.runtime_data.auth.stop_refreshing)
+    entry.runtime_data.http_session.close()

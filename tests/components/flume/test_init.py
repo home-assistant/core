@@ -2,7 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
-from threading import Condition
+from threading import Condition, Event
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -17,6 +17,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
 from .conftest import (
+    BRIDGE_DEVICE,
+    DEVICE_LIST_URL,
     NOTIFICATIONS_URL,
     REFRESH_TOKEN,
     SENSOR_DEVICE,
@@ -26,11 +28,19 @@ from .conftest import (
 )
 
 
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Keep cached Flume tokens isolated between tests."""
+    return hass_tmp_config_dir
+
+
 @pytest.fixture(autouse=True)
-def platforms_fixture() -> Generator[None]:
-    """Return the platforms to be loaded for this test."""
-    # Arbitrary platform to ensure notifications are loaded
-    with patch("homeassistant.components.flume.PLATFORMS", [Platform.BINARY_SENSOR]):
+def platforms(request: pytest.FixtureRequest) -> Generator[None]:
+    """Load binary sensors unless the test also needs usage polling."""
+    with patch(
+        "homeassistant.components.flume.PLATFORMS",
+        getattr(request, "param", [Platform.BINARY_SENSOR]),
+    ):
         yield
 
 
@@ -152,6 +162,9 @@ async def test_list_notifications_service_config_entry_errors(
 
 
 @pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
+@pytest.mark.parametrize(
+    "platforms", [[Platform.BINARY_SENSOR, Platform.SENSOR]], indirect=True
+)
 async def test_short_lived_token(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -175,12 +188,8 @@ async def test_short_lived_token(
         f"https://api.flumetech.com/users/{USER_ID}/devices/{SENSOR_DEVICE['id']}/query",
         json={"data": [values]},
     )
-    with patch(
-        "homeassistant.components.flume.PLATFORMS",
-        [Platform.BINARY_SENSOR, Platform.SENSOR],
-    ):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done(wait_background_tasks=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     freezer.tick(timedelta(hours=3, minutes=52))
     async_fire_time_changed(hass)
@@ -237,3 +246,106 @@ async def test_short_lived_token(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert second_refresh.call_count == 1
     assert second_refresh.last_request.json()["refresh_token"] == "rotated"
+
+
+async def test_cached_token(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A bridge-only account refreshes on connection polls and reuses the cache."""
+    devices = requests_mock.get(DEVICE_LIST_URL, json={"data": [BRIDGE_DEVICE]})
+    login = requests_mock.post(
+        TOKEN_URL,
+        json={
+            "data": [
+                {"access_token": encode_access_token(), "refresh_token": REFRESH_TOKEN}
+            ]
+        },
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert login.call_count == 1
+
+    freezer.tick(timedelta(hours=3, minutes=58))
+    token = encode_access_token()
+    refresh = requests_mock.post(
+        TOKEN_URL,
+        json={"data": [{"access_token": token, "refresh_token": "rotated"}]},
+    )
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert refresh.call_count == 1
+    assert refresh.last_request.json()["refresh_token"] == REFRESH_TOKEN
+    assert devices.last_request.headers["Authorization"] == f"Bearer {token}"
+
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert refresh.call_count == 1
+    assert devices.last_request.headers["Authorization"] == f"Bearer {token}"
+
+    freezer.tick(timedelta(hours=3, minutes=58))
+    new_token = encode_access_token()
+    next_refresh = requests_mock.post(
+        TOKEN_URL,
+        json={"data": [{"access_token": new_token, "refresh_token": "next"}]},
+    )
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert next_refresh.call_count == 1
+    assert next_refresh.last_request.json()["refresh_token"] == "rotated"
+    assert devices.last_request.headers["Authorization"] == f"Bearer {new_token}"
+
+
+async def test_reload_during_refresh(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Reload waits for an in-flight refresh to write its single-use token."""
+    devices = requests_mock.get(DEVICE_LIST_URL, json={"data": [BRIDGE_DEVICE]})
+    requests_mock.post(
+        TOKEN_URL,
+        json={
+            "data": [
+                {"access_token": encode_access_token(), "refresh_token": REFRESH_TOKEN}
+            ]
+        },
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    auth = config_entry.runtime_data.auth
+    write_token = auth.write_token_file
+    stop = auth.stop_refreshing
+    refreshing = Event()
+    unloading = Event()
+
+    def delayed_write() -> None:
+        """Keep the old token on disk until unload begins."""
+        refreshing.set()
+        assert unloading.wait(timeout=5)
+        write_token()
+
+    def stop_refreshing() -> None:
+        """Let the executor finish writing as the entry unloads."""
+        unloading.set()
+        stop()
+
+    freezer.tick(timedelta(hours=3, minutes=58))
+    token = encode_access_token()
+    refresh = requests_mock.post(
+        TOKEN_URL,
+        json={"data": [{"access_token": token, "refresh_token": "rotated"}]},
+    )
+    with (
+        patch.object(auth, "write_token_file", delayed_write),
+        patch.object(auth, "stop_refreshing", stop_refreshing),
+    ):
+        async_fire_time_changed(hass)
+        assert await hass.async_add_executor_job(refreshing.wait, 5)
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert refresh.call_count == 1
+    assert devices.last_request.headers["Authorization"] == f"Bearer {token}"
