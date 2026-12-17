@@ -38,7 +38,7 @@
           "username": "[%key:component::tplink::config::step::user_auth_confirm::data_description::username%]"
         },
         "description": "[%key:component::tplink::config::step::user_auth_confirm::description%]",
-        "title": "Authenticate"
+        "title": "[%key:component::tplink::config::step::user_auth_confirm::title%]"
       },
       "discovery_confirm": {
         "description": "Do you want to set up {name} {model} ({host})?"

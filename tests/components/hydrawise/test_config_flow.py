@@ -258,6 +258,7 @@ async def test_reauth(
             CONF_PASSWORD: "bad-password",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-12345",
     )
     mock_config_entry.add_to_hass(hass)
@@ -304,6 +305,7 @@ async def test_reauth_wrong_account(
             CONF_PASSWORD: "bad-password",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-67890",
     )
     mock_config_entry.add_to_hass(hass)
@@ -340,6 +342,8 @@ async def test_reauth_legacy_entry(
         version=1,
     )
     mock_config_entry.add_to_hass(hass)
+    # Nothing migrates legacy entries, so set up first like at startup.
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     result = await mock_config_entry.start_reauth_flow(hass)
     assert result["step_id"] == "reauth_confirm"
@@ -376,6 +380,7 @@ async def test_reauth_fails(
             CONF_PASSWORD: "bad-password",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-12345",
     )
     mock_config_entry.add_to_hass(hass)
@@ -424,6 +429,7 @@ async def test_reconfigure(
             CONF_PASSWORD: "__password__",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id=f"hydrawise-{user.customer_id}",
     )
     mock_config_entry.add_to_hass(hass)
@@ -467,6 +473,7 @@ async def test_reconfigure_wrong_account(
             CONF_PASSWORD: "__password__",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id="hydrawise-67890",
     )
     mock_config_entry.add_to_hass(hass)
@@ -502,6 +509,7 @@ async def test_reconfigure_error(
             CONF_PASSWORD: "__password__",
             CONF_API_KEY: "__api-key__",
         },
+        minor_version=2,
         unique_id=f"hydrawise-{user.customer_id}",
     )
     mock_config_entry.add_to_hass(hass)
@@ -542,6 +550,8 @@ async def test_reconfigure_legacy_entry(
         version=1,
     )
     mock_config_entry.add_to_hass(hass)
+    # Nothing migrates legacy entries, so set up first like at startup.
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
     mock_pydrawise.get_user.return_value = user
 
     result = await mock_config_entry.start_reconfigure_flow(hass)

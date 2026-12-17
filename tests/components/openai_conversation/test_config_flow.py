@@ -1805,6 +1805,8 @@ async def test_reauth(hass: HomeAssistant) -> None:
     hass.config.components.add("openai_conversation")
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
+        minor_version=8,
         state=config_entries.ConfigEntryState.LOADED,
     )
 
