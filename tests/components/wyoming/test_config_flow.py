@@ -352,7 +352,7 @@ async def test_zeroconf_discovery_already_configured(
     ],
 )
 async def test_zeroconf_discovery_updates_host(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, data: dict[str, Any]
+    hass: HomeAssistant, data: dict[str, Any]
 ) -> None:
     """Test discovery moves a configured service to its new address."""
     entry = MockConfigEntry(
@@ -375,6 +375,38 @@ async def test_zeroconf_discovery_updates_host(
     assert result.get("type") is FlowResultType.ABORT
     assert result.get("reason") == "already_configured"
     assert entry.data == {"host": "127.0.0.1", "port": 12345}
+
+
+async def test_zeroconf_discovery_keeps_host_used_by_other_entry(
+    hass: HomeAssistant,
+) -> None:
+    """Test discovery doesn't move an entry onto another entry's address."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "192.168.1.5", "port": 12345},
+        unique_id="test_zeroconf_name._wyoming._tcp.local._Test Satellite",
+    )
+    entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(
+        domain=DOMAIN, data={"host": "127.0.0.1", "port": 12345}
+    )
+    other_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.wyoming.data.load_wyoming_info",
+        return_value=SATELLITE_INFO,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=ZEROCONF_DISCOVERY,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+        )
+
+    assert result.get("type") is FlowResultType.ABORT
+    assert result.get("reason") == "already_configured"
+    assert entry.data == {"host": "192.168.1.5", "port": 12345}
+    assert other_entry.data == {"host": "127.0.0.1", "port": 12345}
+    assert other_entry.unique_id is None
 
 
 async def test_zeroconf_discovery_updates_host_of_loaded_entry(
