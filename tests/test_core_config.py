@@ -381,8 +381,19 @@ async def test_migration_and_updating_configuration(
     assert hass.config.prefer_internal_url is False
 
 
+@pytest.mark.parametrize(
+    ("extra_data", "expected"),
+    [
+        pytest.param({"prefer_internal_url": True}, True, id="enabled"),
+        pytest.param({"prefer_internal_url": False}, False, id="disabled"),
+        pytest.param({}, False, id="missing"),
+    ],
+)
 async def test_loading_prefer_internal_url_from_storage(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    extra_data: dict[str, bool],
+    expected: bool,
 ) -> None:
     """Test loading prefer_internal_url from core.config storage."""
     hass_storage["core.config"] = {
@@ -395,11 +406,11 @@ async def test_loading_prefer_internal_url_from_storage(
             "unit_system_v2": "metric",
             "external_url": "https://www.example.com",
             "internal_url": "https://internal.example.local",
-            "prefer_internal_url": True,
             "currency": "EUR",
             "country": "SE",
             "language": "sv",
             "radius": 150,
+            **extra_data,
         },
         "key": "core.config",
         "version": 1,
@@ -407,36 +418,8 @@ async def test_loading_prefer_internal_url_from_storage(
     }
     await async_process_ha_core_config(hass, {})
 
-    assert hass.config.prefer_internal_url is True
-    assert hass.config.as_dict()["prefer_internal_url"] is True
-
-
-async def test_prefer_internal_url_defaults_false_when_missing_in_storage(
-    hass: HomeAssistant, hass_storage: dict[str, Any]
-) -> None:
-    """Test older core.config storage without prefer_internal_url defaults to False."""
-    hass_storage["core.config"] = {
-        "data": {
-            "elevation": 10,
-            "latitude": 55,
-            "location_name": "Home",
-            "longitude": 13,
-            "time_zone": "Europe/Copenhagen",
-            "unit_system_v2": "metric",
-            "external_url": "https://www.example.com",
-            "internal_url": "https://internal.example.local",
-            "currency": "EUR",
-            "country": "SE",
-            "language": "sv",
-            "radius": 150,
-        },
-        "key": "core.config",
-        "version": 1,
-        "minor_version": 4,
-    }
-    await async_process_ha_core_config(hass, {})
-
-    assert hass.config.prefer_internal_url is False
+    assert hass.config.prefer_internal_url is expected
+    assert hass.config.as_dict()["prefer_internal_url"] is expected
 
 
 async def test_async_update_prefer_internal_url_persists(
