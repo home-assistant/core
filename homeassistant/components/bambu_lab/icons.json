@@ -32,6 +32,18 @@
           "pen": "mdi:pen"
         }
       },
+      "left_loaded_filament": {
+        "default": "mdi:printer-3d-nozzle-outline"
+      },
+      "left_loaded_filament_type": {
+        "default": "mdi:tag-outline"
+      },
+      "loaded_filament": {
+        "default": "mdi:printer-3d-nozzle-outline"
+      },
+      "loaded_filament_type": {
+        "default": "mdi:tag-outline"
+      },
       "mounted_hotend": {
         "default": "mdi:printer-3d-nozzle",
         "state": {
@@ -43,6 +55,12 @@
       },
       "print_status": {
         "default": "mdi:printer-3d"
+      },
+      "right_loaded_filament": {
+        "default": "mdi:printer-3d-nozzle-outline"
+      },
+      "right_loaded_filament_type": {
+        "default": "mdi:tag-outline"
       },
       "tool": {
         "default": "mdi:printer-3d-nozzle-outline",

@@ -114,8 +114,30 @@
           "tpu_high_0_6": "TPU high flow 0.6 mm"
         }
       },
+      "left_loaded_filament": {
+        "name": "Left loaded filament",
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
+      "left_loaded_filament_type": {
+        "name": "Left loaded filament type"
+      },
       "left_nozzle_temperature": {
         "name": "Left nozzle temperature"
+      },
+      "loaded_filament": {
+        "name": "Loaded filament",
+        "state_attributes": {
+          "color": {
+            "name": "Color"
+          }
+        }
+      },
+      "loaded_filament_type": {
+        "name": "Loaded filament type"
       },
       "mounted_hotend": {
         "name": "Mounted hotend",
@@ -150,6 +172,17 @@
           "printing": "Printing",
           "slicing": "Slicing"
         }
+      },
+      "right_loaded_filament": {
+        "name": "Right loaded filament",
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
+      "right_loaded_filament_type": {
+        "name": "Right loaded filament type"
       },
       "right_nozzle_temperature": {
         "name": "Right nozzle temperature"
