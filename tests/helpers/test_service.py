@@ -1270,6 +1270,25 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
             """,
             id="section",
         ),
+        pytest.param(
+            """
+            test_service:
+              fields:
+                mode:
+                  selector:
+                    text:
+                advanced:
+                  fields:
+                    duration:
+                      visible:
+                        field: mode
+                        operator: greater_than
+                        value: 1
+                      selector:
+                        duration:
+            """,
+            id="field_in_section",
+        ),
     ],
 )
 async def test_async_get_all_descriptions_invalid_visible(

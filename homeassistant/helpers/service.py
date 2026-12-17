@@ -189,12 +189,19 @@ _SECTION_SCHEMA = probatio.Schema(
     extra=probatio.ALLOW_EXTRA,
 )
 
+
+def _validate_field_or_section(value: Any) -> Any:
+    """Validate a section if the value has fields, otherwise a field."""
+    # An invalid section must not fall back to the field schema, which allows extra keys
+    if isinstance(value, dict) and "fields" in value:
+        return _SECTION_SCHEMA(value)
+    return _FIELD_SCHEMA(value)
+
+
 _SERVICE_SCHEMA = probatio.Schema(
     {
         probatio.Optional("target"): TargetSelector.CONFIG_SCHEMA,
-        probatio.Optional("fields"): probatio.Schema(
-            {str: probatio.Any(_SECTION_SCHEMA, _FIELD_SCHEMA)}
-        ),
+        probatio.Optional("fields"): probatio.Schema({str: _validate_field_or_section}),
     },
     extra=probatio.ALLOW_EXTRA,
 )
