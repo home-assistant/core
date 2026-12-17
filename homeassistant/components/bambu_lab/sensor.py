@@ -11,7 +11,6 @@ from aiobambulab import (
     BambuLabClient,
     Extruder,
     ExtruderPosition,
-    Filament,
     NozzleModel,
     PrinterState,
     PrintState,
@@ -38,6 +37,7 @@ from .const import DOMAIN
 from .entity import (
     BambuLabAmsEntity,
     BambuLabEntity,
+    BambuLabLoadedFilamentEntity,
     BambuLabRackEntity,
     BambuLabRackSlotEntity,
 )
@@ -309,31 +309,7 @@ class BambuLabPrintFinishSensor(BambuLabEntity, SensorEntity):
         return self._finish(state.remaining_minutes)
 
 
-class BambuLabLoadedFilamentBaseSensor(BambuLabEntity, SensorEntity):
-    """A sensor about the filament that is loaded in an extruder."""
-
-    def __init__(
-        self, client: BambuLabClient, position: ExtruderPosition, key: str
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(client)
-        self._position = position
-        self._attr_translation_key = key
-        self._attr_unique_id = f"{client.serial}_{key}"
-
-    @property
-    def _loaded(self) -> bool:
-        """Return whether a filament is loaded in the extruder."""
-        extruder = self._client.state.extruders.get(self._position)
-        return extruder is not None and extruder.filament_source is not None
-
-    @property
-    def _filament(self) -> Filament | None:
-        """Return the filament in the extruder, or None if the printer tells none."""
-        return self._client.state.loaded_filament(self._position)
-
-
-class BambuLabLoadedFilamentSensor(BambuLabLoadedFilamentBaseSensor):
+class BambuLabLoadedFilamentSensor(BambuLabLoadedFilamentEntity, SensorEntity):
     """The filament that is loaded in an extruder."""
 
     _unrecorded_attributes = frozenset({"color"})
@@ -354,7 +330,7 @@ class BambuLabLoadedFilamentSensor(BambuLabLoadedFilamentBaseSensor):
         return {"color": f"#{filament.color}" if filament and filament.color else None}
 
 
-class BambuLabLoadedFilamentTypeSensor(BambuLabLoadedFilamentBaseSensor):
+class BambuLabLoadedFilamentTypeSensor(BambuLabLoadedFilamentEntity, SensorEntity):
     """The type of the filament that is loaded in an extruder."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
