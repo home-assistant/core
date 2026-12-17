@@ -330,7 +330,7 @@ class NeoPoolNumber(NeoPoolDebouncedWriteEntity[float], NumberEntity):
             # Serialize the read-modify-write against sibling writes.
             async with self.coordinator.masked_write_lock:
                 return await client.async_set_masked_register(desc.masked_flag, raw)
-        return None  # pragma: no cover - description validated upstream
+        return None
 
     @property
     @override

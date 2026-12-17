@@ -175,7 +175,7 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
         # False until a run reaches the end; the finally fails any earlier exit.
         resolved = False
         try:
-            if pending is None:  # pragma: no cover - timer fires only when queued
+            if pending is None:
                 return
             async with self._flush_lock:
                 if self._abort_if_removing(future):
@@ -211,7 +211,7 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
                         future.set_result(None)
                     resolved = True
                     return
-                if self._abort_if_removing(future):  # pragma: no cover
+                if self._abort_if_removing(future):
                     # Removal cancels every tracked flush task, so a batch
                     # waiting on the lock unwinds before it writes; this
                     # post-write removal check is a defensive guard.
@@ -235,7 +235,7 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
                 resolved = True
         finally:
             if not resolved and future is not None and not future.done():
-                future.cancel()  # pragma: no cover - task cancel is non-deterministic
+                future.cancel()
 
     async def _write_pending(self, pending: _T) -> Mapping[str, Any] | None:
         """Perform the device write for the settled value.
@@ -246,7 +246,7 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
         this value. Communication failures must raise (NeoPoolError, OSError,
         TimeoutError); the mixin handles them.
         """
-        raise NotImplementedError  # pragma: no cover - every platform overrides
+        raise NotImplementedError
 
     @callback
     def _abort_if_removing(

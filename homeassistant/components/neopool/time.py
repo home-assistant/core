@@ -178,7 +178,7 @@ class NeoPoolTime(NeoPoolDebouncedWriteEntity[int], TimeEntity):
             return None
         try:
             seconds = int(seconds) % 86400
-        except TypeError, ValueError:  # pragma: no cover
+        except TypeError, ValueError:
             return None
         return dt_time(
             hour=seconds // 3600,
