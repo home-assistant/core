@@ -437,6 +437,89 @@ async def test_a_pause_after_the_wake_word_asks_for_the_command(
 
 
 @pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    "reads_audio",
+    [
+        # Still connecting when the app says nobody has spoken
+        pytest.param(False, id="not_reading_yet"),
+        # Still transcribing once the audio ends at the pause
+        pytest.param(True, id="pending_after_the_audio"),
+    ],
+)
+async def test_a_pause_does_not_wait_for_the_provider(
+    hass: HomeAssistant,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    reads_audio: bool,
+) -> None:
+    """Test the run asks as soon as the app says so, and stops the provider."""
+    websocket = FakeWebsocket([(0, accepted(MS_PER_CHUNK))])
+    called = asyncio.Event()
+    reading = asyncio.Event()
+    received: list[bytes] = []
+    cancelled = False
+
+    async def async_process_audio_stream(
+        metadata: stt.SpeechMetadata, stream: AsyncIterable[bytes]
+    ) -> stt.SpeechResult:
+        nonlocal cancelled
+        called.set()
+        try:
+            if reads_audio:
+                async for chunk in stream:
+                    received.append(chunk)
+                    reading.set()
+            # Never released
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        raise AssertionError("never transcribes")
+
+    events: list[PipelineEvent] = []
+    with (
+        patch.object(
+            mock_stt_provider_entity,
+            "async_process_audio_stream",
+            side_effect=async_process_audio_stream,
+        ),
+        patch(
+            "homeassistant.components.tts.ResultStream.async_override_result",
+            autospec=True,
+        ) as override,
+    ):
+        run = hass.async_create_task(
+            _async_run_pipeline(
+                hass,
+                _audio_stream(WAKE, *([COMMAND] * 6)),
+                is_vad_enabled=True,
+                client=MockClient(websocket=websocket),
+                end_stage=assist_pipeline.PipelineStage.TTS,
+                events=events,
+            )
+        )
+        await called.wait()
+        if reads_audio:
+            # Until the pause, the provider gets the audio as it comes
+            await reading.wait()
+        websocket.queue_answer(speech_waiting(20))
+        async with asyncio.timeout(1):
+            await run
+
+    assert cancelled
+    if not reads_audio:
+        assert not received
+    types = [event.type for event in events]
+    vad_end = events[types.index(PipelineEventType.STT_VAD_END)]
+    assert vad_end.data == {"timestamp": 20}
+    intent_output = events[types.index(PipelineEventType.INTENT_END)].data[
+        "intent_output"
+    ]
+    assert intent_output["continue_conversation"] is True
+    assert PipelineEventType.TTS_END in types
+    override.assert_called_once()
+
+
+@pytest.mark.usefixtures("init_components")
 async def test_a_run_cancelled_while_the_provider_stops_does_not_ask(
     hass: HomeAssistant, mock_stt_provider_entity: MockSTTProviderEntity
 ) -> None:

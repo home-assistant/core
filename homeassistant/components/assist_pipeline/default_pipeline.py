@@ -4,6 +4,7 @@ import asyncio
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Coroutine
 from dataclasses import asdict, dataclass, field
+from functools import partial
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -19,7 +20,7 @@ from homeassistant.components import (
     wake_word,
 )
 from homeassistant.const import EntityStateAttribute
-from homeassistant.core import callback
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers import (
     chat_session,
     device_registry as dr,
@@ -104,8 +105,6 @@ class _DefaultPipelineProcessor:
     """Speech-to-text read the audio to where the command ended."""
     _paused: asyncio.Event = field(init=False, default_factory=asyncio.Event)
     """Nobody spoke after the wake word, so the command is asked for."""
-    _may_ask_for_command: bool = field(init=False, default=False)
-    """The run may ask for the command when nobody speaks after the wake word."""
     intent_agent: conversation.AgentInfo | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
@@ -392,8 +391,6 @@ class _DefaultPipelineProcessor:
         ):
             run = audio_run
 
-        self._may_ask_for_command = (run is not None) and self._can_ask_for_command()
-
         stt_vad: VoiceCommandSegmenter | None = None
         command_timeout_ms: int | None = None
         if is_vad_enabled and audio_processing.requires_external_vad:
@@ -407,6 +404,16 @@ class _DefaultPipelineProcessor:
         if stt_vad is None:
             # Nothing reads the speech probability of the audio from here on
             self._audio_input.stop_vad()
+
+        remove_pause_listener: CALLBACK_TYPE | None = None
+        if (run is not None) and self._can_ask_for_command():
+            # Heard when the app says so: speech-to-text that is still
+            # connecting reads no audio, so the stream would not notice
+            remove_pause_listener = run.async_on_speech_waiting(
+                partial(self._async_ask_if_paused, run)
+            )
+            # The app may have said so already
+            self._async_ask_if_paused(run)
 
         try:
             # Transcribe audio stream
@@ -437,6 +444,9 @@ class _DefaultPipelineProcessor:
                 code="stt-stream-failed",
                 message="Unexpected error during speech-to-text",
             ) from src_error
+        finally:
+            if remove_pause_listener is not None:
+                remove_pause_listener()
 
         if result is None:
             # Nobody spoke after the wake word; the end of speech went out
@@ -518,25 +528,13 @@ class _DefaultPipelineProcessor:
                 if first_timestamp_ms is None:
                     first_timestamp_ms = chunk.timestamp_ms
 
+                # The command was asked for; it is heard in a run of its own
+                if self._paused.is_set():
+                    break
+
                 if (not sent_vad_start) and (run.speech_started_ms is not None):
                     self._async_stt_vad_start(run.speech_started_ms)
                     sent_vad_start = True
-
-                # Nobody has spoken since the wake word: the command is asked
-                # for, and heard in a run of its own. Once it has begun, there
-                # is nothing to ask.
-                if (
-                    (not sent_vad_start)
-                    and (run.speech_waiting_ms is not None)
-                    and self._may_ask_for_command
-                ):
-                    _LOGGER.debug(
-                        "Nobody spoke after the wake word; asking at %s ms",
-                        run.speech_waiting_ms,
-                    )
-                    self._async_stt_vad_end(run.speech_waiting_ms)
-                    self._paused.set()
-                    break
 
                 # The run hears the audio ahead of speech-to-text
                 if (run.speech_ended_ms is not None) and (
@@ -602,6 +600,27 @@ class _DefaultPipelineProcessor:
         if self._paused.is_set():
             return None
         return provider.result()
+
+    @callback
+    def _async_ask_if_paused(self, run: voice_support.AudioRun) -> None:
+        """Ask for the command if nobody has spoken since the wake word.
+
+        Decided once. Once the command has begun or ended, there is nothing
+        to ask.
+        """
+        if (
+            self._paused.is_set()
+            or (run.speech_waiting_ms is None)
+            or (run.speech_started_ms is not None)
+            or self._sent_stt_vad_end
+        ):
+            return
+        _LOGGER.debug(
+            "Nobody spoke after the wake word; asking at %s ms",
+            run.speech_waiting_ms,
+        )
+        self._async_stt_vad_end(run.speech_waiting_ms)
+        self._paused.set()
 
     @callback
     def _can_ask_for_command(self) -> bool:

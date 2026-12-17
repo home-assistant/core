@@ -734,6 +734,24 @@ async def test_run_hears_nobody_has_spoken(
     assert run.listening
 
 
+async def test_run_says_at_once_that_nobody_has_spoken(hass: HomeAssistant) -> None:
+    """Test a listener hears the app say nobody has spoken, with no audio read."""
+    websocket = FakeWebsocket([(0, accepted(30))])
+    run = _run(hass, websocket, _audio())
+    heard: list[int | None] = []
+    remove = run.async_on_speech_waiting(lambda: heard.append(run.speech_waiting_ms))
+
+    websocket.queue_answer(speech_waiting(700))
+    await asyncio.sleep(0)
+    assert heard == [700]
+
+    remove()
+    websocket.queue_answer(speech_waiting(900))
+    await asyncio.sleep(0)
+    assert heard == [700]
+    assert run.speech_waiting_ms == 900
+
+
 @pytest.mark.parametrize(
     "wake_word", [{"id": "okay_nabu"}, {"id": "okay_nabu", "phrase": None}]
 )
