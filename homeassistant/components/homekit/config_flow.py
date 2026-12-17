@@ -626,17 +626,18 @@ class OptionsFlowHandler(OptionsFlow):
             motion_sensor = all_entity_config.get(self.included_cameras[0], {}).get(
                 CONF_LINKED_MOTION_SENSOR
             )
-            motion_field = (
-                probatio.Optional(CONF_LINKED_MOTION_SENSOR, default=motion_sensor)
-                if motion_sensor
-                else probatio.Optional(CONF_LINKED_MOTION_SENSOR)
-            )
-            schema[motion_field] = selector.EntitySelector(
-                selector.EntitySelectorConfig(
-                    domain=[BINARY_SENSOR_DOMAIN, EVENT_DOMAIN]
+            schema[probatio.Optional(CONF_LINKED_MOTION_SENSOR)] = (
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain=[BINARY_SENSOR_DOMAIN, EVENT_DOMAIN]
+                    )
                 )
             )
         data_schema = probatio.Schema(schema)
+        if hk_options[CONF_HOMEKIT_MODE] == HOMEKIT_MODE_ACCESSORY and motion_sensor:
+            data_schema = self.add_suggested_values_to_schema(
+                data_schema, {CONF_LINKED_MOTION_SENSOR: motion_sensor}
+            )
         return self.async_show_form(step_id="cameras", data_schema=data_schema)
 
     async def async_step_accessory(
