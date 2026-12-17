@@ -108,6 +108,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     domain_config = hass.data[DATA_LOGGER] = LoggerDomainConfig({}, settings)
     logger_class = _get_logger_class(domain_config.overrides, child_filters)
     logging.setLoggerClass(logger_class)
+    # Wait for in-flight old-class logger creations so the scan below sees them
     logging.getLogger(__name__)
 
     for key, log_filter in log_filters.items():
