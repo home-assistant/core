@@ -545,6 +545,32 @@ async def test_device_first_refresh_failure(
 
 
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
+async def test_first_refresh_auth_failure_unloads_client(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_yolink_home: AsyncMock
+) -> None:
+    """Disconnect the client when the first device refresh requires reauthentication."""
+    client = MagicMock(spec=YoLinkHttpClient)
+    client.execute.side_effect = YoLinkAuthFailError("000103", "Invalid token")
+    device = create_device(
+        YoLinkDeviceMode(
+            deviceId="sensor", name="Sensor", token="token", type="THSensor"
+        ),
+        client,
+    )
+    home = mock_yolink_home.return_value
+    home.get_devices.return_value = [device]
+
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    home.async_unload.assert_awaited_once()
+
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert (
+        len(list(mock_config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))) == 1
+    )
+
+
+@pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
 async def test_device_first_refresh_without_state(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_yolink_home: MagicMock
 ) -> None:

@@ -20,7 +20,6 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
     ConfigEntryNotReady,
-    OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import (
     aiohttp_client,
@@ -97,6 +96,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> No
     except (YoLinkClientError, YoLinkConnectionError, TimeoutError) as err:
         raise ConfigEntryNotReady from err
 
+    entry.async_on_unload(yolink_client.async_unload)
+
     device_coordinators = {}
 
     device_pairing_mapping = {}
@@ -147,7 +148,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> No
 async def async_unload_entry(hass: HomeAssistant, entry: YoLinkConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    await entry.runtime_data.client.async_unload()
 
 
 async def _async_get_oauth_auth_mgr(
@@ -167,9 +167,10 @@ async def _async_get_home_id(hass: HomeAssistant, entry: YoLinkConfigEntry) -> s
     auth_mgr = await _async_get_oauth_auth_mgr(hass, entry)
     try:
         async with asyncio.timeout(10):
+            # The SDK wraps transient OAuth refresh errors as connection errors.
             await auth_mgr.check_and_refresh_token()
             home_info = await api.async_get_home_info(auth_mgr)
-    except (OAuth2TokenRequestReauthError, YoLinkAuthFailError) as err:
+    except YoLinkAuthFailError as err:
         raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="migration_auth_failed"
         ) from err

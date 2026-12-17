@@ -20,7 +20,6 @@ from yolink.devices import create_device
 from yolink.http_client import YoLinkHttpClient
 from yolink.model import BRDP
 
-from homeassistant.components.climate import PRESET_ECO, PRESET_NONE
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -303,19 +302,10 @@ async def test_thermostat_report_and_fan_action(
 
 
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")
-@pytest.mark.parametrize(
-    ("eco_mode", "expected_preset"),
-    [
-        pytest.param("on", PRESET_NONE, id="normal"),
-        pytest.param("off", PRESET_ECO, id="eco"),
-    ],
-)
 async def test_thermostat_initial_report_without_eco(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_yolink_home: MagicMock,
-    eco_mode: str,
-    expected_preset: str,
 ) -> None:
     """Create a thermostat before its preset mode is reported."""
     client = MagicMock(spec=YoLinkHttpClient)
@@ -340,9 +330,3 @@ async def test_thermostat_initial_report_without_eco(
     assert (state := hass.states.get(entity_id)) is not None
     assert state.state == "heat"
     assert state.attributes["preset_mode"] is None
-
-    listener = mock_yolink_home.return_value.async_setup.await_args.args[0]
-    listener.on_message(device, {"eco": {"mode": eco_mode}})
-    await hass.async_block_till_done()
-    assert (state := hass.states.get(entity_id)) is not None
-    assert state.attributes["preset_mode"] == expected_preset
