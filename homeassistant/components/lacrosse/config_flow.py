@@ -18,7 +18,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_DEVICE, CONF_ID, CONF_NAME, CONF_SENSORS, CONF_TYPE
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import SerialPortSelector
 from homeassistant.helpers.typing import ConfigType
 
@@ -300,16 +300,6 @@ class LaCrosseSensorSubentryFlow(ConfigSubentryFlow):
                     **reconfigure_subentry.data,
                     CONF_ID: new_id,
                 }
-                receiver = entry.data[CONF_DEVICE]
-                device_registry = dr.async_get(self.hass)
-                if device := device_registry.async_get_device_by_identifier(
-                    (DOMAIN, f"{receiver}_{sensor_id}"), entry.entry_id
-                ):
-                    device_registry.async_update_device(
-                        device.id,
-                        new_identifiers={(DOMAIN, f"{receiver}_{new_id}")},
-                        model=f"Sensor ID {new_id}",
-                    )
                 return self.async_update_and_abort(
                     entry,
                     reconfigure_subentry,

@@ -175,7 +175,7 @@ async def test_setup_and_unload(
         )
 
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "/dev/ttyUSB0_1"), entry.entry_id
+            (DOMAIN, "sensor_1"), entry.entry_id
         )
         assert device is not None
         assert entity_entry.device_id == device.id
@@ -192,6 +192,7 @@ async def test_setup_and_unload(
 async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    device_registry: DeviceRegistry,
     config_entry: MockConfigEntry,
 ) -> None:
     """Test subentry-based entity IDs survive a sensor ID change and reload."""
@@ -204,6 +205,11 @@ async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
     with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, subentry.subentry_id), entry.entry_id
+        )
+        assert device is not None
+        assert device.model == "Sensor ID 1"
         entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
         assert entity_id is not None
         assert (
@@ -223,6 +229,9 @@ async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
         await hass.async_block_till_done()
 
     assert entity_registry.async_get(entity_id).unique_id == unique_id
+    updated_device = device_registry.async_get(device.id)
+    assert updated_device.identifiers == {(DOMAIN, subentry.subentry_id)}
+    assert updated_device.model == "Sensor ID 7"
 
 
 @pytest.mark.parametrize(
@@ -253,7 +262,7 @@ async def test_ui_sensor_reconfigure_preserves_names_and_entities(
         await hass.async_block_till_done()
         subentry = next(iter(entry.subentries.values()))
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "/dev/ttyUSB0_1"), entry.entry_id
+            (DOMAIN, subentry.subentry_id), entry.entry_id
         )
         assert device is not None
         assert device.name == expected_name
@@ -282,11 +291,65 @@ async def test_ui_sensor_reconfigure_preserves_names_and_entities(
     assert subentry.data == {**original_data, "id": 7}
     updated_device = device_registry.async_get(device.id)
     assert updated_device.name == expected_name
-    assert updated_device.identifiers == {(DOMAIN, "/dev/ttyUSB0_7")}
+    assert updated_device.identifiers == {(DOMAIN, subentry.subentry_id)}
     assert {
         entity.entity_id: (entity.unique_id, entity.name, entity.disabled_by)
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     } == original
+
+
+@pytest.mark.parametrize(
+    ("subentry_id", "original_name", "other_subentry_id", "other_name"),
+    [
+        pytest.param(
+            "sensor_1", "Outdoor", "sensor_2", "LaCrosse sensor 2", id="named"
+        ),
+        pytest.param(
+            "sensor_2", "LaCrosse sensor 2", "sensor_1", "Outdoor", id="generated"
+        ),
+    ],
+)
+async def test_sensor_names_stay_in_sync(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    device_registry: DeviceRegistry,
+    subentry_id: str,
+    original_name: str,
+    other_subentry_id: str,
+    other_name: str,
+) -> None:
+    """Test device and sensor subentry renames and resets stay in sync."""
+    subentry = config_entry.subentries[subentry_id]
+    with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, subentry.subentry_id), config_entry.entry_id
+        )
+        assert device is not None
+        assert device.name == subentry.title == original_name
+
+        device_registry.async_update_device(device.id, name_by_user="Test")
+        await hass.async_block_till_done()
+        assert subentry.title == "Test"
+
+        hass.config_entries.async_update_subentry(config_entry, subentry, title="Blub")
+        await hass.async_block_till_done()
+        assert device_registry.async_get(device.id).name_by_user == "Blub"
+
+        device_registry.async_update_device(device.id, name_by_user=None)
+        await hass.async_block_till_done()
+        assert subentry.title == original_name
+        assert device_registry.async_get(device.id).name_by_user is None
+
+        hass.config_entries.async_update_subentry(config_entry, subentry, title="Other")
+        await hass.async_block_till_done()
+        assert device_registry.async_get(device.id).name_by_user == "Other"
+        hass.config_entries.async_update_subentry(config_entry, subentry, title="")
+        await hass.async_block_till_done()
+        assert subentry.title == original_name
+        assert device_registry.async_get(device.id).name_by_user is None
+        assert config_entry.subentries[other_subentry_id].title == other_name
 
 
 @pytest.mark.parametrize(
@@ -417,7 +480,7 @@ async def test_remove_sensor_subentry(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "/dev/ttyUSB0_1"), entry.entry_id
+            (DOMAIN, "sensor_1"), entry.entry_id
         )
         assert device is not None
         subentry_id = "sensor_1"
@@ -426,7 +489,7 @@ async def test_remove_sensor_subentry(
         assert set(entry.subentries) == {"sensor_2"}
         assert device_registry.async_get(device.id) is None
         remaining_device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "/dev/ttyUSB0_2"), entry.entry_id
+            (DOMAIN, "sensor_2"), entry.entry_id
         )
         assert remaining_device is not None
         temperature_entity_id = entity_registry.async_get_entity_id(
@@ -470,7 +533,7 @@ async def test_add_sensor_to_running_hub(
             if subentry.unique_id == "3"
         )
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "/dev/ttyUSB0_3"), entry.entry_id
+            (DOMAIN, subentry.subentry_id), entry.entry_id
         )
         assert device is not None
         assert device.config_subentry_id == subentry.subentry_id

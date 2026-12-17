@@ -340,7 +340,7 @@ async def test_update_sensor(
     device = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id,
         config_subentry_id=subentry.subentry_id,
-        identifiers={(DOMAIN, f"/dev/ttyUSB0_{sensor_id}")},
+        identifiers={(DOMAIN, subentry.subentry_id)},
         name=subentry.title,
     )
     device_registry.async_update_device(device.id, name_by_user="My sensor")
@@ -380,10 +380,9 @@ async def test_update_sensor(
     assert subentry.title == original_title
     assert subentry.data == {**original_data, "id": 7}
     updated_device = device_registry.async_get(device.id)
-    assert updated_device.identifiers == {(DOMAIN, "/dev/ttyUSB0_7")}
+    assert updated_device.identifiers == {(DOMAIN, subentry.subentry_id)}
     assert updated_device.name_by_user == "My sensor"
     assert updated_device.name == original_title
-    assert updated_device.model == "Sensor ID 7"
     assert entity_registry.async_get(entity.entity_id).name == "My temperature"
     assert (
         entity_registry.async_get(entity.entity_id).disabled_by
