@@ -309,6 +309,9 @@
     "invalid_target": {
       "message": "Invalid device targeted."
     },
+    "recreate_portainer_container": {
+      "message": "Portainer can't recreate its own container or its agent, as that cuts it off from the environment. Update this container outside of Portainer."
+    },
     "timeout_connect": {
       "message": "A timeout occurred while trying to connect to the Portainer instance."
     }

@@ -348,6 +348,24 @@ class API(ABC):
         raise NotImplementedError
 
 
+@dataclass(slots=True, kw_only=True)
+class StaticAPI(API):
+    """An API with a prompt and tools that do not depend on the LLM context."""
+
+    api_prompt: str
+    tools: list[Tool]
+
+    @override
+    async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:
+        """Return the instance of the API."""
+        return APIInstance(
+            api=self,
+            api_prompt=self.api_prompt,
+            llm_context=llm_context,
+            tools=self.tools,
+        )
+
+
 @callback
 def async_get_match_preferences(
     hass: HomeAssistant, llm_context: LLMContext

@@ -105,6 +105,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "guest_agent": {
+        "name": "Guest agent"
+      },
       "node_backup_status": {
         "name": "Backup status"
       },

@@ -242,7 +242,8 @@ async def test_camera_handle_mjpeg_stream(
 
     # Stop the history updating so we can update the values manually
     front_camera_mock.async_history = AsyncMock()
-    front_camera_mock.last_history[0]["recording"]["status"] = "not ready"
+    front_camera_mock.last_history = front_camera_mock.last_history[:1]
+    front_camera_mock.last_history[0]["recording"] = None
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -254,7 +255,7 @@ async def test_camera_handle_mjpeg_stream(
 
     # If the history id hasn't changed the camera will not check again for the video url
     # until the FORCE_REFRESH_INTERVAL has passed
-    front_camera_mock.last_history[0]["recording"]["status"] = "ready"
+    front_camera_mock.last_history[0]["recording"] = {"status": "ready"}
     front_camera_mock.async_recording_url = AsyncMock(return_value="http://dummy.url")
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -284,6 +285,35 @@ async def test_camera_handle_mjpeg_stream(
         assert stream is not None
         # Check the stream has been read
         assert not await stream_reader.read(-1)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
+async def test_camera_skips_newer_event_without_ready_recording(
+    hass: HomeAssistant,
+    mock_ring_devices: Mock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Use a ready clip behind a newer history marker."""
+    await setup_platform(hass, Platform.CAMERA)
+
+    front_camera = mock_ring_devices.get_device(FRONT_DEVICE_ID)
+    front_camera.async_history.side_effect = None
+    front_camera.last_history = [
+        {"id": 4, "kind": "live_view_started", "recording": None},
+        {"id": 3, "kind": "live_view_started", "recording": {"status": "not ready"}},
+        {"id": 2, "kind": "motion", "recording": {"status": "ready"}},
+        {"id": 1, "kind": "ding", "recording": {"status": "ready"}},
+    ]
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("camera.front_last_recording")
+    assert state is not None
+    assert state.attributes["last_video_id"] == 2
+    assert state.attributes["video_url"] == "http://dummy.url"
+    front_camera.async_recording_url.assert_awaited_with(2)
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ring_client")
