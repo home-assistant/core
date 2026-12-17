@@ -19,7 +19,7 @@ EXCLUSIVE_OPTIONS = (CONF_REGION_IDENTIFIER, CONF_REGION_DEVICE_TRACKER)
 class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the config flow for the dwd_weather_warnings integration."""
 
-    VERSION = 1
+    VERSION = 2
 
     @override
     async def async_step_user(

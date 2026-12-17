@@ -58,6 +58,55 @@ def _warning(level: int, end_time: datetime) -> dict[str, object]:
     }
 
 
+async def test_migrate_region_identifier_entry(
+    hass: HomeAssistant,
+    mock_identifier_entry: MockConfigEntry,
+) -> None:
+    """Test migrating a region identifier entry to the warncell ID."""
+    mock_identifier_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_identifier_entry,
+        unique_id="Stadt Koblenz",
+        version=1,
+    )
+
+    api = MagicMock(warncell_id=807111000)
+    with (
+        patch(
+            "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
+            return_value=api,
+        ),
+        patch(
+            "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_identifier_entry.version == 2
+    assert mock_identifier_entry.unique_id == "807111000"
+
+
+async def test_migrate_tracker_entry(
+    hass: HomeAssistant,
+    mock_tracker_entry: MockConfigEntry,
+) -> None:
+    """Test migration leaves device tracker unique IDs unchanged."""
+    mock_tracker_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_tracker_entry, version=1)
+
+    with patch(
+        "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+        return_value=None,
+    ):
+        assert await hass.config_entries.async_setup(mock_tracker_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_tracker_entry.version == 2
+    assert mock_tracker_entry.unique_id == "mock_unique_id"
+
+
 async def test_load_unload_entry(
     hass: HomeAssistant,
     mock_identifier_entry: MockConfigEntry,
