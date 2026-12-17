@@ -33,16 +33,22 @@
         }
       },
       "left_loaded_filament": {
-        "default": "mdi:printer-3d-nozzle-outline"
+        "default": "mdi:album",
+        "state": {
+          "none": "mdi:circle-outline"
+        }
       },
       "left_loaded_filament_type": {
-        "default": "mdi:tag-outline"
+        "default": "mdi:palette-swatch-outline"
       },
       "loaded_filament": {
-        "default": "mdi:printer-3d-nozzle-outline"
+        "default": "mdi:album",
+        "state": {
+          "none": "mdi:circle-outline"
+        }
       },
       "loaded_filament_type": {
-        "default": "mdi:tag-outline"
+        "default": "mdi:palette-swatch-outline"
       },
       "mounted_hotend": {
         "default": "mdi:printer-3d-nozzle",
@@ -57,10 +63,13 @@
         "default": "mdi:printer-3d"
       },
       "right_loaded_filament": {
-        "default": "mdi:printer-3d-nozzle-outline"
+        "default": "mdi:album",
+        "state": {
+          "none": "mdi:circle-outline"
+        }
       },
       "right_loaded_filament_type": {
-        "default": "mdi:tag-outline"
+        "default": "mdi:palette-swatch-outline"
       },
       "tool": {
         "default": "mdi:printer-3d-nozzle-outline",

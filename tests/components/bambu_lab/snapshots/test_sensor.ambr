@@ -442,7 +442,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_ams_sensors[sensor.x1_carbon_loaded_filament_type-entry]
@@ -1332,7 +1332,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_hotend_rack_sensors[sensor.x1_carbon_loaded_filament_type-entry]
@@ -1888,7 +1888,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_sensors[sensor.x1_carbon_loaded_filament_type-entry]
@@ -2444,7 +2444,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_tool_rack_sensors[sensor.x1_carbon_loaded_filament_type-entry]
@@ -3394,7 +3394,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_two_extruders[sensor.x1_carbon_left_loaded_filament_type-entry]
@@ -3730,7 +3730,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_two_extruders[sensor.x1_carbon_right_loaded_filament_type-entry]

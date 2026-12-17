@@ -370,6 +370,13 @@ PETG = Filament(type="PETG", name="PETG HF", color="FF6A13FF")
             "PETG",
             id="external_spool",
         ),
+        pytest.param(
+            FilamentSource(ams_id=0, tray_id=1),
+            STATE_UNKNOWN,
+            None,
+            STATE_UNKNOWN,
+            id="unknown_spool",
+        ),
     ],
 )
 async def test_loaded_filament(
@@ -378,7 +385,7 @@ async def test_loaded_filament(
     mock_config_entry: MockConfigEntry,
     source: FilamentSource,
     expected_state: str,
-    expected_color: str,
+    expected_color: str | None,
     expected_type: str,
 ) -> None:
     """Test the loaded filament is the one of the slot or spool it comes from."""
@@ -395,7 +402,7 @@ async def test_loaded_filament(
     await setup_integration(hass, mock_config_entry)
 
     assert (loaded := hass.states.get(LOADED_FILAMENT)) is not None
-    assert loaded.state == STATE_UNKNOWN
+    assert loaded.state == "none"
     assert loaded.attributes["color"] is None
     assert (loaded_type := hass.states.get(LOADED_FILAMENT_TYPE)) is not None
     assert loaded_type.state == STATE_UNKNOWN
@@ -421,7 +428,7 @@ async def test_loaded_filament(
     await hass.async_block_till_done()
 
     assert (loaded := hass.states.get(LOADED_FILAMENT)) is not None
-    assert loaded.state == STATE_UNKNOWN
+    assert loaded.state == "none"
     assert (loaded_type := hass.states.get(LOADED_FILAMENT_TYPE)) is not None
     assert loaded_type.state == STATE_UNKNOWN
 

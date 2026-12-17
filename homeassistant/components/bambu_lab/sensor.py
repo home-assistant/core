@@ -54,6 +54,7 @@ PRINT_IN_PROGRESS = {PrintState.PREPARING, PrintState.PRINTING, PrintState.PAUSE
 
 RACK_SLOT_EMPTY = "empty"
 RACK_NONE_MOUNTED = "none"
+NO_FILAMENT_LOADED = "none"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -321,7 +322,10 @@ class BambuLabLoadedFilamentSensor(BambuLabEntity, SensorEntity):
     @override
     @property
     def native_value(self) -> str | None:
-        """Return the name of the filament."""
+        """Return the name of the filament, or that none is loaded."""
+        extruder = self._client.state.extruders.get(self._position)
+        if extruder is None or extruder.filament_source is None:
+            return NO_FILAMENT_LOADED
         return None if (filament := self._filament) is None else filament.label
 
     @override
