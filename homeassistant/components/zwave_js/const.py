@@ -258,6 +258,7 @@ class ZWaveJSServiceArgument(StrEnum):
     PARAMETERS = "parameters"
     NOTIFICATION_TYPE = "notification_type"
     NOTIFICATION_EVENT = "notification_event"
+    AREA_ID = "area_id"
 
 
 # Discovery value schemas used by more than one platform
