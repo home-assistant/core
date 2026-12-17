@@ -301,7 +301,7 @@
         "name": "Detection threshold"
       },
       "evse_user_max_charge_current": {
-        "name": "User max charge current"
+        "name": "[%key:component::matter::entity::sensor::evse_user_max_charge_current::name%]"
       },
       "hold_time": {
         "name": "Hold time"
