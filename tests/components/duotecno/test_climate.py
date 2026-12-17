@@ -104,3 +104,30 @@ async def test_set_temperature(
         blocking=True,
     )
     thermostat.set_temp.assert_awaited_once_with(22.5)
+
+
+async def test_remembers_cooling(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test cool stays shown while idle, and offered once heating resumes."""
+    thermostat = _thermostat(0)
+    await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
+    update = thermostat.on_status_update.call_args.args[0]
+
+    for state, mode, action, can_cool in (
+        (0, HVACMode.HEAT, HVACAction.IDLE, False),
+        (2, HVACMode.COOL, HVACAction.COOLING, True),
+        (0, HVACMode.COOL, HVACAction.IDLE, True),
+        (1, HVACMode.HEAT, HVACAction.HEATING, True),
+        (0, HVACMode.HEAT, HVACAction.IDLE, True),
+    ):
+        thermostat.get_state.return_value = state
+        await update()
+        climate = hass.states.get(ENTITY_ID)
+        assert climate is not None
+        assert climate.state == mode
+        assert climate.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == action
+        modes = climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
+        assert (HVACMode.COOL in modes) is can_cool
