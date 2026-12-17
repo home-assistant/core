@@ -33,6 +33,8 @@ EVSE_SUPPLY_STATE_MAP = {
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDischargingEnabled: False,
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledDiagnostics: False,
 }
+# lowest current a J1772 / IEC 61851 pilot can advertise
+EVSE_MINIMUM_CHARGE_CURRENT = 6000
 
 ALARM_MODE_VISUAL = clusters.BooleanStateConfiguration.Bitmaps.AlarmModeBitmap.kVisual
 ALARM_MODE_AUDIBLE = clusters.BooleanStateConfiguration.Bitmaps.AlarmModeBitmap.kAudible
@@ -127,7 +129,7 @@ class MatterGenericCommandSwitch(MatterSwitch):
             # custom command defined to set the new value
             await self.send_device_command(
                 self.entity_description.on_command(),
-                self.entity_description.command_timeout,
+                timed_request_timeout_ms=self.entity_description.command_timeout,
             )
 
     @override
@@ -136,7 +138,7 @@ class MatterGenericCommandSwitch(MatterSwitch):
         if self.entity_description.off_command:
             await self.send_device_command(
                 self.entity_description.off_command(),
-                self.entity_description.command_timeout,
+                timed_request_timeout_ms=self.entity_description.command_timeout,
             )
 
     @callback
@@ -147,22 +149,6 @@ class MatterGenericCommandSwitch(MatterSwitch):
         if value_convert := self.entity_description.device_to_ha:
             value = value_convert(value)
         self._attr_is_on = value
-
-    @override
-    async def send_device_command(
-        self,
-        command: ClusterCommand,
-        command_timeout: int | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Send device command with timeout."""
-        await self.matter_client.send_device_command(
-            node_id=self._endpoint.node.node_id,
-            endpoint_id=self._endpoint.endpoint_id,
-            command=command,
-            timed_request_timeout_ms=command_timeout,
-            **kwargs,
-        )
 
 
 class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
@@ -185,10 +171,10 @@ class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
         await self.send_device_command(
             clusters.EnergyEvse.Commands.EnableCharging(
                 chargingEnabledUntil=NullValue,
-                minimumChargeCurrent=0,
+                minimumChargeCurrent=min(EVSE_MINIMUM_CHARGE_CURRENT, circuit_capacity),
                 maximumChargeCurrent=circuit_capacity,
             ),
-            self.entity_description.command_timeout,
+            timed_request_timeout_ms=self.entity_description.command_timeout,
         )
 
 

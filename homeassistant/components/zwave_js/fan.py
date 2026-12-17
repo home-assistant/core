@@ -6,6 +6,7 @@ from typing import Any, cast, override
 from zwave_js_server.const import TARGET_VALUE_PROPERTY, CommandClass
 from zwave_js_server.const.command_class.multilevel_switch import SET_TO_PREVIOUS_VALUE
 from zwave_js_server.const.command_class.thermostat import (
+    THERMOSTAT_FAN_MODE_PROPERTY,
     THERMOSTAT_FAN_OFF_PROPERTY,
     THERMOSTAT_FAN_STATE_PROPERTY,
 )
@@ -15,8 +16,10 @@ from zwave_js_server.model.value import Value as ZwaveValue
 from homeassistant.components.fan import (
     DOMAIN as FAN_DOMAIN,
     FanEntity,
+    FanEntityDescription,
     FanEntityFeature,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -28,9 +31,15 @@ from homeassistant.util.percentage import (
 
 from .const import DOMAIN
 from .discovery_data_template import FanValueMapping, FanValueMappingDataTemplate
-from .entity import ZWaveBaseEntity
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import get_value_of_zwave_value
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .models import (
+    NewZWaveDiscoverySchema,
+    ValueType,
+    ZwaveDiscoveryInfo,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -48,15 +57,15 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_fan(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_fan(info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave fan."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
         entities: list[ZWaveBaseEntity] = []
-        if info.platform_hint == "has_fan_value_mapping":
+        if isinstance(info, NewZwaveDiscoveryInfo):
+            entities.append(info.entity_class(config_entry, driver, info))
+        elif info.platform_hint == "has_fan_value_mapping":
             entities.append(ValueMappingZwaveFan(config_entry, driver, info))
-        elif info.platform_hint == "thermostat_fan":
-            entities.append(ZwaveThermostatFan(config_entry, driver, info))
         else:
             entities.append(ZwaveFan(config_entry, driver, info))
 
@@ -311,7 +320,10 @@ class ZwaveThermostatFan(ZWaveBaseEntity, FanEntity):
     _fan_state: ZwaveValue | None = None
 
     def __init__(
-        self, config_entry: ZwaveJSConfigEntry, driver: Driver, info: ZwaveDiscoveryInfo
+        self,
+        config_entry: ZwaveJSConfigEntry,
+        driver: Driver,
+        info: NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize the thermostat fan."""
         super().__init__(config_entry, driver, info)
@@ -422,3 +434,20 @@ class ZwaveThermostatFan(ZWaveBaseEntity, FanEntity):
             attrs[ATTR_FAN_STATE] = state
 
         return attrs
+
+
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    NewZWaveDiscoverySchema(
+        platform=Platform.FAN,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.THERMOSTAT_FAN_MODE},
+            property={THERMOSTAT_FAN_MODE_PROPERTY},
+            type={ValueType.NUMBER},
+        ),
+        entity_class=ZwaveThermostatFan,
+        entity_description=FanEntityDescription(
+            key="thermostat_fan",
+            entity_registry_enabled_default=False,
+        ),
+    ),
+]
