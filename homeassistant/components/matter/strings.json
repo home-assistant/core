@@ -931,7 +931,7 @@
       "message": "The lock does not support credential type `{credential_type}`."
     },
     "evse_circuit_capacity_unknown": {
-      "message": "Can't enable charging on {name}: the EVSE does not report a circuit capacity."
+      "message": "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)."
     },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."

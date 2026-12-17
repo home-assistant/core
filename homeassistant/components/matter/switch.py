@@ -166,7 +166,6 @@ class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="evse_circuit_capacity_unknown",
-                translation_placeholders={"name": str(self.name)},
             )
         await self.send_device_command(
             clusters.EnergyEvse.Commands.EnableCharging(
