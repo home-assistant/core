@@ -106,9 +106,17 @@ def discover_sensor_entities(controller: Velbus) -> list[Entity]:
 
 def discover_switch_entities(controller: Velbus) -> list[Entity]:
     """Return switch entities for the current bus state."""
-    from .switch import VelbusSwitch  # noqa: PLC0415
+    from .switch import VelbusSwitch, _channel_action_switch_entities  # noqa: PLC0415
 
-    return [VelbusSwitch(channel) for channel in controller.get_all_switch()]
+    entities: list[Entity] = []
+    for relay in controller.get_all_switch():
+        entities.append(VelbusSwitch(relay))
+        entities.extend(_channel_action_switch_entities(relay))
+    for light in controller.get_all_light():
+        entities.extend(_channel_action_switch_entities(light))
+    for cover in controller.get_all_cover():
+        entities.extend(_channel_action_switch_entities(cover))
+    return entities
 
 
 async def async_setup_platform_discovery(
