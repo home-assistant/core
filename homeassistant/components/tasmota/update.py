@@ -104,16 +104,19 @@ async def async_setup_entry(
         if config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS:
             # The platforms are unloaded before the subscriptions are dropped
             return
-        if firmware is None or not (
-            firmware.is_release
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.UPDATE, DOMAIN, dr.format_mac(mac)
+        )
+        if firmware is not None and firmware.is_intermediate:
             # The minimal or safeboot image a device runs during its upgrade may be
-            # older than the release marker
-            or (firmware.is_intermediate and mac in added_macs)
-        ):
+            # older than the release marker. After a failed upgrade, the device
+            # stays in it, also across a restart of Home Assistant.
+            supported = mac in added_macs or entity_id is not None
+        else:
+            supported = firmware is not None and firmware.is_release
+        if not supported:
             added_macs.discard(mac)
-            if entity_id := entity_registry.async_get_entity_id(
-                Platform.UPDATE, DOMAIN, dr.format_mac(mac)
-            ):
+            if entity_id:
                 entity_registry.async_remove(entity_id)
             return
         if mac in added_macs:
@@ -322,14 +325,14 @@ class TasmotaUpdateEntity(
 
     @callback
     def _async_check_version(
-        self, version: str, *, restarted: bool, sync: bool = False
+        self, version: str | None, *, restarted: bool, sync: bool = False
     ) -> None:
         """Finish a running install if the device reports another version.
 
         The image on ota.tasmota.com is the latest release, which can briefly differ
         from the release reported by GitHub. Any newer version is a success.
         """
-        if (install := self._install) is None:
+        if (install := self._install) is None or version is None:
             return
         new, previous = (
             AwesomeVersion(version),
@@ -443,6 +446,8 @@ class TasmotaUpdateEntity(
             firmware is None
             or get_install_blocker(firmware) is not None
             or self._tasmota_update.deep_sleep_enabled
+            # Without it, the new version can't be told apart from the old one
+            or self._previous_version(firmware) is None
         ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="install_not_supported"
@@ -462,15 +467,44 @@ class TasmotaUpdateEntity(
             previous_ota_url = await self._tasmota_update.get_ota_url(COMMAND_TIMEOUT)
         except TimeoutError as err:
             raise _error("no_response") from err
+        if firmware.is_intermediate:
+            # A failed upgrade left the device in the minimal or safeboot image. The
+            # default OtaUrl of that image is the image itself, so the upgrade is
+            # retried with the OtaUrl which is still set.
+            await self._async_verify_ota_url(previous_ota_url, firmware)
+            await self._async_upgrade(firmware, installed_version, previous_ota_url)
+            return
         ota_url: str | None = None
         try:
             ota_url = await self._async_reset_ota_url()
             await self._async_verify_ota_url(ota_url, firmware)
             await self._async_upgrade(firmware, installed_version, ota_url)
         except HomeAssistantError:
-            if not self._removed and previous_ota_url not in ("", ota_url):
+            if (
+                not self._removed
+                and previous_ota_url not in ("", ota_url)
+                and not self._runs_intermediate_image()
+            ):
                 await self._async_restore_ota_url(previous_ota_url)
             raise
+
+    def _previous_version(self, firmware: TasmotaFirmware) -> str | None:
+        """Return the version the device runs, or ran before its upgrade."""
+        if firmware.is_intermediate and self.installed_version:
+            # The version of an intermediate image says nothing about the version
+            # the device ran before its upgrade. tasmota-minimal doesn't even
+            # report it before it restarts.
+            return self.installed_version
+        return firmware.version
+
+    def _runs_intermediate_image(self) -> bool:
+        """Return True if the device runs the minimal or safeboot image.
+
+        The device then needs the OtaUrl of the complete image to finish its
+        upgrade.
+        """
+        firmware = self._tasmota_update.firmware
+        return firmware is not None and firmware.is_intermediate
 
     def _check_topic(self) -> None:
         """Make sure commands to the device's topic only reach this device.
@@ -542,7 +576,12 @@ class TasmotaUpdateEntity(
     async def _async_verify_ota_url(self, url: str, firmware: TasmotaFirmware) -> None:
         """Check that url is the official image for the device and available."""
         if not is_official_ota_url(url, firmware):
-            raise _error("unexpected_ota_url", {"url": url})
+            raise _error(
+                "intermediate_ota_url"
+                if firmware.is_intermediate
+                else "unexpected_ota_url",
+                {"url": url},
+            )
         session = async_get_clientsession(self.hass)
         try:
             # ota.tasmota.com serves the images directly. A redirect is not
@@ -572,10 +611,11 @@ class TasmotaUpdateEntity(
         if (
             self._check_firmware() != firmware
             or self.installed_version != installed_version
+            or (previous_version := self._previous_version(firmware)) is None
         ):
             raise _error("firmware_changed")
         self._install = _Install(
-            previous_version=firmware.version,
+            previous_version=previous_version,
             ota_url=ota_url,
             done=self.hass.loop.create_future(),
         )

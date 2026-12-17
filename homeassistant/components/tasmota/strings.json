@@ -48,6 +48,9 @@
     "install_timeout": {
       "message": "The device did not report a new firmware version within {minutes} minutes."
     },
+    "intermediate_ota_url": {
+      "message": "The device is still in the middle of a firmware upgrade, but its OTA URL {url} is not an official Tasmota release image. Finish the upgrade in the Tasmota web interface of the device."
+    },
     "no_response": {
       "message": "The device did not answer the OtaUrl command."
     },

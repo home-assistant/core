@@ -498,6 +498,11 @@ async def test_update_entity_not_blocked_by_slow_github_refresh(
         ),
         pytest.param(f"{INSTALLED_VERSION}(TasmoCompiler-esp32)", False, id="compiler"),
         pytest.param("13.4.0(safeboot)", False, id="unmarked_safeboot"),
+        # Intermediate images only keep an existing update entity
+        pytest.param(f"{INSTALLED_VERSION}(release-minimal)", False, id="minimal"),
+        pytest.param(
+            f"{INSTALLED_VERSION}(release-safeboot)", False, id="release_safeboot"
+        ),
         pytest.param("unknown", False, id="unparsable"),
     ],
 )
@@ -813,6 +818,7 @@ class FakeTasmota:
         ota_url: str = CUSTOM_OTA_URL,
         default_ota_url: str = ESP8266_OTA_URL,
         mqtt_response: bool = False,
+        status_unknown: bool = False,
     ) -> None:
         """Initialize.
 
@@ -828,6 +834,8 @@ class FakeTasmota:
         self.mqtt_response = mqtt_response
         # OtaUrl payloads the device does not answer
         self.ignore_ota_url: set[str] = set()
+        # tasmota-minimal doesn't know the Status command
+        self.status_unknown = status_unknown
         self.upgrade_url: str | None = None
         # Commands whose publishing fails, e.g. MQTT disconnected
         self.fail_publish: set[tuple[str, str]] = set()
@@ -857,6 +865,12 @@ class FakeTasmota:
             raise HomeAssistantError("Cannot publish to MQTT")
         self.published.append((topic, payload))
         if topic == f"{self.cmnd}STATUS" and payload == "2":
+            if self.status_unknown:
+                self.fire(
+                    "stat/RESULT",
+                    json.dumps({"Command": "Unknown", "Input": "STATUS 2"}),
+                )
+                return
             self.fire("stat/STATUS2", _status2(self.version, self.hardware))
         elif topic == f"{self.cmnd}OtaUrl":
             if payload in self.ignore_ota_url:
@@ -988,8 +1002,6 @@ async def _restart(hass: HomeAssistant, fake: FakeTasmota) -> None:
         (f"{INSTALLED_VERSION}(release-tasmota32)", "ESP8685", True),
         (f"{INSTALLED_VERSION}(release-solo1)single-core", "ESP32-S0WD", True),
         ("14.0.0(release-lvgl-haspmota)", "ESP32-S3", True),
-        (f"{INSTALLED_VERSION}(release-minimal)", "ESP8266EX", False),
-        (f"{INSTALLED_VERSION}(release-safeboot)", "ESP32-D0WD-V3", False),
         (f"{INSTALLED_VERSION}(release-tasmota)", "ESP32-D0WD-V3", False),
     ],
 )
@@ -1020,17 +1032,24 @@ async def test_install_feature_follows_firmware(
     mqtt_mock: MqttMockHAClient,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test install is withdrawn while the device runs an intermediate image."""
+    """Test install is only offered while the firmware can be upgraded."""
     entity_id, fake, _ = await _setup_device(hass, mqtt_mock, entity_registry)
     assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
 
-    # The device is upgraded without Home Assistant
+    # The device is upgraded without Home Assistant, the intermediate images
+    # can be upgraded as well
     for version in (f"{INSTALLED_VERSION}(release-minimal)", "13.4.0(safeboot)"):
         fake.fire("stat/STATUS2", _status2(version, "ESP8266EX"))
         await hass.async_block_till_done()
-        assert UpdateEntityFeature.INSTALL not in _features(hass, entity_id)
+        assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
+
+    # A release image this integration doesn't know the OTA URL of
+    fake.fire("stat/STATUS2", _status2(RELEASE_FIRMWARE, "ESP32-D0WD-V3"))
+    await hass.async_block_till_done()
+    assert UpdateEntityFeature.INSTALL not in _features(hass, entity_id)
 
     # A boot announcement updates the firmware details too
+    fake.version = "13.4.0(safeboot)"
     fake.info1()
     await hass.async_block_till_done()
     assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
@@ -1288,7 +1307,7 @@ async def test_install_failed_in_intermediate_image(
     entity_registry: er.EntityRegistry,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test install is withdrawn if the device is left in an intermediate image."""
+    """Test an upgrade which failed in the intermediate image can be retried."""
     aioclient_mock.head(ESP8266_OTA_URL, status=200)
     entity_id, fake, _ = await _setup_device(hass, mqtt_mock, entity_registry)
 
@@ -1298,12 +1317,202 @@ async def test_install_failed_in_intermediate_image(
     await _settle(hass)
     assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
 
-    fake.fire("stat/UPGRADE", json.dumps({"Upgrade": "Failed Connection Refused"}))
+    fake.fire("stat/UPGRADE", json.dumps({"Upgrade": "Failed Stream Read Timeout"}))
     with pytest.raises(HomeAssistantError) as exc_info:
         await task
     assert exc_info.value.translation_key == "upgrade_failed"
     assert _in_progress(hass, entity_id) is False
-    assert UpdateEntityFeature.INSTALL not in _features(hass, entity_id)
+    # The device needs the OtaUrl of the complete image to finish its upgrade
+    assert fake.commands[-1] == ("Upgrade", "1")
+    assert fake.ota_url == ESP8266_OTA_URL
+    assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
+
+    # The retry neither resets the OtaUrl, which would select tasmota-minimal,
+    # nor restores the previous one if it fails
+    fake.published.clear()
+    fake.on_upgrade = lambda: fake.fire(
+        "stat/UPGRADE", json.dumps({"Upgrade": "Failed Stream Read Timeout"})
+    )
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _install(hass, entity_id)
+    assert exc_info.value.translation_key == "upgrade_failed"
+    assert fake.commands == [("OtaUrl", ""), ("Upgrade", "1")]
+
+    fake.published.clear()
+    fake.on_upgrade = None
+    task = _start_install(hass, entity_id)
+    await _settle(hass)
+    assert fake.commands == [("OtaUrl", ""), ("Upgrade", "1")]
+    # The version of tasmota-minimal is no result
+    fake.restart(f"{NEWER_VERSION}(release-minimal)")
+    await _settle(hass)
+    assert not task.done()
+    fake.restart(f"{NEWER_VERSION}(release-tasmota)")
+    await task
+    assert hass.states.get(entity_id).state == STATE_OFF
+    assert aioclient_mock.call_count == 3
+
+
+@pytest.mark.parametrize(
+    ("version", "hardware", "ota_url"),
+    [
+        # tasmota-minimal doesn't answer STATUS 2
+        (f"{NEWER_VERSION}(release-minimal)", None, ESP8266_OTA_URL),
+        ("13.4.0(safeboot)single-core", "ESP32-S0WD", SOLO1_OTA_URL),
+        (f"{NEWER_VERSION}(release-safeboot)", "ESP32-C3", SOLO1_OTA_URL),
+    ],
+)
+async def test_install_retried_after_restart(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    version: str,
+    hardware: str | None,
+    ota_url: str,
+) -> None:
+    """Test a device left in an intermediate image after a restart of Home Assistant."""
+    aioclient_mock.head(ota_url, status=200)
+    entity_id, fake, config = await _setup_device(hass, mqtt_mock, entity_registry)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # A failed upgrade left the device in the intermediate image
+    fake.version = version
+    fake.ota_url = ota_url
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    _discover(hass, config)
+    await hass.async_block_till_done()
+    if hardware is None:
+        fake.status_unknown = True
+    else:
+        fake.hardware = hardware
+    fake.fire("tele/LWT", "Online", retain=True)
+    await _settle(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_ON
+    assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
+
+    fake.published.clear()
+    task = _start_install(hass, entity_id)
+    await _settle(hass)
+    assert fake.commands == [("OtaUrl", ""), ("Upgrade", "1")]
+    image = "tasmota" if hardware is None else "solo1"
+    fake.restart(f"{NEWER_VERSION}(release-{image})")
+    await task
+    assert hass.states.get(entity_id).attributes[
+        UpdateEntityStateAttribute.INSTALLED_VERSION
+    ] == (NEWER_VERSION)
+
+
+async def test_install_minimal_without_version(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test a retry from tasmota-minimal when no version is known."""
+    aioclient_mock.head(ESP8266_OTA_URL, status=200)
+    entity_id, fake, config = await _setup_device(hass, mqtt_mock, entity_registry)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    fake.version = f"{INSTALLED_VERSION}(release-minimal)"
+    fake.ota_url = ESP8266_OTA_URL
+    fake.status_unknown = True
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    _discover(hass, config)
+    await hass.async_block_till_done()
+    fake.fire("tele/LWT", "Online", retain=True)
+    await _settle(hass)
+    await hass.async_block_till_done()
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, config["mac"]), entry.entry_id
+    )
+    assert device is not None
+    device_registry.async_update_device(device.id, sw_version=None)
+    await hass.async_block_till_done()
+
+    # Neither the device nor the registry tell the version before the upgrade
+    update_entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await update_entity.async_install(None, False)
+    assert exc_info.value.translation_key == "install_not_supported"
+    assert fake.commands == []
+
+    # INFO1 reports the version, a later STATUS2 poll doesn't drop it
+    await _restart(hass, fake)
+    fake.fire("tele/LWT", "Online", retain=True)
+    await _settle(hass)
+    await hass.async_block_till_done()
+    task = _start_install(hass, entity_id)
+    await _settle(hass)
+    assert fake.commands == [("OtaUrl", ""), ("Upgrade", "1")]
+    fake.restart(f"{NEWER_VERSION}(release-tasmota)")
+    await task
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
+async def test_no_update_entity_for_unknown_intermediate_image(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test no update entity for a device seen first in an intermediate image."""
+    await setup_tasmota_helper(hass)
+    config = copy.deepcopy(DEVICE_CONFIG)
+    fake = FakeTasmota(hass, mqtt_mock, config, status_unknown=True)
+    _discover(hass, config)
+    await hass.async_block_till_done()
+
+    # The previous firmware is unknown, it may be self-built
+    for version in (f"{INSTALLED_VERSION}(release-minimal)", "13.4.0(safeboot)"):
+        fake.restart(version)
+        await _settle(hass)
+        await hass.async_block_till_done()
+        assert get_update_entity_id(entity_registry, config["mac"]) is None
+
+
+@pytest.mark.parametrize(
+    ("version", "hardware", "ota_url"),
+    [
+        (f"{NEWER_VERSION}(release-minimal)", "ESP8266EX", CUSTOM_OTA_URL),
+        # The image of a variant for another chip family
+        (f"{NEWER_VERSION}(release-minimal)", "ESP8266EX", SOLO1_OTA_URL),
+        (
+            "13.4.0(safeboot)",
+            "ESP32-D0WD-V3",
+            "http://ota.tasmota.com/tasmota32/release/tasmota32-safeboot.bin",
+        ),
+        # The chip family of safeboot is unknown
+        ("13.4.0(safeboot)", "ESP99", SOLO1_OTA_URL),
+    ],
+)
+async def test_install_retry_unexpected_ota_url(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+    version: str,
+    hardware: str,
+    ota_url: str,
+) -> None:
+    """Test no retry if the OtaUrl of the intermediate image is not official."""
+    entity_id, fake, _ = await _setup_device(hass, mqtt_mock, entity_registry)
+    fake.version, fake.hardware, fake.ota_url = version, hardware, ota_url
+    await _restart(hass, fake)
+    fake.published.clear()
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _install(hass, entity_id)
+    assert exc_info.value.translation_key == "intermediate_ota_url"
+    assert exc_info.value.translation_placeholders == {"url": ota_url}
+    assert fake.commands == [("OtaUrl", "")]
+    assert aioclient_mock.call_count == 0
 
 
 @pytest.mark.parametrize(
@@ -1861,7 +2070,7 @@ async def test_install_topic_overlap(
 @pytest.mark.parametrize(
     ("change", "translation_key"),
     [
-        ("intermediate_image", "install_not_supported"),
+        ("intermediate_image", "firmware_changed"),
         ("newer_status2", "firmware_changed"),
         ("newer_discovery", "firmware_changed"),
         ("offline", "device_offline"),
@@ -1900,7 +2109,11 @@ async def test_install_device_changed_during_download_check(
         await _install(hass, entity_id)
     assert exc_info.value.translation_key == translation_key
     assert ("Upgrade", "1") not in fake.commands
-    assert fake.commands[-1] == ("OtaUrl", CUSTOM_OTA_URL)
+    if change == "intermediate_image":
+        # The device is upgraded without Home Assistant
+        assert fake.commands[-1] == ("OtaUrl", "1")
+    else:
+        assert fake.commands[-1] == ("OtaUrl", CUSTOM_OTA_URL)
 
 
 async def test_install_restore_publish_fails(
