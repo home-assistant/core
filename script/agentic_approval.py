@@ -1,4 +1,4 @@
-"""Keep the agentic-approval label of a pull request in step with its agentic reviews.
+"""Keep the agentic-approval label of a pull request in sync with its agentic reviews.
 
 Usage: python3 -m script.agentic_approval <pr-number>
 
@@ -39,11 +39,11 @@ GH_AW_MARKER = "<!-- gh-aw-agentic-workflow:"
 # gh-aw marks output that its threat detection flagged or could not check, and
 # needs a human before any automation acts on it.
 THREAT_MARKER = "<!-- gh-aw-threat-"
-# Opens the comment the quality scale reviewer's prepare job posts.
+# Start of the comment the quality scale reviewer posts when it does not apply.
 NOT_APPLICABLE_MARKER = "<!-- quality-scale-reviewer-not-applicable -->"
 
 
-def gh_api_unless_missing(*args: str) -> str | None:
+def gh_api(*args: str) -> str | None:
     """Return the output of `gh api`, or None when GitHub answers 404."""
     result = subprocess.run(
         ["gh", "api", *args], capture_output=True, encoding="utf-8", check=False
@@ -55,16 +55,16 @@ def gh_api_unless_missing(*args: str) -> str | None:
     return result.stdout
 
 
-def by_bot(item: dict[str, Any]) -> bool:
+def posted_by_bot(item: dict[str, Any]) -> bool:
     """Return whether a workflow of this repository posted a review or comment."""
     return (item["user"] or {}).get("login") == BOT
 
 
-def posted_by(item: dict[str, Any], workflow_id: str) -> bool:
+def posted_by_agent(item: dict[str, Any], workflow_id: str) -> bool:
     """Return whether gh-aw posted a review or comment for an agentic workflow."""
     _, found, footer = (item["body"] or "").rpartition(GH_AW_MARKER)
     return (
-        by_bot(item)
+        posted_by_bot(item)
         and bool(found)
         and f"workflow_id: {workflow_id}," in footer.partition("-->")[0]
     )
@@ -78,7 +78,8 @@ def pr_reviewer_approves(
         (
             review
             for review in reviews
-            if posted_by(review, "pr-reviewer") and COMPLETE_MARKER in review["body"]
+            if posted_by_agent(review, "pr-reviewer")
+            and COMPLETE_MARKER in review["body"]
         ),
         key=lambda review: review["submitted_at"] or "",
     )
@@ -113,22 +114,25 @@ def quality_scale_approves(
     latest_pass = ""
     for comment in gh_list(f"repos/{repo}/issues/{pr['number']}/comments?per_page=100"):
         body = comment["body"] or ""
+        # The quality-scale-reviewer can post from the workflow prepare job or from the
+        # agent job, so we need to check both.
         if (
-            posted_by(comment, "quality-scale-reviewer")
+            posted_by_agent(comment, "quality-scale-reviewer")
             and passed in body
             and THREAT_MARKER not in body
         ) or (
-            by_bot(comment)
+            posted_by_bot(comment)
             and body.startswith(NOT_APPLICABLE_MARKER)
             and GH_AW_MARKER not in body
             and not_applicable in body
         ):
             latest_pass = max(latest_pass, comment["updated_at"])
-    # Its findings are a review: a later run on the same head can find issues.
+    # Issues come as a review, not a comment: a newer one on this head beats the pass.
     return bool(latest_pass) and all(
         (review["submitted_at"] or "") < latest_pass
         for review in reviews
-        if posted_by(review, "quality-scale-reviewer") and review["commit_id"] == head
+        if posted_by_agent(review, "quality-scale-reviewer")
+        and review["commit_id"] == head
     )
 
 
@@ -151,7 +155,7 @@ def main() -> None:
     number = parser.parse_args().pr_number
     repo = os.environ["GITHUB_REPOSITORY"]
 
-    if (response := gh_api_unless_missing(f"repos/{repo}/pulls/{number}")) is None:
+    if (response := gh_api(f"repos/{repo}/pulls/{number}")) is None:
         print(f"#{number} is not a pull request")
         return
     pr = json.loads(response)
@@ -165,7 +169,7 @@ def main() -> None:
         is_approved = False
     # Written whatever the labels read with the pull request, which can be stale.
     if is_approved:
-        gh_api_unless_missing(
+        gh_api(
             "-X",
             "POST",
             f"repos/{repo}/issues/{number}/labels",
@@ -174,9 +178,7 @@ def main() -> None:
         )
         print(f"#{number} is approved: it has the {LABEL} label")
     else:
-        gh_api_unless_missing(
-            "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{LABEL}"
-        )
+        gh_api("-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{LABEL}")
         print(f"#{number} is not approved: it has no {LABEL} label")
 
 
