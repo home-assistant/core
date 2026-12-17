@@ -2,7 +2,7 @@
 # PR-triggered runs have no fixed head branch, so the CTR-021 workflow_run branch filter cannot be satisfied.
 strict: false
 name: quality-scale-reviewer
-run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}"
+run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}${{ github.event.workflow_run.conclusion == 'skipped' && ' (trigger workflow skipped)' || '' }}"
 description: >
   Reviews pull requests that touch an integration against the Integration
   Quality Scale rules the integration declares as `done` or `exempt` in its

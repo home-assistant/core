@@ -1106,6 +1106,7 @@ async def test_thermostat_heatit_z_trm2fx(
         pytest.param("climate_heatit_z_trm3", id="z-trm3"),
         pytest.param("climate_heatit_z_trm3_no_value", id="z-trm3-no-value"),
         pytest.param("climate_heatit_z_trm2fx", id="z-trm2fx"),
+        pytest.param("climate_thermostat_namron_16a_touch", id="namron-16a-touch"),
         pytest.param("climate_radio_thermostat_ct100_plus", id="ct100-plus"),
         pytest.param(
             "climate_radio_thermostat_ct100_plus_different_endpoints",
@@ -1167,6 +1168,54 @@ async def test_thermostat_heatit_z_trm2fx_old_firmware(hass: HomeAssistant) -> N
     # the generic climate entity does not follow it and uses the first air
     # temperature sensor (endpoint 2).
     assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 0
+
+
+async def test_thermostat_namron_16a_touch(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_thermostat_namron_16a_touch: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test Namron 16A Touch current_temperature follows the control reference."""
+    node = climate_thermostat_namron_16a_touch
+    entity_id = "climate.namron_16a_touch_thermostat"
+
+    # Floor sensor → endpoint 2
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 24.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 24
+
+    for new_value, prev_value, current_temperature in (
+        (1, 2, 24.4),  # Room sensor → endpoint 1
+        (3, 1, 24.4),  # Room and floor sensor → endpoint 1
+        (2, 3, 24.0),  # Floor sensor → endpoint 2
+    ):
+        event = Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    "commandClassName": "Configuration",
+                    "commandClass": 112,
+                    "endpoint": 0,
+                    "property": 10,
+                    "propertyName": "Temperature Control Reference",
+                    "newValue": new_value,
+                    "prevValue": prev_value,
+                },
+            },
+        )
+        node.receive_event(event)
+        state = hass.states.get(entity_id)
+        assert state
+        assert (
+            state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+            == current_temperature
+        )
 
 
 async def test_thermostat_srt321_hrt4_zw(
