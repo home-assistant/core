@@ -537,8 +537,12 @@ async def test_installs_patch_in_window(
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
+    supervisor_info: AsyncMock,
 ) -> None:
     """Test a patch that waited long enough installs inside the window."""
+    supervisor_info.return_value = replace(
+        supervisor_info.return_value, version_latest="1.0.1", update_available=True
+    )
     await _setup_scheduled(
         hass,
         hass_storage,
@@ -547,6 +551,7 @@ async def test_installs_patch_in_window(
         first_seen={"2026.10.2": _local(19, 2)},
     )
 
+    supervisor_client.supervisor.update.assert_not_awaited()
     supervisor_client.homeassistant.update.assert_called_once_with(
         HomeAssistantUpdateOptions(version="2026.10.2", backup=False)
     )

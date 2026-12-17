@@ -491,7 +491,7 @@ class AutoUpdateManager:
                 return
 
             _LOGGER.info("Installing Home Assistant %s automatically", version)
-            await update_core(self._hass, version, False)
+            await update_core(self._hass, version, False, update_supervisor=False)
         except HomeAssistantError as err:
             _LOGGER.error(
                 "Automatic update to Home Assistant %s failed: %s", version, err
