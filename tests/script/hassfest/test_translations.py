@@ -862,10 +862,10 @@ def test_find_duplicate_strings(
 ) -> None:
     """Test literal copies of flow strings are flagged."""
     integration = get_integration("test_integration", config)
-    references: list[dict[str, str]] = []
-    translations.find_references(strings, "strings.json", references)
+    referenced: set[str] = set()
+    translations.find_referenced_keys(strings, referenced)
 
-    translations.find_duplicate_strings(integration, strings, references)
+    translations.find_duplicate_strings(integration, strings, referenced)
 
     assert [error.error for error in integration.errors] == expected_errors
 
@@ -880,10 +880,76 @@ def test_find_duplicate_strings_custom_integration(config: Config) -> None:
         }
     }
 
-    translations.find_duplicate_strings(integration, strings, [])
+    translations.find_duplicate_strings(integration, strings, set())
 
     assert integration.errors == []
     assert [warning.error for warning in integration.warnings] == [
         "config.error.invalid_mac duplicates config.abort.invalid_mac; use "
         "[%key:component::test_integration::config::abort::invalid_mac%]"
     ]
+
+
+@pytest.mark.parametrize(
+    ("other_reference", "expected_errors"),
+    [
+        pytest.param(
+            "common::test",
+            [
+                "config.step.reauth_confirm.description duplicates "
+                "config.step.user.description; use "
+                "[%key:component::test_integration::config::step::user::description%]"
+            ],
+            id="copy_not_referenced",
+        ),
+        pytest.param(
+            "component::test_integration::config::step::reauth_confirm::description",
+            [],
+            id="copy_referenced_by_other_integration",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_core_integration")
+def test_validate_duplicate_strings_other_integration(
+    config: Config,
+    tmp_path: Path,
+    other_reference: str,
+    expected_errors: list[str],
+) -> None:
+    """Test copies that another integration references are not flagged."""
+    components_path = tmp_path / "homeassistant/components"
+    integration_path = components_path / "test_integration"
+    other_path = components_path / "other_integration"
+    integration_path.mkdir(parents=True)
+    other_path.mkdir()
+    (tmp_path / "homeassistant/strings.json").write_text(
+        json.dumps({"common": {"test": "Test"}})
+    )
+    (integration_path / "strings.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "step": {
+                        "user": {"description": "Enter the details"},
+                        "reauth_confirm": {"description": "Enter the details"},
+                    }
+                }
+            }
+        )
+    )
+    (other_path / "strings.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "step": {"user": {"description": f"[%key:{other_reference}%]"}}
+                }
+            }
+        )
+    )
+    config = replace(config, root=tmp_path)
+    integration = replace(
+        get_integration("test_integration", config), path=integration_path
+    )
+
+    translations.validate({integration.domain: integration}, config)
+
+    assert [error.error for error in integration.errors] == expected_errors

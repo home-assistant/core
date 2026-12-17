@@ -115,6 +115,15 @@ def find_references(
             found.append({"source": f"{prefix}::{key}", "ref": match.group(1)})
 
 
+def find_referenced_keys(strings: dict[str, Any], found: set[str]) -> None:
+    """Find the keys that references point to."""
+    for value in strings.values():
+        if isinstance(value, dict):
+            find_referenced_keys(value, found)
+        elif isinstance(value, str) and (match := re.match(RE_REFERENCE, value)):
+            found.add(match.group(1))
+
+
 def _literal(value: Any) -> str | None:
     """Return a string value that is not a reference."""
     if isinstance(value, str) and value and not re.match(RE_REFERENCE, value):
@@ -125,13 +134,9 @@ def _literal(value: Any) -> str | None:
 def find_duplicate_strings(
     integration: Integration,
     strings: dict[str, Any],
-    references: list[dict[str, str]],
+    referenced: set[str],
 ) -> None:
     """Find config and options flow strings that should be references."""
-    referenced = {
-        ref["ref"].removeprefix(f"component::{integration.domain}::")
-        for ref in references
-    }
     copies: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
 
     for flow in ("config", "options"):
@@ -160,7 +165,8 @@ def find_duplicate_strings(
             paths, key=lambda path: (path[0] != "config", path[2] != "user", path)
         )
         for duplicate in duplicates:
-            if "::".join(duplicate) in referenced:
+            # Lokalise supports only one level of references
+            if f"component::{integration.domain}::{'::'.join(duplicate)}" in referenced:
                 continue
             integration.add_warning_or_error(
                 not integration.core,
@@ -820,6 +826,7 @@ def validate_translation_file(
     config: Config,
     integration: Integration,
     all_strings: dict[str, Any] | None,
+    referenced: set[str],
 ) -> None:
     """Validate translation files for integration."""
     if config.specific_integrations:
@@ -866,7 +873,11 @@ def validate_translation_file(
         else:
             if strings_file.name == "strings.json":
                 find_references(strings, name, references)
-                find_duplicate_strings(integration, strings, references)
+                find_duplicate_strings(
+                    integration,
+                    strings,
+                    referenced | {reference["ref"] for reference in references},
+                )
 
                 if (title := strings.get("title")) is not None:
                     integration.translated_name = True
@@ -911,10 +922,12 @@ def validate_translation_file(
 
 def validate(integrations: dict[str, Integration], config: Config) -> None:
     """Handle JSON files inside integrations."""
+    referenced: set[str] = set()
     if config.specific_integrations:
         all_strings = None
     else:
         all_strings = generate_upload_data(config.root)
+        find_referenced_keys(all_strings, referenced)
 
     for integration in integrations.values():
-        validate_translation_file(config, integration, all_strings)
+        validate_translation_file(config, integration, all_strings, referenced)
