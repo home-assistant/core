@@ -124,4 +124,4 @@ class LaMarzoccoBluetoothButtonEntity(
     @override
     def available(self) -> bool:
         """Return True if the machine supports the Bluetooth shot timer."""
-        return self.coordinator.shot_timer_supported
+        return super().available and self.coordinator.shot_timer_supported

@@ -819,6 +819,33 @@ async def test_bluetooth_buttons_unavailable_without_shot_timer(
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_bluetooth_buttons_unavailable_when_bluetooth_fails(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the connection buttons are unavailable while Bluetooth updates fail."""
+    mock_lamarzocco.websocket.connected = False
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+    entity_id = f"button.{mock_lamarzocco.serial_number}_connect_bluetooth"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+    mock_lamarzocco.get_dashboard_from_bluetooth.side_effect = (
+        BluetoothConnectionFailed("")
+    )
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
 async def test_shot_timer_connects_on_power_on_despite_backoff(
     hass: HomeAssistant,
     mock_lamarzocco: MagicMock,
