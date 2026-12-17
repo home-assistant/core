@@ -93,6 +93,7 @@ from .const import (
     ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_LOCAL_CONTROL_FAILED,
+    ISSUE_REMOTE_SERVICES_DISABLED,
     ISSUE_STREAMING_ALLOWANCE,
     ISSUE_TYPE_BLE_KEY_REJECTED,
     LABS_CHARGE_ON_SOLAR_FEATURE,
@@ -127,6 +128,7 @@ from .helpers import (
     energy_site_not_paired_issue_id,
     flatten,
     gateway_issue_id,
+    remote_services_disabled_issue_id,
 )
 from .models import (
     TeslemetryChargeOnSolarStore,
@@ -370,7 +372,19 @@ def _setup_energy_site_repairs(
     metadata_coordinator: TeslemetryMetadataCoordinator,
     energysites: list[TeslemetryEnergyData],
 ) -> None:
-    """Clear pairing repair issues once signed commands can reach their site."""
+    """Keep energy site repairs in step with the sites and their pairing."""
+    with ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern=f"{ISSUE_REMOTE_SERVICES_DISABLED}_",
+        config_entry_id=entry.entry_id,
+    ):
+        for energysite in energysites:
+            ir.async_keep_issue(
+                hass,
+                DOMAIN,
+                remote_services_disabled_issue_id(entry.entry_id, energysite.id),
+            )
 
     @callback
     def _handle_metadata_update() -> None:
