@@ -1,21 +1,22 @@
 """Tests for HomematicIP Cloud light."""
 
 import json
+from unittest.mock import patch
 
 from homematicip.base.enums import OpticalSignalBehaviour, RGBColorState
 from homematicip.device import BaseDevice, Dimmer
+from pytest_homeassistant.common import snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.homematicip_cloud.light import ATTR_COLOR_NAME
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_NAME,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     ColorMode,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -43,9 +44,11 @@ async def test_hmip_light(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.ONOFF
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.ONOFF
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.ONOFF]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     channel = hmip_device.functionalChannels[1]
     service_call_counter = len(channel.mock_calls)
@@ -59,9 +62,11 @@ async def test_hmip_light(
     await async_manipulate_test_data(hass, hmip_device, "on", False)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_COLOR_MODE] is None
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.ONOFF]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light", "turn_on", {"entity_id": entity_id}, blocking=True
@@ -91,9 +96,14 @@ async def test_hmip_notification_light(
     )
 
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_COLOR_MODE] is None
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.HS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.HS]
+    assert (
+        ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
     channel = hmip_device.functionalChannels[2]
     service_call_counter = len(channel.mock_calls)
 
@@ -146,10 +156,15 @@ async def test_hmip_notification_light(
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
     assert ha_state.attributes[ATTR_COLOR_NAME] == RGBColorState.PURPLE
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 255
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.HS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.TRANSITION
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.HS]
+    assert (
+        ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.TRANSITION
+    )
 
     await hass.services.async_call(
         "light", "turn_off", {"entity_id": entity_id, "transition": 100}, blocking=True
@@ -169,7 +184,7 @@ async def test_hmip_notification_light(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", None, 2)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
-    assert not ha_state.attributes.get(ATTR_BRIGHTNESS)
+    assert not ha_state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
 
 async def test_hmip_notification_light_2(
@@ -186,7 +201,7 @@ async def test_hmip_notification_light_2(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_EFFECT] == "BLINKING_MIDDLE"
+    assert ha_state.attributes[LightEntityStateAttribute.EFFECT] == "BLINKING_MIDDLE"
 
     functional_channel = hmip_device.functionalChannels[3]
     service_call_counter = len(functional_channel.mock_calls)
@@ -195,7 +210,11 @@ async def test_hmip_notification_light_2(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0], ATTR_BRIGHTNESS: 128},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [240.0, 100.0],
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -228,7 +247,10 @@ async def test_hmip_notification_light_2_without_brightness_and_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_EFFECT: OpticalSignalBehaviour.FLASH_MIDDLE},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.EFFECT: OpticalSignalBehaviour.FLASH_MIDDLE,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -283,9 +305,11 @@ async def test_hmip_dimmer(
     )
 
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_COLOR_MODE] is None
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     channel = hmip_device.functionalChannels[1]
     service_call_counter = len(channel.mock_calls)
 
@@ -307,10 +331,15 @@ async def test_hmip_dimmer(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", 1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 255
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.BRIGHTNESS
+    )
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light", "turn_off", {"entity_id": entity_id}, blocking=True
@@ -325,7 +354,7 @@ async def test_hmip_dimmer(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", None)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
-    assert not ha_state.attributes.get(ATTR_BRIGHTNESS)
+    assert not ha_state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
 
 async def test_hmip_light_measuring(
@@ -344,9 +373,11 @@ async def test_hmip_light_measuring(
     )
 
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_COLOR_MODE] is None
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.ONOFF]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     channel = hmip_device.functionalChannels[1]
     service_call_counter = len(channel.mock_calls)
 
@@ -360,9 +391,11 @@ async def test_hmip_light_measuring(
     await async_manipulate_test_data(hass, hmip_device, "currentPowerConsumption", 50)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.ONOFF
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.ONOFF
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.ONOFF]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light", "turn_off", {"entity_id": entity_id}, blocking=True
@@ -373,6 +406,33 @@ async def test_hmip_light_measuring(
     await async_manipulate_test_data(hass, hmip_device, "on", False)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
+
+
+async def test_hmip_universal_dimmer(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the dimmer light of the HmIP-UDI-PB2 universal dimming channel."""
+    with patch(
+        "homeassistant.components.homematicip_cloud.hap.PLATFORMS", [Platform.LIGHT]
+    ):
+        mock_hap = await default_mock_hap_factory.async_get_mock_hap(
+            test_devices=["Dimmer Decke"], test_groups=[]
+        )
+    await snapshot_platform(
+        hass, entity_registry, snapshot, mock_hap.config_entry.entry_id
+    )
+
+    entity_id = "light.dimmer_decke"
+    hmip_device = mock_hap.hmip_device_by_entity_id[entity_id]
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+    await async_manipulate_test_data(hass, hmip_device, "dimLevel", 0.5)
+    ha_state = hass.states.get(entity_id)
+    assert ha_state.state == STATE_ON
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 127
 
 
 async def test_hmip_wired_multi_dimmer(
@@ -391,9 +451,11 @@ async def test_hmip_wired_multi_dimmer(
     )
 
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_COLOR_MODE] is None
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     channel = hmip_device.functionalChannels[1]
     service_call_counter = len(channel.mock_calls)
 
@@ -415,10 +477,15 @@ async def test_hmip_wired_multi_dimmer(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", 1, channel=1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 255
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.BRIGHTNESS
+    )
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light", "turn_off", {"entity_id": entity_id}, blocking=True
@@ -433,7 +500,7 @@ async def test_hmip_wired_multi_dimmer(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", None, channel=1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
-    assert not ha_state.attributes.get(ATTR_BRIGHTNESS)
+    assert not ha_state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
 
 async def test_hmip_din_rail_dimmer_3_channel1(
@@ -452,8 +519,10 @@ async def test_hmip_din_rail_dimmer_3_channel1(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     channel = hmip_device.functionalChannels[1]
     service_call_counter = len(channel.mock_calls)
 
@@ -475,10 +544,15 @@ async def test_hmip_din_rail_dimmer_3_channel1(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", 1, channel=1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 255
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.BRIGHTNESS
+    )
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light", "turn_off", {"entity_id": entity_id}, blocking=True
@@ -493,7 +567,7 @@ async def test_hmip_din_rail_dimmer_3_channel1(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", None, channel=1)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
-    assert not ha_state.attributes.get(ATTR_BRIGHTNESS)
+    assert not ha_state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
 
 async def test_hmip_din_rail_dimmer_3_channel2(
@@ -512,8 +586,10 @@ async def test_hmip_din_rail_dimmer_3_channel2(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     channel = hmip_device.functionalChannels[2]
     service_call_counter = len(channel.mock_calls)
 
@@ -535,10 +611,15 @@ async def test_hmip_din_rail_dimmer_3_channel2(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", 1, channel=2)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 255
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.BRIGHTNESS
+    )
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light", "turn_off", {"entity_id": entity_id}, blocking=True
@@ -553,7 +634,7 @@ async def test_hmip_din_rail_dimmer_3_channel2(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", None, channel=2)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
-    assert not ha_state.attributes.get(ATTR_BRIGHTNESS)
+    assert not ha_state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
 
 async def test_hmip_din_rail_dimmer_3_channel3(
@@ -572,8 +653,10 @@ async def test_hmip_din_rail_dimmer_3_channel3(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
     channel = hmip_device.functionalChannels[3]
     service_call_counter = len(channel.mock_calls)
 
@@ -595,10 +678,15 @@ async def test_hmip_din_rail_dimmer_3_channel3(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", 1, channel=3)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 255
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.BRIGHTNESS
+    )
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     await hass.services.async_call(
         "light", "turn_off", {"entity_id": entity_id}, blocking=True
@@ -613,7 +701,7 @@ async def test_hmip_din_rail_dimmer_3_channel3(
     await async_manipulate_test_data(hass, hmip_device, "dimLevel", None, channel=3)
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_OFF
-    assert not ha_state.attributes.get(ATTR_BRIGHTNESS)
+    assert not ha_state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
 
 
 async def test_hmip_light_hs(
@@ -632,8 +720,10 @@ async def test_hmip_light_hs(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.HS]
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.HS]
 
     service_call_counter = len(hmip_device.functionalChannels[1].mock_calls)
 
@@ -641,7 +731,7 @@ async def test_hmip_light_hs(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0]},
+        {"entity_id": entity_id, LightServiceArgument.HS_COLOR: [240.0, 100.0]},
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 1
@@ -659,7 +749,11 @@ async def test_hmip_light_hs(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [220.0, 80.0], ATTR_BRIGHTNESS: 123},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [220.0, 80.0],
+            LightServiceArgument.BRIGHTNESS: 123,
+        },
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 2
@@ -677,7 +771,7 @@ async def test_hmip_light_hs(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 40},
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 40},
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 3
@@ -716,8 +810,13 @@ async def test_hmip_light_hs_monochrome(
 
     ha_state = hass.states.get(entity_id)
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.BRIGHTNESS
+    )
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.BRIGHTNESS]
 
     service_call_counter = len(hmip_device.functionalChannels[1].mock_calls)
 
@@ -725,7 +824,7 @@ async def test_hmip_light_hs_monochrome(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_BRIGHTNESS: 200},
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 200},
         blocking=True,
     )
     assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 1
@@ -733,6 +832,104 @@ async def test_hmip_light_hs_monochrome(
     assert hmip_device.functionalChannels[1].mock_calls[-1][2] == {
         "dim_level": 0.78,
     }
+
+
+async def test_hmip_light_color_temp(
+    hass: HomeAssistant, default_mock_hap_factory: HomeFactory
+) -> None:
+    """Test HomematicipColorLight with color temperature mode."""
+    entity_id = "light.led_strip_channel1"
+    entity_name = "LED Strip Channel1"
+    device_model = "HmIP-LSC"
+    mock_hap = await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["LED Strip"]
+    )
+
+    ha_state, hmip_device = get_and_check_entity_basics(
+        hass, mock_hap, entity_id, entity_name, device_model
+    )
+
+    assert ha_state.state == STATE_ON
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.COLOR_MODE]
+        == ColorMode.COLOR_TEMP
+    )
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [
+        ColorMode.COLOR_TEMP,
+        ColorMode.HS,
+    ]
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4250
+    assert (
+        ha_state.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN]
+        == 2000
+    )
+    assert (
+        ha_state.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN]
+        == 6500
+    )
+
+    service_call_counter = len(hmip_device.functionalChannels[1].mock_calls)
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
+        blocking=True,
+    )
+    assert len(hmip_device.functionalChannels[1].mock_calls) == service_call_counter + 1
+    assert (
+        hmip_device.functionalChannels[1].mock_calls[-1][0]
+        == "set_color_temperature_dim_level_async"
+    )
+    assert hmip_device.functionalChannels[1].mock_calls[-1][2] == {
+        "color_temperature": 3000,
+        "dim_level": 0.5,
+    }
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, LightServiceArgument.BRIGHTNESS: 255},
+        blocking=True,
+    )
+    assert hmip_device.functionalChannels[1].mock_calls[-1][0] == "set_dim_level_async"
+    assert hmip_device.functionalChannels[1].mock_calls[-1][2] == {"dim_level": 1.0}
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id, LightServiceArgument.HS_COLOR: [120, 80]},
+        blocking=True,
+    )
+    assert (
+        hmip_device.functionalChannels[1].mock_calls[-1][0]
+        == "set_hue_saturation_dim_level_async"
+    )
+    assert hmip_device.functionalChannels[1].mock_calls[-1][2] == {
+        "hue": 120,
+        "saturation_level": 0.8,
+        "dim_level": 0.25,
+    }
+
+    # a color set in the app switches the light to HS, color temperature stays
+    await async_manipulate_test_data(hass, hmip_device, "hue", 120, channel=1)
+    await async_manipulate_test_data(
+        hass, hmip_device, "saturationLevel", 0.8, channel=1
+    )
+    ha_state = hass.states.get(entity_id)
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [
+        ColorMode.COLOR_TEMP,
+        ColorMode.HS,
+    ]
 
 
 async def test_hmip_wired_push_button_led(
@@ -751,10 +948,15 @@ async def test_hmip_wired_push_button_led(
     )
 
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.HS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.EFFECT
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 127
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.HS]
+    assert (
+        ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.EFFECT
+    )
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 127
     assert ha_state.attributes[ATTR_COLOR_NAME] == "GREEN"
 
     functional_channel = next(
@@ -766,7 +968,11 @@ async def test_hmip_wired_push_button_led(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0], ATTR_BRIGHTNESS: 128},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [240.0, 100.0],
+            LightServiceArgument.BRIGHTNESS: 128,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -781,7 +987,7 @@ async def test_hmip_wired_push_button_led(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_EFFECT: "blinking"},
+        {"entity_id": entity_id, LightServiceArgument.EFFECT: "blinking"},
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "async_set_optical_signal"
@@ -856,9 +1062,14 @@ async def test_hmip_wired_push_button_led_2(
     )
 
     assert ha_state.state == STATE_OFF
-    assert ha_state.attributes[ATTR_COLOR_MODE] is None
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.HS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == LightEntityFeature.EFFECT
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] is None
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.HS]
+    assert (
+        ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LightEntityFeature.EFFECT
+    )
 
     functional_channel = next(
         ch for ch in hmip_device.functionalChannels if ch.index == 8
@@ -893,11 +1104,15 @@ async def test_hmip_combination_signalling_light(
 
     # Fixture has dimLevel=0.5, simpleRGBColorState=RED, on=true
     assert ha_state.state == STATE_ON
-    assert ha_state.attributes[ATTR_COLOR_MODE] == ColorMode.HS
-    assert ha_state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.HS]
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == 0
-    assert ha_state.attributes[ATTR_BRIGHTNESS] == 127  # 0.5 * 255
-    assert ha_state.attributes[ATTR_HS_COLOR] == (0.0, 100.0)  # RED
+    assert ha_state.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.HS
+    assert ha_state.attributes[
+        LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES
+    ] == [ColorMode.HS]
+    assert ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
+    assert ha_state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 127  # 0.5 * 255
+    assert (
+        ha_state.attributes[LightEntityStateAttribute.HS_COLOR] == (0.0, 100.0)  # RED
+    )
 
     functional_channel = hmip_device.functionalChannels[1]
     service_call_counter = len(functional_channel.mock_calls)
@@ -906,7 +1121,11 @@ async def test_hmip_combination_signalling_light(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": entity_id, ATTR_HS_COLOR: [240.0, 100.0], ATTR_BRIGHTNESS: 255},
+        {
+            "entity_id": entity_id,
+            LightServiceArgument.HS_COLOR: [240.0, 100.0],
+            LightServiceArgument.BRIGHTNESS: 255,
+        },
         blocking=True,
     )
     assert functional_channel.mock_calls[-1][0] == "set_rgb_dim_level_async"
@@ -955,11 +1174,13 @@ async def test_hmip_light_unique_ids(
         "light.bsl2_led_unten": "3014F711000000000000BSL2_2_notification_light",
         "light.flur_oben": "3014F7110000000000000108_1_light",
         "light.kombisignalmelder": "3014F7110000000000000MP3_1_combination_signalling_light",
+        "light.led_strip_channel1": "3014F7110000000000000LSC_1_color_light",
         "light.rgbw_controller_channel1": "3014F71100000000000RGBW2_1_color_light",
         "light.rgbw_controller_channel2": "3014F71100000000000RGBW2_2_color_light",
         "light.rgbw_controller_channel3": "3014F71100000000000RGBW2_3_color_light",
         "light.rgbw_controller_channel4": "3014F71100000000000RGBW2_4_color_light",
         "light.schlafzimmerlicht": "3014F711AAAA000000000005_1_dimmer",
+        "light.dimmer_decke": "3014F7110000000000000UDI_1_dimmer",
         "light.treppe_alarm_status": "3014F711BSL0000000000050_2_notification_light",
         "light.treppe_bottom": "3014F711BSL0000000000050_3_notification_light",
         "light.treppe_ch": "3014F711BSL0000000000050_1_light",

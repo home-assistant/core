@@ -1,6 +1,7 @@
 """Test the National Weather Service (NWS) config flow."""
 
-from unittest.mock import AsyncMock, MagicMock
+from http import HTTPStatus
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import aiohttp
 import pytest
@@ -14,12 +15,11 @@ from homeassistant.components.nws.const import (
 )
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.const import (
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     CONF_API_KEY,
     CONF_LATITUDE,
     CONF_LOCATION,
     CONF_LONGITUDE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -76,13 +76,33 @@ async def test_form_location(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(aiohttp.ClientError, "cannot_connect", id="connection error"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid_point",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
+        pytest.param(ValueError, "unknown", id="unknown error"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_location_cannot_connect(
-    hass: HomeAssistant, mock_simple_nws_config: MagicMock
+async def test_form_location_errors(
+    hass: HomeAssistant,
+    mock_simple_nws_config: MagicMock,
+    side_effect: Exception | type[Exception],
+    error: str,
 ) -> None:
-    """Test we handle cannot connect error in location path."""
+    """Test we handle errors in location path."""
     mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = aiohttp.ClientError
+    mock_instance.set_station.side_effect = side_effect
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -95,36 +115,7 @@ async def test_form_location_cannot_connect(
     )
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "cannot_connect"}
-
-    mock_instance.set_station.side_effect = None
-    result3 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_API_KEY: "test", CONF_LOCATION: {CONF_LATITUDE: 35, CONF_LONGITUDE: -90}},
-    )
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_location_unknown_error(
-    hass: HomeAssistant, mock_simple_nws_config: MagicMock
-) -> None:
-    """Test we handle unknown error in location path."""
-    mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = ValueError
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    await _select_menu_option(hass, result["flow_id"], "location")
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_API_KEY: "test", CONF_LOCATION: {CONF_LATITUDE: 35, CONF_LONGITUDE: -90}},
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "unknown"}
+    assert result2["errors"] == {"base": error}
 
     mock_instance.set_station.side_effect = None
     result3 = await hass.config_entries.flow.async_configure(
@@ -179,7 +170,7 @@ async def test_form_entity(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -229,7 +220,7 @@ async def test_form_entity_no_coordinates(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -249,7 +240,10 @@ async def test_form_entity_non_numeric_coordinates(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: "not_a_number", ATTR_LONGITUDE: "also_not"},
+        {
+            EntityStateAttribute.LATITUDE: "not_a_number",
+            EntityStateAttribute.LONGITUDE: "also_not",
+        },
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -268,7 +262,7 @@ async def test_form_entity_non_numeric_coordinates(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -299,7 +293,7 @@ async def test_form_entity_not_found(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -337,7 +331,7 @@ async def test_form_entity_disabled(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
     result3 = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -346,22 +340,41 @@ async def test_form_entity_disabled(
     assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(aiohttp.ClientError, "cannot_connect", id="connection error"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid_point",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
+        pytest.param(ValueError, "unknown", id="unknown error"),
+    ],
+)
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_entity_unknown_error(
+async def test_form_entity_errors(
     hass: HomeAssistant,
     mock_simple_nws_config: MagicMock,
     entity_registry: er.EntityRegistry,
+    side_effect: Exception | type[Exception],
+    error: str,
 ) -> None:
-    """Test we handle unknown error in entity path."""
+    """Test we handle errors in entity path."""
     mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = ValueError
+    mock_instance.set_station.side_effect = side_effect
 
     entry = entity_registry.async_get_or_create("person", "person", "test_user")
     entity_registry.async_get_or_create("person", "person", "other_user")
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -375,46 +388,7 @@ async def test_form_entity_unknown_error(
     )
 
     assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "unknown"}
-
-    mock_instance.set_station.side_effect = None
-    result3 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_API_KEY: "test", CONF_LOCATION_ENTITY: entry.entity_id},
-    )
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_form_entity_cannot_connect(
-    hass: HomeAssistant,
-    mock_simple_nws_config: MagicMock,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test we handle cannot connect error in entity path."""
-    mock_instance = mock_simple_nws_config.return_value
-    mock_instance.set_station.side_effect = aiohttp.ClientError
-
-    entry = entity_registry.async_get_or_create("person", "person", "test_user")
-    entity_registry.async_get_or_create("person", "person", "other_user")
-    hass.states.async_set(
-        entry.entity_id,
-        "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
-    )
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    await _select_menu_option(hass, result["flow_id"], "entity")
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {CONF_API_KEY: "test", CONF_LOCATION_ENTITY: entry.entity_id},
-    )
-
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["errors"] == {"base": "cannot_connect"}
+    assert result2["errors"] == {"base": error}
 
     mock_instance.set_station.side_effect = None
     result3 = await hass.config_entries.flow.async_configure(
@@ -436,7 +410,7 @@ async def test_form_entity_already_configured(
     hass.states.async_set(
         entry.entity_id,
         "home",
-        {ATTR_LATITUDE: 40.0, ATTR_LONGITUDE: -80.0},
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
     )
 
     result = await hass.config_entries.flow.async_init(
@@ -466,3 +440,230 @@ async def test_form_entity_already_configured(
 
     assert result2["type"] is FlowResultType.ABORT
     assert result2["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_simple_nws_config", "mock_setup_entry")
+async def test_reconfigure_location(hass: HomeAssistant) -> None:
+    """Test reconfiguring an entry for a specific location."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ABC",
+        data={
+            CONF_API_KEY: "test",
+            CONF_LOCATION: {CONF_LATITUDE: 35, CONF_LONGITUDE: -90},
+            CONF_STATION: "XYZ",
+        },
+        unique_id="35.0_-90.0",
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new_key"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {
+        CONF_API_KEY: "new_key",
+        CONF_LOCATION: {CONF_LATITUDE: 35, CONF_LONGITUDE: -90},
+        CONF_STATION: "ABC",
+    }
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(aiohttp.ClientError, "cannot_connect", id="cannot_connect"),
+        pytest.param(ValueError, "unknown", id="unknown"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid_point",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_location_errors(
+    hass: HomeAssistant,
+    mock_simple_nws_config: MagicMock,
+    side_effect: Exception | type[Exception],
+    error: str,
+) -> None:
+    """Test reconfiguring a location entry recovers from errors."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ABC",
+        data={
+            CONF_API_KEY: "test",
+            CONF_LOCATION: {CONF_LATITUDE: 35, CONF_LONGITUDE: -90},
+            CONF_STATION: "ABC",
+        },
+        unique_id="35.0_-90.0",
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+    mock_instance = mock_simple_nws_config.return_value
+    mock_instance.set_station.side_effect = side_effect
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new_key", CONF_STATION: "ABC"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": error}
+
+    mock_instance.set_station.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "new_key", CONF_STATION: "ABC"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_API_KEY] == "new_key"
+
+
+@pytest.mark.usefixtures("mock_simple_nws_config", "mock_setup_entry")
+async def test_reconfigure_entity(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test reconfiguring an entry that follows an entity."""
+    old_entry = entity_registry.async_get_or_create("person", "person", "old_user")
+    new_entry = entity_registry.async_get_or_create("person", "person", "new_user")
+    hass.states.async_set(
+        new_entry.entity_id,
+        "home",
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
+    )
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=old_entry.entity_id,
+        data={CONF_API_KEY: "test", CONF_LOCATION_ENTITY: old_entry.id},
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_API_KEY: "new_key", CONF_LOCATION_ENTITY: new_entry.entity_id},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {
+        CONF_API_KEY: "new_key",
+        CONF_LOCATION_ENTITY: new_entry.id,
+    }
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(aiohttp.ClientError, "cannot_connect", id="cannot_connect"),
+        pytest.param(ValueError, "unknown", id="unknown"),
+        pytest.param(
+            aiohttp.ClientResponseError(
+                request_info=Mock(), history=Mock(), status=HTTPStatus.NOT_FOUND
+            ),
+            "invalid_point",
+            id="invalid_point",
+        ),
+        pytest.param(
+            aiohttp.ConnectionTimeoutError, "timeout_connect", id="timeout error"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reconfigure_entity_errors(
+    hass: HomeAssistant,
+    mock_simple_nws_config: MagicMock,
+    entity_registry: er.EntityRegistry,
+    side_effect: type[Exception],
+    error: str,
+) -> None:
+    """Test reconfiguring an entity entry recovers from errors."""
+    entity_entry = entity_registry.async_get_or_create("person", "person", "user")
+    hass.states.async_set(
+        entity_entry.entity_id,
+        "home",
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
+    )
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=entity_entry.entity_id,
+        data={CONF_API_KEY: "test", CONF_LOCATION_ENTITY: entity_entry.id},
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+    mock_instance = mock_simple_nws_config.return_value
+    mock_instance.set_station.side_effect = side_effect
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_API_KEY: "new_key", CONF_LOCATION_ENTITY: entity_entry.entity_id},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": error}
+
+    mock_instance.set_station.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_API_KEY: "new_key", CONF_LOCATION_ENTITY: entity_entry.entity_id},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_API_KEY] == "new_key"
+
+
+@pytest.mark.usefixtures("mock_simple_nws_config", "mock_setup_entry")
+async def test_reconfigure_entity_already_configured(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test reconfiguring to an entity another entry follows aborts."""
+    own_entity = entity_registry.async_get_or_create("person", "person", "own")
+    other_entity = entity_registry.async_get_or_create("person", "person", "other")
+    hass.states.async_set(
+        other_entity.entity_id,
+        "home",
+        {EntityStateAttribute.LATITUDE: 40.0, EntityStateAttribute.LONGITUDE: -80.0},
+    )
+    MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test", CONF_LOCATION_ENTITY: other_entity.id},
+        version=2,
+    ).add_to_hass(hass)
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_API_KEY: "test", CONF_LOCATION_ENTITY: own_entity.id},
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_API_KEY: "test", CONF_LOCATION_ENTITY: other_entity.entity_id},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert config_entry.data[CONF_LOCATION_ENTITY] == own_entity.id

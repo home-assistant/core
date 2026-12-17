@@ -129,6 +129,28 @@ async def test_setup_network_rfxtrx(
             "12345678",
         ),
         (
+            "4",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "4",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": "123456789",
+            },
+            "12345678",
+        ),
+        (
+            "5",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "5",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": "123456789",
+            },
+            "12345678",
+        ),
+        (
             "5B",
             {
                 "port": "/dev/ttyUSB1234",
@@ -158,6 +180,17 @@ async def test_setup_network_rfxtrx(
                 "protocol": "dsmr_protocol",
                 "serial_id": "12345678",
                 "serial_id_gas": None,
+            },
+            "12345678",
+        ),
+        (
+            "5ESOLT",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "5ESOLT",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": "123456789",
             },
             "12345678",
         ),
@@ -193,6 +226,7 @@ async def test_setup_serial(
     expected_unique_id: str | None,
 ) -> None:
     """Test we can setup serial."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_send_validate_fixture
     port = com_port()
 
     result = await hass.config_entries.flow.async_init(
@@ -214,6 +248,7 @@ async def test_setup_serial(
     assert result["title"] == port.device
     assert result["data"] == entry_data
     assert result["result"].unique_id == expected_unique_id
+    assert connection_factory.call_args.args[1] == version
 
 
 @pytest.mark.parametrize(
@@ -620,44 +655,6 @@ async def test_setup_serial_wrong_telegram(
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_options_flow(hass: HomeAssistant) -> None:
-    """Test options flow."""
-
-    entry_data = {
-        "port": "/dev/ttyUSB0",
-        "dsmr_version": "2.2",
-    }
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data=entry_data,
-        unique_id="/dev/ttyUSB0",
-    )
-    entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "init"
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={
-            "time_between_update": 15,
-        },
-    )
-
-    with (
-        patch("homeassistant.components.dsmr.async_setup_entry", return_value=None),
-        patch("homeassistant.components.dsmr.async_unload_entry", return_value=None),
-    ):
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-        await hass.async_block_till_done()
-
-    assert entry.options == {"time_between_update": 15}
 
 
 @pytest.fixture

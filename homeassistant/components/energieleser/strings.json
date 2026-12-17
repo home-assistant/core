@@ -10,7 +10,7 @@
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
-      "unknown_device_type": "This isn't a supported energieleser product. Please check that the device is a stromleser, gasleser, wasserleser, or wärmeleser."
+      "unknown_device_type": "[%key:component::energieleser::config::abort::unknown_device_type%]"
     },
     "flow_title": "{device_type} · {host}",
     "step": {

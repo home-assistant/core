@@ -72,6 +72,7 @@
 # name: test_entity_and_device[no_unique_id][media_player.name-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'dynamic_range': 'sdr',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'name',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 186303>,
     }),
@@ -80,7 +81,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'off',
+    'state': 'idle',
   })
 # ---
 # name: test_entity_and_device[unique_id][devices]
@@ -156,6 +157,7 @@
 # name: test_entity_and_device[unique_id][media_player.name-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
+      'dynamic_range': 'sdr',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'name',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 186303>,
     }),
@@ -164,7 +166,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'off',
+    'state': 'idle',
   })
 # ---
 # name: test_idle_state
@@ -188,7 +190,6 @@
       'dynamic_range': 'dolbyvision',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'name',
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: False,
-      <MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME: 'media_album_name'>: '',
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: dict({
         'imdb': 'tt0000002',
         'tmdb': '1000002',
@@ -198,7 +199,7 @@
       <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 5400,
       <MediaPlayerEntityStateAttribute.MEDIA_EPISODE: 'media_episode'>: 7,
       <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 4205,
-      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, 10, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc),
       <MediaPlayerEntityStateAttribute.MEDIA_SEASON: 'media_season'>: 3,
       <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: 'Show title',
       <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Episode title',
@@ -219,18 +220,14 @@
       'dynamic_range': 'dolbyvision',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'name',
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: False,
-      <MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME: 'media_album_name'>: '',
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: dict({
         'imdb': 'tt0000001',
         'tmdb': '1000001',
       }),
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.MOVIE: 'movie'>,
       <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 5400,
-      <MediaPlayerEntityStateAttribute.MEDIA_EPISODE: 'media_episode'>: -1,
       <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 4205,
-      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, 10, tzinfo=datetime.timezone.utc),
-      <MediaPlayerEntityStateAttribute.MEDIA_SEASON: 'media_season'>: -1,
-      <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: '',
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc),
       <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Movie title',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 186303>,
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.8,
@@ -252,7 +249,7 @@
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: 123456789,
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.VIDEO: 'video'>,
       <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 4205,
-      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, 10, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc),
       <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Current programme',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 186303>,
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.8,
@@ -271,18 +268,14 @@
       'dynamic_range': 'dolbyvision',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'name',
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: 'is_volume_muted'>: False,
-      <MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME: 'media_album_name'>: '',
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: dict({
         'imdb': 'tt0000001',
         'tmdb': '1000001',
       }),
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.MOVIE: 'movie'>,
       <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 5400,
-      <MediaPlayerEntityStateAttribute.MEDIA_EPISODE: 'media_episode'>: -1,
       <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 4205,
-      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, 10, tzinfo=datetime.timezone.utc),
-      <MediaPlayerEntityStateAttribute.MEDIA_SEASON: 'media_season'>: -1,
-      <MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE: 'media_series_title'>: '',
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc),
       <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Movie title',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 186303>,
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.8,
@@ -307,7 +300,7 @@
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.MUSIC: 'music'>,
       <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 5400,
       <MediaPlayerEntityStateAttribute.MEDIA_POSITION: 'media_position'>: 4205,
-      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, 10, tzinfo=datetime.timezone.utc),
+      <MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT: 'media_position_updated_at'>: HAFakeDatetime(2026, 1, 1, 12, 0, tzinfo=datetime.timezone.utc),
       <MediaPlayerEntityStateAttribute.MEDIA_TITLE: 'media_title'>: 'Song title',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 186303>,
       <MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 'volume_level'>: 0.8,

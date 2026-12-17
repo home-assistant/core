@@ -7,7 +7,7 @@ from homematicip.connection.rest_connection import RestResult
 import pytest
 
 from homeassistant.components.lock import LockEntityFeature, LockState
-from homeassistant.const import ATTR_SUPPORTED_FEATURES
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -29,7 +29,10 @@ async def test_hmip_doorlockdrive(
         hass, mock_hap, entity_id, entity_name, device_model
     )
 
-    assert ha_state.attributes[ATTR_SUPPORTED_FEATURES] == LockEntityFeature.OPEN
+    assert (
+        ha_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        == LockEntityFeature.OPEN
+    )
 
     await hass.services.async_call(
         "lock",

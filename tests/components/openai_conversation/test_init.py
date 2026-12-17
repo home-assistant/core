@@ -1,5 +1,7 @@
 """Tests for the OpenAI integration."""
 
+import subprocess
+import sys
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -37,7 +39,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryDisabler
 from homeassistant.helpers.entity_registry import RegistryEntryDisabler
-from homeassistant.setup import async_setup_component
+
+IMPORT_TIMEOUT = 60
 
 
 @pytest.mark.parametrize(
@@ -72,7 +75,7 @@ async def test_init_error(
         new_callable=AsyncMock,
         side_effect=side_effect,
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         assert error in caplog.text
         assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
@@ -94,7 +97,7 @@ async def test_init_auth_error(
             message="",
         ),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
         assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
 
@@ -1479,7 +1482,7 @@ async def test_migration_from_v2_7(
     existing_subentries = dict(mock_config_entry.subentries)
 
     with patch("openai.resources.models.AsyncModels.list", new_callable=AsyncMock):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
         assert mock_config_entry.minor_version == 8
@@ -1540,9 +1543,56 @@ async def test_migration_from_v2_7_existing_evaluation(
     existing_subentries = dict(mock_config_entry.subentries)
 
     with patch("openai.resources.models.AsyncModels.list", new_callable=AsyncMock):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
     assert mock_config_entry.minor_version == 8
     assert mock_config_entry.subentries == existing_subentries
     assert hass.states.get("ai_task.my_decisions") is not None
+
+
+CHECK_CLIENT_RESOURCE_IMPORTS = """
+import importlib
+
+import homeassistant.components.openai_conversation
+import openai
+
+imports = []
+import_module = importlib.import_module
+
+
+def record_import(name, package=None):
+    imports.append(name)
+    return import_module(name, package)
+
+
+importlib.import_module = record_import
+client = openai.AsyncOpenAI(api_key="test")
+client.responses
+client.audio.speech
+client.audio.transcriptions
+print(imports)
+"""
+
+
+def test_client_resources_are_imported_with_the_integration() -> None:
+    """Accessing the client resources must not import anything in the event loop.
+
+    The OpenAI client imports its responses and audio resources on first use
+    through importlib.import_module, which Home Assistant reports as a blocking
+    call when it happens in the event loop. Having the submodules in
+    sys.modules is not enough: the call uses a relative name that the check
+    does not resolve.
+
+    A clean interpreter is the only way to see this: anything the test suite
+    imported first would hide it.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", CHECK_CLIENT_RESOURCE_IMPORTS],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=IMPORT_TIMEOUT,
+    )
+
+    assert result.stdout.strip() == "[]"

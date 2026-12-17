@@ -22,31 +22,20 @@ from homeassistant.components.govee_light_local.const import (
     SCAN_INTERVAL,
 )
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
     DEFAULT_CAPABILITIES,
-    DISABLED_NETWORK_ADAPTERS,
     EXPECTED_LISTENING_ADDRESSES,
     SCENE_CAPABILITIES,
     setup_light,
@@ -64,7 +53,7 @@ async def test_light_known_device(
     light = hass.states.get("light.H615A")
     assert light is not None
 
-    color_modes = light.attributes[ATTR_SUPPORTED_COLOR_MODES]
+    color_modes = light.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES]
     assert set(color_modes) == {ColorMode.COLOR_TEMP, ColorMode.RGB}
 
     # Remove
@@ -91,7 +80,9 @@ async def test_light_unknown_device(
     light = hass.states.get("light.XYZK")
     assert light is not None
 
-    assert light.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.ONOFF]
+    assert light.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        ColorMode.ONOFF
+    ]
 
 
 @pytest.mark.parametrize(
@@ -119,8 +110,14 @@ async def test_light_color_temperature_range(
 
     light = hass.states.get("light.H615A")
     assert light is not None
-    assert light.attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == expected_min
-    assert light.attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == expected_max
+    assert (
+        light.attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN]
+        == expected_min
+    )
+    assert (
+        light.attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN]
+        == expected_max
+    )
 
 
 async def test_light_remove(hass: HomeAssistant, mock_govee_api: AsyncMock) -> None:
@@ -243,7 +240,7 @@ async def test_light_on_off(hass: HomeAssistant, mock_govee_api: AsyncMock) -> N
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {"entity_id": light.entity_id},
         blocking=True,
     )
@@ -257,7 +254,7 @@ async def test_light_on_off(hass: HomeAssistant, mock_govee_api: AsyncMock) -> N
     # Turn off
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
+        LightService.TURN_OFF,
         {"entity_id": light.entity_id},
         blocking=True,
     )
@@ -273,20 +270,20 @@ async def test_light_on_off(hass: HomeAssistant, mock_govee_api: AsyncMock) -> N
     ("attribute", "value", "mock_call", "mock_call_args", "mock_call_kwargs"),
     [
         (
-            ATTR_RGB_COLOR,
+            LightServiceArgument.RGB_COLOR,
             [100, 255, 50],
             "set_color",
             [],
             {"temperature": None, "rgb": (100, 255, 50)},
         ),
         (
-            ATTR_COLOR_TEMP_KELVIN,
+            LightServiceArgument.COLOR_TEMP_KELVIN,
             4400,
             "set_color",
             [],
             {"temperature": 4400, "rgb": None},
         ),
-        (ATTR_EFFECT, "sunrise", "set_scene", ["sunrise"], {}),
+        (LightServiceArgument.EFFECT, "sunrise", "set_scene", ["sunrise"], {}),
     ],
 )
 async def test_turn_on_call_order(
@@ -309,8 +306,12 @@ async def test_turn_on_call_order(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_BRIGHTNESS_PCT: 50, attribute: value},
+        LightService.TURN_ON,
+        {
+            "entity_id": light.entity_id,
+            LightServiceArgument.BRIGHTNESS_PCT: 50,
+            attribute: value,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -336,8 +337,8 @@ async def test_light_brightness(hass: HomeAssistant, mock_govee_api: AsyncMock) 
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_BRIGHTNESS_PCT: 50},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.BRIGHTNESS_PCT: 50},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -346,12 +347,12 @@ async def test_light_brightness(hass: HomeAssistant, mock_govee_api: AsyncMock) 
     assert light is not None
     assert light.state == "on"
     mock_govee_api.set_brightness.assert_awaited_with(device, 50)
-    assert light.attributes[ATTR_BRIGHTNESS] == 127
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 127
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_BRIGHTNESS: 255},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -359,13 +360,13 @@ async def test_light_brightness(hass: HomeAssistant, mock_govee_api: AsyncMock) 
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.set_brightness.assert_awaited_with(device, 100)
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_BRIGHTNESS: 255},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -373,7 +374,7 @@ async def test_light_brightness(hass: HomeAssistant, mock_govee_api: AsyncMock) 
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.set_brightness.assert_awaited_with(device, 100)
 
 
@@ -389,8 +390,8 @@ async def test_light_color(hass: HomeAssistant, mock_govee_api: AsyncMock) -> No
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_RGB_COLOR: [100, 255, 50]},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.RGB_COLOR: [100, 255, 50]},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -398,8 +399,8 @@ async def test_light_color(hass: HomeAssistant, mock_govee_api: AsyncMock) -> No
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_RGB_COLOR] == (100, 255, 50)
-    assert light.attributes[ATTR_COLOR_MODE] == ColorMode.RGB
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == (100, 255, 50)
+    assert light.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
 
     mock_govee_api.set_color.assert_awaited_with(
         device, rgb=(100, 255, 50), temperature=None
@@ -407,8 +408,8 @@ async def test_light_color(hass: HomeAssistant, mock_govee_api: AsyncMock) -> No
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_COLOR_TEMP_KELVIN: 4400},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.COLOR_TEMP_KELVIN: 4400},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -416,8 +417,10 @@ async def test_light_color(hass: HomeAssistant, mock_govee_api: AsyncMock) -> No
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_COLOR_TEMP_KELVIN] == 4400
-    assert light.attributes[ATTR_COLOR_MODE] == ColorMode.COLOR_TEMP
+    assert light.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4400
+    assert (
+        light.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.COLOR_TEMP
+    )
 
     mock_govee_api.set_color.assert_awaited_with(device, rgb=None, temperature=4400)
 
@@ -434,8 +437,8 @@ async def test_scene_on(hass: HomeAssistant, mock_govee_api: AsyncMock) -> None:
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_EFFECT: "sunrise"},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.EFFECT: "sunrise"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -443,7 +446,7 @@ async def test_scene_on(hass: HomeAssistant, mock_govee_api: AsyncMock) -> None:
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] == "sunrise"
+    assert light.attributes[LightEntityStateAttribute.EFFECT] == "sunrise"
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
 
@@ -463,15 +466,15 @@ async def test_scene_restore_rgb(
     # Set initial color
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_RGB_COLOR: initial_color},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.RGB_COLOR: initial_color},
         blocking=True,
     )
     await hass.async_block_till_done()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_BRIGHTNESS: 255},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -479,15 +482,15 @@ async def test_scene_restore_rgb(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_RGB_COLOR] == initial_color
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == initial_color
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Activate scene
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_EFFECT: "sunrise"},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.EFFECT: "sunrise"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -495,14 +498,14 @@ async def test_scene_restore_rgb(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] == "sunrise"
+    assert light.attributes[LightEntityStateAttribute.EFFECT] == "sunrise"
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Deactivate scene
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_EFFECT: "none"},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.EFFECT: "none"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -510,9 +513,9 @@ async def test_scene_restore_rgb(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] is None
-    assert light.attributes[ATTR_RGB_COLOR] == initial_color
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.EFFECT] is None
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == initial_color
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
 
 
 async def test_scene_restore_temperature(
@@ -531,8 +534,11 @@ async def test_scene_restore_temperature(
     # Set initial color
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_COLOR_TEMP_KELVIN: initial_color},
+        LightService.TURN_ON,
+        {
+            "entity_id": light.entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: initial_color,
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -540,14 +546,16 @@ async def test_scene_restore_temperature(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_COLOR_TEMP_KELVIN] == initial_color
+    assert (
+        light.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == initial_color
+    )
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Activate scene
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_EFFECT: "sunrise"},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.EFFECT: "sunrise"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -555,14 +563,14 @@ async def test_scene_restore_temperature(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] == "sunrise"
+    assert light.attributes[LightEntityStateAttribute.EFFECT] == "sunrise"
     mock_govee_api.set_scene.assert_awaited_with(device, "sunrise")
 
     # Deactivate scene
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_EFFECT: "none"},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.EFFECT: "none"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -570,8 +578,10 @@ async def test_scene_restore_temperature(
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] is None
-    assert light.attributes[ATTR_COLOR_TEMP_KELVIN] == initial_color
+    assert light.attributes[LightEntityStateAttribute.EFFECT] is None
+    assert (
+        light.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == initial_color
+    )
 
 
 async def test_update_callback_registered_and_triggers_state_update(
@@ -624,15 +634,15 @@ async def test_scene_none(hass: HomeAssistant, mock_govee_api: AsyncMock) -> Non
     # Set initial color
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_RGB_COLOR: initial_color},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.RGB_COLOR: initial_color},
         blocking=True,
     )
     await hass.async_block_till_done()
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_BRIGHTNESS: 255},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.BRIGHTNESS: 255},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -640,22 +650,22 @@ async def test_scene_none(hass: HomeAssistant, mock_govee_api: AsyncMock) -> Non
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_RGB_COLOR] == initial_color
-    assert light.attributes[ATTR_BRIGHTNESS] == 255
+    assert light.attributes[LightEntityStateAttribute.RGB_COLOR] == initial_color
+    assert light.attributes[LightEntityStateAttribute.BRIGHTNESS] == 255
     mock_govee_api.turn_on_off.assert_awaited_with(device, True)
 
     # Activate scene
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {"entity_id": light.entity_id, ATTR_EFFECT: "none"},
+        LightService.TURN_ON,
+        {"entity_id": light.entity_id, LightServiceArgument.EFFECT: "none"},
         blocking=True,
     )
     await hass.async_block_till_done()
     light = hass.states.get("light.H615A")
     assert light is not None
     assert light.state == "on"
-    assert light.attributes[ATTR_EFFECT] is None
+    assert light.attributes[LightEntityStateAttribute.EFFECT] is None
     mock_govee_api.set_scene.assert_not_called()
 
 
@@ -938,7 +948,7 @@ async def test_unload_waits_for_in_flight_rebind(
         return []
 
     mock_govee_api.rebind_failed.side_effect = rebind_failed
-    mock_govee_api.cleanup.side_effect = lambda: (
+    mock_govee_api.cleanup.side_effect = lambda **_: (
         events.append("cleanup") or mock_govee_api.cleanup.return_value
     )
 
@@ -1002,22 +1012,3 @@ async def test_reload_when_all_endpoints_lost(
     assert mock_govee_api.start.await_count == 2
     assert entry.state is ConfigEntryState.LOADED
     assert entry.runtime_data.last_update_success
-
-
-async def test_light_setup_retry_without_listening_addresses(
-    hass: HomeAssistant, mock_govee_api: AsyncMock
-) -> None:
-    """Test setup is retried when no enabled adapter has an IPv4 address."""
-
-    entry = MockConfigEntry(domain=DOMAIN)
-    entry.add_to_hass(hass)
-
-    with patch(
-        "homeassistant.components.network.async_get_adapters",
-        return_value=DISABLED_NETWORK_ADAPTERS,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-
-    assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert entry.reason == "No enabled network adapter has an IPv4 address to listen on"
-    mock_govee_api.start.assert_not_awaited()

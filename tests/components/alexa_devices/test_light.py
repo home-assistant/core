@@ -14,20 +14,12 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightEntityStateAttribute,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -64,7 +56,7 @@ async def test_all_entities(
     ("service", "service_data", "expected_call"),
     [
         pytest.param(
-            SERVICE_TURN_OFF,
+            LightService.TURN_OFF,
             {},
             call(
                 TEST_DEVICE_GLOW,
@@ -76,8 +68,8 @@ async def test_all_entities(
             id="turn_off",
         ),
         pytest.param(
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 255},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 255},
             call(
                 TEST_DEVICE_GLOW,
                 "brightness",
@@ -88,8 +80,8 @@ async def test_all_entities(
             id="brightness",
         ),
         pytest.param(
-            SERVICE_TURN_ON,
-            {ATTR_BRIGHTNESS: 1},
+            LightService.TURN_ON,
+            {LightServiceArgument.BRIGHTNESS: 1},
             call(
                 TEST_DEVICE_GLOW,
                 "brightness",
@@ -100,8 +92,8 @@ async def test_all_entities(
             id="brightness_minimum",
         ),
         pytest.param(
-            SERVICE_TURN_ON,
-            {ATTR_HS_COLOR: (240, 80)},
+            LightService.TURN_ON,
+            {LightServiceArgument.HS_COLOR: (240, 80)},
             call(
                 TEST_DEVICE_GLOW,
                 "color",
@@ -114,8 +106,8 @@ async def test_all_entities(
             id="hs_color",
         ),
         pytest.param(
-            SERVICE_TURN_ON,
-            {ATTR_EFFECT: "Solid Color"},
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "Solid Color"},
             call(
                 TEST_DEVICE_GLOW,
                 "mode",
@@ -141,7 +133,7 @@ async def test_light_services(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
         blocking=True,
     )
 
@@ -161,8 +153,8 @@ async def test_turn_on_when_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -242,8 +234,8 @@ async def test_feature_operation_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 
@@ -264,6 +256,6 @@ async def test_partial_state(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_BRIGHTNESS] is None
-    assert state.attributes[ATTR_HS_COLOR] is None
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] is None
+    assert state.attributes[LightEntityStateAttribute.HS_COLOR] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None

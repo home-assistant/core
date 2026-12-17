@@ -16,6 +16,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
     """Mock a PrusaLink config entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id="01JTESTPRUSALINKENTRYID0000",
         data={"host": "http://example.com", "username": "dummy", "password": "dummypw"},
         version=1,
         minor_version=2,
@@ -46,6 +47,7 @@ def mock_info_api() -> Generator[dict[str, Any]]:
         "mmu": False,
         "serial": "serial-1337",
         "hostname": "PrusaXL",
+        "name": "My Prusa XL",
         "min_extrusion_temp": 170,
         "location": "Workshop",
         "sd_ready": True,
