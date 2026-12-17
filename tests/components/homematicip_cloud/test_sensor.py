@@ -1,5 +1,6 @@
 """Tests for HomematicIP Cloud sensor."""
 
+from typing import Any
 from unittest.mock import patch
 
 from homematicip.base.enums import UserRole, ValveState, WindowState
@@ -1535,6 +1536,31 @@ async def test_hmip_carbon_dioxide_sensor(
         channel_real_index=channel,
     )
     assert hass.states.get(entity_id).state == "812.0"
+
+
+async def test_hmip_wall_mounted_thermostat_with_carbon_climate_sensors(
+    hass: HomeAssistant,
+    default_mock_hap_factory: HomeFactory,
+    entity_registry: er.EntityRegistry,
+    wall_mounted_thermostat_with_carbon_device_data: dict[str, Any],
+) -> None:
+    """Test the climate sensors of the wall thermostat with carbon dioxide."""
+    await default_mock_hap_factory.async_get_mock_hap(
+        test_devices=["Wandthermostat mit CO2"],
+        extra_devices=[wall_mounted_thermostat_with_carbon_device_data],
+    )
+
+    for key, state in (
+        ("temperature", "22.6"),
+        ("humidity", "48"),
+        ("absolute_humidity", "9619.85188990607"),
+    ):
+        entity_id = f"sensor.wandthermostat_mit_co2_{key}"
+        assert hass.states.get(entity_id).state == state
+        assert (
+            entity_registry.async_get(entity_id).unique_id
+            == f"3014F711000000000000WGTC_1_{key}"
+        )
 
 
 async def test_hmip_client_role_sensor(

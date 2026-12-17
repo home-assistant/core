@@ -152,28 +152,6 @@ ADDON_SLUG = "core_zwave_js"
 
 NODE_STATUSES = ["asleep", "awake", "dead", "alive"]
 
-# Sensor entity description constants
-ENTITY_DESC_KEY_CURRENT = "current"
-ENTITY_DESC_KEY_VOLTAGE = "voltage"
-ENTITY_DESC_KEY_ENERGY_MEASUREMENT = "energy_measurement"
-ENTITY_DESC_KEY_ENERGY_TOTAL_INCREASING = "energy_total_increasing"
-ENTITY_DESC_KEY_POWER = "power"
-ENTITY_DESC_KEY_POWER_FACTOR = "power_factor"
-ENTITY_DESC_KEY_CO = "co"
-ENTITY_DESC_KEY_CO2 = "co2"
-ENTITY_DESC_KEY_HUMIDITY = "humidity"
-ENTITY_DESC_KEY_ILLUMINANCE = "illuminance"
-ENTITY_DESC_KEY_PRESSURE = "pressure"
-ENTITY_DESC_KEY_SIGNAL_STRENGTH = "signal_strength"
-ENTITY_DESC_KEY_TARGET_TEMPERATURE = "target_temperature"
-ENTITY_DESC_KEY_UV_INDEX = "uv_index"
-ENTITY_DESC_KEY_MEASUREMENT = "measurement"
-ENTITY_DESC_KEY_TOTAL_INCREASING = "total_increasing"
-
-ENTITY_DESC_KEY_ENERGY_PRODUCTION_TIME = "energy_production_time"
-ENTITY_DESC_KEY_ENERGY_PRODUCTION_TOTAL = "energy_production_total"
-ENTITY_DESC_KEY_ENERGY_PRODUCTION_TODAY = "energy_production_today"
-
 # This API key is only for use with Home Assistant. Reach out to Z-Wave JS to apply for
 # your own (https://github.com/zwave-js/firmware-updates/).
 API_KEY_FIRMWARE_UPDATE_SERVICE = (
