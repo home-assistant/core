@@ -13,7 +13,6 @@ from zwave_js_server.const import (
     CommandClass,
 )
 from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
-from zwave_js_server.const.command_class.thermostat import THERMOSTAT_FAN_MODE_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
 from zwave_js_server.model.value import (
@@ -44,6 +43,7 @@ from .discovery_data_template import (
 )
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
+from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
 from .humidifier import DISCOVERY_SCHEMAS as HUMIDIFIER_SCHEMAS
 from .lock import DISCOVERY_SCHEMAS as LOCK_SCHEMAS
 from .models import (
@@ -71,6 +71,7 @@ NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
+    Platform.FAN: FAN_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
     Platform.LOCK: LOCK_SCHEMAS,
     Platform.NUMBER: NUMBER_SCHEMAS,
@@ -667,17 +668,6 @@ DISCOVERY_SCHEMAS = [
         entity_category=EntityCategory.CONFIG,
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
-    # thermostat fan
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="thermostat_fan",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.THERMOSTAT_FAN_MODE},
-            property={THERMOSTAT_FAN_MODE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        entity_registry_enabled_default=False,
-    ),
     # cover
     # window coverings
     ZWaveDiscoverySchema(

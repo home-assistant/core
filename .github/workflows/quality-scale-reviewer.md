@@ -2,7 +2,7 @@
 # PR-triggered runs have no fixed head branch, so the CTR-021 workflow_run branch filter cannot be satisfied.
 strict: false
 name: quality-scale-reviewer
-run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}"
+run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}${{ github.event.workflow_run.conclusion == 'skipped' && ' (trigger workflow skipped)' || '' }}"
 description: >
   Reviews pull requests that touch an integration against the Integration
   Quality Scale rules the integration declares as `done` or `exempt` in its
@@ -14,7 +14,8 @@ description: >
   applies the repository's `ha-quality-scale-verify` skill to each selected
   rule and posts each violation as an inline review comment on the offending
   changed line, or a short comment when no rule is violated. Pull requests
-  above the size limit are not reviewed; a comment states that.
+  that touch no integration with a quality scale or are above the size limit
+  are not reviewed; a comment states that.
 intent: >
   Pull requests that break a quality scale rule their integration claims to
   satisfy receive an inline review comment naming the rule on the offending
@@ -91,7 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write # To comment on PRs that are too long to review
+      pull-requests: write # To comment on PRs that are too long to review or need no review
     outputs:
       skip: ${{ steps.prepare.outputs.skip }}
       pr_number: ${{ steps.prepare.outputs.pr_number }}
@@ -165,6 +166,29 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           if [ "$(jq -r '.skip' "${RESULTS}")" = "true" ]; then
             echo "::notice title=Quality scale review skipped::PR #${PR_NUMBER} $(jq -r '.skip_reason' "${RESULTS}")"
+          fi
+      # The agentic approval workflow reads the head commit in this comment. It is
+      # updated in place, so a pull request has one.
+      - name: Comment that the quality scale review does not apply
+        if: steps.prepare.outputs.skip == 'true' && steps.prepare.outputs.too_long == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
+          SKIP_REASON: ${{ steps.prepare.outputs.skip_reason }}
+        run: |
+          set -euo pipefail
+          BODY="<!-- quality-scale-reviewer-not-applicable -->
+          ## Quality scale review
+
+          ✅ Not applicable at ${HEAD_SHA}: this pull request ${SKIP_REASON}."
+          COMMENT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- quality-scale-reviewer-not-applicable -->"))) | .id' \
+            | tail -n 1)
+          if [ -n "${COMMENT_ID}" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -f body="${BODY}" > /dev/null
+          else
+            gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${BODY}"
           fi
       - name: Comment that the pull request is too long to review
         if: steps.prepare.outputs.too_long == 'true'

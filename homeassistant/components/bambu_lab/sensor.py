@@ -104,13 +104,10 @@ def _extruder_value(
     position: ExtruderPosition, value_fn: Callable[[Extruder], StateType]
 ) -> Callable[[PrinterState], StateType]:
     """Return a function that reads a value of the extruder at a position."""
-    return lambda state: next(
-        (
-            value_fn(extruder)
-            for extruder in state.extruders
-            if extruder.position is position
-        ),
-        None,
+    return lambda state: (
+        None
+        if (extruder := state.extruders.get(position)) is None
+        else value_fn(extruder)
     )
 
 
@@ -145,7 +142,11 @@ DUAL_NOZZLE_SENSORS = (
         device_class=SensorDeviceClass.ENUM,
         options=[position.value for position in ExtruderPosition],
         value_fn=lambda state: next(
-            (extruder.position for extruder in state.extruders if extruder.active),
+            (
+                position
+                for position, extruder in state.extruders.items()
+                if extruder.active
+            ),
             None,
         ),
     ),
@@ -205,7 +206,7 @@ async def async_setup_entry(
         *(BambuLabSensor(client, description) for description in descriptions),
         BambuLabPrintFinishSensor(client),
     ]
-    for ams in client.state.ams:
+    for ams in client.state.ams.values():
         features = client.ams_features(ams.id)
         entities += (
             BambuLabAmsSensor(client, printer_device_id, ams, description)
@@ -293,5 +294,4 @@ class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
     @property
     def native_value(self) -> StateType:
         """Return the value of the sensor."""
-        ams = self._ams
-        return None if ams is None else self.entity_description.value_fn(ams)
+        return self.entity_description.value_fn(self._ams)
