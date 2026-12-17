@@ -1,5 +1,8 @@
 """Test the Grandstream Home __init__ module."""
 
+import asyncio
+from itertools import chain, repeat
+import threading
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
@@ -12,8 +15,10 @@ from homeassistant.components.grandstream_home.const import (
     DOMAIN,
 )
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceRegistry
 from homeassistant.helpers.network import NoURLAvailableError
 
@@ -506,3 +511,95 @@ async def test_event_entities_are_set_up_before_the_push_url_is_registered(
         await hass.async_block_till_done()
 
     assert order == ["platforms", "push_url"]
+
+
+async def test_unload_waits_for_a_push_url_registration_that_is_still_running(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_gds_api: MagicMock,
+) -> None:
+    """Test a slow device cannot restore the push URLs the unload has cleared."""
+    urls: list[str] = []
+    in_flight = threading.Event()
+    finish = threading.Event()
+
+    def _register_ha_urls(*args: Any, **kwargs: Any) -> dict[str, str]:
+        urls.append(args[0])
+        if len(urls) == 1:
+            raise OSError("Connection refused")
+        if len(urls) == 2:
+            in_flight.set()
+            assert finish.wait(10)
+        return {"response": "success"}
+
+    async def _async_add_executor_job(*args: Any) -> Any:
+        # the harness runs executor jobs inline, a thread keeps one in flight
+        return await hass.loop.run_in_executor(None, *args)
+
+    mock_gds_api.register_ha_urls.side_effect = _register_ha_urls
+    mock_config_entry.add_to_hass(hass)
+
+    with patch.object(hass, "async_add_executor_job", _async_add_executor_job):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        # the next successful poll schedules a registration that is slow to answer
+        mock_config_entry.runtime_data.coordinator.async_set_updated_data("available")
+        assert in_flight.wait(10)
+        assert len(urls) == 2
+
+        unload = asyncio.create_task(
+            hass.config_entries.async_unload(mock_config_entry.entry_id)
+        )
+        for _ in range(100):
+            await asyncio.sleep(0)
+
+        assert "" not in urls
+
+        finish.set()
+        assert await unload
+        assert urls[-1] == ""
+        assert len(urls) == 3
+
+
+async def test_push_url_retry_stops_polling_the_device_once_it_settled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_gds_api: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the retry subscription is dropped once the device answered."""
+    # the retry must not be the only reason the coordinator keeps polling
+    entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        DOMAIN,
+        "ec:74:d7:97:53:c5_phone_status",
+        suggested_object_id="unused",
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
+    mock_gds_api.register_ha_urls.side_effect = chain(
+        [OSError("Connection refused")], repeat({"response": "success"})
+    )
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.grandstream_home.coordinator.fetch_gds_status",
+        return_value={"phone_status": "available", "version": "1.0.0"},
+    ) as mock_fetch:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        freezer.tick(COORDINATOR_UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert mock_gds_api.register_ha_urls.call_count == 2
+
+        polls = mock_fetch.call_count
+
+        freezer.tick(COORDINATOR_UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert mock_fetch.call_count == polls

@@ -1,6 +1,7 @@
 """The Grandstream Home integration."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 import logging
 
@@ -157,34 +158,56 @@ def _async_register_push_url_retry(
     coordinator: GrandstreamCoordinator,
     api: GDSPhoneAPI,
     push_url: str,
-) -> None:
-    """Retry the push URL registration when the device is reachable again."""
-    pending = True
+) -> Callable[[], Awaitable[None]]:
+    """Retry the push URL registration while the device is unreachable.
+
+    Return a callable that stops the retries and waits for a registration that is
+    already running, so that a slow device cannot answer after the URLs are cleared.
+    """
+    unsubscribe: Callable[[], None] | None = None
     task: asyncio.Task[None] | None = None
 
+    @callback
+    def _async_stop_scheduling() -> None:
+        """Stop scheduling retries, the coordinator must not poll for them only."""
+        nonlocal unsubscribe
+        if unsubscribe is not None:
+            unsubscribe()
+            unsubscribe = None
+
     async def _async_retry_push_urls() -> None:
-        nonlocal pending
         registration = await _async_set_device_push_urls(
             hass, api, push_url, entry.entry_id, log_failure=False
         )
         if registration is PushUrlRegistration.FAILED:
             return
-        pending = False
+        # the device either accepted the URLs or does not support them at all
+        _async_stop_scheduling()
         if registration is PushUrlRegistration.UNSUPPORTED:
             _LOGGER.debug("The device does not support event notifications")
         else:
             _LOGGER.debug("Registered the device push URLs on the device")
 
     @callback
-    def _handle_coordinator_update() -> None:
+    def _async_schedule_retry() -> None:
         nonlocal task
-        if not pending or (task is not None and not task.done()):
+        if task is not None and not task.done():
             return
         task = entry.async_create_background_task(
             hass, _async_retry_push_urls(), "grandstream_home_push_url_retry"
         )
 
-    entry.async_on_unload(coordinator.async_add_listener(_handle_coordinator_update))
+    async def _async_stop_retry() -> None:
+        nonlocal task
+        _async_stop_scheduling()
+        if task is not None:
+            await task
+            task = None
+
+    unsubscribe = coordinator.async_add_listener(_async_schedule_retry)
+    entry.async_on_unload(_async_stop_scheduling)
+
+    return _async_stop_retry
 
 
 async def _async_get_webhook_id(
@@ -266,7 +289,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) 
             hass, api, push_url, entry.entry_id
         )
         if registration is PushUrlRegistration.FAILED:
-            _async_register_push_url_retry(hass, entry, coordinator, api, push_url)
+            entry.runtime_data.push_url_retry = _async_register_push_url_retry(
+                hass, entry, coordinator, api, push_url
+            )
 
     _LOGGER.debug("Integration setup completed for %s", entry.title)
 
@@ -276,5 +301,11 @@ async def async_unload_entry(
 ) -> None:
     """Unload config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    await _async_set_device_push_urls(hass, entry.runtime_data.api, "", None)
+
+    runtime_data = entry.runtime_data
+    if runtime_data.push_url_retry is not None:
+        # a registration still running would answer after the clear and restore the URL
+        await runtime_data.push_url_retry()
+
+    await _async_set_device_push_urls(hass, runtime_data.api, "", None)
     async_unload_receiver(hass, entry.data[CONF_WEBHOOK_ID])
