@@ -737,14 +737,14 @@
     "orphaned_ignored_config_entry": {
       "fix_flow": {
         "abort": {
-          "issue_ignored": "Non-existent integration {domain} ignored."
+          "issue_ignored": "[%key:component::homeassistant::issues::integration_not_found::fix_flow::abort::issue_ignored%]"
         },
         "step": {
           "init": {
             "description": "There is an ignored orphaned config entry for the `{domain}` integration. This can happen when an integration is removed, but the config entry is still present in Home Assistant.\n\nTo resolve this, press **Remove** to clean up the orphaned entry.",
             "menu_options": {
               "confirm": "Remove",
-              "ignore": "Ignore"
+              "ignore": "[%key:component::homeassistant::issues::integration_not_found::fix_flow::step::init::menu_options::ignore%]"
             },
             "title": "[%key:component::homeassistant::issues::orphaned_ignored_config_entry::title%]"
           }

@@ -9,7 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
 
 from homeassistant import config as hass_config
-from homeassistant.components.group import DOMAIN
+from homeassistant.components.group import DOMAIN, GroupService
 from homeassistant.components.group.sensor import (
     ATTR_FIRST_AVAILABLE_ENTITY_ID,
     ATTR_LAST_ENTITY_ID,
@@ -26,7 +26,6 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     PERCENTAGE,
-    SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -359,7 +358,7 @@ async def test_reload(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )

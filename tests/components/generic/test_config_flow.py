@@ -896,6 +896,7 @@ async def test_options_only_stream(
     mock_entry = MockConfigEntry(
         title="Test Camera",
         domain=DOMAIN,
+        version=2,
         data={},
         options=TESTDATA_ONLYSTREAM,
     )
@@ -931,6 +932,7 @@ async def test_options_still_and_stream_not_provided(hass: HomeAssistant) -> Non
     mock_entry = MockConfigEntry(
         title="Test Camera",
         domain=DOMAIN,
+        version=2,
         data={},
         options=data,
     )
