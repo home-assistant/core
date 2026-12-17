@@ -139,7 +139,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "agent_dvr",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
