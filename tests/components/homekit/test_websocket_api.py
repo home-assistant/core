@@ -7227,6 +7227,32 @@ async def test_take_over_keeps_a_merged_bridge_it_could_not_remove(
     assert hass.config_entries.async_get_entry(extra) is None
 
 
+async def test_take_over_renames_a_merged_bridge_it_could_not_remove(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a bridge merged away that stays gives its name to the main bridge.
+
+    Otherwise both would be named after Home Assistant.
+    """
+    _set_states(hass)
+    main = _legacy_bridge("Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    main.add_to_hass(hass)
+    named = _legacy_bridge("Home Assistant", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    named.add_to_hass(hass)
+    await async_setup_homekit(hass)
+
+    with patch.object(
+        AppleHomeManager, "async_remove_entry", side_effect=OSError("Disk full")
+    ):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert "Could not remove merged HomeKit bridge" in caplog.text
+    assert main.data[CONF_NAME] == "Home Assistant"
+    assert named.data[CONF_NAME] == "Living room"
+
+
 async def test_bridge_added_when_sharing_with_it_fails(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,

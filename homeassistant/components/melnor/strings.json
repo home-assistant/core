@@ -49,5 +49,10 @@
         "name": "Schedule start time"
       }
     }
+  },
+  "exceptions": {
+    "device_not_found": {
+      "message": "Couldn't find a nearby device for address: {address}: {reason}"
+    }
   }
 }

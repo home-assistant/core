@@ -21,7 +21,8 @@ from pyicloud.exceptions import (
     PyiCloudServiceNotActivatedException,
     PyiCloudServiceUnavailable,
 )
-from pyicloud.services.findmyiphone import AppleDevice
+from pyicloud.services.find_my import AppleDevice
+from requests import HTTPError
 
 from homeassistant.components.zone import async_active_zone
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
@@ -86,7 +87,11 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from .coordinator import IcloudCalendarCoordinator, IcloudRemindersCoordinator
+    from .coordinator import (
+        IcloudCalendarCoordinator,
+        IcloudRemindersCoordinator,
+        IcloudStorageCoordinator,
+    )
     from .media_source import PhotoCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -111,6 +116,31 @@ _AUTH_REQUIRED_STATUSES = frozenset(
 def is_auth_error(err: PyiCloudAPIResponseException) -> bool:
     """Return True if the account has to authenticate again to recover."""
     return isinstance(err.code, int) and err.code in _AUTH_REQUIRED_STATUSES
+
+
+def is_server_error(err: BaseException) -> bool:
+    """Return True if Apple failed to serve the request rather than refusing it.
+
+    PyiCloud 2026.11.2 and earlier turn a 5xx during SRP sign-in into a failed
+    login; newer releases let it through as an API response or HTTP error. Both
+    shapes have to be recognised so an outage is retried rather than reported
+    as a rejected password.
+    """
+    if isinstance(err, PyiCloudServiceUnavailable):
+        return True
+    if isinstance(err, PyiCloudAPIResponseException):
+        code = err.code
+        if isinstance(code, int) and code >= 500:
+            return True
+        if isinstance(code, str) and code.isdigit() and int(code) >= 500:
+            return True
+        response = getattr(err, "response", None)
+        return getattr(response, "status_code", 0) >= 500
+    return (
+        isinstance(err, HTTPError)
+        and err.response is not None
+        and err.response.status_code >= 500
+    )
 
 
 def _is_usable_location(location: dict[str, Any] | None) -> bool:
@@ -156,17 +186,6 @@ def is_2fa_status(err: PyiCloudAPIResponseException) -> bool:
     return err.code == AppleAuthError.TWO_FACTOR_REQUIRED
 
 
-def code_can_be_delivered(api: PyiCloudService | None) -> bool:
-    """Return whether iCloud has a route to send a verification code.
-
-    The options fetch that sets a route up can be refused on its own, which
-    leaves a challenge nothing can act on: no code is sent, and the reauth
-    flow would strand the user on a form they cannot complete. pyicloud
-    reports "unknown" for exactly that state.
-    """
-    return api is not None and api.two_factor_delivery_method != "unknown"
-
-
 type IcloudConfigEntry = ConfigEntry[IcloudAccount]
 
 
@@ -195,7 +214,7 @@ def _parse_timestamp(value: Any) -> datetime | None:
     return None
 
 
-def _cannot_connect(err: PyiCloudConnectionException) -> ConfigEntryNotReady:
+def _cannot_connect(err: Exception) -> ConfigEntryNotReady:
     """Return the error that has Home Assistant retry an unreachable iCloud."""
     return ConfigEntryNotReady(
         translation_domain=DOMAIN,
@@ -238,6 +257,10 @@ class IcloudAccount:
         self._retried_fetch = False
         # Setup and reload can overlap, but only one may replace the session.
         self._setup_recovery_lock = threading.Lock()
+        # Guards the one silent login that may replace a rejected session.
+        # Normal polls do not take it, so a slow service read never blocks
+        # another poll; only the recovery decision is serialized.
+        self._recovery_lock = threading.Lock()
         self._config_entry = config_entry
 
         self._unsub_fetch: CALLBACK_TYPE | None = None
@@ -246,6 +269,8 @@ class IcloudAccount:
         # Built in async_setup_entry, before the platforms are forwarded.
         self.calendar_coordinator: IcloudCalendarCoordinator | None = None
         self.reminders_coordinator: IcloudRemindersCoordinator | None = None
+
+        self.storage_coordinator: IcloudStorageCoordinator | None = None
 
         self.photo_cache: PhotoCache | None = None
 
@@ -276,19 +301,23 @@ class IcloudAccount:
             self._fetch_interval = self._max_interval
             self._schedule_next_fetch()
 
+    def _create_service(self, *, authenticate: bool = True) -> PyiCloudService:
+        """Build a service reusing the stored session, unless told not to."""
+        return PyiCloudService(
+            self._username,
+            self._password,
+            self._icloud_dir.path,
+            with_family=self._with_family,
+            authenticate=authenticate,
+            refresh_interval=None,
+        )
+
     def _setup(self) -> None:
         """Log in and read the account's devices."""
         try:
-            self.api = PyiCloudService(
-                self._username,
-                self._password,
-                self._icloud_dir.path,
-                with_family=self._with_family,
-                authenticate=True,
-                refresh_interval=None,
-            )
+            self.api = self._create_service()
 
-        except PyiCloudConnectionException as err:
+        except (PyiCloudConnectionException, HTTPError) as err:
             # iCloud is unreachable; this says nothing about the credentials, so
             # let the config entry retry instead of asking the user to log in.
             raise _cannot_connect(err) from err
@@ -322,6 +351,8 @@ class IcloudAccount:
             if not is_auth_error(err):
                 # Anything else is iCloud failing rather than refusing, so let
                 # Home Assistant retry the setup with its own backoff.
+                if is_server_error(err):
+                    raise _cannot_connect(err) from err
                 raise ConfigEntryNotReady from err
             if not self._recover_setup_rejection(err, None):
                 # self.api was never assigned, so there is no session to send a
@@ -332,27 +363,10 @@ class IcloudAccount:
             return
 
         if self.api.requires_2fa:
-            if not code_can_be_delivered(self.api):
-                # Nothing for the user to act on, so retry rather than ask for
-                # a code that cannot be sent.
-                raise ConfigEntryNotReady(
-                    "iCloud asked for a verification code but has no way to send one"
-                )
             self._handle_auth_required(two_factor=True, keep_session=True)
             return
 
         self._read_account(self.api)
-
-    def _create_setup_recovery_service(self) -> PyiCloudService:
-        """Build a service that reuses the stored session for setup recovery."""
-        return PyiCloudService(
-            self._username,
-            self._password,
-            self._icloud_dir.path,
-            with_family=self._with_family,
-            authenticate=False,
-            refresh_interval=None,
-        )
 
     def _recover_setup_rejection(
         self, err: Exception, rejected: PyiCloudService | None
@@ -375,7 +389,7 @@ class IcloudAccount:
                 return False
 
             try:
-                replacement = self._create_setup_recovery_service()
+                replacement = self._create_service(authenticate=False)
             except PyiCloudConnectionException:
                 # An outage says nothing about the credentials, so let the
                 # caller decide whether setup should be retried.
@@ -426,10 +440,6 @@ class IcloudAccount:
             # the devices rather than while logging in, and does not set
             # requires_2fa for it, so ask for a code explicitly. The session is
             # kept so the reauth flow can send the code through it.
-            if not code_can_be_delivered(service):
-                # Nothing for the user to act on, so retry rather than ask for
-                # a code that cannot be sent.
-                raise ConfigEntryNotReady from err
             self._handle_auth_required(
                 two_factor=True, keep_session=True, start_reauth=False
             )
@@ -448,7 +458,7 @@ class IcloudAccount:
                 two_factor=challenged, keep_session=challenged, start_reauth=False
             )
             raise ConfigEntryAuthFailed from err
-        except PyiCloudConnectionException as err:
+        except (PyiCloudConnectionException, HTTPError) as err:
             raise _cannot_connect(err) from err
         except (
             PyiCloudServiceNotActivatedException,
@@ -464,15 +474,13 @@ class IcloudAccount:
             if not is_auth_error(err):
                 # Anything else is iCloud failing rather than refusing, so let
                 # Home Assistant retry the setup with its own backoff.
+                if is_server_error(err):
+                    raise _cannot_connect(err) from err
                 raise ConfigEntryNotReady from err
             # A challenge keeps its session for the code to go through. The
             # rejections do not: the session has just failed to refresh, so a
             # reauth flow sending a code through it would fail as well.
             challenge = is_2fa_status(err)
-            if challenge and not code_can_be_delivered(service):
-                # Nothing for the user to act on, so retry rather than ask for
-                # a code that cannot be sent.
-                raise ConfigEntryNotReady from err
             if recover and self._recover_setup_rejection(err, service):
                 return
             self._handle_auth_required(
@@ -565,6 +573,7 @@ class IcloudAccount:
         _LOGGER.debug("Updating devices")
 
         if self.api.requires_2fa:
+            self.requires_verification_code = True
             self._require_reauth()
             # Keep the timer running so polling resumes by itself once the
             # user has entered their verification code.
@@ -642,7 +651,11 @@ class IcloudAccount:
                 # to keep it current: skipping the update would leave the
                 # battery and location it has stopped reporting on show.
                 _LOGGER.debug("Updating iCloud device: %s", device_name)
-                if self._devices[device_id].update(status):
+                wrapper = self._devices[device_id]
+                # A recovered session replaces the Apple device objects; keep
+                # the entities bound to the ones the current session owns.
+                wrapper.attach(device)
+                if wrapper.update(status):
                     new_device = True
                 continue
 
@@ -746,45 +759,18 @@ class IcloudAccount:
     def _ask_to_authenticate(self, err: Exception) -> None:
         """Ask the user to log in again after iCloud rejected the session.
 
-        The session is only kept when the reauth flow can actually use it.
-        That is what api.requires_2fa says: the flow reads exactly that
-        property to decide whether to open code entry. A challenge raised by a
-        request pyicloud does not route through authenticate() never sets it,
-        so keeping that session would send the flow past code entry with a
-        code still outstanding; dropping it asks for the password instead, and
-        the login that follows re-issues the challenge with requires_2fa set.
-
-        An authentication status on an API response is never that case either:
-        it says the session itself has to be established again, and one that
-        has just been rejected cannot carry a code.
+        A verification challenge keeps its session and its forced flag even
+        when pyicloud cannot identify a delivery route: the user may already
+        have a code displayed on a trusted device, and the flow validates it
+        through pyicloud's existing-code route. Only a genuine rejection
+        drops the session and asks for the password.
         """
-        if (
-            not isinstance(err, PyiCloudAPIResponseException)
-            and self.api is not None
-            and self.api.requires_2fa
-        ):
-            # Keep the session: the reauth flow reuses it to validate the code,
-            # and async_step_reauth sends a None api back to the password form
-            # instead of straight to code entry.
-            _LOGGER.warning(
-                (
-                    "2FA authentication required for '%s'; Go to the Integrations "
-                    "menu and click on Configure on the discovered Apple iCloud "
-                    "card to enter your verification code"
-                ),
-                self._config_entry.data[CONF_USERNAME],
-            )
-        else:
-            self.api = None
-            _LOGGER.error(
-                (
-                    "Your iCloud account for '%s' is no longer working; Go to the "
-                    "Integrations menu and click on Configure on the discovered "
-                    "Apple iCloud card to login again"
-                ),
-                self._config_entry.data[CONF_USERNAME],
-            )
-        self._require_reauth()
+        challenge = _is_setup_mfa_challenge(err) or (
+            self.api is not None and self.api.requires_2fa
+        )
+        self._handle_auth_required(
+            two_factor=challenge, keep_session=challenge, start_reauth=True
+        )
 
     def _require_reauth(self):
         """Require the user to log in again."""
@@ -895,6 +881,85 @@ class IcloudAccount:
             ),
         ).result()
 
+    def _poll_devices(self) -> None:
+        """Update the devices once, recovering a rejected session if needed."""
+        service = self.api
+        if service is None:
+            # A poll ahead of this one was refused and handed the account to
+            # the user; it has already scheduled its own next fetch.
+            return
+        try:
+            service.authenticate()
+            self.update_devices()
+        except Exception as err:
+            if self.api is not service:
+                # A poll running alongside this one already replaced the
+                # session; acting on this stale failure would discard it.
+                return
+            if not _is_auth_failure(err):
+                raise
+            if self._reauth_pending():
+                if self.requires_verification_code and _is_setup_mfa_challenge(err):
+                    # The user is entering a code for the session held by the
+                    # flow. Keep it and let polling resume after they finish.
+                    self._fetch_interval = self._max_interval
+                    return
+                raise
+            _LOGGER.debug("iCloud rejected the session, logging in again: %r", err)
+            self._recover_rejected_session(service)
+
+    def _recover_rejected_session(self, rejected: PyiCloudService) -> None:
+        """Try one login with the stored session before asking the user.
+
+        iCloud turns down the forced login of an existing service while the
+        stored session is usually still good. Building a new service reuses it,
+        so one silent attempt is worth making before a repair is raised.
+        """
+        with self._recovery_lock:
+            if self.api is not rejected:
+                # Another poll already recovered this rejection for both of us.
+                return
+
+            try:
+                replacement = self._create_service(authenticate=False)
+            except PyiCloudConnectionException:
+                # An outage says nothing about the credentials. Keep the old
+                # session and let the next poll try again.
+                raise
+            except PyiCloudException as login_err:
+                # Nothing left to send a code through: let reauthentication
+                # start from the password so a fresh challenge can be issued.
+                self.api = None
+                self._handle_auth_required(
+                    two_factor=_is_setup_mfa_challenge(login_err), keep_session=False
+                )
+                return
+
+            try:
+                replacement.authenticate()
+            except Exception as login_err:
+                if _is_setup_mfa_challenge(login_err):
+                    # The new service is the one carrying the challenge; keep
+                    # it so the reauth flow can validate the code on it.
+                    self.api = replacement
+                    self._handle_auth_required(two_factor=True, keep_session=True)
+                    return
+                if _is_auth_failure(login_err):
+                    self.api = None
+                    self._handle_auth_required(two_factor=False, keep_session=False)
+                    return
+                # An unreachable iCloud leaves the old session intact.
+                raise
+
+            self.api = replacement
+            try:
+                self.update_devices()
+            except Exception as update_err:
+                if _is_setup_mfa_challenge(update_err) or replacement.requires_2fa:
+                    self._handle_auth_required(two_factor=True, keep_session=True)
+                    return
+                raise
+
     def keep_alive(self, now=None) -> None:
         """Keep the API alive.
 
@@ -925,36 +990,42 @@ class IcloudAccount:
             self._schedule_next_fetch()
             return
 
+        if not self.api.session.cookies.get("X-APPLE-WEBAUTH-TOKEN"):
+            # The cached Apple ID token can outlive the iCloud web session.
+            # authenticate() still reuses it, but every webservice request is
+            # then rejected with 421 (missing X-APPLE-WEBAUTH-TOKEN).
+            self._handle_auth_required(two_factor=False, keep_session=False)
+            self._fetch_interval = self._max_interval
+            self._schedule_next_fetch()
+            return
+
         try:
-            try:
-                self.api.authenticate()
-                self.update_devices()
-            except PyiCloudAPIResponseException as err:
-                if not is_auth_error(err):
-                    # Not an authentication failure. Hand it to the transient
-                    # handling below so it keeps being retried, rather than
-                    # parking the account for credentials that are not at fault.
-                    raise
+            self._poll_devices()
+        except PyiCloudAPIResponseException as err:
+            if is_auth_error(err):
                 self._ask_to_authenticate(err)
                 self._fetch_interval = self._max_interval
-                self._schedule_next_fetch()
-            except (
-                PyiCloud2FARequiredException,
-                PyiCloudFailedLoginException,
-                PyiCloudAuthRequiredException,
-                PyiCloudAcceptTermsException,
-            ) as err:
-                # None of these comes back on its own, so ask the user instead
-                # of retrying every couple of minutes forever.
-                self._ask_to_authenticate(err)
-                self._fetch_interval = self._max_interval
-                self._schedule_next_fetch()
+            else:
+                # Not an authentication failure: credentials are not at fault,
+                # so keep retrying rather than parking the account for them.
+                _LOGGER.exception("Error updating iCloud devices, will retry")
+                self._fetch_interval = 2
+        except (
+            PyiCloud2FARequiredException,
+            PyiCloudFailedLoginException,
+            PyiCloudAuthRequiredException,
+            PyiCloudAcceptTermsException,
+        ) as err:
+            # None of these comes back on its own, so ask the user instead of
+            # retrying every couple of minutes forever.
+            self._ask_to_authenticate(err)
+            self._fetch_interval = self._max_interval
         except Exception:
             # update_devices() reschedules itself on the errors it handles;
             # this covers the rest, such as a device missing fields.
             _LOGGER.exception("Error updating iCloud devices, will retry")
             self._fetch_interval = 2
-            self._schedule_next_fetch()
+        self._schedule_next_fetch()
 
     def get_devices_with_name(self, name: str) -> list[Any]:
         """Get devices by name."""
@@ -1022,6 +1093,7 @@ class IcloudDevice:
         self._status = status
 
         self._name = self._status[DEVICE_NAME]
+
         self._device_id = self._status[DEVICE_ID]
         self._device_class = self._status[DEVICE_CLASS]
         self._device_model = self._status[DEVICE_DISPLAY_NAME]
@@ -1041,6 +1113,10 @@ class IcloudDevice:
             ]
         elif account.owner_fullname is not None:
             self._attrs[ATTR_OWNER_NAME] = account.owner_fullname
+
+    def attach(self, device: AppleDevice) -> None:
+        """Point the entity at the device object of the current session."""
+        self._device = device
 
     def update(self, status) -> bool:
         """Update the iCloud device.
