@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     ConfigSubentryData,
     ConfigSubentryFlow,
+    OptionsFlow,
     SubentryFlowResult,
 )
 from homeassistant.const import (
@@ -64,6 +65,12 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
             ),
             {"collapsed": True},
         ),
+    }
+)
+
+OPTIONS_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_RESOURCE): cv.string,
     }
 )
 
@@ -230,6 +237,13 @@ class XMPPConfigFlow(ConfigFlow, domain=DOMAIN):
             XMPPSubentryType.GROUPCHAT: ChatSubentryFlowHandler,
         }
 
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlowHandler:
+        """Get the options flow for this handler."""
+        return OptionsFlowHandler()
+
 
 class ChatSubentryFlowHandler(ConfigSubentryFlow):
     """Handle subentry flow for adding a recipient."""
@@ -254,6 +268,24 @@ class ChatSubentryFlowHandler(ConfigSubentryFlow):
                         TextSelectorConfig(type=TextSelectorType.EMAIL),
                     ),
                 }
+            ),
+        )
+
+
+class OptionsFlowHandler(OptionsFlow):
+    """Handle options flow."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Manage the options."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                OPTIONS_SCHEMA, self.config_entry.options
             ),
         )
 

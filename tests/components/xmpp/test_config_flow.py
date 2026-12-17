@@ -305,3 +305,30 @@ async def test_import_errors(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == error_msg
     assert len(mock_setup_entry.mock_calls) == 0
+
+
+@pytest.mark.usefixtures("mock_slixmpp")
+async def test_options_flow(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test options flow."""
+
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_RESOURCE: f"{DEFAULT_RESOURCE}-12345"},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {CONF_RESOURCE: f"{DEFAULT_RESOURCE}-12345"}
