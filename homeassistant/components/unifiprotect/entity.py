@@ -695,9 +695,7 @@ class ProtectEntityDescription(EntityDescription, Generic[T]):  # noqa: UP046
         # ufp_value or ufp_value_fn are required, the
         # RuntimeError is to catch any issues in the code
         # with new descriptions.
-        raise RuntimeError(  # pragma: no cover
-            f"`ufp_value` or `ufp_value_fn` is required for {self}"
-        )
+        raise RuntimeError(f"`ufp_value` or `ufp_value_fn` is required for {self}")
 
     def get_value(self, obj: T, public_obj: PublicDeviceModel | None = None) -> Any:
         """Return the value, reading from the public object when migrated.

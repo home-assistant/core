@@ -493,7 +493,7 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # library action functions modifying raw data and changes not being recognized
             return deepcopy(envoy_data.raw)
 
-        raise RuntimeError("Unreachable code in _async_update_data")  # pragma: no cover
+        raise RuntimeError("Unreachable code in _async_update_data")
 
     @callback
     def async_cancel_token_refresh(self) -> None:

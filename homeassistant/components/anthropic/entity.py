@@ -796,7 +796,7 @@ class AnthropicDeltaStream:
         if isinstance(delta, CitationsDelta):
             self.on_citations_delta(delta.citation)
             return
-        LOGGER.debug("Unhandled content delta type: %s", delta.type)  # type: ignore[unreachable]  # pragma: no cover - All types are handled but we want to verify that
+        LOGGER.debug("Unhandled content delta type: %s", delta.type)  # type: ignore[unreachable]
 
     def on_input_json_delta(self, partial_json: str) -> None:
         """Handle InputJSONDelta."""

@@ -667,7 +667,7 @@ class OpenAISubentryFlowHandler(ConfigSubentryFlow):
         for prefix, options in models_reasoning_map.items():
             if model.startswith(prefix):
                 return options
-        return []  # pragma: no cover
+        return []
 
     def _get_service_tiers(self, model: str) -> list[str]:
         """Get service tier options based on model."""
