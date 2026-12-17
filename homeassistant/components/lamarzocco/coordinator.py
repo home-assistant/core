@@ -4,7 +4,7 @@ from abc import abstractmethod
 from asyncio import Task
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from functools import partial
 import logging
 from typing import Any, cast, override
@@ -22,9 +22,8 @@ from pylamarzocco.models import BluetoothMachineTelemetry, MachineStatus
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.redact import async_redact_data
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -40,7 +39,6 @@ SHOT_TIMER_RETRY_DELAYS = (
     timedelta(minutes=5),
     timedelta(minutes=15),
 )
-SHOT_TIMER_STANDBY_DELAY = timedelta(minutes=60)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -280,15 +278,16 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
         self._shot_timer_supported = True
         self._shot_timer_started = False
         self._machine_could_brew = False
-        self._shot_timer_power_on = False
-        self._shot_timer_standby_delay: CALLBACK_TYPE | None = None
+        self._shot_timer_connect_now = False
+        # set by the connect and disconnect buttons
+        self._shot_timer_kept = False
+        self._shot_timer_released = False
         self._shot_timer_retry_delays = iter(SHOT_TIMER_RETRY_DELAYS)
         self._shot_timer_retry_after = dt_util.utcnow()
         # cloud updates may switch the machine between standby and brewing mode
         entry.async_on_unload(
             config_coordinator.async_add_listener(self._async_update_shot_timer)
         )
-        entry.async_on_unload(self._async_cancel_shot_timer_standby_delay)
         entry.async_on_unload(
             device.register_bluetooth_connection_callback(
                 lambda _: self.async_update_listeners()
@@ -311,36 +310,56 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
             and cast(MachineStatus, machine_status).mode is not MachineMode.STANDBY
         )
 
+    @property
+    def shot_timer_supported(self) -> bool:
+        """Return whether the machine supports the Bluetooth shot timer."""
+        return self._shot_timer_supported
+
+    @property
+    def _shot_timer_wanted(self) -> bool:
+        """Return whether the shot timer should be connected."""
+        return self._shot_timer_kept or (
+            self._machine_can_brew and not self._shot_timer_released
+        )
+
+    @callback
+    def async_keep_shot_timer_connected(self) -> None:
+        """Connect the shot timer and keep it connected, also in standby."""
+        self._shot_timer_kept = True
+        self._shot_timer_released = False
+        self._shot_timer_connect_now = True
+        self._async_update_shot_timer()
+
+    @callback
+    def async_release_shot_timer(self) -> None:
+        """Disconnect the shot timer until the machine is turned on again."""
+        self._shot_timer_kept = False
+        self._shot_timer_released = True
+        self._async_update_shot_timer()
+
     @callback
     def _async_update_shot_timer(self) -> None:
-        """Run the shot timer while the machine is able to brew, and shortly after."""
+        """Run the shot timer while the machine is able to brew, or while kept."""
         if not self._shot_timer_supported:
             return
         can_brew = self._machine_can_brew
         if can_brew != self._machine_could_brew:
             # connect right away once turned on, kept until a running task is done
-            self._shot_timer_power_on = can_brew
+            if can_brew:
+                self._shot_timer_connect_now = True
+                self._shot_timer_released = False
             self._machine_could_brew = can_brew
-            self._async_cancel_shot_timer_standby_delay()
-            if not can_brew:
-                # keep the connection for a while instead of releasing it right away
-                self._shot_timer_standby_delay = async_call_later(
-                    self.hass,
-                    SHOT_TIMER_STANDBY_DELAY,
-                    self._async_shot_timer_standby_delay_passed,
-                )
         if self._shot_timer_task is not None and not self._shot_timer_task.done():
             return
-        # the delay only keeps a connection, it never starts one in standby
-        connect = can_brew or (
-            self._shot_timer_standby_delay is not None and self._shot_timer_started
-        )
-        power_on, self._shot_timer_power_on = self._shot_timer_power_on, False
+        connect = self._shot_timer_wanted
+        connect_now, self._shot_timer_connect_now = self._shot_timer_connect_now, False
         if connect == self._shot_timer_started or (
-            connect and not power_on and dt_util.utcnow() < self._shot_timer_retry_after
+            connect
+            and not connect_now
+            and dt_util.utcnow() < self._shot_timer_retry_after
         ):
             return
-        if power_on:
+        if connect_now:
             self._shot_timer_retry_delays = iter(SHOT_TIMER_RETRY_DELAYS)
         # starting and stopping update the listeners, which call this again
         self._shot_timer_started = connect
@@ -353,31 +372,18 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
             eager_start=False,
         )
         self._shot_timer_task.add_done_callback(
-            partial(self._async_shot_timer_task_done, can_brew=can_brew)
+            partial(self._async_shot_timer_task_done, connect=connect)
         )
 
     @callback
-    def _async_shot_timer_task_done(self, task: Task, can_brew: bool) -> None:
-        """Catch up if the machine mode changed while the task was running."""
+    def _async_shot_timer_task_done(self, task: Task, connect: bool) -> None:
+        """Catch up if the wanted connection changed while the task was running."""
         if task.cancelled():
             return
         if (err := task.exception()) is not None:
             _LOGGER.error("Error in the Bluetooth shot timer", exc_info=err)
-        if self._shot_timer_power_on or self._machine_can_brew != can_brew:
+        if self._shot_timer_connect_now or self._shot_timer_wanted != connect:
             self._async_update_shot_timer()
-
-    @callback
-    def _async_shot_timer_standby_delay_passed(self, _: datetime) -> None:
-        """Disconnect the shot timer once the machine stayed in standby."""
-        self._shot_timer_standby_delay = None
-        self._async_update_shot_timer()
-
-    @callback
-    def _async_cancel_shot_timer_standby_delay(self) -> None:
-        """Cancel a pending disconnect after standby."""
-        if self._shot_timer_standby_delay is not None:
-            self._shot_timer_standby_delay()
-            self._shot_timer_standby_delay = None
 
     @callback
     def _async_update_all_listeners(self, _: Any = None) -> None:
@@ -425,7 +431,7 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
         self._async_update_all_listeners()
 
     async def _async_disconnect_shot_timer(self) -> None:
-        """Disconnect the Bluetooth shot timer while the machine is in standby."""
+        """Disconnect the Bluetooth shot timer."""
         try:
             await self.device.disconnect_bluetooth_shot_counter()
         finally:

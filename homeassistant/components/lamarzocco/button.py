@@ -13,8 +13,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import LaMarzoccoConfigEntry, LaMarzoccoUpdateCoordinator
-from .entity import LaMarzoccoEntity, LaMarzoccoEntityDescription
+from .coordinator import (
+    LaMarzoccoBluetoothUpdateCoordinator,
+    LaMarzoccoConfigEntry,
+    LaMarzoccoUpdateCoordinator,
+)
+from .entity import LaMarzoccoBaseEntity, LaMarzoccoEntity, LaMarzoccoEntityDescription
 
 PARALLEL_UPDATES = 1
 BACKFLUSH_ENABLED_DURATION = 15
@@ -28,6 +32,13 @@ class LaMarzoccoButtonEntityDescription(
     """Description of a La Marzocco button."""
 
     press_fn: Callable[[LaMarzoccoUpdateCoordinator], Coroutine[Any, Any, None]]
+
+
+@dataclass(frozen=True, kw_only=True)
+class LaMarzoccoBluetoothButtonEntityDescription(ButtonEntityDescription):
+    """Description of a La Marzocco Bluetooth connection button."""
+
+    press_fn: Callable[[LaMarzoccoBluetoothUpdateCoordinator], None]
 
 
 async def async_backflush_and_update(coordinator: LaMarzoccoUpdateCoordinator) -> None:
@@ -49,6 +60,19 @@ ENTITIES: tuple[LaMarzoccoButtonEntityDescription, ...] = (
     ),
 )
 
+BLUETOOTH_ENTITIES: tuple[LaMarzoccoBluetoothButtonEntityDescription, ...] = (
+    LaMarzoccoBluetoothButtonEntityDescription(
+        key="connect_bluetooth",
+        translation_key="connect_bluetooth",
+        press_fn=lambda coordinator: coordinator.async_keep_shot_timer_connected(),
+    ),
+    LaMarzoccoBluetoothButtonEntityDescription(
+        key="disconnect_bluetooth",
+        translation_key="disconnect_bluetooth",
+        press_fn=lambda coordinator: coordinator.async_release_shot_timer(),
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -58,11 +82,17 @@ async def async_setup_entry(
     """Set up button entities."""
 
     coordinator = entry.runtime_data.config_coordinator
-    async_add_entities(
+    entities: list[ButtonEntity] = [
         LaMarzoccoButtonEntity(coordinator, description)
         for description in ENTITIES
         if description.supported_fn(coordinator)
-    )
+    ]
+    if (bluetooth_coordinator := entry.runtime_data.bluetooth_coordinator) is not None:
+        entities.extend(
+            LaMarzoccoBluetoothButtonEntity(bluetooth_coordinator, description)
+            for description in BLUETOOTH_ENTITIES
+        )
+    async_add_entities(entities)
 
 
 class LaMarzoccoButtonEntity(LaMarzoccoEntity, ButtonEntity):
@@ -83,3 +113,30 @@ class LaMarzoccoButtonEntity(LaMarzoccoEntity, ButtonEntity):
                     "key": self.entity_description.key,
                 },
             ) from exc
+
+
+class LaMarzoccoBluetoothButtonEntity(LaMarzoccoBaseEntity, ButtonEntity):
+    """Button connecting or disconnecting the Bluetooth shot timer."""
+
+    coordinator: LaMarzoccoBluetoothUpdateCoordinator
+    entity_description: LaMarzoccoBluetoothButtonEntityDescription
+
+    def __init__(
+        self,
+        coordinator: LaMarzoccoBluetoothUpdateCoordinator,
+        entity_description: LaMarzoccoBluetoothButtonEntityDescription,
+    ) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator, entity_description.key)
+        self.entity_description = entity_description
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if the machine supports the Bluetooth shot timer."""
+        return self.coordinator.shot_timer_supported
+
+    @override
+    async def async_press(self) -> None:
+        """Press button."""
+        self.entity_description.press_fn(self.coordinator)
