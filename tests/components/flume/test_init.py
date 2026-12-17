@@ -1,8 +1,10 @@
 """Test the flume init."""
 
 from collections.abc import Generator
+from datetime import timedelta
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from requests_mock.mocker import Mocker
@@ -13,7 +15,13 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
-from .conftest import USER_ID
+from .conftest import (
+    NOTIFICATIONS_URL,
+    REFRESH_TOKEN,
+    TOKEN_URL,
+    USER_ID,
+    encode_access_token,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -139,3 +147,49 @@ async def test_list_notifications_service_config_entry_errors(
             blocking=True,
             return_response=True,
         )
+
+
+@pytest.mark.usefixtures("access_token", "device_list", "notifications_list")
+async def test_short_lived_token(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    requests_mock: Mocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Refresh a four-hour token only once near expiry and use the rotated token."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = config_entry.runtime_data.notifications_coordinator
+    # PyFlume calls read_token_file on every water usage poll.
+    await hass.async_add_executor_job(config_entry.runtime_data.auth.read_token_file)
+    freezer.tick(timedelta(hours=3, minutes=57))
+    await coordinator.async_refresh()
+    assert (
+        len([req for req in requests_mock.request_history if req.url == TOKEN_URL]) == 1
+    )
+
+    freezer.tick(timedelta(minutes=1))
+    notifications = requests_mock.get(NOTIFICATIONS_URL, json={"data": []})
+    access_token = encode_access_token()
+    refresh = requests_mock.post(
+        TOKEN_URL,
+        json={"data": [{"access_token": access_token, "refresh_token": "rotated"}]},
+    )
+    await coordinator.async_refresh()
+    assert refresh.call_count == 1
+    assert refresh.last_request.json()["refresh_token"] == REFRESH_TOKEN
+    assert (
+        notifications.last_request.headers["Authorization"] == f"Bearer {access_token}"
+    )
+
+    await coordinator.async_refresh()
+    assert refresh.call_count == 1
+    freezer.tick(timedelta(hours=4))
+    second_refresh = requests_mock.post(
+        TOKEN_URL,
+        json={
+            "data": [{"access_token": encode_access_token(), "refresh_token": "next"}]
+        },
+    )
+    await hass.async_add_executor_job(config_entry.runtime_data.auth.read_token_file)
+    assert second_refresh.last_request.json()["refresh_token"] == "rotated"

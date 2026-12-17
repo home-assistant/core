@@ -95,6 +95,7 @@ class FlumeDeviceConnectionUpdateCoordinator(DataUpdateCoordinator[None]):
 
     def _update_device_status(self) -> None:
         """Update device connectivity and battery level."""
+        self.config_entry.runtime_data.auth.verify_token()
         devices = self.flume_devices.get_devices()
         self.connected = {device["id"]: device["connected"] for device in devices}
         # Only sensors report a battery level; bridges omit the key entirely.
@@ -138,6 +139,7 @@ class FlumeNotificationDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
     def _update_lists(self) -> None:
         """Query flume for notification list."""
+        self.auth.verify_token()
         # Get notifications (read or unread).
         # The related binary sensors (leak detected, high flow)
         # will be active until the notification is deleted in the Flume app.

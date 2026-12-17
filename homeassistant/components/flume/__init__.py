@@ -1,6 +1,6 @@
 """The flume integration."""
 
-from pyflume import FlumeAuth, FlumeDeviceList
+from pyflume import FlumeDeviceList
 from requests import Session
 from requests.exceptions import RequestException
 
@@ -22,6 +22,7 @@ from .coordinator import (
     FlumeRuntimeData,
 )
 from .services import async_setup_services
+from .util import FlumeAuth
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 

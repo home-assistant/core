@@ -103,7 +103,7 @@ def encode_access_token() -> str:
     """Encode the payload of the access token."""
     payload = {
         "user_id": USER_ID,
-        "exp": int(time.time() + 12 * 3600),
+        "exp": int(time.time() + 4 * 3600),
     }
     return jwt.encode(payload, key=TOKEN_SIGNING_KEY)
 

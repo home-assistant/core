@@ -6,7 +6,7 @@ import os
 from typing import Any, override
 
 import probatio
-from pyflume import FlumeAuth, FlumeDeviceList
+from pyflume import FlumeDeviceList
 from requests.exceptions import RequestException
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import BASE_TOKEN_FILENAME, DOMAIN
+from .util import FlumeAuth
 
 _LOGGER = logging.getLogger(__name__)
 
