@@ -10884,7 +10884,7 @@
             "userDesiredProfileMode": "AUTOMATIC"
           },
           "2": {
-            "deviceId": "3014F711000WIREDSWITCH8",
+            "deviceId": "3014F711000WIREDSWITCH4",
             "functionalChannelType": "SWITCH_CHANNEL",
             "groupIndex": 2,
             "groups": [],
@@ -12451,7 +12451,7 @@
         },
         "homeId": "00000000-0000-0000-0000-000000000001",
         "id": "3014F7110000000000000075",
-        "label": "Bad Schalteru2013 2-fach",
+        "label": "Bad Schalter – 2-fach",
         "lastStatusUpdate": 1659105838964,
         "liveUpdateState": "LIVE_UPDATE_NOT_SUPPORTED",
         "manufacturerCode": 9,
