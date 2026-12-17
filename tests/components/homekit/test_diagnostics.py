@@ -21,7 +21,7 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     CONF_NAME,
     CONF_PORT,
     EVENT_HOMEASSISTANT_STARTED,
@@ -77,7 +77,7 @@ async def test_config_entry_redacts_codes(
                 "include_entities": ["lock.front_door"],
             },
             CONF_ENTITY_CONFIG: {
-                "lock.front_door": {ATTR_CODE: "1234"},
+                "lock.front_door": {CONF_CODE: "1234"},
                 "camera.porch": {CONF_STREAM_SOURCE: "rtsp://user:secret@porch"},
             },
         },
@@ -90,12 +90,12 @@ async def test_config_entry_redacts_codes(
     diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
 
     assert diag["entity_config"] == {
-        "lock.front_door": {ATTR_CODE: "**REDACTED**"},
+        "lock.front_door": {CONF_CODE: "**REDACTED**"},
         "camera.porch": {CONF_STREAM_SOURCE: "**REDACTED**"},
     }
     # The accessory's own config holds the code too
     assert [accessory["config"] for accessory in diag["bridge"].values()] == [
-        {ATTR_CODE: "**REDACTED**"}
+        {CONF_CODE: "**REDACTED**"}
     ]
     with (
         patch("pyhap.accessory_driver.AccessoryDriver.async_start"),

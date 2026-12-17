@@ -46,6 +46,8 @@ from .const import LOGGER
 from .coordinator import WeatherFlowConfigEntry
 from .entity import WeatherFlowEntity
 
+PARALLEL_UPDATES = 0
+
 
 def precipitation_raw_conversion_fn(raw_data: Enum):
     """Parse parse precipitation type."""

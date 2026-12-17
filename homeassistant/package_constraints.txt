@@ -66,7 +66,7 @@ PyNaCl==1.6.2
 pyopenssl==26.5.1
 pyserial==3.5
 pyspeex-noise==1.0.2
-python-slugify==9.2.0
+python-slugify==9.2.1
 PyTurboJPEG==1.8.3
 PyYAML==6.0.4
 requests==2.34.2
@@ -82,7 +82,7 @@ urllib3>=2.0
 uv==0.13.13
 webrtc-models==0.3.0
 yarl==1.25.1
-zeroconf==0.154.0
+zeroconf==0.154.1
 
 # Constrain pycryptodome to avoid vulnerability
 # see https://github.com/home-assistant/core/pull/16238

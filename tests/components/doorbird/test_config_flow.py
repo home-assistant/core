@@ -1,6 +1,7 @@
 """Test the DoorBird config flow."""
 
 from ipaddress import ip_address
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
@@ -15,6 +16,7 @@ from homeassistant.components.doorbird.const import (
     DEFAULT_MOTION_EVENT,
     DOMAIN,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -26,6 +28,7 @@ from . import (
     mock_not_found_exception,
     mock_unauthorized_exception,
 )
+from .conftest import DoorbirdMockerType, patch_doorbird_api_entry_points
 
 
 async def test_user_form(hass: HomeAssistant, doorbird_api: DoorBird) -> None:
@@ -143,6 +146,59 @@ async def test_form_zeroconf_ipv4_address(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert config_entry.data[CONF_HOST] == "4.4.4.4"
+
+
+@pytest.mark.parametrize(
+    ("info_side_effect", "initial_state"),
+    [
+        pytest.param(None, ConfigEntryState.LOADED, id="loaded"),
+        pytest.param(OSError, ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+    ],
+)
+async def test_form_zeroconf_new_ip_address_reloads_entry(
+    hass: HomeAssistant,
+    doorbird_mocker: DoorbirdMockerType,
+    doorbird_info: dict[str, Any],
+    info_side_effect: type[Exception] | None,
+    initial_state: ConfigEntryState,
+) -> None:
+    """Test a discovered ip address change reloads the entry once."""
+    doorbird_entry = await doorbird_mocker(
+        info={**doorbird_info, "PRIMARY_MAC_ADDR": "1CCAE3AAAAAA"},
+        info_side_effect=info_side_effect,
+    )
+    entry = doorbird_entry.entry
+    api = doorbird_entry.api
+    assert entry.state is initial_state
+
+    api.info.side_effect = None
+    with (
+        patch_doorbird_api_entry_points(api),
+        patch(
+            "homeassistant.components.doorbird.DoorBird", return_value=api
+        ) as mock_setup_doorbird,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=ZeroconfServiceInfo(
+                ip_address=ip_address("4.4.4.4"),
+                ip_addresses=[ip_address("4.4.4.4")],
+                hostname="mock_hostname",
+                name="Doorstation - abc123._axis-video._tcp.local.",
+                port=None,
+                properties={"macaddress": "1CCAE3AAAAAA"},
+                type="mock_type",
+            ),
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == "4.4.4.4"
+    assert entry.state is ConfigEntryState.LOADED
+    mock_setup_doorbird.assert_called_once()
+    assert mock_setup_doorbird.call_args.args[0] == "4.4.4.4"
 
 
 async def test_form_zeroconf_ignored_entry(
