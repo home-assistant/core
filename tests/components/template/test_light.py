@@ -3005,25 +3005,34 @@ async def test_restore_state(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
 @pytest.mark.parametrize(
-    ("config", "expected_color_temp_kelvin", "expected_max_color_temp_kelvin"),
+    (
+        "saved_max_color_temp_kelvin",
+        "config",
+        "expected_color_temp_kelvin",
+        "expected_max_color_temp_kelvin",
+    ),
     [
         pytest.param(
+            10000,
             {"min_mireds": "{{ 100 }}"},
             8333,
             10000,
             id="range_kept",
         ),
-        pytest.param({}, None, 6535, id="range_removed"),
+        pytest.param(10000, {}, None, 6535, id="range_removed"),
+        # The light service does not limit an optimistic temperature to the range
+        pytest.param(6535, {}, 8333, 6535, id="outside_saved_range"),
     ],
 )
 async def test_restore_temperature_outside_range(
     hass: HomeAssistant,
     style: ConfigurationStyle,
+    saved_max_color_temp_kelvin: int,
     config: ConfigType,
     expected_color_temp_kelvin: int | None,
     expected_max_color_temp_kelvin: int,
 ) -> None:
-    """Test a restored temperature outside the configured range is discarded."""
+    """Test a restored temperature only the saved range allowed is discarded."""
     setup_mock_template_entity_restore_state(
         hass,
         TEST_LIGHT,
@@ -3036,7 +3045,7 @@ async def test_restore_temperature_outside_range(
             "effect_list": None,
             "effect": None,
             "hs_color": None,
-            "max_color_temp_kelvin": 10000,
+            "max_color_temp_kelvin": saved_max_color_temp_kelvin,
             "min_color_temp_kelvin": 2000,
             "rgb_color": None,
             "rgbw_color": None,
@@ -3075,10 +3084,24 @@ async def test_restore_temperature_outside_range(
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
-async def test_optimistic_temperature_outside_rendered_range(
-    hass: HomeAssistant, style: ConfigurationStyle
+@pytest.mark.parametrize(
+    ("old_range", "color_temp_kelvin", "new_range", "expected_color_temp_kelvin"),
+    [
+        pytest.param((2000, 6535), 3000, (4000, 6535), None, id="range_excludes"),
+        # The inverted range falls back to the default range, which allows 5000 K
+        pytest.param((8000, 4000), 5000, (2000, 6535), 5000, id="inverted_to_valid"),
+        pytest.param((2000, 6535), 5000, (5500, 3000), 5000, id="valid_to_inverted"),
+    ],
+)
+async def test_optimistic_temperature_after_rendered_range(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    old_range: tuple[int, int],
+    color_temp_kelvin: int,
+    new_range: tuple[int, int],
+    expected_color_temp_kelvin: int | None,
 ) -> None:
-    """Test an optimistic temperature is discarded when the range excludes it."""
+    """Test an optimistic temperature is discarded when a rendered range excludes it."""
     await setup_entity(
         hass,
         TEST_LIGHT,
@@ -3088,29 +3111,47 @@ async def test_optimistic_temperature_outside_rendered_range(
             "turn_on": [],
             "turn_off": [],
             "set_temperature": [],
-            "min_kelvin": f"{{{{ states('{TEST_SENSOR_STATE_ENTITY_ID}') | int(2000) }}}}",
+            "min_kelvin": (
+                f"{{{{ state_attr('{TEST_SENSOR_STATE_ENTITY_ID}', 'min') }}}}"
+            ),
+            "max_kelvin": (
+                f"{{{{ state_attr('{TEST_SENSOR_STATE_ENTITY_ID}', 'max') }}}}"
+            ),
         },
     )
-    await async_trigger(hass, TEST_SENSOR_STATE_ENTITY_ID, "2000")
+    await async_trigger(
+        hass,
+        TEST_SENSOR_STATE_ENTITY_ID,
+        "old",
+        {"min": old_range[0], "max": old_range[1]},
+    )
 
     await hass.services.async_call(
         light.DOMAIN,
         LightService.TURN_ON,
         {
             TargetKey.ENTITY_ID: TEST_LIGHT.entity_id,
-            LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+            LightServiceArgument.COLOR_TEMP_KELVIN: color_temp_kelvin,
         },
         blocking=True,
     )
-    assert_state_and_attributes(hass, TEST_LIGHT, STATE_ON, {"color_temp_kelvin": 3000})
+    assert_state_and_attributes(
+        hass, TEST_LIGHT, STATE_ON, {"color_temp_kelvin": color_temp_kelvin}
+    )
 
-    await async_trigger(hass, TEST_SENSOR_STATE_ENTITY_ID, "4000")
+    # Both bounds render in one update, each applied on its own
+    await async_trigger(
+        hass,
+        TEST_SENSOR_STATE_ENTITY_ID,
+        "new",
+        {"min": new_range[0], "max": new_range[1]},
+    )
 
     assert_state_and_attributes(
         hass,
         TEST_LIGHT,
         STATE_ON,
-        {"color_temp_kelvin": None, "min_color_temp_kelvin": 4000},
+        {"color_temp_kelvin": expected_color_temp_kelvin},
     )
 
 

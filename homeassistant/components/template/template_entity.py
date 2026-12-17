@@ -465,6 +465,7 @@ class TemplateEntity(AbstractTemplateEntity):
             )
             if isinstance(result.result, TemplateError):
                 errors.append(result.result)
+        self._async_render_complete()
 
         if not self._preview_callback:
             self._async_write_render_state()

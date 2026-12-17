@@ -388,6 +388,10 @@ class AbstractTemplateEntity(Entity):
     def restore_extra_data(self, extra_data: Any) -> None:
         """Restore extra data from the last state."""
 
+    @callback
+    def _async_render_complete(self) -> None:
+        """Handle all template results of a render being applied."""
+
     def option_restorable(self, option: str, action: str | None = None) -> bool:
         """Return if a restored value for an option is updated after restoring.
 

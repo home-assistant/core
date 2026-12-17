@@ -526,32 +526,57 @@ async def test_sensor_incompatible_restored_value(
     "apply_config",
     [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
 )
-async def test_optimistic_temperature_outside_changed_range(
+@pytest.mark.parametrize(
+    ("old_bounds", "color_temp_kelvin", "new_bounds", "expected_color_temp_kelvin"),
+    [
+        pytest.param(
+            {"min_kelvin": "{{ 2000 }}"},
+            3000,
+            {"min_kelvin": "{{ 4000 }}"},
+            None,
+            id="range_excludes",
+        ),
+        pytest.param(
+            {"min_kelvin": "{{ 8000 }}", "max_kelvin": "{{ 4000 }}"},
+            5000,
+            {"min_kelvin": "{{ 2000 }}", "max_kelvin": "{{ 6535 }}"},
+            5000,
+            id="inverted_to_valid",
+        ),
+        # The light service does not limit an optimistic temperature to the range
+        pytest.param({}, 8130, {}, 8130, id="outside_unchanged_range"),
+    ],
+)
+async def test_optimistic_temperature_after_range_change(
     hass: HomeAssistant,
     apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
+    old_bounds: dict[str, str],
+    color_temp_kelvin: int,
+    new_bounds: dict[str, str],
+    expected_color_temp_kelvin: int | None,
 ) -> None:
-    """Test an optimistic temperature outside a changed templated range is dropped."""
+    """Test an optimistic temperature is only dropped when the new range excludes it."""
     assert await async_setup_component(
-        hass,
-        DOMAIN,
-        _config("light", set_temperature=[], min_kelvin="{{ 2000 }}"),
+        hass, DOMAIN, _config("light", set_temperature=[], **old_bounds)
     )
     await hass.async_block_till_done()
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.test", "color_temp_kelvin": 3000},
+        {"entity_id": "light.test", "color_temp_kelvin": color_temp_kelvin},
         blocking=True,
     )
-    assert hass.states.get("light.test").attributes["color_temp_kelvin"] == 3000
-
-    await apply_config(
-        hass, _config("light", set_temperature=[], min_kelvin="{{ 4000 }}")
+    assert (
+        hass.states.get("light.test").attributes["color_temp_kelvin"]
+        == color_temp_kelvin
     )
 
-    state = hass.states.get("light.test")
-    assert state.attributes["min_color_temp_kelvin"] == 4000
-    assert state.attributes["color_temp_kelvin"] is None
+    await apply_config(hass, _config("light", set_temperature=[], **new_bounds))
+
+    assert (
+        hass.states.get("light.test").attributes["color_temp_kelvin"]
+        == expected_color_temp_kelvin
+    )
 
 
 @pytest.mark.parametrize(
