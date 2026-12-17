@@ -33,6 +33,8 @@ EVSE_SUPPLY_STATE_MAP = {
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDischargingEnabled: False,
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledDiagnostics: False,
 }
+# lowest current a J1772 / IEC 61851 pilot can advertise
+EVSE_MINIMUM_CHARGE_CURRENT = 6000
 
 ALARM_MODE_VISUAL = clusters.BooleanStateConfiguration.Bitmaps.AlarmModeBitmap.kVisual
 ALARM_MODE_AUDIBLE = clusters.BooleanStateConfiguration.Bitmaps.AlarmModeBitmap.kAudible
@@ -185,7 +187,7 @@ class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
         await self.send_device_command(
             clusters.EnergyEvse.Commands.EnableCharging(
                 chargingEnabledUntil=NullValue,
-                minimumChargeCurrent=0,
+                minimumChargeCurrent=min(EVSE_MINIMUM_CHARGE_CURRENT, circuit_capacity),
                 maximumChargeCurrent=circuit_capacity,
             ),
             self.entity_description.command_timeout,
