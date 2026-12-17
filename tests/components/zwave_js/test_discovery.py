@@ -243,6 +243,10 @@ async def test_merten_507801(
 
     state = hass.states.get("cover.connect_roller_shutter")
     assert state
+    assert state.attributes[EntityStateAttribute.ASSUMED_STATE] is True
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.SHUTTER
+    )
 
 
 async def test_shelly_001p10_suppressed_endpoint(
