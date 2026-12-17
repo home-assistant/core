@@ -1,6 +1,6 @@
 """Config flow for the LaCrosse integration."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 import logging
 from typing import Any, Final, override
 
@@ -149,16 +149,6 @@ def sensor_subentries(
     ]
 
 
-def _sensor_input_error(
-    sensor_id: int,
-    configured_sensor_ids: Iterable[str],
-) -> str | None:
-    """Return a validation error for the sensor ID."""
-    if str(sensor_id) in configured_sensor_ids:
-        return "sensor_already_configured"
-    return None
-
-
 class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for LaCrosse."""
 
@@ -239,16 +229,11 @@ class LaCrosseSensorSubentryFlow(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             sensor_id = user_input[CONF_ID]
-            configured_sensor_ids = (
-                subentry.unique_id
+            if any(
+                subentry.data[CONF_ID] == sensor_id
                 for subentry in self._get_entry().subentries.values()
-                if subentry.unique_id is not None
-            )
-            if error := _sensor_input_error(
-                sensor_id,
-                configured_sensor_ids,
             ):
-                errors["base"] = error
+                errors["base"] = "sensor_already_configured"
             else:
                 name = user_input.get(CONF_NAME) or f"LaCrosse sensor {sensor_id}"
                 return self.async_create_entry(
@@ -268,25 +253,16 @@ class LaCrosseSensorSubentryFlow(ConfigSubentryFlow):
         """Update only the sensor ID, preserving its entities and names."""
         entry = self._get_entry()
         reconfigure_subentry = self._get_reconfigure_subentry()
-        sensor_id = int(
-            reconfigure_subentry.unique_id
-            if reconfigure_subentry.unique_id is not None
-            else reconfigure_subentry.data[CONF_ID]
-        )
+        sensor_id = reconfigure_subentry.data[CONF_ID]
         errors: dict[str, str] = {}
         if user_input is not None:
             new_id = user_input[CONF_ID]
-            configured_sensor_ids = (
-                other.unique_id
+            if any(
+                other.data[CONF_ID] == new_id
                 for other in entry.subentries.values()
                 if other.subentry_id != reconfigure_subentry.subentry_id
-                and other.unique_id is not None
-            )
-            if error := _sensor_input_error(
-                new_id,
-                configured_sensor_ids,
             ):
-                errors["base"] = error
+                errors["base"] = "sensor_already_configured"
             else:
                 updated_data = {
                     **reconfigure_subentry.data,
