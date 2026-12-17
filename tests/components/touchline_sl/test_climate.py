@@ -7,7 +7,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.climate import ATTR_PRESET_MODE, HVACMode
+from homeassistant.components.climate import ClimateEntityStateAttribute, HVACMode
 from homeassistant.components.touchline_sl import DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -57,7 +57,7 @@ async def test_climate_zone_mode_without_preset(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
 
 
 @pytest.mark.parametrize("mode", ["localSchedule", "timeLimit"])
@@ -79,7 +79,10 @@ async def test_climate_zone_preset_cleared_on_mode_change(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] == "constant_temperature"
+    assert (
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == "constant_temperature"
+    )
 
     zone.mode = mode
     freezer.tick(timedelta(seconds=30))
@@ -88,7 +91,7 @@ async def test_climate_zone_preset_cleared_on_mode_change(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] is None
 
 
 @pytest.mark.parametrize("alarm", ["no_communication", "sensor_damaged"])
