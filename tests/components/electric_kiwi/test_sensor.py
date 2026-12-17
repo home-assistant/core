@@ -96,7 +96,7 @@ async def test_hop_sensors(
         ),
         (
             "sensor.next_billing_date",
-            "2025-02-19T00:00:00",
+            "2025-02-19",
             SensorDeviceClass.DATE,
             None,
         ),
