@@ -210,7 +210,7 @@ def execute(qry: Query) -> list[Row]:
             return result
 
     # Unreachable
-    raise RuntimeError  # pragma: no cover
+    raise RuntimeError
 
 
 def execute_stmt_lambda_element(
@@ -243,7 +243,7 @@ def execute_stmt_lambda_element(
             time.sleep(QUERY_RETRY_WAIT)
 
     # Unreachable
-    raise RuntimeError  # pragma: no cover
+    raise RuntimeError
 
 
 def execute_stmt_lambda_element_streamed[_T](
@@ -292,7 +292,7 @@ def execute_select(
             time.sleep(QUERY_RETRY_WAIT)
 
     # Unreachable
-    raise RuntimeError  # pragma: no cover
+    raise RuntimeError
 
 
 def get_engine_db_url(db_url: str) -> URL:
