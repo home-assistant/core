@@ -1571,9 +1571,18 @@ def mock_async_zeroconf(mock_zeroconf: MagicMock) -> Generator[MagicMock]:
         "homeassistant.components.zeroconf.HaAsyncZeroconf", spec=AsyncZeroconf
     ) as mock_aiozc:
         zc = mock_aiozc.return_value
-        zc.async_unregister_service = AsyncMock()
-        zc.async_register_service = AsyncMock()
-        zc.async_update_service = AsyncMock()
+
+        async def _broadcast_result(*args: Any, **kwargs: Any) -> Any:
+            # zeroconf's async_*_service resolve to the broadcast task, which
+            # pyhap awaits a second time. A finished future can be dropped
+            # unawaited, a coroutine would warn.
+            broadcast = asyncio.get_running_loop().create_future()
+            broadcast.set_result(None)
+            return broadcast
+
+        zc.async_unregister_service = AsyncMock(side_effect=_broadcast_result)
+        zc.async_register_service = AsyncMock(side_effect=_broadcast_result)
+        zc.async_update_service = AsyncMock(side_effect=_broadcast_result)
         zc.zeroconf = Mock(spec=Zeroconf)
         zc.zeroconf.async_wait_for_start = AsyncMock()
         # DNSCache has strong Cython type checks, and MagicMock does not work

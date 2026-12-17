@@ -1,0 +1,487 @@
+"""The queue that sends the commands of a light one at a time."""
+
+import asyncio
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.components.light import LightService
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
+
+from .const import (
+    CHAR_BRIGHTNESS,
+    CHAR_COLOR_TEMPERATURE,
+    CHAR_HUE,
+    CHAR_SATURATION,
+    COLOR_ONLY_CHARS,
+    DATA_LIGHT_COMMANDS,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Coroutine
+
+# How long a curve point waits behind the call in flight.
+LIGHT_COMMAND_WAIT_TIMEOUT = 10
+
+# How long before the next command goes. The call is not cancelled.
+LIGHT_CALL_ABANDON_TIMEOUT = 30
+
+# A polled light can confirm a power request late or never.
+POWER_CONFIRM_TIMEOUT = 15
+
+# Twice the polling interval of lights: an early curve point relights the light.
+CURVE_HOLD_AFTER_OFF = 60
+
+
+@dataclass
+class LightCommand:
+    """What a coalesced batch of characteristic writes asks of the light."""
+
+    service: str
+    # Kept as written: the service data is built when the command is sent.
+    char_values: dict[str, Any] = field(default_factory=dict)
+    # Whether the colour temperature in char_values is the curve's.
+    curve: bool = False
+    # What a turn-off reports in the event, which has no characteristics left.
+    description: str = ""
+    sets_colour: bool = False
+    turn_on_token: int | None = None
+    turn_off_token: int | None = None
+    # Whether it only repeats what was asked before, after a late call.
+    repeat: bool = field(default=False, compare=False)
+
+    @property
+    def curve_only(self) -> bool:
+        """Whether the curve's temperature is all the command holds."""
+        return self.curve and self.char_values.keys() == {CHAR_COLOR_TEMPERATURE}
+
+    def without_curve(self) -> LightCommand | None:
+        """Return what a person asked for in this command, if anything."""
+        if not self.curve:
+            return replace(self, char_values=dict(self.char_values))
+        if self.curve_only:
+            return None
+        char_values = dict(self.char_values)
+        del char_values[CHAR_COLOR_TEMPERATURE]
+        return replace(self, char_values=char_values, curve=False, sets_colour=False)
+
+
+class _ExpiringFlag:
+    """A flag that drops by itself when its lifetime is over."""
+
+    def __init__(self, hass: HomeAssistant, lifetime: int) -> None:
+        """Create the flag, not set."""
+        self._hass = hass
+        self._lifetime = lifetime
+        self._cancel: CALLBACK_TYPE | None = None
+
+    def __bool__(self) -> bool:
+        """Whether the flag is set."""
+        return self._cancel is not None
+
+    @callback
+    def set(self) -> None:
+        """Set the flag for a whole lifetime from now."""
+        self.clear()
+        self._cancel = async_call_later(
+            self._hass,
+            self._lifetime,
+            HassJob(self._async_expire, cancel_on_shutdown=True),
+        )
+
+    @callback
+    def restart(self) -> None:
+        """Count the lifetime again, if the flag is still set."""
+        if self:
+            self.set()
+
+    @callback
+    def clear(self) -> None:
+        """Drop the flag now."""
+        if self._cancel:
+            self._cancel()
+            self._cancel = None
+
+    @callback
+    def _async_expire(self, _now: datetime) -> None:
+        self._cancel = None
+
+
+class LightCommandSlot:
+    """Send the commands for one light one at a time.
+
+    A call in flight is never cancelled. One waiting place keeps the newest
+    intent, so a slow light builds up no backlog.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
+        discard_curve: Callable[[], None],
+    ) -> None:
+        """Create the slot of a light."""
+        self._hass = hass
+        self._run = run
+        self._discard_curve = discard_curve
+        self._active: asyncio.Task[bool] | None = None
+        # Unconfirmed power requests live here to survive a reload. The tokens
+        # tell a request from a newer one when its call ends.
+        self.pending_turn_on = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
+        self.turn_on_token = 0
+        self.pending_turn_off = _ExpiringFlag(hass, POWER_CONFIRM_TIMEOUT)
+        self.curve_hold = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
+        # The newest turn-off has not returned. Bounded, as it may never.
+        self.off_in_flight = _ExpiringFlag(hass, CURVE_HOLD_AFTER_OFF)
+        self.turn_off_token = 0
+        self._active_service: str | None = None
+        self._waiting_value: LightCommand | None = None
+        self._expiry_timer: CALLBACK_TYPE | None = None
+        self._abandon_timer: CALLBACK_TYPE | None = None
+        # Abandoned calls may still land, so what came after them is kept,
+        # along with how many requests each one had seen when it was sent.
+        self._requests = 0
+        self._active_request = 0
+        self._abandoned: dict[asyncio.Task[bool], int] = {}
+        self._sent_since_abandon: LightCommand | None = None
+
+    @property
+    def in_use(self) -> bool:
+        """Whether a replacement accessory would miss something without this slot."""
+        return bool(
+            self.busy
+            or self._abandoned
+            or self.pending_turn_on
+            or self.turn_off_blocks_colour
+            or self.turn_off_blocks_curve
+        )
+
+    @property
+    def turn_off_blocks_colour(self) -> bool:
+        """Whether a turn-off still holds back a colour a person writes."""
+        return bool(self.pending_turn_off or self.off_in_flight)
+
+    @property
+    def turn_off_blocks_curve(self) -> bool:
+        """Whether a turn-off still holds back the points of the curve."""
+        return bool(self.curve_hold or self.off_in_flight)
+
+    @property
+    def holds_unsent_turn_off_only(self) -> bool:
+        """Whether a turn-off waits for its turn and none is on its way."""
+        return (
+            self._waiting is not None
+            and self._waiting.service == LightService.TURN_OFF
+            and self._active_service != LightService.TURN_OFF
+        )
+
+    @callback
+    def request_turn_on(self, *, entity_on: bool) -> int:
+        """Expect the light to confirm a turn-on and return its token."""
+        # A light already on confirms nothing, unless an Off that was sent
+        # still makes its state stale. A repeated On keeps what is pending.
+        if entity_on and self.holds_unsent_turn_off_only:
+            self.pending_turn_on.clear()
+        elif self.pending_turn_on or not entity_on or self.turn_off_blocks_curve:
+            self.pending_turn_on.set()
+        # An on state never clears an Off that waits for its confirmation.
+        self.forget_turn_off()
+        self.turn_on_token += 1
+        return self.turn_on_token
+
+    @callback
+    def request_turn_off(self, *, confirmable: bool) -> int:
+        """Start the guards of a turn-off and return its token.
+
+        A light already off confirms nothing, so it holds no colour back.
+        """
+        self.pending_turn_on.clear()
+        self.pending_turn_off.clear()
+        if confirmable:
+            self.pending_turn_off.set()
+        self.curve_hold.set()
+        self.off_in_flight.set()
+        self.turn_off_token += 1
+        return self.turn_off_token
+
+    @callback
+    def forget_turn_off(self) -> None:
+        """Drop the guards of a turn-off that no longer counts."""
+        self.pending_turn_off.clear()
+        self.curve_hold.clear()
+        self.off_in_flight.clear()
+
+    @callback
+    def turn_off_returned(self) -> None:
+        """Count the wait for the confirmation from the end of the call."""
+        self.off_in_flight.clear()
+        self.pending_turn_off.restart()
+        self.curve_hold.restart()
+
+    @property
+    def busy(self) -> bool:
+        """Whether a command is in flight or waits for its turn."""
+        return self._active is not None or self._waiting is not None
+
+    @property
+    def _waiting(self) -> LightCommand | None:
+        return self._waiting_value
+
+    @_waiting.setter
+    def _waiting(self, command: LightCommand | None) -> None:
+        """Keep the expiry timer running while, and only while, a command waits."""
+        was_empty = self._waiting_value is None
+        self._waiting_value = command
+        if command is None:
+            if self._expiry_timer:
+                self._expiry_timer()
+                self._expiry_timer = None
+        elif was_empty:
+            self._arm_expiry()
+
+    def _arm_expiry(self) -> None:
+        self._expiry_timer = async_call_later(
+            self._hass, LIGHT_COMMAND_WAIT_TIMEOUT, self._async_expire_curve
+        )
+
+    @callback
+    def _async_expire_curve(self, _now: datetime) -> None:
+        """Drop the curve's point that waited for a call that has not finished."""
+        self._expiry_timer = None
+        self.drop_curve()
+        if self._waiting is not None:
+            # A person's command still waits, and a point of the curve may
+            # join it before the call is done.
+            self._arm_expiry()
+
+    @callback
+    def attach(
+        self,
+        run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
+        discard_curve: Callable[[], None],
+    ) -> None:
+        """Hand the slot to the replacement accessory, which sends what waits."""
+        self._run = run
+        self._discard_curve = discard_curve
+
+    @callback
+    def discard_unsent(self) -> None:
+        """Forget what was not sent. The call in flight is not cancelled."""
+        self._waiting = None
+        self._sent_since_abandon = None
+
+    @callback
+    def submit(self, command: LightCommand) -> None:
+        """Send the command now, or keep it until the call in flight is done."""
+        if self._active is None:
+            self._start(command)
+            return
+        self._waiting = self._merge(self._waiting, command)
+
+    @callback
+    def drop_curve(self) -> None:
+        """Forget the curve's temperature that still waits for its turn."""
+        waiting = self._waiting
+        if waiting is None or not waiting.curve:
+            return
+        self._discard_curve()
+        if waiting.curve_only:
+            self._waiting = None
+            return
+        del waiting.char_values[CHAR_COLOR_TEMPERATURE]
+        waiting.curve = False
+        waiting.sets_colour = False
+
+    @callback
+    def record(self, command: LightCommand) -> None:
+        """Remember what is sent while an abandoned call may still land."""
+        if (intent := command.without_curve()) is None:
+            return
+        if not command.repeat:
+            self._requests += 1
+        if self._abandoned:
+            self._sent_since_abandon = self._merge(self._sent_since_abandon, intent)
+
+    def _start(self, command: LightCommand) -> None:
+        if self._abandoned and command.curve:
+            # No more curve calls pile up on a light that has not answered.
+            self._discard_curve()
+            if (person := command.without_curve()) is None:
+                return
+            command = person
+        self.record(command)
+        task = self._hass.async_create_task(self._run(command), eager_start=True)
+        if task.done():
+            return
+        self._active = task
+        self._active_service = command.service
+        self._active_request = self._requests
+        self._abandon_timer = async_call_later(
+            self._hass, LIGHT_CALL_ABANDON_TIMEOUT, self._async_abandon_call
+        )
+        task.add_done_callback(self._async_done)
+
+    @callback
+    def _async_done(self, task: asyncio.Task[bool]) -> None:
+        if task in self._abandoned:
+            # Whatever came after it owns the slot now.
+            request = self._abandoned.pop(task)
+            self._send_again(overwrote_newer=request < self._requests)
+            return
+        if self._abandon_timer:
+            self._abandon_timer()
+            self._abandon_timer = None
+        self._release()
+
+    @callback
+    def _async_abandon_call(self, _now: datetime) -> None:
+        """Stop waiting for a call that has not returned, without cancelling it."""
+        self._abandon_timer = None
+        if self._active is not None:
+            self._abandoned[self._active] = self._active_request
+        self._release()
+
+    def _send_again(self, *, overwrote_newer: bool) -> None:
+        """Repeat what was asked since a call that has only now landed.
+
+        A call of the newest request leaves the light as asked, which is what
+        ends the repeats.
+        """
+        intent = self._sent_since_abandon
+        if not self._abandoned:
+            self._sent_since_abandon = None
+        # The late call may have overwritten the colour of the curve too.
+        self._discard_curve()
+        if intent is None or not overwrote_newer:
+            return
+        intent = replace(intent, char_values=dict(intent.char_values), repeat=True)
+        if self._active is None:
+            self._start(intent)
+            return
+        # What waits is newer than what is repeated.
+        if (waiting := self._waiting) is None:
+            self._waiting = intent
+            return
+        # A request that waits is still one to count, a curve point is not.
+        self._waiting = replace(
+            self._merge(intent, waiting),
+            repeat=waiting.repeat or waiting.curve_only,
+        )
+
+    def _release(self) -> None:
+        """Free the slot for the next command, the one waiting first."""
+        self._active = None
+        self._active_service = None
+        waiting, self._waiting = self._waiting, None
+        if waiting is None:
+            return
+        self._start(waiting)
+
+    def _merge(
+        self, waiting: LightCommand | None, command: LightCommand
+    ) -> LightCommand:
+        """Keep the newest intent of the waiting command and the new one."""
+        if command.service == LightService.TURN_OFF:
+            if waiting is not None and waiting.curve:
+                self._discard_curve()
+            return command
+        if waiting is None:
+            return command
+        if waiting.service == LightService.TURN_OFF:
+            if command.curve_only:
+                # A curve point must not undo a waiting turn-off.
+                self._discard_curve()
+                return waiting
+            return command
+
+        char_values = dict(waiting.char_values)
+        curve = waiting.curve
+        person = {
+            char: value
+            for char, value in command.char_values.items()
+            if not (command.curve and char == CHAR_COLOR_TEMPERATURE)
+        }
+        if command.curve and (
+            char_values.keys() & {CHAR_HUE, CHAR_SATURATION}
+            or (CHAR_COLOR_TEMPERATURE in char_values and not curve)
+        ):
+            # The colour of the person is newer than the curve's point.
+            self._discard_curve()
+            if command.curve_only:
+                return waiting
+            command = LightCommand(
+                command.service, person, turn_on_token=command.turn_on_token
+            )
+        elif waiting.curve and person.keys() & (COLOR_ONLY_CHARS | {CHAR_BRIGHTNESS}):
+            # The person replaced what the point was computed for.
+            if not command.curve:
+                self._discard_curve()
+            char_values.pop(CHAR_COLOR_TEMPERATURE, None)
+            curve = False
+
+        if CHAR_COLOR_TEMPERATURE in char_values and (
+            CHAR_SATURATION in command.char_values or CHAR_HUE in command.char_values
+        ):
+            del char_values[CHAR_COLOR_TEMPERATURE]
+            curve = False
+        if CHAR_COLOR_TEMPERATURE in command.char_values:
+            char_values.pop(CHAR_HUE, None)
+            char_values.pop(CHAR_SATURATION, None)
+            curve = command.curve
+        char_values.update(command.char_values)
+        return LightCommand(
+            command.service,
+            char_values,
+            curve=curve and CHAR_COLOR_TEMPERATURE in char_values,
+            sets_colour=CHAR_COLOR_TEMPERATURE in char_values,
+            # A curve point joining a repeat asks for nothing new.
+            repeat=waiting.repeat and command.curve_only,
+            turn_on_token=(
+                command.turn_on_token
+                if command.turn_on_token is not None
+                else waiting.turn_on_token
+            ),
+        )
+
+
+@callback
+def async_get_light_command_slot(
+    hass: HomeAssistant,
+    entry_id: str,
+    entity_id: str,
+    run: Callable[[LightCommand], Coroutine[Any, Any, bool]],
+    discard_curve: Callable[[], None],
+    *,
+    adaptive: bool,
+) -> LightCommandSlot:
+    """Return the queue of a light for a new accessory."""
+    # Only the queue of an adaptive light outlives its accessory, for a call
+    # that may still be in flight when the replacement is created.
+    slots: dict[tuple[str, str], LightCommandSlot] = hass.data.setdefault(
+        DATA_LIGHT_COMMANDS, {}
+    )
+    slot_key = (entry_id, entity_id)
+    if (slot := slots.get(slot_key)) is None:
+        slot = LightCommandSlot(hass, run, discard_curve)
+        if adaptive:
+            slots[slot_key] = slot
+        return slot
+    if not adaptive:
+        # No curve runs here, so its point left behind is not sent.
+        slot.drop_curve()
+    slot.attach(run, discard_curve)
+    return slot
+
+
+@callback
+def async_drop_light_commands(
+    hass: HomeAssistant, entry_id: str, *, keep_in_use: bool
+) -> None:
+    """Forget the light command queues of a config entry."""
+    slots = hass.data.get(DATA_LIGHT_COMMANDS, {})
+    for key, slot in list(slots.items()):
+        if key[0] == entry_id and not (keep_in_use and slot.in_use):
+            # The call in flight still holds the slot and would send the rest.
+            slot.discard_unsent()
+            del slots[key]

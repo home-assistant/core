@@ -8,6 +8,7 @@ DEBOUNCE_TIMEOUT = 0.5
 DEVICE_PRECISION_LEEWAY = 6
 DOMAIN = "homekit"
 PERSIST_LOCK_DATA = f"{DOMAIN}_persist_lock"
+DATA_LIGHT_COMMANDS = f"{DOMAIN}_light_commands"
 HOMEKIT_FILE = ".homekit.state"
 SHUTDOWN_TIMEOUT = 30
 CONF_ENTRY_INDEX = "index"
@@ -47,6 +48,12 @@ CONF_AUDIO_CODEC = "audio_codec"
 CONF_AUDIO_MAP = "audio_map"
 CONF_AUDIO_PACKET_SIZE = "audio_packet_size"
 CONF_CAMERA_MODE = "camera_mode"
+CONF_ADAPTIVE_LIGHTING = "adaptive_lighting"
+CONF_MAX_COLOR_TEMP_KELVIN = "max_color_temp_kelvin"
+CONF_MIN_COLOR_TEMP_KELVIN = "min_color_temp_kelvin"
+CONF_RGB_BELOW_KELVIN = "rgb_below_kelvin"
+CONF_WARM_RGB_COLOR = "warm_rgb_color"
+CONF_FLOOR_RGB_COLOR = "floor_rgb_color"
 CONF_ENTITY_CONFIG = "entity_config"
 CONF_FEATURE = "feature"
 CONF_FEATURE_LIST = "feature_list"
@@ -285,6 +292,9 @@ CHAR_VOLUME = "Volume"
 CHAR_VOLUME_SELECTOR = "VolumeSelector"
 CHAR_VOLUME_CONTROL_TYPE = "VolumeControlType"
 
+
+# Characteristics that only describe colour, never on/off intent.
+COLOR_ONLY_CHARS = {CHAR_COLOR_TEMPERATURE, CHAR_HUE, CHAR_SATURATION}
 
 # #### Properties ####
 PROP_MAX_VALUE = "maxValue"

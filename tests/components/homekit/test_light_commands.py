@@ -1,0 +1,535 @@
+"""Test the queue that sends the commands of a light one at a time."""
+
+import asyncio
+from datetime import timedelta
+from unittest.mock import Mock
+
+from freezegun.api import FrozenDateTimeFactory
+import pytest
+from pytest_homeassistant.common import async_fire_time_changed
+
+from homeassistant.components.homekit.const import (
+    CHAR_BRIGHTNESS,
+    CHAR_COLOR_TEMPERATURE,
+    CHAR_HUE,
+)
+from homeassistant.components.homekit.light_commands import (
+    CURVE_HOLD_AFTER_OFF,
+    LIGHT_CALL_ABANDON_TIMEOUT,
+    LIGHT_COMMAND_WAIT_TIMEOUT,
+    POWER_CONFIRM_TIMEOUT,
+    LightCommand,
+    LightCommandSlot,
+    async_drop_light_commands,
+    async_get_light_command_slot,
+)
+from homeassistant.components.light import LightService
+from homeassistant.core import HomeAssistant
+
+
+async def _settle() -> None:
+    """Let a released call end and the next one start."""
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+
+class _SlowLight:
+    """A light whose calls return only when the test releases them."""
+
+    def __init__(self) -> None:
+        """Create a light that has received nothing."""
+        self.sent: list[LightCommand] = []
+        self.gates: list[asyncio.Event] = []
+        self.discard_curve = Mock()
+
+    async def run(self, command: LightCommand) -> bool:
+        """Receive a command and hold it."""
+        gate = asyncio.Event()
+        self.sent.append(command)
+        self.gates.append(gate)
+        await gate.wait()
+        return True
+
+    async def finish(self, index: int) -> None:
+        """Let one call return."""
+        self.gates[index].set()
+        await _settle()
+
+    async def finish_all(self) -> None:
+        """Let every call return, the ones this starts included."""
+        for gate in self.gates:
+            gate.set()
+            await _settle()
+
+
+def _person(**char_values: int) -> LightCommand:
+    """Return a turn-on with what a person wrote."""
+    return LightCommand(LightService.TURN_ON, dict(char_values))
+
+
+def _brightness(value: int) -> LightCommand:
+    return LightCommand(LightService.TURN_ON, {CHAR_BRIGHTNESS: value})
+
+
+def _curve_point(mireds: int) -> LightCommand:
+    return LightCommand(
+        LightService.TURN_ON,
+        {CHAR_COLOR_TEMPERATURE: mireds},
+        curve=True,
+        sets_colour=True,
+    )
+
+
+def _turn_off() -> LightCommand:
+    return LightCommand(LightService.TURN_OFF)
+
+
+@pytest.fixture
+def light() -> _SlowLight:
+    """Return a slow light."""
+    return _SlowLight()
+
+
+@pytest.fixture
+def slot(hass: HomeAssistant, light: _SlowLight) -> LightCommandSlot:
+    """Return the queue of the slow light."""
+    return LightCommandSlot(hass, light.run, light.discard_curve)
+
+
+async def _pass_time(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int
+) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await _settle()
+
+
+async def test_an_idle_queue_sends_at_once(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """Nothing waits when no call is in flight."""
+    slot.submit(_brightness(10))
+
+    assert light.sent == [_brightness(10)]
+    assert slot.busy
+    await light.finish_all()
+    assert not slot.busy
+
+
+async def test_a_busy_queue_keeps_one_command_with_the_newest_intent(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """A slow light builds up no backlog."""
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    slot.submit(_person(**{CHAR_HUE: 120}))
+    slot.submit(_brightness(30))
+    await light.finish_all()
+
+    assert [command.char_values for command in light.sent] == [
+        {CHAR_BRIGHTNESS: 10},
+        {CHAR_BRIGHTNESS: 30, CHAR_HUE: 120},
+    ]
+
+
+async def test_a_turn_off_replaces_what_waits(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """An Off leaves nothing of the waiting command."""
+    slot.submit(_brightness(10))
+    slot.submit(_curve_point(300))
+    slot.submit(_turn_off())
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10), _turn_off()]
+    assert light.discard_curve.call_count == 1
+
+
+async def test_a_curve_point_does_not_undo_a_waiting_turn_off(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """The point is dropped and the Off stays."""
+    slot.submit(_brightness(10))
+    slot.submit(_turn_off())
+    slot.submit(_curve_point(300))
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10), _turn_off()]
+    assert light.discard_curve.call_count == 1
+
+
+async def test_a_curve_point_does_not_replace_the_colour_of_a_person(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """A colour written by a person is newer than the curve."""
+    slot.submit(_brightness(10))
+    slot.submit(_person(**{CHAR_HUE: 120}))
+    slot.submit(_curve_point(300))
+    await light.finish_all()
+
+    assert light.sent[1] == _person(**{CHAR_HUE: 120})
+    assert light.discard_curve.call_count == 1
+
+
+async def test_dropping_the_curve_keeps_what_a_person_asked(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """Only the temperature of the curve leaves the waiting command."""
+    slot.submit(_brightness(10))
+    slot.submit(_curve_point(300))
+    slot.submit(_brightness(20))
+    slot.drop_curve()
+    await light.finish_all()
+
+    assert light.sent[1] == _brightness(20)
+
+
+async def test_a_curve_point_that_waits_too_long_expires(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A stale point is not sent after a slow call."""
+    slot.submit(_brightness(10))
+    slot.submit(_curve_point(300))
+    await _pass_time(hass, freezer, LIGHT_COMMAND_WAIT_TIMEOUT)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10)]
+    assert light.discard_curve.call_count == 1
+
+
+async def test_a_call_that_does_not_return_stops_holding_the_queue(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """The next command goes, and is repeated when the old call lands."""
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    assert light.sent == [_brightness(10), _brightness(20)]
+
+    await light.finish(1)
+    await light.finish(0)
+    assert light.sent[2] == _brightness(20)
+    await light.finish_all()
+
+
+async def test_no_curve_point_is_sent_while_an_abandoned_call_is_out(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """Calls of the curve do not pile up on a light that does not answer."""
+    slot.submit(_brightness(10))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    slot.submit(_curve_point(300))
+
+    assert light.sent == [_brightness(10)]
+    assert light.discard_curve.call_count == 1
+    await light.finish_all()
+
+
+async def test_a_command_recorded_outside_the_queue_is_repeated(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """What was sent around the queue also survives a late call."""
+    slot.submit(_brightness(10))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    slot.record(_brightness(40))
+    await light.finish(0)
+
+    assert light.sent == [_brightness(10), _brightness(40)]
+    await light.finish_all()
+
+
+async def test_the_replacement_sends_what_waits(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """After attach the waiting command goes to the new accessory."""
+    replacement = _SlowLight()
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    slot.attach(replacement.run, replacement.discard_curve)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10)]
+    assert replacement.sent == [_brightness(20)]
+    await replacement.finish_all()
+
+
+@pytest.mark.parametrize(
+    ("confirmable", "blocks_colour"),
+    [pytest.param(True, True, id="on"), pytest.param(False, False, id="already off")],
+)
+async def test_the_guards_of_a_turn_off(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    slot: LightCommandSlot,
+    confirmable: bool,
+    blocks_colour: bool,
+) -> None:
+    """The curve waits longer than a colour a person writes."""
+    slot.request_turn_off(confirmable=confirmable)
+    slot.turn_off_returned()
+
+    assert slot.turn_off_blocks_colour is blocks_colour
+    assert slot.turn_off_blocks_curve
+    await _pass_time(hass, freezer, POWER_CONFIRM_TIMEOUT)
+    assert not slot.turn_off_blocks_colour
+    assert slot.turn_off_blocks_curve
+    await _pass_time(hass, freezer, CURVE_HOLD_AFTER_OFF - POWER_CONFIRM_TIMEOUT)
+    assert not slot.turn_off_blocks_curve
+
+
+async def test_the_guards_count_from_the_end_of_the_call(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, slot: LightCommandSlot
+) -> None:
+    """A slow Off does not use up the time left to confirm it."""
+    slot.request_turn_off(confirmable=True)
+    await _pass_time(hass, freezer, POWER_CONFIRM_TIMEOUT - 1)
+    slot.turn_off_returned()
+    await _pass_time(hass, freezer, POWER_CONFIRM_TIMEOUT - 1)
+
+    assert slot.turn_off_blocks_colour
+
+
+async def test_a_forgotten_turn_off_blocks_nothing(slot: LightCommandSlot) -> None:
+    """A newer request drops the guards."""
+    slot.request_turn_off(confirmable=True)
+    slot.forget_turn_off()
+
+    assert not slot.turn_off_blocks_colour
+    assert not slot.turn_off_blocks_curve
+    assert not slot.in_use
+
+
+@pytest.mark.parametrize(
+    ("entity_on", "is_pending"),
+    [pytest.param(False, True, id="off"), pytest.param(True, False, id="on")],
+)
+async def test_a_turn_on_waits_for_a_light_that_reads_off(
+    slot: LightCommandSlot, entity_on: bool, is_pending: bool
+) -> None:
+    """A light already on sends nothing to confirm it."""
+    slot.request_turn_on(entity_on=entity_on)
+
+    assert bool(slot.pending_turn_on) is is_pending
+    slot.pending_turn_on.clear()
+
+
+async def test_a_turn_on_waits_while_an_off_may_still_land(
+    slot: LightCommandSlot,
+) -> None:
+    """The on state is stale, and the newer request drops the Off."""
+    slot.request_turn_off(confirmable=True)
+    slot.request_turn_on(entity_on=True)
+
+    assert slot.pending_turn_on
+    assert not slot.turn_off_blocks_colour
+    assert not slot.turn_off_blocks_curve
+    slot.pending_turn_on.clear()
+
+
+async def test_an_off_that_was_never_sent_leaves_nothing_to_confirm(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """The light never stopped being on."""
+    slot.submit(_brightness(10))
+    slot.request_turn_off(confirmable=True)
+    slot.submit(_turn_off())
+    slot.request_turn_on(entity_on=True)
+
+    assert not slot.pending_turn_on
+    await light.finish_all()
+
+
+async def test_each_turn_on_has_its_own_token(slot: LightCommandSlot) -> None:
+    """A late failure of an older On can be told apart."""
+    first_token = slot.request_turn_on(entity_on=True)
+    second_token = slot.request_turn_on(entity_on=True)
+
+    assert first_token != second_token
+    assert slot.turn_on_token == second_token
+
+
+async def test_each_turn_off_has_its_own_token(slot: LightCommandSlot) -> None:
+    """A late result of an older Off can be told apart."""
+    first_token = slot.request_turn_off(confirmable=True)
+    second_token = slot.request_turn_off(confirmable=True)
+
+    assert first_token != second_token
+    assert slot.turn_off_token == second_token
+    slot.forget_turn_off()
+
+
+async def test_a_turn_off_is_unsent_only_while_it_waits(
+    light: _SlowLight, slot: LightCommandSlot
+) -> None:
+    """The queue tells a waiting Off from one on its way."""
+    slot.submit(_brightness(10))
+    slot.submit(_turn_off())
+    assert slot.holds_unsent_turn_off_only
+
+    await light.finish(0)
+    assert not slot.holds_unsent_turn_off_only
+    await light.finish_all()
+
+
+@pytest.mark.parametrize(
+    ("adaptive", "is_kept"),
+    [pytest.param(True, True, id="adaptive"), pytest.param(False, False, id="plain")],
+)
+async def test_only_the_queue_of_an_adaptive_light_is_kept(
+    hass: HomeAssistant, light: _SlowLight, adaptive: bool, is_kept: bool
+) -> None:
+    """A plain light starts over with each accessory."""
+    first_slot, second_slot = [
+        async_get_light_command_slot(
+            hass,
+            "entry",
+            "light.demo",
+            light.run,
+            light.discard_curve,
+            adaptive=adaptive,
+        )
+        for _ in range(2)
+    ]
+
+    assert (first_slot is second_slot) is is_kept
+
+
+async def test_a_plain_replacement_drops_the_curve_left_behind(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """No curve runs on the new accessory."""
+    replacement = _SlowLight()
+    slot = async_get_light_command_slot(
+        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+    )
+    slot.submit(_brightness(10))
+    slot.submit(_curve_point(300))
+    async_get_light_command_slot(
+        hass,
+        "entry",
+        "light.demo",
+        replacement.run,
+        replacement.discard_curve,
+        adaptive=False,
+    )
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10)]
+    assert not replacement.sent
+
+
+@pytest.mark.parametrize(
+    ("keep_in_use", "is_kept"),
+    [pytest.param(True, True, id="unload"), pytest.param(False, False, id="removal")],
+)
+async def test_dropping_the_queues_of_an_entry(
+    hass: HomeAssistant, light: _SlowLight, keep_in_use: bool, is_kept: bool
+) -> None:
+    """An unload keeps a queue that is in use, a removal does not."""
+    slot = async_get_light_command_slot(
+        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+    )
+    slot.submit(_brightness(10))
+    async_drop_light_commands(hass, "entry", keep_in_use=keep_in_use)
+    new_slot = async_get_light_command_slot(
+        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+    )
+
+    assert (new_slot is slot) is is_kept
+    await light.finish_all()
+
+
+async def test_removing_an_entry_discards_what_waits(
+    hass: HomeAssistant, light: _SlowLight
+) -> None:
+    """A removed bridge sends nothing more when the call in flight returns."""
+    slot = async_get_light_command_slot(
+        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+    )
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    async_drop_light_commands(hass, "entry", keep_in_use=False)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10)]
+
+
+async def test_removing_an_entry_discards_what_would_be_repeated(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, light: _SlowLight
+) -> None:
+    """A late call of a removed bridge does not bring a repeat with it."""
+    slot = async_get_light_command_slot(
+        hass, "entry", "light.demo", light.run, light.discard_curve, adaptive=True
+    )
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    async_drop_light_commands(hass, "entry", keep_in_use=False)
+    await light.finish(1)
+    await light.finish_all()
+
+    assert light.sent == [_brightness(10), _brightness(20)]
+
+
+async def test_a_slow_light_is_not_sent_the_same_command_forever(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+) -> None:
+    """A repeat that is slow itself asks for no further repeat."""
+    slot.submit(_brightness(10))
+    slot.submit(_brightness(20))
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(0)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(1)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await light.finish(2)
+
+    assert light.sent == [_brightness(10), _brightness(20), _brightness(20)]
+    assert not slot.busy
+    assert not slot.in_use
+
+
+@pytest.mark.parametrize(
+    "newest",
+    [
+        pytest.param(_turn_off(), id="off"),
+        pytest.param(_brightness(20), id="brightness"),
+    ],
+)
+async def test_the_newest_command_is_repeated_after_an_older_one_lands(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    light: _SlowLight,
+    slot: LightCommandSlot,
+    newest: LightCommand,
+) -> None:
+    """Only a call older than the newest request can leave the light behind."""
+    slot.submit(_brightness(10))
+    slot.submit(newest)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+    await _pass_time(hass, freezer, LIGHT_CALL_ABANDON_TIMEOUT)
+
+    await light.finish(1)
+    assert len(light.sent) == 2
+    await light.finish(0)
+
+    assert [(command.service, command.char_values) for command in light.sent] == [
+        (command.service, command.char_values)
+        for command in (_brightness(10), newest, newest)
+    ]
+    await light.finish_all()
