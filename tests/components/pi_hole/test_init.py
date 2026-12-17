@@ -4,22 +4,24 @@ from unittest.mock import ANY, AsyncMock
 
 from hole.exceptions import HoleError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import pi_hole, switch
-from homeassistant.components.pi_hole.const import (
-    CONF_STATISTICS_ONLY,
-    SERVICE_DISABLE,
-    SERVICE_DISABLE_ATTR_DURATION,
-)
+from homeassistant.components.pi_hole.const import CONF_STATISTICS_ONLY
 from homeassistant.components.pi_hole.coordinator import PiHoleData
+from homeassistant.components.pi_hole.services import (
+    PiHoleService,
+    PiHoleServiceArgument,
+)
+from homeassistant.components.switch import SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_API_VERSION,
     CONF_HOST,
     CONF_LOCATION,
     CONF_NAME,
     CONF_SSL,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -33,8 +35,6 @@ from . import (
     _create_mocked_hole,
     _patch_init_hole,
 )
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.parametrize(
@@ -306,7 +306,7 @@ async def test_switch(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             switch.DOMAIN,
-            switch.SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             {"entity_id": SWITCH_ENTITY_ID},
             blocking=True,
         )
@@ -314,7 +314,7 @@ async def test_switch(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             switch.DOMAIN,
-            switch.SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             {"entity_id": SWITCH_ENTITY_ID},
             blocking=True,
         )
@@ -325,7 +325,7 @@ async def test_switch(hass: HomeAssistant) -> None:
         with pytest.raises(HomeAssistantError) as enable_error:
             await hass.services.async_call(
                 switch.DOMAIN,
-                switch.SERVICE_TURN_ON,
+                SwitchService.TURN_ON,
                 {"entity_id": SWITCH_ENTITY_ID},
                 blocking=True,
             )
@@ -334,7 +334,7 @@ async def test_switch(hass: HomeAssistant) -> None:
         with pytest.raises(HomeAssistantError) as disable_error:
             await hass.services.async_call(
                 switch.DOMAIN,
-                switch.SERVICE_TURN_OFF,
+                SwitchService.TURN_OFF,
                 {"entity_id": SWITCH_ENTITY_ID},
                 blocking=True,
             )
@@ -366,8 +366,8 @@ async def test_disable_service_call(hass: HomeAssistant) -> None:
 
         await hass.services.async_call(
             pi_hole.DOMAIN,
-            SERVICE_DISABLE,
-            {ATTR_ENTITY_ID: "all", SERVICE_DISABLE_ATTR_DURATION: "00:00:01"},
+            PiHoleService.DISABLE,
+            {TargetKey.ENTITY_ID: "all", PiHoleServiceArgument.DURATION: "00:00:01"},
             blocking=True,
         )
 

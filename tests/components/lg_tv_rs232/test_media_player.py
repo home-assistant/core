@@ -6,6 +6,11 @@ from unittest.mock import call
 from freezegun.api import FrozenDateTimeFactory
 from lg_rs232_tv import CommandRejected, InputSource, PowerState, TVState
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lg_tv_rs232.media_player import (
@@ -13,27 +18,20 @@ from homeassistant.components.lg_tv_rs232.media_player import (
     SCAN_INTERVAL,
 )
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -41,8 +39,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util.json import load_json
 
 from .conftest import MockLGTV, _default_state
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 ENTITY_ID = "media_player.lg_tv"
 
@@ -108,62 +104,92 @@ async def test_state_unknown_when_not_queried(
 
     state = hass.states.get(ENTITY_ID)
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+    )
 
 
 async def test_power_controls(hass: HomeAssistant, mock_lgtv: MockLGTV) -> None:
     """Test power services call the right methods."""
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     mock_lgtv.power_on.assert_awaited_once()
 
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     mock_lgtv.power_off.assert_awaited_once()
 
 
 async def test_volume_controls(hass: HomeAssistant, mock_lgtv: MockLGTV) -> None:
     """Test volume state and controls."""
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.2
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        ]
+        == 0.2
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         blocking=True,
     )
     assert mock_lgtv.set_volume.await_args == call(50)
 
     # Volume up/down use the media player base class default step.
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_VOLUME_UP, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     assert mock_lgtv.set_volume.await_args == call(30)
 
     await hass.services.async_call(
-        MP_DOMAIN, SERVICE_VOLUME_DOWN, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MP_DOMAIN,
+        MediaPlayerService.VOLUME_DOWN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
     )
     assert mock_lgtv.set_volume.await_args == call(10)
 
 
 async def test_mute_controls(hass: HomeAssistant, mock_lgtv: MockLGTV) -> None:
     """Test mute state and controls."""
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
+        is False
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: True},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: True,
+        },
         blocking=True,
     )
     mock_lgtv.mute_on.assert_awaited_once()
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_MUTE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_MUTED: False},
+        MediaPlayerService.VOLUME_MUTE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.IS_VOLUME_MUTED: False,
+        },
         blocking=True,
     )
     mock_lgtv.mute_off.assert_awaited_once()
@@ -177,7 +203,9 @@ async def test_volume_features_depend_on_speaker_output(
     The TV only answers the balance query when its own speaker is the active
     audio output, so balance availability gates the volume features.
     """
-    features = hass.states.get(ENTITY_ID).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(ENTITY_ID).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.VOLUME_SET
     assert features & MediaPlayerEntityFeature.VOLUME_STEP
     assert features & MediaPlayerEntityFeature.VOLUME_MUTE
@@ -188,15 +216,21 @@ async def test_volume_features_depend_on_speaker_output(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(ENTITY_ID)
-    features = entity_state.attributes[ATTR_SUPPORTED_FEATURES]
+    features = entity_state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert not features & MediaPlayerEntityFeature.VOLUME_SET
     assert not features & MediaPlayerEntityFeature.VOLUME_STEP
     assert not features & MediaPlayerEntityFeature.VOLUME_MUTE
     assert features & MediaPlayerEntityFeature.SELECT_SOURCE
 
     # The volume attributes are dropped along with the controls.
-    assert ATTR_MEDIA_VOLUME_LEVEL not in entity_state.attributes
-    assert ATTR_MEDIA_VOLUME_MUTED not in entity_state.attributes
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+        not in entity_state.attributes
+    )
+    assert (
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        not in entity_state.attributes
+    )
 
 
 async def test_source_state_and_controls(
@@ -204,9 +238,13 @@ async def test_source_state_and_controls(
 ) -> None:
     """Test source state and selection."""
     entity_state = hass.states.get(ENTITY_ID)
-    assert entity_state.attributes[ATTR_INPUT_SOURCE] == "hdmi1"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "hdmi1"
+    )
 
-    source_list = entity_state.attributes[ATTR_INPUT_SOURCE_LIST]
+    source_list = entity_state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert "hdmi1" in source_list
     assert "av1" in source_list
     assert source_list == sorted(source_list)
@@ -216,12 +254,17 @@ async def test_source_state_and_controls(
     mock_lgtv.mock_state(state)
     await hass.async_block_till_done()
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_INPUT_SOURCE] == "hdmi2"
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == "hdmi2"
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_SELECT_SOURCE,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_INPUT_SOURCE: "hdmi3"},
+        MediaPlayerService.SELECT_SOURCE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SOURCE: "hdmi3"},
         blocking=True,
     )
     assert mock_lgtv.select_input_source.await_args == call(InputSource.HDMI3)
@@ -239,7 +282,10 @@ async def test_command_error_raises(
 
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            MP_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+            MP_DOMAIN,
+            MediaPlayerService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
         )
 
 

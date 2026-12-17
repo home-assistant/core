@@ -4,10 +4,10 @@ from typing import Any, override
 
 from homeassistant.components.infrared import InfraredEmitterConsumerEntity
 from homeassistant.components.light import (
-    ATTR_EFFECT,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -55,6 +55,8 @@ SUPPORTED_EFFECTS = {
         "diy6",
     ],
     LEDIrDeviceType.GENERIC_10_KEY: ["candle", "light"],
+    LEDIrDeviceType.GENERIC_10_KEY_B708: ["candle", "light"],
+    LEDIrDeviceType.GENERIC_21_KEY: ["auto"],
 }
 
 
@@ -121,6 +123,20 @@ SUPPORTED_COLORS = {
         "pink",
         "light_cyan",
     ],
+    LEDIrDeviceType.GENERIC_21_KEY: [
+        "red",
+        "green",
+        "blue",
+        "light_yellow",
+        "moccasin",
+        "yellow",
+        "orange",
+        "ghost_white",
+        "sky_blue",
+        "pink",
+        "light_green",
+        "floral_white",
+    ],
 }
 
 
@@ -147,7 +163,6 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
     _attr_has_entity_name = True
     _attr_name = None
     _attr_supported_color_modes = {ColorMode.ONOFF}
-    _attr_supported_features = LightEntityFeature.EFFECT
     _attr_translation_key = "light"
 
     def __init__(
@@ -163,13 +178,15 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
         self._attr_effect_list = SUPPORTED_EFFECTS.get(
             device_type, []
         ) + SUPPORTED_COLORS.get(device_type, [])
+        if self._attr_effect_list:
+            self._attr_supported_features = LightEntityFeature.EFFECT
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn device on."""
-        await self._send_command(self._codes.ON.to_command())
+        await self._send_command(self._codes["ON"].to_command())
         self._attr_is_on = True
-        effect: str | None = kwargs.get(ATTR_EFFECT)
+        effect: str | None = kwargs.get(LightServiceArgument.EFFECT)
         if effect and effect in self._attr_effect_list:
             await self._send_command(self._codes[effect.upper()].to_command())
             self._attr_effect = effect
@@ -179,7 +196,7 @@ class LEDIrLightEntity(LEDIrBaseEntity, InfraredEmitterConsumerEntity, LightEnti
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
-        await self._send_command(self._codes.OFF.to_command())
+        await self._send_command(self._codes["OFF"].to_command())
         self._attr_is_on = False
         self.async_write_ha_state()
 

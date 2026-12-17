@@ -6,16 +6,15 @@ from pyinsteon.config import CELSIUS
 from pyinsteon.constants import ThermostatMode
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, Platform, UnitOfTemperature
+from homeassistant.const import Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -95,8 +94,8 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
 
     @property
     @override
-    def temperature_unit(self) -> str:
-        """Return the unit of measurement."""
+    def native_temperature_unit(self) -> str:
+        """Return the native unit of measurement."""
         if self._insteon_device.configuration[CELSIUS].value:
             return UnitOfTemperature.CELSIUS
         return UnitOfTemperature.FAHRENHEIT
@@ -115,13 +114,13 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._insteon_device.groups[TEMPERATURE].value
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         if self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.HEAT:
             return self._insteon_device.groups[HEAT_SET_POINT].value
@@ -131,7 +130,7 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature_high(self) -> float | None:
+    def native_target_temperature_high(self) -> float | None:
         """Return the highbound target temperature we try to reach."""
         if self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.AUTO:
             return self._insteon_device.groups[COOL_SET_POINT].value
@@ -139,7 +138,7 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature_low(self) -> float | None:
+    def native_target_temperature_low(self) -> float | None:
         """Return the lowbound target temperature we try to reach."""
         if self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.AUTO:
             return self._insteon_device.groups[HEAT_SET_POINT].value
@@ -191,9 +190,9 @@ class InsteonClimateEntity(InsteonEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        target_temp = kwargs.get(ATTR_TEMPERATURE)
-        target_temp_low = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        target_temp_high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        target_temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+        target_temp_low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        target_temp_high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
         if target_temp is not None:
             if self._insteon_device.groups[SYSTEM_MODE].value == ThermostatMode.HEAT:
                 await self._insteon_device.async_set_heat_set_point(target_temp)

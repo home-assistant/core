@@ -20,7 +20,6 @@ from roborock.roborock_message import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_CONNECTIONS
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -166,7 +165,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         self.properties_api = properties_api
         self.device_info = get_device_info(device)
         if mac := properties_api.network_info.mac:
-            self.device_info[ATTR_CONNECTIONS] = {(dr.CONNECTION_NETWORK_MAC, mac)}
+            self.device_info.connections = {(dr.CONNECTION_NETWORK_MAC, mac)}
         self.last_update_state: str | None = None
         # Keep track of last attempt to refresh maps/rooms to know when to try again.
         self._last_home_update_attempt = dt_util.utcnow()
@@ -198,14 +197,22 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
     @override
     async def _async_setup(self) -> None:
         """Set up the coordinator."""
-        await self._verify_api()
         try:
             await self.properties_api.status.refresh()
         except RoborockException as err:
+            if self.properties_api.home.home_map_info is None:
+                try:
+                    await self.properties_api.home.discover_home()
+                except RoborockException:
+                    pass
+                else:
+                    self.last_home_update = dt_util.utcnow() - IMAGE_CACHE_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_data_fail",
             ) from err
+
+        await self._verify_api()
 
         self._last_home_update_attempt = dt_util.utcnow()
 
@@ -258,20 +265,20 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         """Verify that the api is reachable."""
         if self._device.is_connected:
             self._has_connected_locally |= self._device.is_local_connected
+            issue_id = f"cloud_api_used_{self.config_entry.entry_id}_{self.duid_slug}"
             if self._has_connected_locally:
-                async_delete_issue(
-                    self.hass, DOMAIN, f"cloud_api_used_{self.duid_slug}"
-                )
+                async_delete_issue(self.hass, DOMAIN, issue_id)
             else:
                 self.update_interval = V1_CLOUD_NOT_CLEANING_INTERVAL
                 async_create_issue(
                     self.hass,
                     DOMAIN,
-                    f"cloud_api_used_{self.duid_slug}",
+                    issue_id,
                     is_fixable=False,
                     severity=IssueSeverity.WARNING,
                     translation_key="cloud_api_used",
                     translation_placeholders={"device_name": self._device.name},
+                    config_entry_id=self.config_entry.entry_id,
                     learn_more_url="https://www.home-assistant.io/integrations/roborock/#the-integration-tells-me-it-cannot-reach-my-vacuum-and-is-using-the-cloud-api-and-that-this-is-not-supported-or-i-am-having-any-networking-issues",
                 )
 
@@ -393,6 +400,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         try:
             return await self.properties_api.routines.get_routines()
         except RoborockException as err:
+            # pylint: disable-next=home-assistant-log-and-raise
             _LOGGER.error("Failed to get routines %s", err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -407,7 +415,6 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         try:
             await self.properties_api.routines.execute_routine(routine_id)
         except RoborockException as err:
-            _LOGGER.error("Failed to execute routines %s %s", routine_id, err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_failed",
@@ -690,6 +697,7 @@ class RoborockB01Q7UpdateCoordinator(RoborockDataUpdateCoordinatorB01):
             RoborockB01Props.MODE,
             RoborockB01Props.CLEAN_PATH_PREFERENCE,
             RoborockB01Props.QUANTITY,
+            RoborockB01Props.REPEAT_STATE,
         ]
 
     @override

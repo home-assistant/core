@@ -4,18 +4,23 @@ from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.apcupsd.const import DOMAIN
 from homeassistant.components.apcupsd.coordinator import REQUEST_REFRESH_COOLDOWN
 from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -25,8 +30,6 @@ from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
 
 from . import MOCK_MINIMAL_STATUS, MOCK_STATUS
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 pytestmark = pytest.mark.usefixtures(
     "entity_registry_enabled_by_default", "init_integration"
@@ -116,9 +119,9 @@ async def test_manual_update_entity(
     async_fire_time_changed(hass, future)
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {
-            ATTR_ENTITY_ID: [
+            CommonServiceArgument.ENTITY_ID: [
                 f"sensor.{device_slug}_load",
                 f"sensor.{device_slug}_battery",
             ]
@@ -146,6 +149,20 @@ async def test_manual_update_entity(
             "sensor.apc_ups_last_self_test",
             MOCK_MINIMAL_STATUS | {"LASTSTEST": "1970-01-01 00:00:00 +0000"},
             id="last_self_test_missing",
+        ),
+        pytest.param(
+            # The transfer fields only appear after a transfer to or from the
+            # battery since the daemon started.
+            MOCK_MINIMAL_STATUS,
+            "sensor.apc_ups_transfer_to_battery",
+            MOCK_MINIMAL_STATUS | {"XONBATT": "1970-01-01 00:00:00 +0000"},
+            id="xonbatt_missing",
+        ),
+        pytest.param(
+            MOCK_MINIMAL_STATUS,
+            "sensor.apc_ups_transfer_from_battery",
+            MOCK_MINIMAL_STATUS | {"XOFFBATT": "1970-01-01 00:00:00 +0000"},
+            id="xoffbatt_missing",
         ),
         pytest.param(
             MOCK_MINIMAL_STATUS | {"XOFFBATT": "N/A"},

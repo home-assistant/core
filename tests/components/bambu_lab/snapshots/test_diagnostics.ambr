@@ -1,0 +1,68 @@
+# serializer version: 1
+# name: test_diagnostics
+  dict({
+    'available': True,
+    'config_entry_data': dict({
+      'access_code': '**REDACTED**',
+      'host': '**REDACTED**',
+      'serial_number': '**REDACTED**',
+    }),
+    'info': dict({
+      'ams': dict({
+      }),
+      'firmware_version': '01.08.02.00',
+      'hardware_version': 'AP05',
+      'model': 'X1 Carbon',
+      'model_name': 'X1 Carbon',
+      'serial': '**REDACTED**',
+    }),
+    'state': dict({
+      'accepts_commands': True,
+      'ams': dict({
+      }),
+      'aux_fan_speed': None,
+      'available_firmware_version': None,
+      'bed_target_temperature': 60,
+      'bed_temperature': 60,
+      'camera_stream_enabled': None,
+      'chamber_fan_speed': None,
+      'chamber_light_on': True,
+      'chamber_temperature': 38,
+      'current_layer': 96,
+      'door_open': None,
+      'errors': list([
+      ]),
+      'external_spools': dict({
+      }),
+      'extruders': dict({
+        'right': dict({
+          'active': True,
+          'filament_source': None,
+          'nozzle': None,
+          'position': 'right',
+          'target_temperature': 220,
+          'temperature': 220,
+        }),
+      }),
+      'heatbreak_fan_speed': None,
+      'job_name': '**REDACTED**',
+      'nozzle_rack': dict({
+      }),
+      'part_fan_speed': None,
+      'print_error': None,
+      'print_state': 'printing',
+      'progress': 42,
+      'recording_enabled': None,
+      'remaining_minutes': 73,
+      'sd_card_present': None,
+      'speed_percentage': None,
+      'speed_profile': 'standard',
+      'stage': None,
+      'timelapse_enabled': None,
+      'top_cover_open': None,
+      'total_layers': 240,
+      'upgrade_kit_installed': None,
+      'wifi_signal': -58,
+    }),
+  })
+# ---

@@ -6,11 +6,14 @@ from functools import lru_cache
 import logging
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
+from cryptography.x509 import Certificate, load_pem_x509_certificate
 import probatio
 
+from homeassistant import config as conf_util
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     MAX_LENGTH_STATE_STATE,
@@ -19,15 +22,17 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
     entity_registry as er,
+    issue_registry as ir,
     template,
 )
 from homeassistant.helpers.entity import ENTITY_CATEGORIES_SCHEMA
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util.async_ import create_eager_task
 
 from .const import (
@@ -42,8 +47,9 @@ from .const import (
     DEFAULT_QOS,
     DEFAULT_RETAIN,
     DOMAIN,
+    YAML_ISSUE_PREFIXES,
 )
-from .models import DATA_MQTT, DATA_MQTT_AVAILABLE, ReceiveMessage
+from .models import DATA_MQTT, DATA_MQTT_AVAILABLE, KeptDevices, ReceiveMessage
 
 AVAILABILITY_TIMEOUT = 50.0
 
@@ -237,8 +243,9 @@ async def async_wait_for_mqtt_client(hass: HomeAssistant) -> bool:
 
     try:
         async with asyncio.timeout(AVAILABILITY_TIMEOUT):
-            # Await the client setup or an error state was received
-            return await state_reached_future
+            # Await the client setup or an error state was received,
+            # a timeout must not cancel the future for other waiters and retries
+            return await asyncio.shield(state_reached_future)
     except TimeoutError:
         return False
 
@@ -330,6 +337,19 @@ def valid_publish_topic(topic: Any) -> str:
     if "+" in validated_topic or "#" in validated_topic:
         raise probatio.Invalid("Wildcards cannot be used in topic names")
     return validated_topic
+
+
+def valid_encoding(value: Any) -> str:
+    """Validate a payload encoding, an empty string passes the raw payload."""
+    encoding = cv.string(value)
+    if not encoding:
+        return encoding
+    # An empty string skips the codec lookup, so encode a character
+    try:
+        "a".encode(encoding)
+    except LookupError as err:
+        raise probatio.Invalid(f"Unknown payload encoding '{encoding}'") from err
+    return encoding
 
 
 def entity_category_without_config(value: Any) -> EntityCategory:
@@ -436,6 +456,19 @@ def get_file_path(option: str, default: str | None = None) -> str | None:
     return str(temp_dir / option)
 
 
+def load_certificate_file(certificate_file: str) -> Certificate | None:
+    """Load a PEM encoded certificate file."""
+    try:
+        with open(certificate_file, "rb") as file:
+            data = file.read()
+    except OSError:
+        return None
+    try:
+        return load_pem_x509_certificate(data)
+    except ValueError:
+        return None
+
+
 def migrate_certificate_file_to_content(file_name_or_auto: str) -> str | None:
     """Convert certificate file or setting to config entry setting."""
     if file_name_or_auto == "auto":
@@ -454,28 +487,111 @@ def learn_more_url(platform: str) -> str:
 
 
 async def async_cleanup_device_registry(
-    hass: HomeAssistant, device_id: str | None, config_entry_id: str | None
+    hass: HomeAssistant,
+    device_id: str | None,
+    config_entry_id: str | None,
+    *,
+    cleanup_parent_device: bool = True,
 ) -> None:
     """Clean up the device registry after MQTT removal.
 
-    Remove MQTT from the device registry entry if there are no remaining
-    entities, triggers or tags.
+    Remove the device if it has no remaining entities, including disabled
+    entities, triggers, tags or child devices.
+    Without cleanup_parent_device, the parent device of a removed child device
+    is kept.
     """
     # Local import to avoid circular dependencies
     from . import device_trigger, tag  # noqa: PLC0415
 
     device_registry = dr.async_get(hass)
-    entity_registry = er.async_get(hass)
     if (
         device_id
         and config_entry_id
         and (device := device_registry.async_get(device_id)) is not None
         # Only remove the device if it is owned by the MQTT config entry
         and device.config_entry_id == config_entry_id
+        # Removing a parent device also removes its child devices
+        and not dr.async_entries_for_parent_device(device_registry, device_id)
         and not er.async_entries_for_device(
-            entity_registry, device_id, include_disabled_entities=False
+            er.async_get(hass), device_id, include_disabled_entities=True
         )
         and not await device_trigger.async_get_triggers(hass, device_id)
         and not tag.async_has_tags(hass, device_id)
     ):
         device_registry.async_remove_device(device_id)
+        if cleanup_parent_device and isinstance(device, dr.ChildDeviceEntry):
+            await async_cleanup_device_registry(
+                hass, device.parent_device_id, config_entry_id
+            )
+
+
+async def async_cleanup_removed_component_device(
+    hass: HomeAssistant,
+    device_id: str | None,
+    config_entry_id: str | None,
+    kept_devices: KeptDevices | None,
+) -> None:
+    """Clean up the previous device of a component removed or moved by discovery.
+
+    A component omitted or moved by a device discovery payload only cleans up its
+    child device when the payload omits it too, and keeps the parent device, so a
+    device that is kept is never removed and created again while the components of
+    the payload are processed. The registered device is used, as the component may
+    not have accepted its last discovery payload.
+    """
+    if (
+        kept_devices is None
+        or device_id is None
+        or (device := dr.async_get(hass).async_get(device_id)) is None
+    ):
+        await async_cleanup_device_registry(hass, device_id, config_entry_id)
+        return
+    if not isinstance(device, dr.ChildDeviceEntry):
+        if device.id != kept_devices.parent_device_id:
+            await async_cleanup_device_registry(hass, device_id, config_entry_id)
+        return
+    if device.parent_device_id != kept_devices.parent_device_id:
+        await async_cleanup_device_registry(hass, device_id, config_entry_id)
+    elif kept_devices.child_identifiers.isdisjoint(
+        id_ for domain, id_ in device.identifiers if domain == DOMAIN
+    ):
+        await async_cleanup_device_registry(
+            hass, device_id, config_entry_id, cleanup_parent_device=False
+        )
+
+
+@callback
+def async_refresh_mqtt_issues(hass: HomeAssistant) -> ir.IssuesRefresh:
+    """Begin a refresh of the issues for manually configured items."""
+    return ir.async_refresh_issues(
+        hass,
+        DOMAIN,
+        issue_id_pattern="|".join(re.escape(prefix) for prefix in YAML_ISSUE_PREFIXES),
+    )
+
+
+async def async_check_config_schema(
+    hass: HomeAssistant, config_yaml: ConfigType
+) -> None:
+    """Validate manually configured MQTT items."""
+    mqtt_data = hass.data[DATA_MQTT]
+    mqtt_config: list[dict[str, list[ConfigType]]] = config_yaml.get(DOMAIN, {})
+    for mqtt_config_item in mqtt_config:
+        for domain, config_items in mqtt_config_item.items():
+            schema = mqtt_data.reload_schema[domain]
+            for config in config_items:
+                try:
+                    schema(config)
+                except probatio.Invalid as exc:
+                    integration = await async_get_integration(hass, DOMAIN)
+                    message = conf_util.format_schema_error(
+                        hass, exc, domain, config, integration.documentation
+                    )
+                    raise ServiceValidationError(
+                        translation_domain=DOMAIN,
+                        translation_key="invalid_platform_config_message",
+                        translation_placeholders={
+                            "domain": domain,
+                            "message": message,
+                        },
+                    ) from exc

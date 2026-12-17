@@ -6,14 +6,18 @@ from dataclasses import dataclass
 import logging
 from typing import override
 
-from arcam.fmj.client import AmxDuetResponse, Client, ResponsePacket
-from arcam.fmj.errors import ConnectionFailed
+from arcam.fmj.client import Client
+from arcam.fmj.commands import CommandCodes
+from arcam.fmj.errors import ConnectionFailed, NotConnectedException
 from arcam.fmj.state import State
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN
 
@@ -76,21 +80,18 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         try:
             self.update_in_progress = True
             await self.state.update()
-        except ConnectionFailed as err:
-            raise UpdateFailed(
-                f"Connection failed during update for zone {self.state.zn}"
+        except (ConnectionFailed, NotConnectedException) as err:
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="connection_failed",
             ) from err
         finally:
             self.update_in_progress = False
 
     @callback
-    def _async_notify_packet(self, packet: ResponsePacket | AmxDuetResponse) -> None:
-        """Packet callback to detect changes to state."""
-        if (
-            not isinstance(packet, ResponsePacket)
-            or packet.zn != self.state.zn
-            or self.update_in_progress
-        ):
+    def _async_notify_state(self, cc: CommandCodes) -> None:
+        """State callback to detect changes to state."""
+        if self.update_in_progress:
             return
 
         self.async_update_listeners()
@@ -101,7 +102,7 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         async with self.state:
             self.hass.async_create_task(self.async_refresh())
             try:
-                with self.client.listen(self._async_notify_packet):
+                with self.state.listen(self._async_notify_state):
                     yield
             finally:
                 self.hass.async_create_task(self.async_refresh())

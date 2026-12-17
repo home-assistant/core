@@ -11,9 +11,10 @@ from homeassistant.components.climate import (
     FAN_MEDIUM,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -71,7 +72,7 @@ async def async_setup_entry(
 class ActronAirClimateEntity(ClimateEntity):
     """Base class for Actron Air climate entities."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.FAN_MODE
@@ -147,13 +148,13 @@ class ActronSystemClimate(ActronAirAcEntity, ActronAirClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float:
+    def native_current_temperature(self) -> float:
         """Return the current temperature."""
         return self._status.master_info.live_temp_c
 
     @property
     @override
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float:
         """Return the target temperature."""
         return self._status.user_aircon_settings.current_setpoint
 
@@ -175,7 +176,7 @@ class ActronSystemClimate(ActronAirAcEntity, ActronAirClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="temperature_missing",
@@ -243,13 +244,13 @@ class ActronZoneClimate(ActronAirZoneEntity, ActronAirClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._zone.live_temp_c
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature."""
         return self._zone.current_setpoint
 
@@ -264,7 +265,7 @@ class ActronZoneClimate(ActronAirZoneEntity, ActronAirClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="temperature_missing",

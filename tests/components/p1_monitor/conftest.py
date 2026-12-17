@@ -4,12 +4,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from p1monitor import Phases, Settings, SmartMeter, WaterMeter
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_json_array_fixture
 
 from homeassistant.components.p1_monitor.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry, load_json_array_fixture
 
 
 @pytest.fixture
@@ -18,6 +17,7 @@ def mock_config_entry() -> MockConfigEntry:
     return MockConfigEntry(
         title="monitor",
         domain=DOMAIN,
+        entry_id="01JTESTP1MONITORENTRYID0000",
         data={CONF_HOST: "example", CONF_PORT: 80},
         unique_id="unique_thingy",
         version=2,

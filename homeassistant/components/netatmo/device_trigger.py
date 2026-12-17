@@ -7,15 +7,15 @@ from homeassistant.components.device_automation import (
     InvalidDeviceAutomationConfig,
 )
 from homeassistant.components.homeassistant.triggers import event as event_trigger
+from homeassistant.components.homeassistant.triggers.event import EventTriggerArgument
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_PLATFORM,
     CONF_TYPE,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, async_noop
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -26,6 +26,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .climate import STATE_NETATMO_AWAY, STATE_NETATMO_HG, STATE_NETATMO_SCHEDULE
 from .const import (
+    ATTR_DEVICE_ID,
     CLIMATE_TRIGGERS,
     DOMAIN,
     EVENT_TYPE_THERM_MODE,
@@ -80,11 +81,7 @@ async def async_validate_trigger_config(
 
     trigger = config[CONF_TYPE]
 
-    if (
-        not device
-        or device.model not in DEVICES
-        or trigger not in DEVICES[device.model]
-    ):
+    if device.model not in DEVICES or trigger not in DEVICES[device.model]:
         raise InvalidDeviceAutomationConfig(f"Unsupported model {device.model}")
 
     return config
@@ -144,23 +141,23 @@ async def async_attach_trigger(
     )
 
     if not device:
-        return lambda: None
+        return async_noop
 
     if device.model not in DEVICES:
-        return lambda: None
+        return async_noop
 
     event_config = {
-        event_trigger.CONF_PLATFORM: "event",
-        event_trigger.CONF_EVENT_TYPE: NETATMO_EVENT,
-        event_trigger.CONF_EVENT_DATA: {
+        EventTriggerArgument.PLATFORM: "event",
+        EventTriggerArgument.EVENT_TYPE: NETATMO_EVENT,
+        EventTriggerArgument.EVENT_DATA: {
             "type": config[CONF_TYPE],
-            ATTR_DEVICE_ID: config[ATTR_DEVICE_ID],
+            ATTR_DEVICE_ID: config[CONF_DEVICE_ID],
         },
     }
 
     if config[CONF_TYPE] in SUBTYPES:
         event_config.update(
-            {event_trigger.CONF_EVENT_DATA: {"data": {"mode": config[CONF_SUBTYPE]}}}
+            {EventTriggerArgument.EVENT_DATA: {"data": {"mode": config[CONF_SUBTYPE]}}}
         )
 
     event_config = event_trigger.TRIGGER_SCHEMA(event_config)

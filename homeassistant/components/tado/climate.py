@@ -4,7 +4,6 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-import probatio
 import PyTado
 
 from homeassistant.components.climate import (
@@ -18,17 +17,15 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_TENTHS, UnitOfTemperature
+from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import VolDictType
 
 from .const import (
-    CONST_EXCLUSIVE_OVERLAY_GROUP,
     CONST_FAN_AUTO,
     CONST_FAN_OFF,
     CONST_MODE_AUTO,
@@ -37,7 +34,6 @@ from .const import (
     CONST_MODE_OFF,
     CONST_MODE_SMART_SCHEDULE,
     CONST_OVERLAY_MANUAL,
-    CONST_OVERLAY_TADO_OPTIONS,
     DOMAIN,
     HA_TERMINATION_DURATION,
     HA_TERMINATION_TYPE,
@@ -74,27 +70,6 @@ from .helper import decide_duration, decide_overlay_mode, generate_supported_fan
 
 _LOGGER = logging.getLogger(__name__)
 
-SERVICE_CLIMATE_TIMER = "set_climate_timer"
-ATTR_TIME_PERIOD = "time_period"
-ATTR_REQUESTED_OVERLAY = "requested_overlay"
-
-CLIMATE_TIMER_SCHEMA: VolDictType = {
-    probatio.Required(ATTR_TEMPERATURE): probatio.Coerce(float),
-    probatio.Exclusive(ATTR_TIME_PERIOD, CONST_EXCLUSIVE_OVERLAY_GROUP): probatio.All(
-        cv.time_period, cv.positive_timedelta, lambda td: td.total_seconds()
-    ),
-    probatio.Exclusive(
-        ATTR_REQUESTED_OVERLAY, CONST_EXCLUSIVE_OVERLAY_GROUP
-    ): probatio.In(CONST_OVERLAY_TADO_OPTIONS),
-}
-
-SERVICE_TEMP_OFFSET = "set_climate_temperature_offset"
-ATTR_OFFSET = "offset"
-
-CLIMATE_TEMP_OFFSET_SCHEMA: VolDictType = {
-    probatio.Required(ATTR_OFFSET, default=0): probatio.Coerce(float),
-}
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -105,20 +80,6 @@ async def async_setup_entry(
 
     tado = entry.runtime_data
     entities = await _generate_entities(tado)
-
-    platform = entity_platform.async_get_current_platform()
-
-    platform.async_register_entity_service(
-        SERVICE_CLIMATE_TIMER,
-        CLIMATE_TIMER_SCHEMA,
-        "set_timer",
-    )
-
-    platform.async_register_entity_service(
-        SERVICE_TEMP_OFFSET,
-        CLIMATE_TEMP_OFFSET_SCHEMA,
-        "set_temp_offset",
-    )
 
     async_add_entities(entities, True)
 
@@ -267,7 +228,7 @@ async def create_climate_entity(
 class TadoClimate(TadoZoneEntity, ClimateEntity):
     """Representation of a Tado climate entity."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_name = None
     _attr_translation_key = DOMAIN
     _available = False
@@ -293,7 +254,6 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
         supported_swing_modes: list[str] | None = None,
     ) -> None:
         """Initialize of Tado climate entity."""
-        self._tado = coordinator
         super().__init__(zone_name, coordinator.home_id, zone_id, coordinator)
 
         self.zone_id = zone_id
@@ -351,22 +311,24 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
     @callback
     def _async_update_zone_data(self) -> None:
         """Load tado data into zone."""
-        self._tado_geofence_data = self._tado.data["geofence"]
-        self._tado_zone_data = self._tado.data["zone"][self.zone_id]
+        self._tado_geofence_data = self.coordinator.data["geofence"]
+        self._tado_zone_data = self.coordinator.data["zone"][self.zone_id]
 
         # Assign offset values to mapped attributes
         for offset_key, attr in TADO_TO_HA_OFFSET_MAP.items():
             if (
-                self._device_id in self._tado.data["device"]
+                self._device_id in self.coordinator.data["device"]
                 and offset_key
-                in self._tado.data["device"][self._device_id][TEMP_OFFSET]
+                in self.coordinator.data["device"][self._device_id][TEMP_OFFSET]
             ):
-                self._tado_zone_temp_offset[attr] = self._tado.data["device"][
+                self._tado_zone_temp_offset[attr] = self.coordinator.data["device"][
                     self._device_id
                 ][TEMP_OFFSET][offset_key]
 
         self._current_tado_hvac_mode = self._tado_zone_data.current_hvac_mode
         self._current_tado_hvac_action = self._tado_zone_data.current_hvac_action
+        if self._tado_zone_data.target_temp is not None:
+            self._target_temp = self._tado_zone_data.target_temp
 
         if self._is_valid_setting_for_hvac_mode(TADO_FANLEVEL_SETTING):
             self._current_tado_fan_level = self._tado_zone_data.current_fan_level
@@ -396,7 +358,7 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the sensor temperature."""
         return self._tado_zone_data.current_temp
 
@@ -471,7 +433,7 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new preset mode."""
-        await self._tado.set_presence(preset_mode)
+        await self.coordinator.set_presence(preset_mode)
         await self.coordinator.async_request_refresh()
 
     @property
@@ -484,7 +446,7 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         if self._current_tado_hvac_mode == CONST_MODE_OFF:
             return TADO_DEFAULT_MIN_TEMP
@@ -515,13 +477,13 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
             offset,
         )
 
-        await self._tado.set_temperature_offset(self._device_id, offset)
+        await self.coordinator.set_temperature_offset(self._device_id, offset)
         await self.coordinator.async_request_refresh()
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
 
         if self._current_tado_hvac_mode not in (
@@ -667,8 +629,18 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
         # This can happen when we switch from Off to On
         if self._target_temp is None:
             self._target_temp = self._tado_zone_data.current_temp
-        elif self._current_tado_hvac_mode == CONST_MODE_COOL:
-            self._target_temp = adjust_temp(self._cool_min_temp, self._cool_max_temp)
+        if self._target_temp is None:
+            return
+
+        # tado silently ignores an overlay whose temperature is outside the mode limits
+        capabilities: str | dict[str, Any] = self._current_tado_capabilities.get(
+            self._current_tado_hvac_mode, {}
+        )
+        if isinstance(capabilities, dict) and "temperatures" in capabilities:
+            celsius = capabilities["temperatures"]["celsius"]
+            self._target_temp = adjust_temp(
+                float(celsius["min"]), float(celsius["max"])
+            )
         elif self._current_tado_hvac_mode == CONST_MODE_HEAT:
             self._target_temp = adjust_temp(self._heat_min_temp, self._heat_max_temp)
 
@@ -719,7 +691,7 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
             _LOGGER.debug(
                 "Switching to OFF for zone %s (%d)", self.zone_name, self.zone_id
             )
-            await self._tado.set_zone_off(
+            await self.coordinator.set_zone_off(
                 self.zone_id, CONST_OVERLAY_MANUAL, self.zone_type
             )
             return
@@ -730,17 +702,17 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
                 self.zone_name,
                 self.zone_id,
             )
-            await self._tado.reset_zone_overlay(self.zone_id)
+            await self.coordinator.reset_zone_overlay(self.zone_id)
             return
 
         overlay_mode = decide_overlay_mode(
-            coordinator=self._tado,
+            coordinator=self.coordinator,
             duration=duration,
             overlay_mode=overlay_mode,
             zone_id=self.zone_id,
         )
         duration = decide_duration(
-            coordinator=self._tado,
+            coordinator=self.coordinator,
             duration=duration,
             zone_id=self.zone_id,
             overlay_mode=overlay_mode,
@@ -794,7 +766,7 @@ class TadoClimate(TadoZoneEntity, ClimateEntity):
             ):
                 swing = self._current_tado_swing_mode
 
-        await self._tado.set_zone_overlay(
+        await self.coordinator.set_zone_overlay(
             zone_id=self.zone_id,
             overlay_mode=overlay_mode,  # What to do when the period ends
             temperature=temperature_to_send,

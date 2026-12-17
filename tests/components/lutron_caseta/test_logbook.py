@@ -1,5 +1,7 @@
 """The tests for lutron caseta logbook."""
 
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.components.lutron_caseta.const import (
     ATTR_ACTION,
     ATTR_AREA_NAME,
@@ -22,13 +24,12 @@ from homeassistant.setup import async_setup_component
 
 from . import MockBridge, async_setup_integration
 
-from tests.common import MockConfigEntry
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanify_lutron_caseta_button_event(hass: HomeAssistant) -> None:
     """Test humanifying lutron_caseta_button_events."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -82,7 +83,7 @@ async def test_humanify_lutron_caseta_button_event_integration_not_loaded(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry
 ) -> None:
     """Test humanifying button events when integration fails to load."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -135,7 +136,7 @@ async def test_humanify_lutron_caseta_button_event_ra3(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry
 ) -> None:
     """Test humanifying lutron_caseta_button_events from an RA3 hub."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     config_entry = await async_setup_integration(hass, MockBridge)
 
@@ -172,7 +173,7 @@ async def test_humanify_lutron_caseta_button_unknown_type(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry
 ) -> None:
     """Test humanifying lutron_caseta_button_events with an unknown type."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     config_entry = await async_setup_integration(hass, MockBridge)
 

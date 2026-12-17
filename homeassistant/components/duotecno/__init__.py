@@ -20,7 +20,7 @@ PLATFORMS: list[Platform] = [
 type DuotecnoConfigEntry = ConfigEntry[PyDuotecno]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> None:
     """Set up duotecno from a config entry."""
 
     controller = PyDuotecno()
@@ -32,10 +32,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
         raise ConfigEntryNotReady from err
 
     entry.runtime_data = controller
+    entry.async_on_unload(controller.disconnect)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

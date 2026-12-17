@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from infrared_protocols.commands.nec import NECCommand
 import pytest
-from zha.application.platforms import ENTITY_REGISTRY, ClusterMatch
+from zha.application.platforms import ENTITY_REGISTRY, ClusterMatch, ZclPlatformEntity
 from zha.application.platforms.infrared import (
     BaseInfraredEmitter,
     BaseInfraredReceiver,
@@ -30,13 +30,14 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway,
     get_zha_gateway_proxy,
 )
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN, Platform
+from homeassistant.components.zha.infrared import ZHAInfraredReceiver
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 
-class FakeEmitter(BaseInfraredEmitter):
+class FakeEmitter(ZclPlatformEntity, BaseInfraredEmitter):
     """Emitter that records what it was asked to transmit."""
 
     _unique_id_suffix = "fake_emitter"
@@ -62,7 +63,7 @@ class FakeFailingEmitter(FakeEmitter):
         raise ZHAException("Failed to send IR command")
 
 
-class FakeReceiver(BaseInfraredReceiver):
+class FakeReceiver(ZclPlatformEntity, BaseInfraredReceiver):
     """Receiver that captures signals on demand."""
 
     _unique_id_suffix = "fake_receiver"
@@ -179,12 +180,18 @@ async def test_infrared_entities(
     emitter_state = hass.states.get(emitter_id)
     assert emitter_state
     assert emitter_state.state == STATE_UNKNOWN
-    assert emitter_state.attributes[ATTR_DEVICE_CLASS] == InfraredDeviceClass.EMITTER
+    assert (
+        emitter_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == InfraredDeviceClass.EMITTER
+    )
 
     receiver_state = hass.states.get(receiver_id)
     assert receiver_state
     assert receiver_state.state == STATE_UNKNOWN
-    assert receiver_state.attributes[ATTR_DEVICE_CLASS] == InfraredDeviceClass.RECEIVER
+    assert (
+        receiver_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == InfraredDeviceClass.RECEIVER
+    )
 
 
 @pytest.mark.freeze_time("2026-09-29 12:00:00+00:00")
@@ -234,7 +241,12 @@ async def test_infrared_received_signal(
     entity_id, zha_entity = _get_entity(hass, zha_device_proxy, FakeReceiver)
 
     received_signals: list[InfraredReceivedSignal] = []
-    unsub = infrared.async_subscribe_receiver(hass, entity_id, received_signals.append)
+
+    def signal_callback(signal: InfraredReceivedSignal) -> bool:
+        received_signals.append(signal)
+        return True
+
+    unsub = infrared.async_subscribe_receiver(hass, entity_id, signal_callback)
 
     zha_entity.receive(InfraredSignal(timings=[9000, -4500], modulation=38000))
     zha_entity.receive(InfraredSignal(timings=[560, -1690]))
@@ -273,3 +285,34 @@ async def test_infrared_receiver_removed(
     zha_entity.receive(InfraredSignal(timings=[9000, -4500]))
     await hass.async_block_till_done()
     assert received_signals == []
+
+
+async def test_infrared_receiver_entity_id_change(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> None:
+    """Test a renamed receiver keeps listening to the zha entity in place."""
+    zha_device_proxy = await _setup_device(hass, setup_zha, zigpy_device_mock)
+    entity_id, zha_entity = _get_entity(hass, zha_device_proxy, FakeReceiver)
+
+    with patch.object(
+        ZHAInfraredReceiver,
+        "async_added_to_hass",
+        autospec=True,
+        side_effect=ZHAInfraredReceiver.async_added_to_hass,
+    ) as mock_added_to_hass:
+        entity_registry.async_update_entity(entity_id, new_entity_id="infrared.renamed")
+        await hass.async_block_till_done()
+
+    # The entity_id is changed in place, the entity is not added again
+    mock_added_to_hass.assert_not_called()
+    assert hass.states.get(entity_id) is None
+    assert hass.states.get("infrared.renamed")
+
+    received_signals: list[InfraredReceivedSignal] = []
+    infrared.async_subscribe_receiver(hass, "infrared.renamed", received_signals.append)
+    zha_entity.receive(InfraredSignal(timings=[9000, -4500]))
+    await hass.async_block_till_done()
+    assert received_signals == [InfraredReceivedSignal(timings=[9000, -4500])]

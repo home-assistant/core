@@ -3,8 +3,6 @@
 from typing import Any, override
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     PRESET_AWAY,
     PRESET_BOOST,
     PRESET_COMFORT,
@@ -12,13 +10,15 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
+from homeassistant.const import PRECISION_HALVES, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import CometBlueConfigEntry, CometBlueDataUpdateCoordinator
 from .entity import CometBlueBluetoothEntity
 
@@ -59,7 +59,7 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
     )
     _attr_target_temperature_step = PRECISION_HALVES
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(self, coordinator: CometBlueDataUpdateCoordinator) -> None:
         """Initialize CometBlueClimateEntity."""
@@ -69,13 +69,13 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self.coordinator.data.temperatures["currentTemp"]
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature currently set to be reached."""
         return self.coordinator.data.temperatures["manualTemp"]
 
@@ -99,9 +99,9 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
     @override
     def hvac_mode(self) -> HVACMode | None:
         """Return hvac operation mode."""
-        if self.target_temperature == MIN_TEMP:
+        if self.native_target_temperature == MIN_TEMP:
             return HVACMode.OFF
-        if self.target_temperature == MAX_TEMP:
+        if self.native_target_temperature == MAX_TEMP:
             return HVACMode.HEAT
         return HVACMode.AUTO
 
@@ -114,15 +114,15 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
         if (
             self.coordinator.data.holiday.get("start") is None
             and self.coordinator.data.holiday.get("end") is not None
-            and self.target_temperature
+            and self.native_target_temperature
             == self.coordinator.data.holiday.get("temperature")
         ):
             return PRESET_AWAY
-        if self.target_temperature == MAX_TEMP:
+        if self.native_target_temperature == MAX_TEMP:
             return PRESET_BOOST
-        if self.target_temperature == self._device_comfort_setpoint:
+        if self.native_target_temperature == self._device_comfort_setpoint:
             return PRESET_COMFORT
-        if self.target_temperature == self._device_eco_setpoint:
+        if self.native_target_temperature == self._device_eco_setpoint:
             return PRESET_ECO
         return PRESET_NONE
 
@@ -132,8 +132,8 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
 
         if self.preset_mode == PRESET_AWAY:
             raise ServiceValidationError(
-                "Cannot adjust TRV remotely, manually"
-                " disable 'holiday' mode on TRV first"
+                translation_domain=DOMAIN,
+                translation_key="cannot_adjust_during_holiday",
             )
 
         await self.coordinator.send_command(
@@ -142,11 +142,13 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
                 "values": {
                     # manual temperature always needs to be set,
                     # otherwise TRV will turn OFF
-                    "manualTemp": kwargs.get(ATTR_TEMPERATURE)
-                    or self.target_temperature,
+                    "manualTemp": kwargs.get(ClimateServiceArgument.TEMPERATURE)
+                    or self.native_target_temperature,
                     # other temperatures can be left unchanged by setting them to None
-                    "targetTempLow": kwargs.get(ATTR_TARGET_TEMP_LOW),
-                    "targetTempHigh": kwargs.get(ATTR_TARGET_TEMP_HIGH),
+                    "targetTempLow": kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW),
+                    "targetTempHigh": kwargs.get(
+                        ClimateServiceArgument.TARGET_TEMP_HIGH
+                    ),
                 }
             },
         )
@@ -156,12 +158,6 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new target preset mode."""
 
-        if self.preset_modes and preset_mode not in self.preset_modes:
-            raise ServiceValidationError(f"Unsupported preset_mode '{preset_mode}'")
-        if preset_mode in [PRESET_NONE, PRESET_AWAY]:
-            raise ServiceValidationError(
-                f"Unable to set preset '{preset_mode}', display only."
-            )
         if preset_mode == PRESET_ECO:
             return await self.async_set_temperature(
                 temperature=self._device_eco_setpoint
@@ -172,7 +168,14 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
             )
         if preset_mode == PRESET_BOOST:
             return await self.async_set_temperature(temperature=MAX_TEMP)
-        return None
+
+        # PRESET_NONE and PRESET_AWAY are display-only presets
+        # Other presets are blocked by self._valid_mode_or_raise
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="display_only_preset",
+            translation_placeholders={"preset_mode": preset_mode},
+        )
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -182,11 +185,8 @@ class CometBlueClimateEntity(CometBlueBluetoothEntity, ClimateEntity):
             return await self.async_set_temperature(temperature=MIN_TEMP)
         if hvac_mode == HVACMode.HEAT:
             return await self.async_set_temperature(temperature=MAX_TEMP)
-        if hvac_mode == HVACMode.AUTO:
-            return await self.async_set_temperature(
-                temperature=self._device_eco_setpoint
-            )
-        raise ServiceValidationError(f"Unknown HVAC mode '{hvac_mode}'")
+        # Other presets are blocked by self._valid_mode_or_raise
+        return await self.async_set_temperature(temperature=self._device_eco_setpoint)
 
     @override
     async def async_turn_on(self) -> None:

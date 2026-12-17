@@ -4,20 +4,18 @@ from datetime import timedelta
 
 from pykoplenti import ApiClient, SettingsData
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 pytestmark = [
     pytest.mark.usefixtures("mock_plenticore_client"),
@@ -101,8 +99,8 @@ async def test_number_has_value(
 
     state = hass.states.get("number.scb_battery_min_soc")
     assert state.state == "42"
-    assert state.attributes[ATTR_MIN] == 5
-    assert state.attributes[ATTR_MAX] == 100
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 5
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 100
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -148,10 +146,10 @@ async def test_set_value(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: "number.scb_battery_min_soc",
-            ATTR_VALUE: 80,
+            TargetKey.ENTITY_ID: "number.scb_battery_min_soc",
+            NumberServiceArgument.VALUE: 80,
         },
         blocking=True,
     )

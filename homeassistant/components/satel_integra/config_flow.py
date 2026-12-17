@@ -1,24 +1,26 @@
 """Config flow for Satel Integra."""
 # pylint: disable=home-assistant-config-flow-name-field  # Name field is no longer allowed in config flow schemas
 
+import asyncio
 import logging
 from typing import Any, override
 
 import probatio
-from satel_integra import AsyncSatel
+from satel_integra import AsyncSatel, SatelOutputInfo, SatelPartitionInfo, SatelZoneInfo
 from satel_integra.exceptions import (
     SatelConnectFailedError,
     SatelConnectionInitializationError,
+    SatelIntegraError,
     SatelPanelBusyError,
 )
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryData,
     ConfigSubentryFlow,
+    FlowType,
     OptionsFlow,
     SubentryFlowResult,
 )
@@ -47,6 +49,13 @@ from .coordinator import SatelConfigEntry
 
 _LOGGER = logging.getLogger(__package__)
 
+type ScanResult = tuple[
+    list[SatelPartitionInfo], list[SatelZoneInfo], list[SatelOutputInfo]
+]
+
+# Only these output types are switchable, as documented by the spec
+_SWITCHABLE_OUTPUT_TYPES = frozenset({24, 25, 105, 106})
+
 CONNECTION_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_HOST): str,
@@ -57,9 +66,18 @@ CONNECTION_SCHEMA = probatio.Schema(
     }
 )
 
-CODE_SCHEMA = probatio.Schema(
+OPTIONS_SCHEMA = probatio.Schema(
     {
-        probatio.Optional(CONF_CODE): cv.string,
+        probatio.Optional(CONF_CODE): probatio.All(
+            selector.TextSelector(
+                selector.TextSelectorConfig(
+                    type=selector.TextSelectorType.PASSWORD,
+                    autocomplete="current-password",
+                ),
+            ),
+            probatio.Match(r"^[0-9]+\Z", msg="invalid_code_format"),
+            probatio.Length(min=4, max=16, msg="invalid_code_length"),
+        ),
     }
 )
 
@@ -87,9 +105,7 @@ PARTITION_SCHEMA = probatio.Schema(
 ZONE_AND_OUTPUT_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_NAME): cv.string,
-        probatio.Required(
-            CONF_ZONE_TYPE, default=BinarySensorDeviceClass.MOTION
-        ): selector.DeviceClassSelector(
+        probatio.Optional(CONF_ZONE_TYPE): selector.DeviceClassSelector(
             selector.DeviceClassSelectorConfig(domain=Platform.BINARY_SENSOR),
         ),
     }
@@ -105,6 +121,69 @@ ZONE_SCHEMA = ZONE_AND_OUTPUT_SCHEMA.extend(
 
 
 SWITCHABLE_OUTPUT_SCHEMA = probatio.Schema({probatio.Required(CONF_NAME): cv.string})
+
+
+def _scan_result_to_subentries(result: ScanResult) -> list[ConfigSubentryData]:
+    """Convert eligible discovery results into initial configuration."""
+    partitions, zones, outputs = result
+    subentries: list[ConfigSubentryData] = []
+    for partition in partitions:
+        number = partition.device_number
+        label = f"Partition {number}"
+        subentries.append(
+            ConfigSubentryData(
+                subentry_type=SUBENTRY_TYPE_PARTITION,
+                unique_id=f"{SUBENTRY_TYPE_PARTITION}_{number}",
+                title=f"{label}: {partition.name}" if partition.name else label,
+                data={
+                    CONF_PARTITION_NUMBER: number,
+                    CONF_NAME: partition.name or label,
+                    CONF_ARM_HOME_MODE: int(DEFAULT_CONF_ARM_HOME_MODE),
+                },
+            )
+        )
+    for zone in zones:
+        if zone.partition_assignment is None:
+            continue
+        number = zone.device_number
+        label = f"Zone {number}"
+        subentries.append(
+            ConfigSubentryData(
+                subentry_type=SUBENTRY_TYPE_ZONE,
+                unique_id=f"{SUBENTRY_TYPE_ZONE}_{number}",
+                title=f"{label}: {zone.name}" if zone.name else label,
+                data={
+                    CONF_ZONE_NUMBER: number,
+                    CONF_NAME: zone.name or label,
+                    CONF_ENABLE_TEMPERATURE_SENSOR: False,
+                },
+            )
+        )
+    for output in outputs:
+        number = output.device_number
+        label = f"Output {number}"
+        title = f"{label}: {output.name}" if output.name else label
+        name = output.name or label
+        if output.type_code in _SWITCHABLE_OUTPUT_TYPES:
+            subentries.append(
+                ConfigSubentryData(
+                    subentry_type=SUBENTRY_TYPE_SWITCHABLE_OUTPUT,
+                    unique_id=f"{SUBENTRY_TYPE_SWITCHABLE_OUTPUT}_{number}",
+                    title=title,
+                    data={CONF_SWITCHABLE_OUTPUT_NUMBER: number, CONF_NAME: name},
+                )
+            )
+            continue
+
+        subentries.append(
+            ConfigSubentryData(
+                subentry_type=SUBENTRY_TYPE_OUTPUT,
+                unique_id=f"{SUBENTRY_TYPE_OUTPUT}_{number}",
+                title=title,
+                data={CONF_OUTPUT_NUMBER: number, CONF_NAME: name},
+            )
+        )
+    return subentries
 
 
 async def _async_validate_zone_temperature_sensor(
@@ -134,13 +213,12 @@ async def _async_validate_zone_temperature_sensor(
 class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a Satel Integra config flow."""
 
-    def __init__(self) -> None:
-        """Initialize the config flow."""
-        super().__init__()
-        self.connection_data: dict[str, Any] = {}
-
     VERSION = 2
     MINOR_VERSION = 3
+
+    _connection_data: dict[str, Any]
+    _scan_task: asyncio.Task[ScanResult | None] | None = None
+    _scan_action = "connecting"
 
     @staticmethod
     @callback
@@ -155,7 +233,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     @override
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls, config_entry: SatelConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentries supported by this integration."""
         return {
@@ -182,12 +260,15 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
             if not errors:
-                self.connection_data = {
+                self._connection_data = {
                     CONF_HOST: user_input[CONF_HOST],
                     CONF_PORT: user_input[CONF_PORT],
                     CONF_ENCRYPTION_KEY: user_input.get(CONF_ENCRYPTION_KEY),
                 }
-                return await self.async_step_code()
+                self._scan_task = self.hass.async_create_task(
+                    self._async_scan(), eager_start=False
+                )
+                return await self.async_step_scan()
 
         return self.async_show_form(
             step_id="user",
@@ -195,21 +276,97 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_code(
+    async def async_step_scan(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle code configuration."""
-        if user_input is not None:
-            return self.async_create_entry(
-                title=self.connection_data[CONF_HOST],
-                data=self.connection_data,
-                options={CONF_CODE: user_input.get(CONF_CODE)},
-            )
+        """Scan the panel with progress reporting."""
+        assert self._scan_task is not None
+        if self._scan_task.done():
+            return self.async_show_progress_done(next_step_id="finish_scan")
 
-        return self.async_show_form(
-            step_id="code",
-            data_schema=CODE_SCHEMA,
+        return self.async_show_progress(
+            step_id="scan",
+            progress_action=self._scan_action,
+            progress_task=self._scan_task,
         )
+
+    async def _async_scan(self) -> ScanResult | None:
+        """Discover partitions, zones, and outputs using one temporary connection."""
+        controller = AsyncSatel(
+            self._connection_data[CONF_HOST],
+            self._connection_data[CONF_PORT],
+            integration_key=self._connection_data[CONF_ENCRYPTION_KEY],
+        )
+        try:
+            await controller.connect(raise_exceptions=True)
+            await controller.start(enable_monitoring=False)
+            self._scan_action = "scanning_partitions"
+            self.async_notify_flow_changed()
+            partitions = await controller.scan_partitions(
+                on_progress=lambda completed, total: self.async_update_progress(
+                    completed / total
+                )
+            )
+            self._scan_action = "scanning_zones"
+            self.async_notify_flow_changed()
+            zones = await controller.scan_zones(
+                on_progress=lambda completed, total: self.async_update_progress(
+                    completed / total
+                )
+            )
+            self._scan_action = "scanning_outputs"
+            self.async_notify_flow_changed()
+            outputs = await controller.scan_outputs(
+                on_progress=lambda completed, total: self.async_update_progress(
+                    completed / total
+                )
+            )
+        except SatelIntegraError as err:
+            _LOGGER.debug("Discovery scan failed: %s", err)
+            return None
+        finally:
+            await controller.close()
+        return partitions, zones, outputs
+
+    async def async_step_finish_scan(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add discovered resources, or allow setup without discovery results."""
+        if user_input is not None:
+            return self._async_create_panel_entry()
+
+        assert self._scan_task is not None
+        result = self._scan_task.result()
+        subentries = _scan_result_to_subentries(result) if result is not None else []
+        if not subentries:
+            return self.async_show_form(
+                step_id="finish_scan",
+                errors={"base": "scan_failed" if result is None else "nothing_found"},
+            )
+        return self._async_create_panel_entry(subentries)
+
+    @callback
+    def _async_create_panel_entry(
+        self, subentries: list[ConfigSubentryData] | None = None
+    ) -> ConfigFlowResult:
+        """Create the panel and any discovered subentries."""
+        host = self._connection_data[CONF_HOST]
+        self._async_abort_entries_match({CONF_HOST: host})
+        return self.async_create_entry(
+            title=host, data=self._connection_data, subentries=subentries
+        )
+
+    @override
+    async def async_on_create_entry(self, result: ConfigFlowResult) -> ConfigFlowResult:
+        """Start the options flow after creating the config entry."""
+        options_flow = await self.hass.config_entries.options.async_init(
+            result["result"].entry_id
+        )
+        result["next_flow"] = (
+            FlowType.OPTIONS_FLOW,
+            options_flow["flow_id"],
+        )
+        return result
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
@@ -235,7 +392,12 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
             if not errors:
-                return self.async_update_reload_and_abort(
+                update_and_abort = (
+                    self.async_update_and_abort
+                    if reconfigure_entry.update_listeners
+                    else self.async_update_reload_and_abort
+                )
+                return update_and_abort(
                     reconfigure_entry,
                     data_updates={
                         CONF_HOST: normalized_input[CONF_HOST],
@@ -292,14 +454,14 @@ class SatelOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Init step."""
+        """Handle the options flow."""
         if user_input is not None:
-            return self.async_create_entry(data={CONF_CODE: user_input.get(CONF_CODE)})
+            return self.async_create_entry(data=user_input)
 
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                CODE_SCHEMA, self.config_entry.options
+                OPTIONS_SCHEMA, self.config_entry.options
             ),
         )
 
@@ -365,7 +527,7 @@ class PartitionSubentryFlowHandler(ConfigSubentryFlow):
                 subconfig_entry.data,
             ),
             description_placeholders={
-                CONF_PARTITION_NUMBER: subconfig_entry.data[CONF_PARTITION_NUMBER]
+                "partition_number": subconfig_entry.data[CONF_PARTITION_NUMBER]
             },
         )
 
@@ -444,7 +606,7 @@ class ZoneSubentryFlowHandler(ConfigSubentryFlow):
                         f"{user_input[CONF_NAME]}"
                         f" ({subconfig_entry.data[CONF_ZONE_NUMBER]})"
                     ),
-                    data_updates=user_input,
+                    data_updates={CONF_ZONE_TYPE: None, **user_input},
                 )
 
         suggested_values: dict[str, Any] = {
@@ -459,7 +621,7 @@ class ZoneSubentryFlowHandler(ConfigSubentryFlow):
                 ZONE_SCHEMA, suggested_values
             ),
             description_placeholders={
-                CONF_ZONE_NUMBER: subconfig_entry.data[CONF_ZONE_NUMBER]
+                "zone_number": subconfig_entry.data[CONF_ZONE_NUMBER]
             },
         )
 
@@ -513,7 +675,7 @@ class OutputSubentryFlowHandler(ConfigSubentryFlow):
                     f"{user_input[CONF_NAME]}"
                     f" ({subconfig_entry.data[CONF_OUTPUT_NUMBER]})"
                 ),
-                data_updates=user_input,
+                data_updates={CONF_ZONE_TYPE: None, **user_input},
             )
 
         return self.async_show_form(
@@ -522,7 +684,7 @@ class OutputSubentryFlowHandler(ConfigSubentryFlow):
                 ZONE_AND_OUTPUT_SCHEMA, subconfig_entry.data
             ),
             description_placeholders={
-                CONF_OUTPUT_NUMBER: subconfig_entry.data[CONF_OUTPUT_NUMBER]
+                "output_number": subconfig_entry.data[CONF_OUTPUT_NUMBER]
             },
         )
 
@@ -591,7 +753,7 @@ class SwitchableOutputSubentryFlowHandler(ConfigSubentryFlow):
                 SWITCHABLE_OUTPUT_SCHEMA, subconfig_entry.data
             ),
             description_placeholders={
-                CONF_SWITCHABLE_OUTPUT_NUMBER: subconfig_entry.data[
+                "switchable_output_number": subconfig_entry.data[
                     CONF_SWITCHABLE_OUTPUT_NUMBER
                 ]
             },

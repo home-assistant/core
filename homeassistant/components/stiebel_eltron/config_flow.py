@@ -7,11 +7,13 @@ from modbus_connection import ModbusTcpParams
 import probatio
 from pystiebeleltron import StiebelEltronModbusError, get_controller_model
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
     NumberSelector,
@@ -47,9 +49,7 @@ async def check_controller_model(
             hass, ModbusTcpParams(host=host, port=port), UNIT_ID
         ) as unit:
             await get_controller_model(unit)
-    # HomeAssistantError: another integration already holds this host and port
-    # with link settings that cannot be honoured on one connection.
-    except StiebelEltronModbusError, HomeAssistantError:
+    except StiebelEltronModbusError, ModbusDeviceInUseError:
         _LOGGER.debug("Cannot connect to Stiebel Eltron device", exc_info=True)
         return "cannot_connect"
     except Exception:
@@ -79,7 +79,7 @@ class StiebelEltronConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=error)
 
         self._discovered_host = discovery_info.ip
-        self.context["title_placeholders"] = {CONF_HOST: discovery_info.ip}
+        self.context["title_placeholders"] = {"host": discovery_info.ip}
         return await self.async_step_discovery_confirm()
 
     async def async_step_discovery_confirm(
@@ -92,10 +92,9 @@ class StiebelEltronConfigFlow(ConfigFlow, domain=DOMAIN):
                 data={CONF_HOST: self._discovered_host, CONF_PORT: DEFAULT_PORT},
             )
 
-        self._set_confirm_only()
         return self.async_show_form(
             step_id="discovery_confirm",
-            description_placeholders={CONF_HOST: self._discovered_host},
+            description_placeholders={"host": self._discovered_host},
         )
 
     @override

@@ -58,7 +58,6 @@ async def async_setup_entry(
 class OmadaControllerUpdate(OmadaControllerEntity, UpdateEntity):
     """Firmware update status for the Omada Controller."""
 
-    _attr_translation_key = "firmware"
     _attr_device_class = UpdateDeviceClass.FIRMWARE
     _attr_entity_category = EntityCategory.CONFIG
 
@@ -113,32 +112,50 @@ class OmadaControllerUpdate(OmadaControllerEntity, UpdateEntity):
     def _update_attrs(self) -> None:
         """Update installed and latest controller versions."""
         update = self._update_data
-        if update is None:
+        if update is None or (active_update := update.update) is None:
             self._attr_installed_version = self.coordinator.data.current_version
             self._attr_latest_version = self._attr_installed_version
             self._attr_supported_features = UpdateEntityFeature(0)
             return
 
-        active_update = update.update
         self._attr_installed_version = (
-            active_update.current_version
-            if update.hardware is not None and active_update is not None
-            else self.coordinator.data.current_version or update.current_version
+            active_update.current_version or self.coordinator.data.current_version
+            if update.hardware is not None
+            else self.coordinator.data.current_version or active_update.current_version
         )
         self._attr_latest_version = (
-            active_update.latest_version
-            if active_update is not None
-            else self._attr_installed_version
+            active_update.latest_version or self._attr_installed_version
         )
         self._attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
         if update.hardware is not None:
             self._attr_supported_features |= UpdateEntityFeature.INSTALL
 
     @override
+    def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        """Use explicit software update availability without changing versions."""
+        if (
+            (update := self._update_data) is not None
+            and update.hardware is None
+            and (software := update.software) is not None
+            and isinstance(upgrade := software.raw_data.get("upgrade"), bool)
+        ):
+            return upgrade
+        return super().version_is_newer(latest_version, installed_version)
+
+    @override
     def release_notes(self) -> str | None:
         """Return the release notes for the latest controller update."""
         if (update := self._update_data) is None:
             return None
+        if (
+            update.hardware is None
+            and update.software is not None
+            and (download_link := update.software.download_link)
+        ):
+            download_text = f"Download controller software:  \n{download_link}"
+            if notes := update.release_notes:
+                return f"{download_text}\n\n{notes}"
+            return download_text
         return update.release_notes
 
     @property
@@ -169,7 +186,7 @@ class OmadaControllerUpdate(OmadaControllerEntity, UpdateEntity):
             )
 
         target_version = version or update.latest_version
-        if target_version is None:
+        if not target_version:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="firmware_update_rejected",

@@ -8,8 +8,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, UnitOfTemperature
+from homeassistant.const import STATE_OFF, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -49,7 +50,7 @@ async def async_setup_entry(
 class ATWWaterHeater(MelCloudHomeATWUnitEntity, WaterHeaterEntity):
     """Representation of the hot water tank of a MELCloud Home ATW unit."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         WaterHeaterEntityFeature.TARGET_TEMPERATURE
         | WaterHeaterEntityFeature.OPERATION_MODE
@@ -58,13 +59,13 @@ class ATWWaterHeater(MelCloudHomeATWUnitEntity, WaterHeaterEntity):
 
     @property
     @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the tank water temperature."""
         return self.unit.tank_water_temperature
 
     @property
     @override
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target tank water temperature."""
         return self.unit.set_tank_water_temperature
 
@@ -110,7 +111,10 @@ class ATWWaterHeater(MelCloudHomeATWUnitEntity, WaterHeaterEntity):
         await perform_action(
             self.coordinator,
             self.coordinator.client.control_atw_unit(
-                self._unit_id, set_tank_water_temperature=kwargs[ATTR_TEMPERATURE]
+                self._unit_id,
+                set_tank_water_temperature=kwargs[
+                    WaterHeaterServiceArgument.TEMPERATURE
+                ],
             ),
         )
 

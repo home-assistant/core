@@ -26,6 +26,7 @@ from .types import DaliCenterConfigEntry, DaliCenterData
 _PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
+    Platform.EVENT,
     Platform.LIGHT,
     Platform.SCENE,
     Platform.SENSOR,
@@ -62,7 +63,7 @@ def _remove_missing_devices(
             device_registry.async_remove_device(device_entry.id)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: DaliCenterConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: DaliCenterConfigEntry) -> None:
     """Set up Sunricher DALI from a config entry."""
 
     gateway = DaliGateway(
@@ -116,11 +117,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaliCenterConfigEntry) -
     )
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: DaliCenterConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: DaliCenterConfigEntry) -> None:
     """Unload a config entry."""
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, _PLATFORMS):
-        await entry.runtime_data.gateway.disconnect()
-    return unload_ok
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)
+    await entry.runtime_data.gateway.disconnect()

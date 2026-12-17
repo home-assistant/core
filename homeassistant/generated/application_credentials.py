@@ -4,14 +4,16 @@ To update, run python3 -m script.hassfest
 """
 
 APPLICATION_CREDENTIALS = [
+    "abrp",
     "aladdin_connect",
     "august",
+    "bosch_smart_camera",
     "dropbox",
     "ekeybionyx",
     "electric_kiwi",
-    "fitbit",
     "gentex_homelink",
     "geocaching",
+    "github",
     "google",
     "google_assistant_sdk",
     "google_drive",
@@ -41,6 +43,7 @@ APPLICATION_CREDENTIALS = [
     "senz",
     "smartthings",
     "spotify",
+    "switchbot",
     "tesla_fleet",
     "teslemetry",
     "tibber",

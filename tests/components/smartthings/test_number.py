@@ -5,15 +5,16 @@ from unittest.mock import AsyncMock
 from pysmartthings import Attribute, Capability, Command
 from pysmartthings.models import HealthStatus
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.smartthings import MAIN
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -23,8 +24,6 @@ from . import (
     trigger_health_update,
     trigger_update,
 )
-
-from tests.common import MockConfigEntry
 
 
 async def test_all_entities(
@@ -51,8 +50,11 @@ async def test_set_value(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.theater_washer_rinse_cycles", ATTR_VALUE: 3},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.theater_washer_rinse_cycles",
+            NumberServiceArgument.VALUE: 3,
+        },
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(
@@ -123,4 +125,31 @@ async def test_availability_at_start(
     await setup_integration(hass, mock_config_entry)
     assert (
         hass.states.get("number.theater_washer_rinse_cycles").state == STATE_UNAVAILABLE
+    )
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000003"])
+async def test_set_air_conditioner_volume(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setting the air conditioner sound volume."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.clim_salon_volume",
+            NumberServiceArgument.VALUE: 0,
+        },
+        blocking=True,
+    )
+    devices.execute_device_command.assert_called_once_with(
+        "1e3f7ca2-e005-e1a4-f6d7-bc231e3f7977",
+        Capability.AUDIO_VOLUME,
+        Command.SET_VOLUME,
+        MAIN,
+        0,
     )

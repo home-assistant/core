@@ -7,16 +7,7 @@ from unittest.mock import AsyncMock, patch
 from modbus_connection import ModbusTcpParams
 from modbus_connection.tmodbus import ModbusConnection
 import pytest
-
-from homeassistant import config as hass_config
-from homeassistant.components.modbus import async_get_unit
-from homeassistant.components.modbus.const import DATA_MODBUS_HUBS
-from homeassistant.config_entries import ConfigFlow
-from homeassistant.const import SERVICE_RELOAD
-from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
-
-from tests.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
     get_fixture_path,
@@ -24,7 +15,15 @@ from tests.common import (
     mock_integration,
     mock_platform,
 )
-from tests.typing import WebSocketGenerator
+from pytest_homeassistant.typing import WebSocketGenerator
+
+from homeassistant import config as hass_config
+from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus.const import DATA_MODBUS_HUBS
+from homeassistant.components.modbus.services import ModbusService
+from homeassistant.config_entries import ConfigFlow
+from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
 type ConsumerFactory = Callable[[], MockConfigEntry]
 
@@ -69,8 +68,8 @@ def consumer_fixture(hass: HomeAssistant) -> Generator[ConsumerFactory]:
         hass,
         MockModule(
             "test",
-            async_setup_entry=AsyncMock(return_value=True),
-            async_unload_entry=AsyncMock(return_value=True),
+            async_setup_entry=AsyncMock(return_value=None),
+            async_unload_entry=AsyncMock(return_value=None),
         ),
     )
     mock_platform(hass, "test.config_flow")
@@ -368,7 +367,7 @@ async def test_a_yaml_hub_a_reload_leaves_behind_is_not_listed(
 
     yaml_path = get_fixture_path(fixture, "modbus")
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
-        await hass.services.async_call("modbus", SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call("modbus", ModbusService.RELOAD, blocking=True)
         await hass.async_block_till_done()
 
     client = await hass_ws_client(hass)

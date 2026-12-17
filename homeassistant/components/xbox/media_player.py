@@ -5,7 +5,7 @@ from functools import wraps
 import logging
 from typing import Any, Concatenate, override
 
-from httpx import HTTPStatusError, RequestError, TimeoutException
+from httpx2 import HTTPStatusError, RequestError, TimeoutException
 from pythonxbox.api.provider.catalog.models import Image
 from pythonxbox.api.provider.smartglass.models import (
     PlaybackState,
@@ -82,7 +82,6 @@ async def async_setup_entry(
                 ]
             )
             devices_added |= new_devices
-        devices_added &= set(consoles.data)
 
     entry.async_on_unload(consoles.async_add_listener(add_entities))
     add_entities()

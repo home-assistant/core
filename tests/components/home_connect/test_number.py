@@ -5,6 +5,7 @@ import random
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohomeconnect.model import (
+    ApplianceType,
     ArrayOfEvents,
     ArrayOfSettings,
     Event,
@@ -31,30 +32,27 @@ from aiohomeconnect.model.program import (
 )
 from aiohomeconnect.model.setting import SettingConstraints
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE as SERVICE_ATTR_VALUE,
     DEFAULT_MAX_VALUE,
     DEFAULT_MIN_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_RESTORED,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @pytest.fixture
@@ -63,7 +61,7 @@ def platforms() -> list[Platform]:
     return [Platform.NUMBER]
 
 
-@pytest.mark.parametrize("appliance", ["Washer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
 async def test_paired_depaired_devices_flow(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -132,11 +130,49 @@ async def test_paired_depaired_devices_flow(
         assert entity_registry.async_get(entity_entry.entity_id)
 
 
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_unload_after_depaired_appliance(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test the entry unloads after an appliance with option entities is depaired."""
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            ProgramKey.UNKNOWN,
+            options=[
+                ProgramDefinitionOption(
+                    OptionKey.BSH_COMMON_FINISH_IN_RELATIVE,
+                    "Integer",
+                )
+            ],
+        )
+    )
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    await client.add_events(
+        [
+            EventMessage(
+                appliance.ha_id,
+                EventType.DEPAIRED,
+                data=ArrayOfEvents([]),
+            )
+        ]
+    )
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+
 @pytest.mark.parametrize(
     ("appliance", "keys_to_check"),
     [
         (
-            "FridgeFreezer",
+            ApplianceType.FRIDGE_FREEZER,
             (
                 SettingKey.REFRIGERATION_FRIDGE_FREEZER_SETPOINT_TEMPERATURE_REFRIGERATOR,
             ),
@@ -203,7 +239,7 @@ async def test_connected_devices(
         )
 
 
-@pytest.mark.parametrize("appliance", ["Oven"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.OVEN], indirect=True)
 async def test_number_entity_availability(
     hass: HomeAssistant,
     client: MagicMock,
@@ -270,7 +306,7 @@ async def test_number_entity_availability(
         assert state.state != STATE_UNAVAILABLE
 
 
-@pytest.mark.parametrize("appliance", ["FridgeFreezer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.FRIDGE_FREEZER], indirect=True)
 @pytest.mark.parametrize(
     (
         "entity_id",
@@ -353,10 +389,10 @@ async def test_number_entity_functionality(
     )
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            SERVICE_ATTR_VALUE: value,
+            TargetKey.ENTITY_ID: entity_id,
+            NumberServiceArgument.VALUE: value,
         },
     )
     await hass.async_block_till_done()
@@ -366,7 +402,7 @@ async def test_number_entity_functionality(
     assert hass.states.is_state(entity_id, str(float(value)))
 
 
-@pytest.mark.parametrize("appliance", ["FridgeFreezer"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.FRIDGE_FREEZER], indirect=True)
 @pytest.mark.parametrize("retry_after", [0, None])
 @pytest.mark.parametrize(
     (
@@ -502,10 +538,10 @@ async def test_number_entity_error(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: entity_id,
-                SERVICE_ATTR_VALUE: DEFAULT_MIN_VALUE,
+                TargetKey.ENTITY_ID: entity_id,
+                NumberServiceArgument.VALUE: DEFAULT_MIN_VALUE,
             },
             blocking=True,
         )
@@ -535,7 +571,7 @@ async def test_number_entity_error(
     ("appliance", "entity_id", "option_key", "min", "max", "step_size", "unit"),
     [
         (
-            "Oven",
+            ApplianceType.OVEN,
             "number.oven_setpoint_temperature",
             OptionKey.COOKING_OVEN_SETPOINT_TEMPERATURE,
             50,
@@ -622,14 +658,14 @@ async def test_options_functionality(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.attributes["unit_of_measurement"] == unit
-    assert entity_state.attributes[ATTR_MIN] == min
-    assert entity_state.attributes[ATTR_MAX] == max
-    assert entity_state.attributes[ATTR_STEP] == step_size
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.MIN] == min
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.MAX] == max
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.STEP] == step_size
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, SERVICE_ATTR_VALUE: 80},
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 80},
     )
     await hass.async_block_till_done()
 
@@ -642,7 +678,7 @@ async def test_options_functionality(
     assert hass.states.is_state(entity_id, "80.0")
 
 
-@pytest.mark.parametrize("appliance", ["Oven"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.OVEN], indirect=True)
 async def test_options_unavailable_when_option_is_missing(
     hass: HomeAssistant,
     client: MagicMock,
@@ -703,7 +739,7 @@ async def test_options_unavailable_when_option_is_missing(
     assert state.state == STATE_UNAVAILABLE
 
 
-@pytest.mark.parametrize("appliance", ["Oven"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.OVEN], indirect=True)
 @pytest.mark.parametrize(
     "event_key",
     [
@@ -772,7 +808,7 @@ async def test_options_available_when_program_is_null(
     assert state.state != STATE_UNAVAILABLE
 
 
-@pytest.mark.parametrize("appliance", ["Oven"], indirect=True)
+@pytest.mark.parametrize("appliance", [ApplianceType.OVEN], indirect=True)
 async def test_restore_option_entity(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -808,4 +844,4 @@ async def test_restore_option_entity(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert not state.attributes.get(ATTR_RESTORED)
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)

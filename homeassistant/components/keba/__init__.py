@@ -1,29 +1,38 @@
 """Support for KEBA charging stations."""
 
 import asyncio
+from collections.abc import Callable
 import logging
 
 from keba_kecontact.connection import KebaKeContact
 import probatio
 
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import (
+    CONF_FS,
+    CONF_FS_FALLBACK,
+    CONF_FS_INTERVAL,
+    CONF_FS_PERSIST,
+    CONF_FS_TIMEOUT,
+    CONF_RFID,
+    DEFAULT_FS,
+    DEFAULT_FS_FALLBACK,
+    DEFAULT_FS_INTERVAL,
+    DEFAULT_FS_PERSIST,
+    DEFAULT_FS_TIMEOUT,
+    DEFAULT_RFID,
+    DOMAIN,
+    KebaServiceArgument,
+)
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = (Platform.BINARY_SENSOR, Platform.SENSOR, Platform.LOCK, Platform.NOTIFY)
-
-CONF_RFID = "rfid"
-CONF_FS = "failsafe"
-CONF_FS_TIMEOUT = "failsafe_timeout"
-CONF_FS_FALLBACK = "failsafe_fallback"
-CONF_FS_PERSIST = "failsafe_persist"
-CONF_FS_INTERVAL = "refresh_interval"
 
 MAX_POLLING_INTERVAL = 5  # in seconds
 MAX_FAST_POLLING_COUNT = 4
@@ -33,12 +42,20 @@ CONFIG_SCHEMA = probatio.Schema(
         DOMAIN: probatio.Schema(
             {
                 probatio.Required(CONF_HOST): cv.string,
-                probatio.Optional(CONF_RFID, default="00845500"): cv.string,
-                probatio.Optional(CONF_FS, default=False): cv.boolean,
-                probatio.Optional(CONF_FS_TIMEOUT, default=30): cv.positive_int,
-                probatio.Optional(CONF_FS_FALLBACK, default=6): cv.positive_int,
-                probatio.Optional(CONF_FS_PERSIST, default=0): cv.positive_int,
-                probatio.Optional(CONF_FS_INTERVAL, default=5): cv.positive_int,
+                probatio.Optional(CONF_RFID, default=DEFAULT_RFID): cv.string,
+                probatio.Optional(CONF_FS, default=DEFAULT_FS): cv.boolean,
+                probatio.Optional(
+                    CONF_FS_TIMEOUT, default=DEFAULT_FS_TIMEOUT
+                ): cv.positive_int,
+                probatio.Optional(
+                    CONF_FS_FALLBACK, default=DEFAULT_FS_FALLBACK
+                ): cv.positive_int,
+                probatio.Optional(
+                    CONF_FS_PERSIST, default=DEFAULT_FS_PERSIST
+                ): cv.positive_int,
+                probatio.Optional(
+                    CONF_FS_INTERVAL, default=DEFAULT_FS_INTERVAL
+                ): cv.positive_int,
             }
         )
     },
@@ -55,7 +72,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data[DOMAIN] = keba
 
     # Wait for KebaHandler setup complete (initial values loaded)
-    if not await keba.setup():
+    try:
+        found = await keba.setup()
+    except ConnectionError:
+        found = False
+    if not found:
         _LOGGER.error("Could not find a charging station at %s", host)
         return False
 
@@ -65,7 +86,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     fallback = config[DOMAIN][CONF_FS_FALLBACK] if failsafe else 0
     persist = config[DOMAIN][CONF_FS_PERSIST] if failsafe else 0
     try:
-        hass.loop.create_task(keba.set_failsafe(timeout, fallback, persist))
+        await keba.set_failsafe(timeout, fallback, persist)
     except ValueError as ex:
         _LOGGER.warning("Could not set failsafe mode %s", ex)
 
@@ -86,11 +107,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 class KebaHandler(KebaKeContact):
     """Representation of a KEBA charging station connection."""
 
-    def __init__(self, hass, host, rfid, refresh_interval):
+    def __init__(
+        self, hass: HomeAssistant, host: str, rfid: str, refresh_interval: int
+    ) -> None:
         """Initialize charging station connection."""
         super().__init__(host, self.hass_callback)
 
-        self._update_listeners = []
+        self._update_listeners: list[Callable[[], None]] = []
         self._hass = hass
         self.rfid = rfid
         self.device_name = "keba"  # correct device name will be set in setup()
@@ -99,7 +122,7 @@ class KebaHandler(KebaKeContact):
         # Ensure at least MAX_POLLING_INTERVAL seconds delay
         self._refresh_interval = max(MAX_POLLING_INTERVAL, refresh_interval)
         self._fast_polling_count = MAX_FAST_POLLING_COUNT
-        self._polling_task = None
+        self._polling_task: asyncio.Task[None] | None = None
 
     def start_periodic_request(self):
         """Start periodic data polling."""
@@ -154,12 +177,19 @@ class KebaHandler(KebaKeContact):
         self._polling_task.cancel()
         self._polling_task = self._hass.loop.create_task(self._periodic_request())
 
-    def add_update_listener(self, listener):
-        """Add a listener for update notifications."""
+    @callback
+    def add_update_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Add a listener for update notifications, and return its remover."""
         self._update_listeners.append(listener)
 
         # initial data is already loaded, thus update the component
         listener()
+
+        @callback
+        def remove_listener() -> None:
+            self._update_listeners.remove(listener)
+
+        return remove_listener
 
     async def async_request_data(self, param):
         """Request new data in async way."""
@@ -168,21 +198,13 @@ class KebaHandler(KebaKeContact):
 
     async def async_set_energy(self, param):
         """Set energy target in async way."""
-        try:
-            energy = param["energy"]
-            await self.set_energy(float(energy))
-            self._set_fast_polling()
-        except (KeyError, ValueError) as ex:
-            _LOGGER.warning("Energy value is not correct. %s", ex)
+        await self.set_energy(param[KebaServiceArgument.ENERGY])
+        self._set_fast_polling()
 
     async def async_set_current(self, param):
         """Set current maximum in async way."""
-        try:
-            current = param["current"]
-            await self.set_current(float(current))
-            # No fast polling as this function might be called regularly
-        except (KeyError, ValueError) as ex:
-            _LOGGER.warning("Current value is not correct. %s", ex)
+        await self.set_current(param[KebaServiceArgument.CURRENT])
+        # No fast polling as this function might be called regularly
 
     async def async_start(self, param=None):
         """Authorize EV in async way."""
@@ -206,17 +228,9 @@ class KebaHandler(KebaKeContact):
 
     async def async_set_failsafe(self, param=None):
         """Set failsafe mode in async way."""
-        try:
-            timeout = param[CONF_FS_TIMEOUT]
-            fallback = param[CONF_FS_FALLBACK]
-            persist = param[CONF_FS_PERSIST]
-            await self.set_failsafe(int(timeout), float(fallback), bool(persist))
-            self._set_fast_polling()
-        except (KeyError, ValueError) as ex:
-            _LOGGER.warning(
-                (
-                    "Values are not correct for: failsafe_timeout, failsafe_fallback"
-                    " and/or failsafe_persist: %s"
-                ),
-                ex,
-            )
+        await self.set_failsafe(
+            param[KebaServiceArgument.FAILSAFE_TIMEOUT],
+            param[KebaServiceArgument.FAILSAFE_FALLBACK],
+            param[KebaServiceArgument.FAILSAFE_PERSIST],
+        )
+        self._set_fast_polling()

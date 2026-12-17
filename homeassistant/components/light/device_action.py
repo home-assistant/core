@@ -1,8 +1,11 @@
 """Provides device actions for lights."""
 
+from typing import Any
+
 import probatio
 
 from homeassistant.components.device_automation import (
+    CONF_TURN_ON,
     async_get_entity_registry_entry_or_raise,
     async_validate_entity_schema,
     toggle_entity,
@@ -13,7 +16,7 @@ from homeassistant.const import (
     CONF_DOMAIN,
     CONF_ENTITY_ID,
     CONF_TYPE,
-    SERVICE_TURN_ON,
+    TargetKey,
 )
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -22,22 +25,22 @@ from homeassistant.helpers.entity import get_supported_features
 from homeassistant.helpers.typing import ConfigType, TemplateVarsType, VolDictType
 
 from . import (
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_BRIGHTNESS_STEP_PCT,
-    ATTR_FLASH,
     FLASH_SHORT,
     VALID_BRIGHTNESS_PCT,
     VALID_FLASH,
     brightness_supported,
     get_supported_color_modes,
 )
-from .const import DOMAIN, LightEntityFeature
+from .const import DOMAIN, LightEntityFeature, LightService, LightServiceArgument
 
 # mypy: disallow-any-generics
 
 TYPE_BRIGHTNESS_INCREASE = "brightness_increase"
 TYPE_BRIGHTNESS_DECREASE = "brightness_decrease"
 TYPE_FLASH = "flash"
+
+CONF_BRIGHTNESS_PCT = "brightness_pct"
+CONF_FLASH = "flash"
 
 _ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
     {
@@ -51,8 +54,8 @@ _ACTION_SCHEMA = cv.DEVICE_ACTION_BASE_SCHEMA.extend(
                 TYPE_FLASH,
             ]
         ),
-        probatio.Optional(ATTR_BRIGHTNESS_PCT): VALID_BRIGHTNESS_PCT,
-        probatio.Optional(ATTR_FLASH): VALID_FLASH,
+        probatio.Optional(CONF_BRIGHTNESS_PCT): VALID_BRIGHTNESS_PCT,
+        probatio.Optional(CONF_FLASH): VALID_FLASH,
     }
 )
 
@@ -73,27 +76,27 @@ async def async_call_action_from_config(
     """Change state based on configuration."""
     if (
         config[CONF_TYPE] in toggle_entity.DEVICE_ACTION_TYPES
-        and config[CONF_TYPE] != toggle_entity.CONF_TURN_ON
+        and config[CONF_TYPE] != CONF_TURN_ON
     ):
         await toggle_entity.async_call_action_from_config(
             hass, config, variables, context, DOMAIN
         )
         return
 
-    data = {ATTR_ENTITY_ID: config[ATTR_ENTITY_ID]}
+    data: dict[str, Any] = {TargetKey.ENTITY_ID: config[ATTR_ENTITY_ID]}
 
     if config[CONF_TYPE] == TYPE_BRIGHTNESS_INCREASE:
-        data[ATTR_BRIGHTNESS_STEP_PCT] = 10
+        data[LightServiceArgument.BRIGHTNESS_STEP_PCT] = 10
     elif config[CONF_TYPE] == TYPE_BRIGHTNESS_DECREASE:
-        data[ATTR_BRIGHTNESS_STEP_PCT] = -10
-    elif ATTR_BRIGHTNESS_PCT in config:
-        data[ATTR_BRIGHTNESS_PCT] = config[ATTR_BRIGHTNESS_PCT]
+        data[LightServiceArgument.BRIGHTNESS_STEP_PCT] = -10
+    elif CONF_BRIGHTNESS_PCT in config:
+        data[LightServiceArgument.BRIGHTNESS_PCT] = config[CONF_BRIGHTNESS_PCT]
 
     if config[CONF_TYPE] == TYPE_FLASH:
-        data[ATTR_FLASH] = config.get(ATTR_FLASH, FLASH_SHORT)
+        data[LightServiceArgument.FLASH] = config.get(CONF_FLASH, FLASH_SHORT)
 
     await hass.services.async_call(
-        DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
+        DOMAIN, LightService.TURN_ON, data, blocking=True, context=context
     )
 
 
@@ -136,7 +139,7 @@ async def async_get_action_capabilities(
     hass: HomeAssistant, config: ConfigType
 ) -> dict[str, probatio.Schema]:
     """List action capabilities."""
-    if config[CONF_TYPE] != toggle_entity.CONF_TURN_ON:
+    if config[CONF_TYPE] != CONF_TURN_ON:
         return {}
 
     try:
@@ -150,9 +153,9 @@ async def async_get_action_capabilities(
     extra_fields: VolDictType = {}
 
     if brightness_supported(supported_color_modes):
-        extra_fields[probatio.Optional(ATTR_BRIGHTNESS_PCT)] = VALID_BRIGHTNESS_PCT
+        extra_fields[probatio.Optional(CONF_BRIGHTNESS_PCT)] = VALID_BRIGHTNESS_PCT
 
     if supported_features & LightEntityFeature.FLASH:
-        extra_fields[probatio.Optional(ATTR_FLASH)] = VALID_FLASH
+        extra_fields[probatio.Optional(CONF_FLASH)] = VALID_FLASH
 
     return {"extra_fields": probatio.Schema(extra_fields)} if extra_fields else {}

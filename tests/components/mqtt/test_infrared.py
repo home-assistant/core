@@ -7,14 +7,8 @@ from freezegun.api import FrozenDateTimeFactory
 from infrared_protocols.commands.nec import NECCommand
 import orjson
 import pytest
-
-from homeassistant.components import infrared, mqtt
-from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.typing import ConfigType
-import homeassistant.util.dt as dt_util
-
-from .common import (
+from pytest_homeassistant.common import async_fire_mqtt_message
+from pytest_homeassistant.components.mqtt.common import (
     help_custom_config,
     help_test_availability_when_connection_lost,
     help_test_availability_without_topic,
@@ -35,9 +29,13 @@ from .common import (
     help_test_update_with_json_attrs_bad_json,
     help_test_update_with_json_attrs_not_dict,
 )
+from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoClient
 
-from tests.common import async_fire_mqtt_message
-from tests.typing import MqttMockHAClientGenerator, MqttMockPahoClient
+from homeassistant.components import infrared, mqtt
+from homeassistant.const import STATE_UNKNOWN
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.typing import ConfigType
+import homeassistant.util.dt as dt_util
 
 DEFAULT_CONFIG_EMITTER = {
     mqtt.DOMAIN: {
@@ -96,9 +94,10 @@ async def test_receiving_command_success(
 
     received_signals: list[infrared.InfraredReceivedSignal] = []
 
-    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> None:
+    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> bool:
         """Handle the infrared signal."""
         received_signals.append(signal)
+        return True
 
     unsubscribe = infrared.async_subscribe_receiver(
         hass, "infrared.test", _handle_received_signal
@@ -152,9 +151,10 @@ async def test_receiving_command_success_using_value_template(
 
     received_signals: list[infrared.InfraredReceivedSignal] = []
 
-    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> None:
+    def _handle_received_signal(signal: infrared.InfraredReceivedSignal) -> bool:
         """Handle the infrared signal."""
         received_signals.append(signal)
+        return True
 
     unsubscribe = infrared.async_subscribe_receiver(
         hass, "infrared.test", _handle_received_signal
@@ -392,7 +392,7 @@ async def test_discovery_ir_entity_succeeds(
                 "name": "test",
                 "command_topic": "test-topic",
             },
-            "Error 'expected 'emitter' or 'receiver' at 'schema''",
+            "Error 'expected schema to be one of",
         ),
         (
             {
@@ -407,7 +407,7 @@ async def test_discovery_ir_entity_succeeds(
                 "name": "test",
                 "state_topic": "test-topic",
             },
-            "Error 'expected 'emitter' or 'receiver' at 'schema''",
+            "Error 'expected schema to be one of",
         ),
         (
             {

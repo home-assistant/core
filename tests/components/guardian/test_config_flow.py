@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from aioguardian.errors import GuardianError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.guardian import CONF_UID, DOMAIN
 from homeassistant.components.guardian.config_flow import (
@@ -18,8 +19,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-
-from tests.common import MockConfigEntry
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -44,6 +43,7 @@ async def test_duplicate_error(hass: HomeAssistant, config: dict[str, Any]) -> N
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.usefixtures("patch_guardian")
 async def test_connect_error(hass: HomeAssistant, config: dict[str, Any]) -> None:
     """Test that the config entry errors out if the device cannot connect."""
 
@@ -65,6 +65,11 @@ async def test_connect_error(hass: HomeAssistant, config: dict[str, Any]) -> Non
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {CONF_IP_ADDRESS: "cannot_connect"}
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=config
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
 
 async def test_get_pin_from_discovery_hostname() -> None:
     """Test getting a device PIN from the zeroconf-discovered hostname."""
@@ -78,7 +83,7 @@ async def test_get_pin_from_uid() -> None:
     assert pin == "3456"
 
 
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("patch_guardian")
 async def test_step_user(hass: HomeAssistant, config: dict[str, Any]) -> None:
     """Test the user step."""
     result = await hass.config_entries.flow.async_init(
@@ -99,9 +104,10 @@ async def test_step_user(hass: HomeAssistant, config: dict[str, Any]) -> None:
         CONF_PORT: 7777,
         CONF_UID: "ABCDEF123456",
     }
+    assert result["result"].unique_id == "guardian_3456"
 
 
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("patch_guardian")
 async def test_step_zeroconf(hass: HomeAssistant) -> None:
     """Test the zeroconf step."""
     zeroconf_data = ZeroconfServiceInfo(
@@ -130,6 +136,7 @@ async def test_step_zeroconf(hass: HomeAssistant) -> None:
         CONF_PORT: 7777,
         CONF_UID: "ABCDEF123456",
     }
+    assert result["result"].unique_id == "guardian_3456"
 
 
 async def test_step_zeroconf_already_in_progress(hass: HomeAssistant) -> None:
@@ -157,7 +164,7 @@ async def test_step_zeroconf_already_in_progress(hass: HomeAssistant) -> None:
     assert result["reason"] == "already_in_progress"
 
 
-@pytest.mark.usefixtures("setup_guardian")
+@pytest.mark.usefixtures("patch_guardian")
 async def test_step_dhcp(hass: HomeAssistant) -> None:
     """Test the dhcp step."""
     dhcp_data = DhcpServiceInfo(
@@ -182,6 +189,7 @@ async def test_step_dhcp(hass: HomeAssistant) -> None:
         CONF_PORT: 7777,
         CONF_UID: "ABCDEF123456",
     }
+    assert result["result"].unique_id == "guardian_3456"
 
 
 async def test_step_dhcp_already_in_progress(hass: HomeAssistant) -> None:

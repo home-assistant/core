@@ -5,10 +5,10 @@ from pathlib import Path
 import astroid
 from astroid import nodes
 from pylint.testutils import MessageTest, UnittestLinter
-from pylint_home_assistant.checkers.quality_scale.has_entity_name import (
+from pylint_homeassistant.checkers.quality_scale.has_entity_name import (
     HasEntityNameChecker,
 )
-from pylint_home_assistant.helpers.quality_scale import clear_quality_scale_cache
+from pylint_homeassistant.helpers.quality_scale import clear_quality_scale_cache
 import pytest
 import yaml
 
@@ -580,7 +580,7 @@ def test_mixin_subclassed_in_same_module_ignored(
 from homeassistant.helpers.entity import Entity
 
 class MyClimateMixin(Entity):
-    _attr_temperature_unit = "C"
+    _attr_native_temperature_unit = "C"
 
 class ActualEntity(MyClimateMixin):
     _attr_has_entity_name = True

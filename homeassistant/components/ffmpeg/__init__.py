@@ -21,6 +21,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.system_info import is_official_image
 
+from .audio import PcmFormat, async_convert_audio
 from .const import (
     DOMAIN,
     SIGNAL_FFMPEG_RESTART,
@@ -53,6 +54,20 @@ CONFIG_SCHEMA = probatio.Schema(
     },
     extra=probatio.ALLOW_EXTRA,
 )
+
+__all__ = [
+    "CONF_EXTRA_ARGUMENTS",
+    "CONF_INITIAL_STATE",
+    "CONF_INPUT",
+    "CONF_OUTPUT",
+    "DOMAIN",
+    "FFmpegBase",
+    "FFmpegManager",
+    "PcmFormat",
+    "async_convert_audio",
+    "async_get_image",
+    "get_ffmpeg_manager",
+]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

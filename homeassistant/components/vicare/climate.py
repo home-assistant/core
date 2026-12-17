@@ -1,12 +1,11 @@
 """Viessmann ViCare climate device."""
 
+from collections.abc import Callable
 from contextlib import suppress
+from datetime import date
 import logging
 from typing import Any, override
 
-import probatio
-from PyViCare.PyViCareDevice import Device as PyViCareDevice
-from PyViCare.PyViCareDeviceConfig import PyViCareDeviceConfig
 from PyViCare.PyViCareHeatingDevice import HeatingCircuit as PyViCareHeatingCircuit
 from PyViCare.PyViCareUtils import (
     PyViCareCommandError,
@@ -16,29 +15,22 @@ from PyViCare.PyViCareUtils import (
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_TENTHS,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_TENTHS, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv, entity_platform
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, HOLIDAY_PROGRAM_AT_HOME
 from .entity import ViCareEntity
 from .types import HeatingProgram, ViCareConfigEntry, ViCareDevice
-from .utils import get_burners, get_circuits, get_compressors
+from .utils import VICARE_API_ERRORS, get_burners, get_circuits, get_compressors
 
 _LOGGER = logging.getLogger(__name__)
 
-SERVICE_SET_VICARE_MODE = "set_vicare_mode"
-SERVICE_SET_VICARE_MODE_ATTR_MODE = "vicare_mode"
 
 VICARE_MODE_DHW = "dhw"
 VICARE_MODE_COOLING = "cooling"
@@ -57,10 +49,11 @@ VICARE_HOLD_MODE_OFF = "off"
 VICARE_TEMP_HEATING_MIN = 3
 VICARE_TEMP_HEATING_MAX = 60
 
+# Setting a mode picks the first supported key, so standby has to come first.
 VICARE_TO_HA_HVAC_HEATING: dict[str, HVACMode] = {
-    VICARE_MODE_FORCEDREDUCED: HVACMode.OFF,
     VICARE_MODE_OFF: HVACMode.OFF,
     VICARE_MODE_DHW: HVACMode.OFF,
+    VICARE_MODE_FORCEDREDUCED: HVACMode.OFF,
     VICARE_MODE_DHWANDHEATINGCOOLING: HVACMode.AUTO,
     VICARE_MODE_DHWANDHEATING: HVACMode.AUTO,
     VICARE_MODE_HEATINGCOOLING: HVACMode.AUTO,
@@ -82,9 +75,7 @@ def _build_entities(
     """Create ViCare climate entities for a device."""
     return [
         ViCareClimate(
-            device.serial,
-            device.config,
-            device.api,
+            device,
             circuit,
         )
         for device in device_list
@@ -98,13 +89,6 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the ViCare climate platform."""
-
-    platform = entity_platform.async_get_current_platform()
-    platform.async_register_entity_service(
-        SERVICE_SET_VICARE_MODE,
-        {probatio.Required(SERVICE_SET_VICARE_MODE_ATTR_MODE): cv.string},
-        "set_vicare_mode",
-    )
 
     async_add_entities(
         await hass.async_add_executor_job(
@@ -124,10 +108,10 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TURN_ON
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = VICARE_TEMP_HEATING_MIN
     _attr_max_temp = VICARE_TEMP_HEATING_MAX
-    _attr_target_temperature_step = PRECISION_WHOLE
+    _attr_target_temperature_step: float = PRECISION_WHOLE
     _attr_translation_key = "heating"
     _current_action: HVACAction | None = None
     _current_mode: str | None = None
@@ -135,16 +119,12 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
 
     def __init__(
         self,
-        device_serial: str | None,
-        device_config: PyViCareDeviceConfig,
-        device: PyViCareDevice,
+        device: ViCareDevice,
         circuit: PyViCareHeatingCircuit,
     ) -> None:
         """Initialize the climate device."""
-        super().__init__(
-            self._attr_translation_key, device_serial, device_config, device, circuit
-        )
-        self._device = device
+        super().__init__(self._attr_translation_key, device, circuit)
+        self._device = device.api
         self._attributes: dict[str, Any] = {}
         self._attributes["vicare_programs"] = self._api.getPrograms()
         self._attr_preset_modes = [
@@ -167,11 +147,11 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
                 _supply_temperature = self._api.getSupplyTemperature()
 
             if _room_temperature is not None:
-                self._attr_current_temperature = _room_temperature
+                self._attr_native_current_temperature = _room_temperature
             elif _supply_temperature is not None:
-                self._attr_current_temperature = _supply_temperature
+                self._attr_native_current_temperature = _supply_temperature
             else:
-                self._attr_current_temperature = None
+                self._attr_native_current_temperature = None
 
             with suppress(PyViCareNotSupportedFeatureError):
                 self._attributes["active_vicare_program"] = self._current_program = (
@@ -179,7 +159,16 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
                 )
 
             with suppress(PyViCareNotSupportedFeatureError):
-                self._attr_target_temperature = self._api.getCurrentDesiredTemperature()
+                self._attr_native_target_temperature = (
+                    self._api.getActiveProgramTemperature()
+                )
+
+            stepping: float | None = None
+            with suppress(PyViCareNotSupportedFeatureError):
+                stepping = self._api.getActiveProgramStepping()
+            self._attr_target_temperature_step = (
+                stepping if stepping is not None else PRECISION_WHOLE
+            )
 
             with suppress(PyViCareNotSupportedFeatureError):
                 self._attributes["active_vicare_mode"] = self._current_mode = (
@@ -292,9 +281,9 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
     @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             self._api.setProgramTemperature(self._current_program, temp)
-            self._attr_target_temperature = temp
+            self._attr_native_target_temperature = temp
 
     @property
     @override
@@ -314,6 +303,21 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="program_unknown",
+                translation_placeholders={
+                    "preset": preset_mode,
+                },
+            )
+
+        # Normal and reduced follow the schedule and have no activate command;
+        # selecting them only works to end an active comfort or eco program.
+        if (
+            target_program not in CHANGABLE_HEATING_PROGRAMS
+            and self._current_program not in CHANGABLE_HEATING_PROGRAMS
+            and target_program != self._current_program
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="program_not_selectable",
                 translation_placeholders={
                     "preset": preset_mode,
                 },
@@ -362,3 +366,62 @@ class ViCareClimate(ViCareEntity, ClimateEntity):
             raise ValueError(f"Cannot set invalid vicare mode: {vicare_mode}.")
 
         self._api.setMode(vicare_mode)
+
+    def _holiday_commands(
+        self, program: str
+    ) -> tuple[Callable[[str, str], Any], Callable[[], Any]]:
+        """Return the schedule and cancel commands of a holiday program."""
+        device = self._device
+        try:
+            if program == HOLIDAY_PROGRAM_AT_HOME:
+                device.getHolidayAtHomeActive()
+                return device.scheduleHolidayAtHome, device.unscheduleHolidayAtHome
+            device.getHolidayActive()
+        except PyViCareNotSupportedFeatureError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="holiday_not_supported",
+                translation_placeholders={"program": program},
+            ) from err
+        except VICARE_API_ERRORS as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_error"
+            ) from err
+        return device.scheduleHoliday, device.unscheduleHoliday
+
+    def schedule_holiday(self, program: str, start_date: date, end_date: date) -> None:
+        """Schedule a holiday program, which applies to the whole device."""
+        if end_date < start_date:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="holiday_end_before_start",
+            )
+        schedule, _ = self._holiday_commands(program)
+        try:
+            schedule(start_date.isoformat(), end_date.isoformat())
+        except PyViCareCommandError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="holiday_not_scheduled",
+                translation_placeholders={"error": err.message},
+            ) from err
+        except VICARE_API_ERRORS as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_error"
+            ) from err
+
+    def cancel_holiday(self, program: str) -> None:
+        """Cancel a scheduled or running holiday program."""
+        _, cancel = self._holiday_commands(program)
+        try:
+            cancel()
+        except PyViCareCommandError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="holiday_not_cancelled",
+                translation_placeholders={"error": err.message},
+            ) from err
+        except VICARE_API_ERRORS as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="api_error"
+            ) from err

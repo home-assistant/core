@@ -12,7 +12,7 @@
       "cannot_determine_id": "Could not determine device identity. Ensure the device is powered on and reachable.",
       "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
-      "unsupported_model": "This Lyngdorf model is not supported"
+      "unsupported_model": "[%key:component::lyngdorf::config::abort::unsupported_model%]"
     },
     "flow_title": "{name}",
     "step": {
@@ -110,11 +110,20 @@
     }
   },
   "exceptions": {
+    "command_failed": {
+      "message": "The device did not accept the command"
+    },
+    "invalid_option": {
+      "message": "{option} is not available on this device. It offers: {options}"
+    },
     "setup_connection_error": {
       "message": "Failed to connect to {host}"
     },
     "setup_timeout": {
       "message": "Timeout connecting to {host}"
+    },
+    "unsupported_command": {
+      "message": "The current source does not support this command"
     },
     "unsupported_remote_key": {
       "message": "This device does not have that remote key. It supports: {keys}"

@@ -5,10 +5,15 @@ from types import SimpleNamespace
 from unittest.mock import ANY, patch
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockEntityPlatform,
+    async_capture_events,
+)
 from pytest_unordered import unordered
 
 from homeassistant.components.camera import CameraEntityFeature
-from homeassistant.components.climate import ATTR_MAX_TEMP, ATTR_MIN_TEMP, HVACMode
+from homeassistant.components.climate import ClimateEntityCapabilityAttribute, HVACMode
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.demo.binary_sensor import DemoBinarySensor
@@ -24,16 +29,13 @@ from homeassistant.components.demo.media_player import AbstractDemoPlayer
 
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.demo.switch import DemoSwitch
-from homeassistant.components.google_assistant import (
+from homeassistant.components.google_assistant import const, smart_home as sh, trait
+from homeassistant.components.google_assistant.const import (
     EVENT_COMMAND_RECEIVED,
     EVENT_QUERY_RECEIVED,
     EVENT_SYNC_RECEIVED,
-    const,
-    smart_home as sh,
-    trait,
 )
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_CALL_SERVICE,
     Platform,
     UnitOfTemperature,
@@ -51,8 +53,6 @@ from homeassistant.helpers.entity import EntityPlatformState
 from homeassistant.setup import async_setup_component
 
 from . import BASIC_CONFIG, MockConfig
-
-from tests.common import MockConfigEntry, MockEntityPlatform, async_capture_events
 
 REQ_ID = "ff36a3cc-ec34-11e6-b1a0-64510650abcf"
 
@@ -834,9 +834,9 @@ async def test_raising_error_trait(hass: HomeAssistant) -> None:
         "climate.bla",
         HVACMode.HEAT,
         {
-            ATTR_MIN_TEMP: 15,
-            ATTR_MAX_TEMP: 30,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 15,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 30,
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.CELSIUS,
         },
     )
 
@@ -1115,6 +1115,87 @@ async def test_device_class_binary_sensor(
     }
 
 
+@pytest.mark.parametrize("device_class", ["motion", "occupancy"])
+async def test_occupancy_binary_sensor(hass: HomeAssistant, device_class: str) -> None:
+    """Test that motion and occupancy binary sensors sync and report their state."""
+    hass.states.async_set(
+        "binary_sensor.office_occupancy",
+        "on",
+        {"device_class": device_class, "friendly_name": "Office occupancy"},
+    )
+
+    result = await sh.async_handle_message(
+        hass,
+        BASIC_CONFIG,
+        "test-agent",
+        "test-agent",
+        {"requestId": REQ_ID, "inputs": [{"intent": "action.devices.SYNC"}]},
+        const.SOURCE_CLOUD,
+    )
+
+    assert result == {
+        "requestId": REQ_ID,
+        "payload": {
+            "agentUserId": "test-agent",
+            "devices": [
+                {
+                    "attributes": {},
+                    "id": "binary_sensor.office_occupancy",
+                    "name": {"name": "Office occupancy"},
+                    "traits": ["action.devices.traits.OccupancySensing"],
+                    "type": "action.devices.types.SENSOR",
+                    "willReportState": False,
+                }
+            ],
+        },
+    }
+
+    result = await sh.async_handle_message(
+        hass,
+        BASIC_CONFIG,
+        "test-agent",
+        "test-agent",
+        {
+            "requestId": REQ_ID,
+            "inputs": [
+                {
+                    "intent": "action.devices.QUERY",
+                    "payload": {"devices": [{"id": "binary_sensor.office_occupancy"}]},
+                }
+            ],
+        },
+        const.SOURCE_CLOUD,
+    )
+
+    assert result == {
+        "requestId": REQ_ID,
+        "payload": {
+            "devices": {
+                "binary_sensor.office_occupancy": {
+                    "online": True,
+                    "occupancy": "OCCUPIED",
+                }
+            }
+        },
+    }
+
+
+async def test_presence_binary_sensor_not_synced(hass: HomeAssistant) -> None:
+    """Test that presence binary sensors are not synced."""
+    hass.states.async_set("binary_sensor.test", "on", {"device_class": "presence"})
+
+    result = await sh.async_handle_message(
+        hass,
+        BASIC_CONFIG,
+        "test-agent",
+        "test-agent",
+        {"requestId": REQ_ID, "inputs": [{"intent": "action.devices.SYNC"}]},
+        const.SOURCE_CLOUD,
+    )
+
+    assert result["payload"]["devices"] == []
+
+
 @pytest.mark.parametrize(
     ("device_class", "google_type"),
     [
@@ -1254,9 +1335,15 @@ async def test_trait_execute_adding_query_data(hass: HomeAssistant) -> None:
         {"supported_features": CameraEntityFeature.STREAM},
     )
 
-    with patch(
-        "homeassistant.components.camera.async_request_stream",
-        return_value="/api/streams/bla",
+    with (
+        patch(
+            "homeassistant.components.camera.async_request_stream",
+            return_value="/api/streams/bla",
+        ),
+        patch(
+            "homeassistant.components.google_assistant.trait.CameraStreamTrait.supported_by_entity",
+            return_value=True,
+        ),
     ):
         result = await sh.async_handle_message(
             hass,
