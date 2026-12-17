@@ -104,12 +104,12 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
     @override
     def hvac_mode(self) -> HVACMode:
         """Return off only when switched off, not while the thermostat idles."""
-        if not self._unit.is_control_on():
-            return HVACMode.OFF
         for state in (self._unit.get_state(), self._working_mode()):
             if state in ACTIVE_MODES:
                 self._last_active_mode = ACTIVE_MODES[state]
                 break
+        if not self._unit.is_control_on():
+            return HVACMode.OFF
         return self._last_active_mode
 
     def _working_mode(self) -> int:
