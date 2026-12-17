@@ -847,7 +847,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterAttributeSelectEntity,
         required_attributes=(
-            custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEffect,
+            custom_clusters.AqaraLightingCluster.Attributes.MusicSyncEffect,
         ),
         vendor_id=(4447,),
     ),

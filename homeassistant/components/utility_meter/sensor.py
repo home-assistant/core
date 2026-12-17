@@ -502,6 +502,11 @@ class UtilityMeterSensor(RestoreSensor):
         if (new_state := event.data["new_state"]) is None:
             return
 
+        old_state = event.data["old_state"]
+        if old_state is not None and old_state.state == new_state.state:
+            # Only the attributes changed, the tariff is still the same
+            return
+
         self._change_status(new_state.state)
 
     def _change_status(self, tariff: str) -> None:
