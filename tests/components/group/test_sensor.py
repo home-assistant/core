@@ -9,7 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_fixture_path
 
 from homeassistant import config as hass_config
-from homeassistant.components.group import DOMAIN
+from homeassistant.components.group import DOMAIN, GroupService
 from homeassistant.components.group.sensor import (
     ATTR_FIRST_AVAILABLE_ENTITY_ID,
     ATTR_LAST_ENTITY_ID,
@@ -18,20 +18,17 @@ from homeassistant.components.group.sensor import (
     DEFAULT_NAME,
 )
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
-    ATTR_ICON,
-    ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
-    SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
@@ -120,9 +117,9 @@ async def test_sensors2(
             entity_id,
             str(value),
             {
-                ATTR_DEVICE_CLASS: SensorDeviceClass.VOLUME,
-                ATTR_STATE_CLASS: SensorStateClass.TOTAL,
-                ATTR_UNIT_OF_MEASUREMENT: "L",
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.VOLUME,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: "L",
             },
         )
         await hass.async_block_till_done()
@@ -136,10 +133,16 @@ async def test_sensors2(
     assert state.attributes.get(ATTR_ENTITY_ID) == entity_ids
     for key, value in attributes.items():
         assert state.attributes.get(key) == value
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.VOLUME
-    assert state.attributes.get(ATTR_ICON) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.TOTAL
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "L"
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.VOLUME
+    )
+    assert state.attributes.get(EntityStateAttribute.ICON) is None
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "L"
 
     entity = entity_registry.async_get(f"sensor.sensor_group_{sensor_type}")
     assert entity.unique_id == "very_unique_id"
@@ -170,9 +173,9 @@ async def test_sensors_attributes_defined(hass: HomeAssistant) -> None:
             entity_id,
             str(value),
             {
-                ATTR_DEVICE_CLASS: SensorDeviceClass.VOLUME,
-                ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
-                ATTR_UNIT_OF_MEASUREMENT: "L",
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.VOLUME,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: "L",
             },
         )
         await hass.async_block_till_done()
@@ -182,9 +185,15 @@ async def test_sensors_attributes_defined(hass: HomeAssistant) -> None:
     # Liter to M3 = 1:0.001
     assert state.state == str(float(SUM_VALUE * 0.001))
     assert state.attributes.get(ATTR_ENTITY_ID) == entity_ids
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.WATER
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.TOTAL_INCREASING
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "m³"
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.WATER
+    )
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.TOTAL_INCREASING
+    )
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "m³"
 
 
 async def test_not_enough_sensor_value(hass: HomeAssistant) -> None:
@@ -349,7 +358,7 @@ async def test_reload(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )
@@ -1159,18 +1168,18 @@ async def test_sensors_attributes_added_when_entity_info_available(
 
     assert state.state == STATE_UNAVAILABLE
     assert state.attributes.get(ATTR_ENTITY_ID) is None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) is None
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) is None
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) is None
+    assert state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS) is None
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) is None
 
     for entity_id, value in dict(zip(entity_ids, VALUES, strict=False)).items():
         hass.states.async_set(
             entity_id,
             str(value),
             {
-                ATTR_DEVICE_CLASS: SensorDeviceClass.VOLUME,
-                ATTR_STATE_CLASS: SensorStateClass.TOTAL,
-                ATTR_UNIT_OF_MEASUREMENT: "L",
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.VOLUME,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.TOTAL,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: "L",
             },
         )
         await hass.async_block_till_done()
@@ -1179,10 +1188,16 @@ async def test_sensors_attributes_added_when_entity_info_available(
 
     assert float(state.state) == pytest.approx(float(SUM_VALUE))
     assert state.attributes.get(ATTR_ENTITY_ID) == entity_ids
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.VOLUME
-    assert state.attributes.get(ATTR_ICON) is None
-    assert state.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.TOTAL
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "L"
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.VOLUME
+    )
+    assert state.attributes.get(EntityStateAttribute.ICON) is None
+    assert (
+        state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
+        == SensorStateClass.TOTAL
+    )
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "L"
 
 
 async def test_sensor_state_class_no_uom_not_available(

@@ -22,13 +22,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     LightService,
     LightServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -204,7 +201,7 @@ async def test_turn_on_led_not_activatable(
         ),
     ],
 )
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [LightService.TURN_ON, LightService.TURN_OFF])
 @pytest.mark.usefixtures("mock_auth_client", "mock_api_client_init")
 async def test_turn_on_off_error(
     hass: HomeAssistant,
@@ -227,7 +224,7 @@ async def test_turn_on_off_error(
         await hass.services.async_call(
             LIGHT_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 

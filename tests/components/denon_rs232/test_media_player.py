@@ -15,12 +15,9 @@ from homeassistant.components.denon_rs232.media_player import (
     TUNER_PRESETS_ROOT,
 )
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_CHANNEL,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MP_DOMAIN,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -179,7 +176,13 @@ async def test_volume_controls(
     """Test volume state and controls for each zone."""
     state = hass.states.get(entity_id)
 
-    assert abs(state.attributes[ATTR_MEDIA_VOLUME_LEVEL] - initial_volume_level) < 0.001
+    assert (
+        abs(
+            state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL]
+            - initial_volume_level
+        )
+        < 0.001
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -212,7 +215,7 @@ async def test_main_mute_controls(
     """Test mute state and controls for the main zone."""
     state = hass.states.get(MAIN_ENTITY_ID)
 
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -272,9 +275,14 @@ async def test_source_state_and_controls(
     """Test source state and selection for each zone."""
     entity_state = hass.states.get(entity_id)
 
-    assert entity_state.attributes.get(ATTR_INPUT_SOURCE) == initial_source
+    assert (
+        entity_state.attributes.get(MediaPlayerEntityStateAttribute.INPUT_SOURCE)
+        == initial_source
+    )
 
-    source_list = entity_state.attributes[ATTR_INPUT_SOURCE_LIST]
+    source_list = entity_state.attributes[
+        MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST
+    ]
     assert "cd" in source_list
     assert "dvd" in source_list
     assert "tuner" in source_list
@@ -287,7 +295,12 @@ async def test_source_state_and_controls(
     mock_receiver.mock_state(state)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_INPUT_SOURCE] == expected_source
+    assert (
+        hass.states.get(entity_id).attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
+        == expected_source
+    )
 
     await hass.services.async_call(
         MP_DOMAIN,
@@ -489,7 +502,10 @@ async def test_tuner_frequency_media_channel(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(MAIN_ENTITY_ID)
-    assert entity_state.attributes.get(ATTR_MEDIA_CHANNEL) == expected_channel
+    assert (
+        entity_state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_CHANNEL)
+        == expected_channel
+    )
 
 
 async def test_tuner_frequency_not_reported_for_other_sources(
@@ -501,7 +517,12 @@ async def test_tuner_frequency_not_reported_for_other_sources(
     mock_receiver.mock_state(state)
     await hass.async_block_till_done()
 
-    assert hass.states.get(MAIN_ENTITY_ID).attributes[ATTR_MEDIA_CHANNEL] == "99.30"
+    assert (
+        hass.states.get(MAIN_ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_CHANNEL
+        ]
+        == "99.30"
+    )
 
     state = _default_state()
     state.main_zone.input_source = InputSource.CD
@@ -509,7 +530,7 @@ async def test_tuner_frequency_not_reported_for_other_sources(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(MAIN_ENTITY_ID)
-    assert ATTR_MEDIA_CHANNEL not in entity_state.attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_CHANNEL not in entity_state.attributes
 
 
 async def test_tuner_frequency_shared_by_zones(
@@ -522,7 +543,10 @@ async def test_tuner_frequency_shared_by_zones(
     await hass.async_block_till_done()
 
     entity_state = hass.states.get(ZONE_2_ENTITY_ID)
-    assert entity_state.attributes[ATTR_MEDIA_CHANNEL] == "101.10"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CHANNEL]
+        == "101.10"
+    )
 
 
 async def test_browse_media_lists_tuner_presets(

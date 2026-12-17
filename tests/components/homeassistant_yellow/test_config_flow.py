@@ -158,12 +158,12 @@ async def test_option_flow_led_settings(
 
     # Setup the config entry
     config_entry = MockConfigEntry(
-        data={"firmware": ApplicationType.EZSP},
+        data={"firmware": ApplicationType.EZSP, "firmware_version": None},
         domain=DOMAIN,
         options={},
         title="Home Assistant Yellow",
         version=1,
-        minor_version=2,
+        minor_version=4,
     )
     config_entry.add_to_hass(hass)
 
@@ -206,12 +206,12 @@ async def test_option_flow_led_settings_unchanged(
 
     # Setup the config entry
     config_entry = MockConfigEntry(
-        data={"firmware": ApplicationType.EZSP},
+        data={"firmware": ApplicationType.EZSP, "firmware_version": None},
         domain=DOMAIN,
         options={},
         title="Home Assistant Yellow",
         version=1,
-        minor_version=2,
+        minor_version=4,
     )
     config_entry.add_to_hass(hass)
 
@@ -243,12 +243,12 @@ async def test_option_flow_led_settings_fail_1(
 
     # Setup the config entry
     config_entry = MockConfigEntry(
-        data={"firmware": ApplicationType.EZSP},
+        data={"firmware": ApplicationType.EZSP, "firmware_version": None},
         domain=DOMAIN,
         options={},
         title="Home Assistant Yellow",
         version=1,
-        minor_version=2,
+        minor_version=4,
     )
     config_entry.add_to_hass(hass)
 
@@ -276,12 +276,12 @@ async def test_option_flow_led_settings_fail_2(
 
     # Setup the config entry
     config_entry = MockConfigEntry(
-        data={"firmware": ApplicationType.EZSP},
+        data={"firmware": ApplicationType.EZSP, "firmware_version": None},
         domain=DOMAIN,
         options={},
         title="Home Assistant Yellow",
         version=1,
-        minor_version=2,
+        minor_version=4,
     )
     config_entry.add_to_hass(hass)
 
@@ -313,12 +313,12 @@ async def test_firmware_options_flow_zigbee(hass: HomeAssistant) -> None:
     await async_setup_component(hass, HASSIO_DOMAIN, {})
 
     config_entry = MockConfigEntry(
-        data={"firmware": ApplicationType.SPINEL},
+        data={"firmware": ApplicationType.SPINEL, "firmware_version": None},
         domain=DOMAIN,
         options={},
         title="Home Assistant Yellow",
         version=1,
-        minor_version=2,
+        minor_version=4,
     )
     config_entry.add_to_hass(hass)
 
@@ -451,12 +451,12 @@ async def test_firmware_options_flow_thread(
     await async_setup_component(hass, HASSIO_DOMAIN, {})
 
     config_entry = MockConfigEntry(
-        data={"firmware": ApplicationType.SPINEL},
+        data={"firmware": ApplicationType.SPINEL, "firmware_version": None},
         domain=DOMAIN,
         options={},
         title="Home Assistant Yellow",
         version=1,
-        minor_version=2,
+        minor_version=4,
     )
     config_entry.add_to_hass(hass)
 
@@ -538,12 +538,12 @@ async def test_options_flow_multipan_uninstall(hass: HomeAssistant) -> None:
     await async_setup_component(hass, HASSIO_DOMAIN, {})
 
     config_entry = MockConfigEntry(
-        data={"firmware": ApplicationType.CPC},
+        data={"firmware": ApplicationType.CPC, "firmware_version": None},
         domain=DOMAIN,
         options={},
         title="Home Assistant Yellow",
         version=1,
-        minor_version=2,
+        minor_version=4,
     )
     config_entry.add_to_hass(hass)
 
@@ -591,12 +591,6 @@ async def test_options_flow_multipan_uninstall(hass: HomeAssistant) -> None:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             user_input={"next_step_id": "multipan_settings"},
-        )
-
-        # Pick the uninstall option
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={"next_step_id": "uninstall_addon"},
         )
 
         # Check the box

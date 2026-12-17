@@ -4,6 +4,8 @@ from datetime import timedelta
 
 DOMAIN = "picnic"
 
+CONF_PICNIC_DEVICE_ID = "picnic_device_id"
+
 ATTR_PRODUCT_IDENTIFIERS = "product_identifiers"
 
 COUNTRY_CODES = ["NL", "DE", "BE", "FR"]

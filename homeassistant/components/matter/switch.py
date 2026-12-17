@@ -24,7 +24,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import MatterConfigEntry
+from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
 
 EVSE_SUPPLY_STATE_MAP = {
@@ -33,6 +33,8 @@ EVSE_SUPPLY_STATE_MAP = {
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDischargingEnabled: False,
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledDiagnostics: False,
 }
+# lowest current a J1772 / IEC 61851 pilot can advertise
+EVSE_MINIMUM_CHARGE_CURRENT = 6000
 
 ALARM_MODE_VISUAL = clusters.BooleanStateConfiguration.Bitmaps.AlarmModeBitmap.kVisual
 ALARM_MODE_AUDIBLE = clusters.BooleanStateConfiguration.Bitmaps.AlarmModeBitmap.kAudible
@@ -165,6 +167,33 @@ class MatterGenericCommandSwitch(MatterSwitch):
         )
 
 
+class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
+    """Representation of a Matter EVSE charging switch."""
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable charging up to the circuit capacity of the EVSE."""
+        circuit_capacity = self.get_matter_attribute_value(
+            clusters.EnergyEvse.Attributes.CircuitCapacity
+        )
+        if not circuit_capacity:
+            # a maximum charge current of 0 would enable charging without
+            # letting any current through
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="evse_circuit_capacity_unknown",
+                translation_placeholders={"name": str(self.name)},
+            )
+        await self.send_device_command(
+            clusters.EnergyEvse.Commands.EnableCharging(
+                chargingEnabledUntil=NullValue,
+                minimumChargeCurrent=min(EVSE_MINIMUM_CHARGE_CURRENT, circuit_capacity),
+                maximumChargeCurrent=circuit_capacity,
+            ),
+            self.entity_description.command_timeout,
+        )
+
+
 @dataclass(frozen=True, kw_only=True)
 class MatterGenericCommandSwitchEntityDescription(MatterSwitchEntityDescription):
     """Describe Matter Generic command Switch entities."""
@@ -180,21 +209,6 @@ class MatterBitmapSwitchEntityDescription(MatterSwitchEntityDescription):
     """Describe Matter switch entities that map to a single bit of a bitmap attribute."""
 
     bitmask: int
-
-
-def _write_error_status(result: Any) -> int | None:
-    """Return the first unsuccessful Matter status of a write response, if any.
-
-    A write is answered with a list of per-path results rather than an error, so
-    a device rejecting the write otherwise looks like a successful service call.
-    """
-    if not isinstance(result, list):
-        return None
-    for item in result:
-        status: int | None = item.get("Status") if isinstance(item, dict) else None
-        if status:
-            return status
-    return None
 
 
 class MatterBitmapSwitch(MatterSwitch):
@@ -220,7 +234,7 @@ class MatterBitmapSwitch(MatterSwitch):
         bitmask = int(self.entity_description.bitmask)
         new_value = current_value | bitmask if value else current_value & ~bitmask
         result = await self.write_attribute(value=new_value)
-        if status := _write_error_status(result):
+        if status := write_error_status(result):
             # the spec answers an unsupported mode bit with CONSTRAINT_ERROR
             unsupported = status == clusters.Globals.Enums.status.kConstraintError
             raise HomeAssistantError(
@@ -515,20 +529,16 @@ DISCOVERY_SCHEMAS = [
         entity_description=MatterGenericCommandSwitchEntityDescription(
             key="EnergyEvseChargingSwitch",
             translation_key="evse_charging_switch",
-            on_command=lambda: clusters.EnergyEvse.Commands.EnableCharging(
-                chargingEnabledUntil=NullValue,
-                minimumChargeCurrent=0,
-                maximumChargeCurrent=0,
-            ),
             off_command=clusters.EnergyEvse.Commands.Disable,
             command_timeout=3000,
             device_to_ha=EVSE_SUPPLY_STATE_MAP.get,
         ),
-        entity_class=MatterGenericCommandSwitch,
+        entity_class=MatterEvseChargingSwitch,
         required_attributes=(
             clusters.EnergyEvse.Attributes.SupplyState,
             clusters.EnergyEvse.Attributes.AcceptedCommandList,
         ),
+        optional_attributes=(clusters.EnergyEvse.Attributes.CircuitCapacity,),
         value_contains=clusters.EnergyEvse.Commands.EnableCharging.command_id,
         allow_multi=True,
     ),

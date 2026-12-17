@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 import io
 import logging
 import threading
@@ -2968,6 +2968,13 @@ async def test_platform_migrate_condition_error_paths(
     assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
 
 
+async def _async_validate_schema_and_condition(
+    hass: HomeAssistant, config: ConfigType
+) -> ConfigType:
+    """Validate a condition with its schema and then with the condition helper."""
+    return await async_validate_condition_config(hass, cv.CONDITION_SCHEMA(config))
+
+
 async def test_platform_backwards_compatibility_for_new_style_configs(
     hass: HomeAssistant,
 ) -> None:
@@ -2977,7 +2984,7 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
         "entity_id": ["sensor.test"],
         "above": 50,
     }
-    result = await async_validate_condition_config(hass, config_old_style)
+    result = await _async_validate_schema_and_condition(hass, config_old_style)
     assert result == config_old_style
 
     config_new_style = {
@@ -2987,8 +2994,303 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
             "above": 50,
         },
     }
-    result = await async_validate_condition_config(hass, config_new_style)
+    result = await _async_validate_schema_and_condition(hass, config_new_style)
     assert result == config_old_style
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on"},
+            },
+            {
+                "condition": "state",
+                "entity_id": ["light.test"],
+                "state": "on",
+                "match": "all",
+            },
+            id="state",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "alias": "Test",
+                "enabled": False,
+                "options": {"entity_id": "sensor.test", "above": "5"},
+            },
+            {
+                "condition": "numeric_state",
+                "alias": "Test",
+                "enabled": False,
+                "entity_id": ["sensor.test"],
+                "above": 5.0,
+            },
+            id="numeric_state",
+        ),
+        pytest.param(
+            {"condition": "time", "options": {"after": "10:00"}},
+            {"condition": "time", "after": time(10, 0)},
+            id="time",
+        ),
+        pytest.param(
+            {"condition": "trigger", "options": {"id": "test"}},
+            {"condition": "trigger", "id": ["test"]},
+            id="trigger",
+        ),
+    ],
+)
+async def test_new_style_config_validation(
+    hass: HomeAssistant, config: ConfigType, expected: ConfigType
+) -> None:
+    """Test old-style conditions with new-style configs are validated."""
+    assert await _async_validate_schema_and_condition(hass, config) == expected
+
+
+async def test_new_style_config_validation_templates(hass: HomeAssistant) -> None:
+    """Test templates of old-style conditions with new-style configs."""
+    config = {
+        "condition": "template",
+        "enabled": "{{ true }}",
+        "options": {"value_template": "{{ false }}"},
+    }
+    assert await _async_validate_schema_and_condition(hass, config) == {
+        "condition": "template",
+        "enabled": Template("{{ true }}", hass),
+        "value_template": Template("{{ false }}", hass),
+    }
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "state", "options": {"state": "on"}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "entity_id"],
+                    "required key not provided",
+                )
+            ],
+            id="state_missing_entity_id",
+        ),
+        pytest.param(
+            {"condition": "state", "options": {"entity_id": "light.test"}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "state"],
+                    "required key not provided",
+                )
+            ],
+            id="state_missing_state",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": 5},
+            },
+            [(probatio.TypeInvalid, ["options", "state"], "expected str")],
+            id="state_invalid_state",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on", "extra": 1},
+            },
+            [(probatio.ExtraKeysInvalid, ["options", "extra"], "not a valid option")],
+            id="state_extra_key",
+        ),
+        pytest.param(
+            {"condition": "state", "options": "invalid"},
+            [
+                (probatio.ExtraKeysInvalid, ["options"], "not a valid option"),
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["entity_id"],
+                    "required key not provided",
+                ),
+                (probatio.RequiredFieldInvalid, ["state"], "required key not provided"),
+            ],
+            id="state_options_not_a_dict",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "entity_id": "light.test",
+                "options": {"state": "on"},
+            },
+            [
+                (probatio.ExtraKeysInvalid, ["options"], "not a valid option"),
+                (probatio.RequiredFieldInvalid, ["state"], "required key not provided"),
+            ],
+            id="state_field_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "numeric_state", "options": {"above": 5}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "entity_id"],
+                    "required key not provided",
+                )
+            ],
+            id="numeric_state_missing_entity_id",
+        ),
+        pytest.param(
+            {"condition": "numeric_state", "options": {"entity_id": "sensor.test"}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    [],
+                    "at least one of ['below', 'above'] is required",
+                )
+            ],
+            id="numeric_state_missing_threshold",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "options": {"entity_id": "sensor.test", "above": "invalid"},
+            },
+            [(probatio.CoerceInvalid, ["options", "above"], "expected float")],
+            id="numeric_state_invalid_threshold",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "options": {"entity_id": "sensor.test", "above": 5, "extra": 1},
+            },
+            [(probatio.ExtraKeysInvalid, ["options", "extra"], "not a valid option")],
+            id="numeric_state_extra_key",
+        ),
+        pytest.param(
+            {"condition": "template", "options": {}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "value_template"],
+                    "required key not provided",
+                )
+            ],
+            id="template_missing_value_template",
+        ),
+        pytest.param(
+            {"condition": "time", "options": {"after": "invalid"}},
+            [
+                (
+                    probatio.Invalid,
+                    ["options", "after"],
+                    "Invalid time specified: invalid",
+                )
+            ],
+            id="time_invalid_after",
+        ),
+        pytest.param(
+            {"condition": "time", "options": {}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    [],
+                    "at least one of ['before', 'after', 'weekday'] is required",
+                )
+            ],
+            id="time_missing_fields",
+        ),
+        pytest.param(
+            {"condition": "trigger", "options": {}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "id"],
+                    "required key not provided",
+                )
+            ],
+            id="trigger_missing_id",
+        ),
+        pytest.param(
+            {
+                "condition": "and",
+                "conditions": [
+                    {
+                        "condition": "state",
+                        "entity_id": "light.test",
+                        "state": "on",
+                    },
+                    {"condition": "state", "options": {"state": "on"}},
+                ],
+            },
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["conditions", 1, "options", "entity_id"],
+                    "required key not provided",
+                )
+            ],
+            id="nested_state_missing_entity_id",
+        ),
+        pytest.param(
+            {"or": [{"not": [{"condition": "time", "options": {"after": "invalid"}}]}]},
+            [
+                (
+                    probatio.Invalid,
+                    ["or", 0, "not", 0, "options", "after"],
+                    "Invalid time specified: invalid",
+                )
+            ],
+            id="nested_shorthand_time_invalid_after",
+        ),
+    ],
+)
+async def test_new_style_config_validation_errors(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[type[probatio.Invalid], list[str | int], str]],
+) -> None:
+    """Test validation errors of old-style conditions with new-style configs."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await _async_validate_schema_and_condition(hass, config)
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(
+            {"condition": "sun", "options": {"after": "sunset"}},
+            {"condition": "sun", "options": {"after": "sunset"}},
+            id="options",
+        ),
+        pytest.param(
+            {"condition": "sun", "after": "sunset"},
+            {"condition": "sun", "options": {"after": "sunset"}},
+            id="fields_at_top_level",
+        ),
+    ],
+)
+async def test_new_style_config_validation_platform_condition(
+    hass: HomeAssistant, config: ConfigType, expected: ConfigType
+) -> None:
+    """Test the options of a condition of a platform are kept in options."""
+    assert await _async_validate_schema_and_condition(hass, config) == expected
+
+
+async def test_new_style_config_validation_platform_condition_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test an error of a condition of a platform is reported in options."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await _async_validate_schema_and_condition(
+            hass, {"condition": "sun", "options": {"after": "invalid"}}
+        )
+
+    assert [err.path for err in exc_info.value.errors] == [["options", "after"]]
 
 
 async def test_get_condition_platform_registers_conditions(
@@ -7849,3 +8151,31 @@ async def test_track_changes_isolates_context(hass: HomeAssistant) -> None:
     assert trace.trace_get(clear=False) is caller_trace
 
     unsub()
+
+
+async def test_validate_condition_config_returns_validated_copy(
+    hass: HomeAssistant,
+) -> None:
+    """Test the validated conditions are in the result, not in the condition given."""
+    config = {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [{"condition": "not", "conditions": [_STATE_CONDITION]}],
+    }
+
+    validated = await async_validate_condition_config(hass, config)
+
+    assert validated == {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [
+            {
+                "condition": "not",
+                "conditions": [{**_STATE_CONDITION, "entity_id": ["light.kitchen"]}],
+            }
+        ],
+    }
+    assert list(validated) == ["alias", "condition", "conditions"]
+    assert config["conditions"] == [
+        {"condition": "not", "conditions": [_STATE_CONDITION]}
+    ]
