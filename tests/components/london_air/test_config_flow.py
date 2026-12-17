@@ -154,7 +154,10 @@ async def test_reconfigure_success(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
     assert setup_entry.data == {CONF_LOCATIONS: ["Merton", "Barnet"]}
+    assert hass.states.get("sensor.barnet_air_quality") is not None
+    assert hass.states.get("sensor.merton_air_quality") is not None
 
 
 async def test_reconfigure_required(
