@@ -17,7 +17,7 @@
         },
         "data_description": {
           "password": "The password for your XMPP account.",
-          "sender": "The XMPP address (Jabber ID or JID) of the account used to send messages. Include the domain, for example, `your_name@jabber.org`."
+          "sender": "The XMPP address (Jabber ID or JID) of the account used to send messages. Include the domain, for example, `your_name@example.org`."
         },
         "sections": {
           "connection": {
