@@ -75,7 +75,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('ohme', 'chargerid')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'number',
     'entity_category': None,
     'entity_id': 'number.ohme_home_pro_state_of_charge_input',

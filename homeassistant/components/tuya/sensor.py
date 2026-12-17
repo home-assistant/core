@@ -12,6 +12,7 @@ from tuya_device_handlers.definition.sensor import (
     SensorDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.common import (
     DPCodeEnumWrapper,
     DPCodeTypeInformationWrapper,
@@ -39,7 +40,7 @@ from tuya_device_handlers.device_wrapper.sensor import (
     RemainingTimeTimestampWrapper,
     WindDirectionEnumWrapper,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS as SENSOR_DEVICE_CLASS_UNITS,
@@ -50,12 +51,14 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     EntityCategory,
+    UnitOfApparentPower,
     UnitOfDensity,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
     UnitOfPower,
     UnitOfRatio,
+    UnitOfReactivePower,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -82,7 +85,7 @@ from .util import get_device_temp_unit_convert
 class TuyaSensorEntityDescription(TuyaEntityDescription, SensorEntityDescription):
     """Describes Tuya sensor entity."""
 
-    dpcode: DPCode | None = None
+    dpcode: DPCode | tuple[DPCode, ...] | None = None
     wrapper_class: tuple[type[DPCodeTypeInformationWrapper], ...] | None = None
 
 
@@ -98,6 +101,7 @@ def _electricity_data(dpcode: DPCode) -> tuple[TuyaSensorEntityDescription, ...]
             translation_key=f"{dpcode}_current",
             device_class=SensorDeviceClass.CURRENT,
             state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
             wrapper_class=(ElectricityCurrentRawWrapper, ElectricityCurrentJsonWrapper),
         ),
         TuyaSensorEntityDescription(
@@ -106,6 +110,7 @@ def _electricity_data(dpcode: DPCode) -> tuple[TuyaSensorEntityDescription, ...]
             translation_key=f"{dpcode}_power",
             device_class=SensorDeviceClass.POWER,
             state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
             wrapper_class=(ElectricityPowerRawWrapper, ElectricityPowerJsonWrapper),
         ),
         TuyaSensorEntityDescription(
@@ -122,6 +127,7 @@ def _electricity_data(dpcode: DPCode) -> tuple[TuyaSensorEntityDescription, ...]
             translation_key=f"{dpcode}_reactive_power",
             device_class=SensorDeviceClass.REACTIVE_POWER,
             state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
             wrapper_class=(
                 ElectricityReactivePowerRawWrapper,
                 ElectricityReactivePowerJsonWrapper,
@@ -133,6 +139,7 @@ def _electricity_data(dpcode: DPCode) -> tuple[TuyaSensorEntityDescription, ...]
             translation_key=f"{dpcode}_apparent_power",
             device_class=SensorDeviceClass.APPARENT_POWER,
             state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfApparentPower.KILO_VOLT_AMPERE,
             wrapper_class=(
                 ElectricityApparentPowerRawWrapper,
                 ElectricityApparentPowerJsonWrapper,
@@ -152,74 +159,114 @@ def _electricity_data(dpcode: DPCode) -> tuple[TuyaSensorEntityDescription, ...]
     )
 
 
-def _has_multiple_phase_channels(device: CustomerDevice) -> bool:
+def _has_multiple_phase_channels(device: TuyaDevice) -> bool:
     """Return if the device reports more than one indexed phase channel."""
-    return DPCode.PHASE_S2 in device.status_range
+    return (
+        DPCode.PHASE_S2 in device.status_range or DPCode.PHASE_2 in device.status_range
+    )
 
 
 def _indexed_electricity_data(
-    dpcode: DPCode, index: int
+    dpcode: tuple[DPCode, ...],
+    index: int,
 ) -> tuple[TuyaSensorEntityDescription, ...]:
-    """Build sensors extracted from an indexed hex-string electricity DPCode."""
+    """Build sensors extracted from an indexed electricity DPCode."""
     return (
         TuyaSensorEntityDescription(
-            key=f"{dpcode}electriccurrent",
+            key=f"{dpcode[0]}electriccurrent",
             dpcode=dpcode,
             device_class=SensorDeviceClass.CURRENT,
             state_class=SensorStateClass.MEASUREMENT,
-            wrapper_class=(ElectricityCurrentHexStringWrapper,),
+            suggested_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            wrapper_class=(
+                ElectricityCurrentHexStringWrapper,
+                ElectricityCurrentRawWrapper,
+            ),
             channel_index=index,
             channel_condition=_has_multiple_phase_channels,
         ),
         TuyaSensorEntityDescription(
-            key=f"{dpcode}power",
+            key=f"{dpcode[0]}power",
             dpcode=dpcode,
             device_class=SensorDeviceClass.POWER,
             state_class=SensorStateClass.MEASUREMENT,
-            wrapper_class=(ElectricityPowerHexStringWrapper,),
+            suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
+            wrapper_class=(
+                ElectricityPowerHexStringWrapper,
+                ElectricityPowerRawWrapper,
+            ),
             channel_index=index,
             channel_condition=_has_multiple_phase_channels,
         ),
         TuyaSensorEntityDescription(
-            key=f"{dpcode}voltage",
+            key=f"{dpcode[0]}voltage",
             dpcode=dpcode,
             device_class=SensorDeviceClass.VOLTAGE,
             state_class=SensorStateClass.MEASUREMENT,
-            wrapper_class=(ElectricityVoltageHexStringWrapper,),
+            wrapper_class=(
+                ElectricityVoltageHexStringWrapper,
+                ElectricityVoltageRawWrapper,
+            ),
             channel_index=index,
             channel_condition=_has_multiple_phase_channels,
         ),
         TuyaSensorEntityDescription(
-            key=f"{dpcode}reactivepower",
+            key=f"{dpcode[0]}reactivepower",
             dpcode=dpcode,
             device_class=SensorDeviceClass.REACTIVE_POWER,
             state_class=SensorStateClass.MEASUREMENT,
-            wrapper_class=(ElectricityReactivePowerHexStringWrapper,),
+            suggested_unit_of_measurement=UnitOfReactivePower.KILO_VOLT_AMPERE_REACTIVE,
+            wrapper_class=(
+                ElectricityReactivePowerHexStringWrapper,
+                ElectricityReactivePowerRawWrapper,
+            ),
             channel_index=index,
             channel_condition=_has_multiple_phase_channels,
         ),
         TuyaSensorEntityDescription(
-            key=f"{dpcode}apparentpower",
+            key=f"{dpcode[0]}apparentpower",
             dpcode=dpcode,
             device_class=SensorDeviceClass.APPARENT_POWER,
             state_class=SensorStateClass.MEASUREMENT,
-            wrapper_class=(ElectricityApparentPowerHexStringWrapper,),
+            suggested_unit_of_measurement=UnitOfApparentPower.KILO_VOLT_AMPERE,
+            wrapper_class=(
+                ElectricityApparentPowerHexStringWrapper,
+                ElectricityApparentPowerRawWrapper,
+            ),
             channel_index=index,
             channel_condition=_has_multiple_phase_channels,
         ),
         TuyaSensorEntityDescription(
-            key=f"{dpcode}powerfactor",
+            key=f"{dpcode[0]}powerfactor",
             dpcode=dpcode,
             device_class=SensorDeviceClass.POWER_FACTOR,
             state_class=SensorStateClass.MEASUREMENT,
-            wrapper_class=(ElectricityPowerFactorHexStringWrapper,),
+            wrapper_class=(
+                ElectricityPowerFactorHexStringWrapper,
+                ElectricityPowerFactorRawWrapper,
+            ),
             channel_index=index,
             channel_condition=_has_multiple_phase_channels,
         ),
     )
 
 
-def _has_multiple_meter_channels(device: CustomerDevice) -> bool:
+def _indexed_energy_data(index: int) -> tuple[TuyaSensorEntityDescription, ...]:
+    """Build imported and exported energy sensors for a meter channel."""
+    return tuple(
+        TuyaSensorEntityDescription(
+            key=DPCode(f"{direction}_energy_{index}"),
+            translation_key=f"{direction}_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            channel_index=index,
+        )
+        for direction in ("forward", "reverse")
+    )
+
+
+def _has_multiple_meter_channels(device: TuyaDevice) -> bool:
     """Return if the device reports more than one meter channel."""
     return DPCode.CUR_POWER2 in device.status_range
 
@@ -269,11 +316,28 @@ def _meter_channel_sensors(channel: int) -> tuple[TuyaSensorEntityDescription, .
             channel_condition=_has_multiple_meter_channels,
         ),
         TuyaSensorEntityDescription(
+            key=DPCode(f"reverse_energy{channel}"),
+            translation_key="total_production",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            channel_index=channel,
+            channel_condition=_has_multiple_meter_channels,
+        ),
+        TuyaSensorEntityDescription(
             key=DPCode(f"today_acc_energy{channel}"),
             translation_key="energy_today",
             device_class=SensorDeviceClass.ENERGY,
             state_class=SensorStateClass.TOTAL_INCREASING,
             suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            channel_index=channel,
+            channel_condition=_has_multiple_meter_channels,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode(f"reactive_power{channel}"),
+            translation_key="reactive_power",
+            device_class=SensorDeviceClass.REACTIVE_POWER,
+            state_class=SensorStateClass.MEASUREMENT,
             channel_index=channel,
             channel_condition=_has_multiple_meter_channels,
         ),
@@ -322,7 +386,7 @@ BATTERY_SENSORS: tuple[TuyaSensorEntityDescription, ...] = (
 # All descriptions can be found here. Mostly the Integer data types in the
 # default status set of each category (that don't have a set instruction)
 # end up being a sensor.
-SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
+SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
     DeviceCategory.AQCZ: (
         TuyaSensorEntityDescription(
             key=DPCode.CUR_CURRENT,
@@ -684,6 +748,20 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             entity_category=EntityCategory.DIAGNOSTIC,
             state_class=SensorStateClass.MEASUREMENT,
         ),
+        TuyaSensorEntityDescription(
+            key=DPCode.LEAKAGE_CURRENT,
+            translation_key="leakage_current",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfElectricCurrent.MILLIAMPERE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.TEMP_VALUE,
+            translation_key="temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
         *_electricity_data(DPCode.PHASE_A),
         *_electricity_data(DPCode.PHASE_B),
         *_electricity_data(DPCode.PHASE_C),
@@ -1039,6 +1117,20 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             native_unit_of_measurement=UnitOfTime.MINUTES,
         ),
     ),
+    DeviceCategory.NTQ: (
+        TuyaSensorEntityDescription(
+            key=DPCode.INLET_TEMP,
+            translation_key="inlet_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.OUTLET_TEMP,
+            translation_key="outlet_temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+    ),
     DeviceCategory.PC: (
         TuyaSensorEntityDescription(
             key=DPCode.CUR_CURRENT,
@@ -1159,6 +1251,20 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.CUR_CURRENT,
+            translation_key="current",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.CUR_VOLTAGE,
+            translation_key="voltage",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfElectricPotential.VOLT,
         ),
     ),
     DeviceCategory.QN: (
@@ -1440,6 +1546,17 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             device_class=SensorDeviceClass.BATTERY,
             entity_category=EntityCategory.DIAGNOSTIC,
             state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
+            # Pet feeders with a camera are reported as "sp"
+            key=DPCode.FEED_REPORT,
+            translation_key="last_amount",
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
+            # Pet feeders with a camera are reported as "sp"
+            key=DPCode.FOOD_STORAGE_STATUS,
+            translation_key="food_level",
         ),
     ),
     DeviceCategory.SWTZ: (
@@ -1828,9 +1945,30 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             state_class=SensorStateClass.TOTAL_INCREASING,
         ),
         TuyaSensorEntityDescription(
+            key=DPCode.ACTIVE_ENERGY_TOTAL,
+            translation_key="combined_active_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+        TuyaSensorEntityDescription(
             key=DPCode.POWER_TOTAL,
             translation_key="total_power",
             device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.REACTIVE_POWER,
+            device_class=SensorDeviceClass.REACTIVE_POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.POWER_APPARENT,
+            device_class=SensorDeviceClass.APPARENT_POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.POWER_FACTOR,
+            device_class=SensorDeviceClass.POWER_FACTOR,
             state_class=SensorStateClass.MEASUREMENT,
         ),
         TuyaSensorEntityDescription(
@@ -1847,6 +1985,22 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             entity_category=EntityCategory.DIAGNOSTIC,
             state_class=SensorStateClass.MEASUREMENT,
         ),
+        TuyaSensorEntityDescription(
+            key=DPCode.CUR_CURRENT,
+            translation_key="current",
+            device_class=SensorDeviceClass.CURRENT,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.CUR_VOLTAGE,
+            translation_key="voltage",
+            device_class=SensorDeviceClass.VOLTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        ),
+        *_meter_channel_sensors(1),
+        *_meter_channel_sensors(2),
         *_electricity_data(DPCode.PHASE_A),
         *_electricity_data(DPCode.PHASE_B),
         *_electricity_data(DPCode.PHASE_C),
@@ -1854,8 +2008,14 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
             description
             for index in range(1, 21)
             for description in _indexed_electricity_data(
-                DPCode(f"phase_s{index}"), index
+                (DPCode(f"phase_s{index}"), DPCode(f"phase_{index}")),
+                index,
             )
+        ),
+        *(
+            description
+            for index in range(1, 21)
+            for description in _indexed_energy_data(index)
         ),
     ),
     DeviceCategory.ZNJDQ: (
@@ -1972,14 +2132,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya sensor dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya sensor."""
         entities: list[TuyaSensorEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := SENSORS.get(device.category):
                 parent_device_id = dr.async_get_device_id_by_identifier(
                     hass,
@@ -2008,7 +2169,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -2022,7 +2183,7 @@ class TuyaSensorEntity(TuyaEntity, SensorEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSensorEntityDescription,
         definition: SensorDefinition,
@@ -2033,10 +2194,6 @@ class TuyaSensorEntity(TuyaEntity, SensorEntity):
         super().__init__(device, device_manager, description, device_info=device_info)
         self._dpcode_wrapper = definition.sensor_wrapper
 
-        if description.suggested_unit_of_measurement is None:
-            self._attr_suggested_unit_of_measurement = (
-                definition.sensor_wrapper.suggested_unit
-            )
         if (
             description.device_class is None
             # For enum type DPs, we can assume it's an ENUM sensor

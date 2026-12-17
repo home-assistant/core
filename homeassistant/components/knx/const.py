@@ -39,6 +39,13 @@ class GroupAddressEntity(TypedDict):
     disabled: bool  # disabled in the entity registry
 
 
+class ExposeGroupAddress(TypedDict):
+    """A group address of an exposed entity, as reported to the KNX frontend."""
+
+    ga: str
+    ui: bool  # ui or yaml expose
+
+
 # Prefix of device identifiers created via the `knx/create_device` websocket
 # command (see websocket.py). A YAML `device.id` matching this prefix is
 # assumed to reference such a device verbatim and is not slugified.
@@ -157,8 +164,8 @@ class KNXConfigEntryData(TypedDict, total=False):
     user_id: int | None  # not required
     user_password: str | None  # not required
     device_authentication: str | None  # not required
-    knxkeys_filename: str  # not required
-    knxkeys_password: str  # not required
+    knxkeys_filename: str | None  # not required
+    knxkeys_password: str | None  # not required
     backbone_key: str | None  # not required
     sync_latency_tolerance: int | None  # not required
 
@@ -264,6 +271,7 @@ class CoverConf:
     INVERT_UPDOWN: Final = "invert_updown"
     INVERT_POSITION: Final = "invert_position"
     INVERT_ANGLE: Final = "invert_angle"
+    OPEN_TILT_POSITION: Final = "open_tilt_position"
 
 
 class ClimateConf:

@@ -79,7 +79,22 @@ class SatelIntegraBaseCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
         self.async_update_listeners()
 
 
-class SatelIntegraZonesCoordinator(SatelIntegraBaseCoordinator[dict[int, bool | None]]):
+@dataclass(frozen=True)
+class SatelIntegraZoneData:
+    """Snapshot of independently reported zone statuses."""
+
+    violated: bool | None
+    tampered: bool | None
+    bypassed: bool | None
+    alarm: bool | None
+    alarm_memory: bool | None
+    tamper_alarm: bool | None
+    tamper_alarm_memory: bool | None
+
+
+class SatelIntegraZonesCoordinator(
+    SatelIntegraBaseCoordinator[dict[int, SatelIntegraZoneData]]
+):
     """DataUpdateCoordinator to handle zone updates."""
 
     def __init__(
@@ -103,7 +118,16 @@ class SatelIntegraZonesCoordinator(SatelIntegraBaseCoordinator[dict[int, bool | 
         """Update zone objects as per notification from the alarm."""
         zone_states = self.client.controller.state.zones
         update_data = {
-            zone: zone_state.violated for zone, zone_state in zone_states.items()
+            zone: SatelIntegraZoneData(
+                violated=zone_state.violated,
+                tampered=zone_state.tampered,
+                bypassed=zone_state.bypassed,
+                alarm=zone_state.alarm,
+                alarm_memory=zone_state.alarm_memory,
+                tamper_alarm=zone_state.tamper_alarm,
+                tamper_alarm_memory=zone_state.tamper_alarm_memory,
+            )
+            for zone, zone_state in zone_states.items()
         }
         _LOGGER.debug("Zones callback, status: %s", update_data)
 

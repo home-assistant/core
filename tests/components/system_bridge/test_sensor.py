@@ -2,14 +2,22 @@
 
 from collections.abc import Generator
 from dataclasses import replace
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 from systembridgeconnector.models.fixtures.modules.battery import FIXTURE_BATTERY
 from systembridgeconnector.models.fixtures.modules.cpu import FIXTURE_CPU
 from systembridgeconnector.models.fixtures.modules.disks import FIXTURE_DISKS
+from systembridgeconnector.models.fixtures.modules.displays import FIXTURE_DISPLAYS
+from systembridgeconnector.models.fixtures.modules.gpus import FIXTURE_GPUS
 from systembridgeconnector.models.fixtures.modules.memory import FIXTURE_MEMORY
 from systembridgeconnector.models.fixtures.modules.networks import FIXTURE_NETWORKS
 from systembridgeconnector.models.modules import Module
@@ -18,7 +26,14 @@ from systembridgeconnector.models.modules.battery import (
     BatteryScope,
     BatteryState,
 )
-from systembridgeconnector.models.modules.disks import Disk, DiskIOCounters, Disks
+from systembridgeconnector.models.modules.disks import (
+    Disk,
+    DiskIOCounters,
+    Disks,
+    DiskUsage,
+)
+from systembridgeconnector.models.modules.displays import Display
+from systembridgeconnector.models.modules.gpus import GPU
 from systembridgeconnector.models.modules.memory import Memory
 from systembridgeconnector.models.modules.networks import (
     Network,
@@ -28,10 +43,29 @@ from systembridgeconnector.models.modules.networks import (
     NetworkWifi,
 )
 
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.components.system_bridge.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+
+from . import FIXTURE_UUID
+
+SECOND_DISPLAY = replace(
+    FIXTURE_DISPLAYS[0], id="def456", resolution_horizontal=2560, is_primary=False
+)
+SECOND_GPU = replace(FIXTURE_GPUS[0], id="def456", name="other", core_load=50.0)
+SECOND_DISK = Disk(
+    name="other",
+    partitions=[
+        replace(
+            FIXTURE_DISKS.devices[0].partitions[0],
+            mount_point="other",
+            usage=DiskUsage(total=1, used=2, free=3, percent=75.0),
+        )
+    ],
+)
 
 
 @pytest.fixture(autouse=True)
@@ -143,6 +177,58 @@ async def test_sensor_load_average_missing(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get("sensor.hostname_load") is not None
     assert hass.states.get("sensor.hostname_load_average_1_min") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_missing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test setup of the sensor platform without battery data."""
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value, battery=None
+    )
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.hostname_memory_free")
+    assert hass.states.get("sensor.hostname_battery") is None
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
+    # Entities are added before the battery sensors, so check the setup didn't fail
+    assert "Error while setting up system_bridge platform for sensor" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        "sensor.hostname_battery",
+        "sensor.hostname_battery_power",
+        "sensor.hostname_battery_state",
+        "sensor.hostname_battery_time_remaining",
+        "sensor.hostname_battery_voltage",
+        "sensor.hostname_mouse_battery",
+        "sensor.hostname_mouse_battery_state",
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
+async def test_sensor_battery_removed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_id: str,
+) -> None:
+    """Test battery sensors are unknown when the battery data goes missing."""
+    await mock_config_entry.runtime_data.async_handle_module(Module.BATTERY, None)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("mock_version")
@@ -426,8 +512,9 @@ async def test_sensor_battery_added(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test sensors are added for batteries that appear after setup."""
+    """Test sensors are added for batteries that appear, and removed when they go."""
     mock_websocket_client.listen.side_effect = None
 
     mock_config_entry.add_to_hass(hass)
@@ -465,8 +552,184 @@ async def test_sensor_battery_added(
     )
     await hass.async_block_till_done()
 
-    assert (state := hass.states.get("sensor.hostname_headset_battery"))
-    assert state.state == STATE_UNKNOWN
+    for entity_id in (
+        "sensor.hostname_headset_battery",
+        "sensor.hostname_headset_battery_state",
+    ):
+        assert hass.states.get(entity_id) is None, entity_id
+        assert entity_registry.async_get(entity_id) is None, entity_id
+    assert hass.states.get("sensor.hostname_mouse_battery")
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_renamed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test a battery with a serial keeps its sensors when it reconnects renamed."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    await mock_config_entry.runtime_data.async_handle_module(
+        Module.BATTERY,
+        replace(
+            FIXTURE_BATTERY,
+            batteries=[
+                system_battery,
+                replace(mouse_battery, name="hidpp_battery_2", percentage=50),
+            ],
+        ),
+    )
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.hostname_mouse_battery"))
+    assert state.state == "50"
+    assert hass.states.get("sensor.hostname_mouse_battery_2") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_serial_reported_later(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a battery's sensors move to its serial when it's first reported."""
+    mock_websocket_client.listen.side_effect = None
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    modules_data = mock_websocket_client.get_data.return_value
+    mock_websocket_client.get_data.return_value = replace(
+        modules_data,
+        battery=replace(
+            FIXTURE_BATTERY,
+            batteries=[system_battery, replace(mouse_battery, serial=None)],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_hidpp_battery_1"
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery", new_entity_id="sensor.my_mouse"
+    )
+    entity_registry.async_update_entity(
+        "sensor.hostname_mouse_battery_state",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    await hass.async_block_till_done()
+
+    battery = replace(
+        FIXTURE_BATTERY,
+        batteries=[system_battery, replace(mouse_battery, percentage=50)],
+    )
+    mock_websocket_client.get_data.return_value = replace(modules_data, battery=battery)
+    await mock_config_entry.runtime_data.async_handle_module(Module.BATTERY, battery)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get("sensor.my_mouse"))
+    assert state.state == "50"
+    assert (entry := entity_registry.async_get("sensor.my_mouse"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"
+    assert (entry := entity_registry.async_get("sensor.hostname_mouse_battery_state"))
+    assert entry.unique_id == f"{FIXTURE_UUID}_battery_9b-9a-d4-1b_state"
+    assert entry.disabled_by is er.RegistryEntryDisabler.USER
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_battery_removed_while_moving_to_serial(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a battery gone before its sensors finish moving isn't added back."""
+    mock_websocket_client.listen.side_effect = None
+    system_battery, mouse_battery = FIXTURE_BATTERY.batteries
+    modules_data = mock_websocket_client.get_data.return_value
+    mock_websocket_client.get_data.return_value = replace(
+        modules_data,
+        battery=replace(
+            FIXTURE_BATTERY,
+            batteries=[system_battery, replace(mouse_battery, serial=None)],
+        ),
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.hostname_mouse_battery")
+
+    coordinator = mock_config_entry.runtime_data
+    await coordinator.async_handle_module(Module.BATTERY, FIXTURE_BATTERY)
+    await coordinator.async_handle_module(
+        Module.BATTERY, replace(FIXTURE_BATTERY, batteries=[system_battery])
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.hostname_mouse_battery") is None
+    assert not entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"
+    )
+
+
+@pytest.mark.usefixtures("mock_version", "mock_websocket_client")
+async def test_sensor_battery_migrated_to_serial(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sensors keyed on a battery's name move to its serial, and stale ones go."""
+    mock_config_entry.add_to_hass(hass)
+    for name, object_id in (
+        ("hidpp_battery_1", "hostname_mouse_battery"),
+        ("hidpp_battery_0", "hostname_mouse_battery_2"),
+    ):
+        for suffix, translation_key in (
+            ("", "battery_info"),
+            ("_state", "battery_info_state"),
+        ):
+            entity_registry.async_get_or_create(
+                SENSOR_DOMAIN,
+                DOMAIN,
+                f"{FIXTURE_UUID}_battery_{name}{suffix}",
+                config_entry=mock_config_entry,
+                suggested_object_id=f"{object_id}{suffix}",
+                translation_key=translation_key,
+            )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    for entity_id, unique_id in (
+        ("sensor.hostname_mouse_battery", f"{FIXTURE_UUID}_battery_9b-9a-d4-1b"),
+        (
+            "sensor.hostname_mouse_battery_state",
+            f"{FIXTURE_UUID}_battery_9b-9a-d4-1b_state",
+        ),
+    ):
+        assert (entry := entity_registry.async_get(entity_id)), entity_id
+        assert entry.unique_id == unique_id
+        assert hass.states.get(entity_id), entity_id
+    for entity_id in (
+        "sensor.hostname_mouse_battery_2",
+        "sensor.hostname_mouse_battery_2_state",
+    ):
+        assert entity_registry.async_get(entity_id) is None, entity_id
 
 
 @pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
@@ -556,3 +819,276 @@ async def test_sensor_disk_added(
     assert (state := hass.states.get("sensor.hostname_dev_sdb1_read_rate"))
     assert state.state == "2.0"
     assert hass.states.get("sensor.hostname_dev_sdc1_read_rate") is None
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_display_gpu_partition_added(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+) -> None:
+    """Test sensors are added for displays, GPUs and partitions found later."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    new_states = {
+        "sensor.hostname_display_def456_resolution_x": "2560",
+        "sensor.hostname_other_usage": "50.0",
+        "sensor.hostname_other_space_used": "75.0",
+    }
+    for entity_id in new_states:
+        assert hass.states.get(entity_id) is None, entity_id
+
+    coordinator = mock_config_entry.runtime_data
+    await coordinator.async_handle_module(
+        Module.DISPLAYS, [*FIXTURE_DISPLAYS, SECOND_DISPLAY]
+    )
+    await coordinator.async_handle_module(Module.GPUS, [*FIXTURE_GPUS, SECOND_GPU])
+    await coordinator.async_handle_module(
+        Module.DISKS,
+        replace(FIXTURE_DISKS, devices=[*FIXTURE_DISKS.devices, SECOND_DISK]),
+    )
+    await hass.async_block_till_done()
+
+    for entity_id, expected in new_states.items():
+        assert (state := hass.states.get(entity_id)), entity_id
+        assert state.state == expected, entity_id
+
+
+@pytest.mark.usefixtures("mock_version")
+@pytest.mark.parametrize(
+    ("displays", "gpus", "disks", "first_state"),
+    [
+        pytest.param(
+            [SECOND_DISPLAY, *FIXTURE_DISPLAYS],
+            [SECOND_GPU, *FIXTURE_GPUS],
+            [SECOND_DISK, *FIXTURE_DISKS.devices],
+            {
+                "sensor.hostname_display_abc123_resolution_x": "1920",
+                "sensor.hostname_name_usage": "100.0",
+                "sensor.hostname_mountpoint_space_used": "40.2",
+            },
+            id="reordered",
+        ),
+        pytest.param(
+            [SECOND_DISPLAY],
+            [SECOND_GPU],
+            [SECOND_DISK],
+            {
+                # Displays stay until a reconnect
+                "sensor.hostname_display_abc123_resolution_x": STATE_UNKNOWN,
+                "sensor.hostname_name_usage": None,
+                "sensor.hostname_mountpoint_space_used": None,
+            },
+            id="first_removed",
+        ),
+    ],
+)
+async def test_sensor_device_found_by_id(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    displays: list[Display],
+    gpus: list[GPU],
+    disks: list[Disk],
+    first_state: dict[str, str | None],
+) -> None:
+    """Test display, GPU and partition sensors follow their device by its ID."""
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value,
+        displays=[*FIXTURE_DISPLAYS, SECOND_DISPLAY],
+        gpus=[*FIXTURE_GPUS, SECOND_GPU],
+        disks=replace(FIXTURE_DISKS, devices=[*FIXTURE_DISKS.devices, SECOND_DISK]),
+    )
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    coordinator = mock_config_entry.runtime_data
+    await coordinator.async_handle_module(Module.DISPLAYS, displays)
+    await coordinator.async_handle_module(Module.GPUS, gpus)
+    await coordinator.async_handle_module(
+        Module.DISKS, replace(FIXTURE_DISKS, devices=disks)
+    )
+    await hass.async_block_till_done()
+
+    for entity_id, expected in {
+        **first_state,
+        "sensor.hostname_display_def456_resolution_x": "2560",
+        "sensor.hostname_other_usage": "50.0",
+        "sensor.hostname_other_space_used": "75.0",
+    }.items():
+        if expected is None:
+            assert hass.states.get(entity_id) is None, entity_id
+            assert entity_registry.async_get(entity_id) is None, entity_id
+            continue
+        assert (state := hass.states.get(entity_id)), entity_id
+        assert state.state == expected, entity_id
+
+
+@pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
+async def test_sensor_removed_device_restored(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a GPU or partition that goes is removed, and restored when it's back."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    entity_ids = ("sensor.hostname_name_usage", "sensor.hostname_mountpoint_space_used")
+    for entity_id in entity_ids:
+        entity_registry.async_update_entity(entity_id, name="Custom")
+
+    coordinator = mock_config_entry.runtime_data
+    await coordinator.async_handle_module(Module.GPUS, [])
+    # The partition is unmounted while its disk stays
+    await coordinator.async_handle_module(
+        Module.DISKS,
+        replace(
+            FIXTURE_DISKS,
+            devices=[replace(FIXTURE_DISKS.devices[0], partitions=[])],
+        ),
+    )
+    await hass.async_block_till_done()
+
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id) is None, entity_id
+        assert entity_registry.async_get(entity_id) is None, entity_id
+    assert hass.states.get("sensor.hostname_name_read_rate")
+
+    await coordinator.async_handle_module(Module.GPUS, FIXTURE_GPUS)
+    await coordinator.async_handle_module(Module.DISKS, FIXTURE_DISKS)
+    await hass.async_block_till_done()
+
+    for entity_id in entity_ids:
+        assert hass.states.get(entity_id), entity_id
+        assert (entry := entity_registry.async_get(entity_id)), entity_id
+        assert entry.name == "Custom"
+
+
+@pytest.mark.usefixtures("mock_version", "entity_registry_enabled_by_default")
+async def test_sensor_removed_while_unloaded(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a GPU that went while unloaded is removed, and restored when it's back."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = "sensor.hostname_name_usage"
+    entity_registry.async_update_entity(entity_id, name="Custom")
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_websocket_client.get_data.return_value = replace(
+        mock_websocket_client.get_data.return_value, gpus=[]
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(entity_id) is None
+    assert entity_registry.async_get(entity_id) is None
+
+    coordinator = mock_config_entry.runtime_data
+    await coordinator.async_handle_module(Module.GPUS, FIXTURE_GPUS)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id)
+    assert (entry := entity_registry.async_get(entity_id))
+    assert entry.name == "Custom"
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_removed_without_system_data(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test GPUs are removed without system data, and added once it's back."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = "sensor.hostname_name_usage"
+    coordinator = mock_config_entry.runtime_data
+    system = coordinator.data.system
+    await coordinator.async_handle_module(Module.SYSTEM, None)
+    await coordinator.async_handle_module(Module.GPUS, [])
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id) is None
+
+    # The GPU's entities wait for the system data, which names them
+    await coordinator.async_handle_module(Module.GPUS, FIXTURE_GPUS)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(entity_id) is None
+
+    await coordinator.async_handle_module(Module.SYSTEM, system)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id)
+    assert entity_registry.async_get(entity_id)
+
+
+@pytest.mark.usefixtures("mock_version")
+async def test_sensor_display_removed_on_reconnect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_websocket_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a display's sensors stay until it's still gone after reconnecting."""
+    mock_websocket_client.listen.side_effect = None
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+    entity_id = "sensor.hostname_display_abc123_resolution_x"
+    coordinator = mock_config_entry.runtime_data
+    # Unplugged before the first pushed display list
+    await coordinator.async_handle_module(Module.DISPLAYS, [])
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == STATE_UNKNOWN
+
+    # System Bridge reconnects, here after a lost connection
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    await coordinator.async_handle_module(Module.DISPLAYS, [])
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id) is None
+    assert entity_registry.async_get(entity_id) is None
