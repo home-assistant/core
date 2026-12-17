@@ -1,14 +1,14 @@
 """Issues for the deprecated Emby YAML configuration."""
 
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
-from homeassistant.const import CONF_API_KEY
+from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.redact import async_redact_data
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import yaml as yaml_util
 
-from .const import DOMAIN
+from .const import DEFAULT_PORT, DOMAIN
 
 BREAKS_IN_HA_VERSION = "2027.7.0"
 
@@ -37,7 +37,7 @@ def async_create_import_failed_issue(
     ir.async_create_issue(
         hass,
         DOMAIN,
-        f"deprecated_yaml_import_issue_{reason}",
+        f"deprecated_yaml_import_issue_{reason}_{config[CONF_HOST]}_{config.get(CONF_PORT, DEFAULT_PORT)}",
         breaks_in_ha_version=BREAKS_IN_HA_VERSION,
         is_fixable=False,
         issue_domain=DOMAIN,
