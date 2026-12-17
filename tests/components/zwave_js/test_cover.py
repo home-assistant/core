@@ -1267,6 +1267,75 @@ async def test_window_covering_device_class(
     assert states[0].attributes[EntityStateAttribute.DEVICE_CLASS] == device_class
 
 
+@pytest.mark.parametrize(
+    ("service", "level_change_property"),
+    [
+        (CoverService.OPEN_TILT, "levelChangeUp"),
+        (CoverService.CLOSE_TILT, "levelChangeDown"),
+    ],
+)
+async def test_window_covering_no_position_tilt(
+    hass: HomeAssistant,
+    client: MagicMock,
+    window_covering_outbound_bottom_state: dict[str, Any],
+    integration: MockConfigEntry,
+    service: CoverService,
+    level_change_property: str,
+) -> None:
+    """Test slats without position support are moved with level changes.
+
+    Their target value is read-only, so writing it would fail.
+    """
+    node_state = copy.deepcopy(window_covering_outbound_bottom_state)
+    slat_values = [
+        _rekey_window_covering_value(
+            value, WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE_NO_POSITION
+        )
+        for value in node_state["values"]
+        if value.get("commandClass") == CommandClass.WINDOW_COVERING
+    ]
+    for value in slat_values:
+        value["propertyKeyName"] = "Horizontal Slats Angle (no position)"
+        if value["property"] == "targetValue":
+            value["metadata"]["writeable"] = False
+    node_state["values"].extend(slat_values)
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    states = hass.states.async_all(COVER_DOMAIN)
+    assert len(states) == 1
+    entity_id = states[0].entity_id
+    # The tilt has no position to set, but can still be opened and closed
+    assert states[0].attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
+        CoverEntityFeature.OPEN
+        | CoverEntityFeature.CLOSE
+        | CoverEntityFeature.SET_POSITION
+        | CoverEntityFeature.STOP
+        | CoverEntityFeature.OPEN_TILT
+        | CoverEntityFeature.CLOSE_TILT
+        | CoverEntityFeature.STOP_TILT
+    )
+    client.async_send_command.reset_mock()
+
+    await hass.services.async_call(
+        COVER_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+    )
+    assert len(client.async_send_command.call_args_list) == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args == {
+        "command": "node.set_value",
+        "nodeId": node.node_id,
+        "valueId": {
+            "commandClass": CommandClass.WINDOW_COVERING,
+            "endpoint": 0,
+            "property": level_change_property,
+            "propertyKey": WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE_NO_POSITION,
+        },
+        "value": True,
+    }
+
+
 async def test_iblinds_v3_cover(
     hass: HomeAssistant,
     client: MagicMock,
