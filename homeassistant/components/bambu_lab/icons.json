@@ -45,7 +45,7 @@
         "default": "mdi:printer-3d"
       },
       "single_slot": {
-        "default": "mdi:disc",
+        "default": "mdi:album",
         "state": {
           "empty": "mdi:circle-outline"
         }
@@ -54,7 +54,7 @@
         "default": "mdi:percent-circle-outline"
       },
       "slot": {
-        "default": "mdi:disc",
+        "default": "mdi:album",
         "state": {
           "empty": "mdi:circle-outline"
         }
