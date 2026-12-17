@@ -11,7 +11,11 @@ from .const import KEY_DEVICE_LOCATION, KEY_DEVICE_LOCATION_NAME
 
 
 class FlumeAuth(pyflume.FlumeAuth):
-    """Handle short-lived access tokens with PyFlume 0.6.5."""
+    """Handle short-lived access tokens with PyFlume 0.6.5.
+
+    Remove once PyFlume checks expiry near the deadline and serializes refreshes.
+    See https://github.com/ChrisMandich/PyFlume/pull/39 for the expiry fix.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the lock before PyFlume checks the cached token."""

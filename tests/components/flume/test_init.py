@@ -2,11 +2,12 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from threading import Condition
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from requests_mock.mocker import Mocker
 
 from homeassistant import config_entries
@@ -18,6 +19,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .conftest import (
     NOTIFICATIONS_URL,
     REFRESH_TOKEN,
+    SENSOR_DEVICE,
     TOKEN_URL,
     USER_ID,
     encode_access_token,
@@ -156,34 +158,74 @@ async def test_short_lived_token(
     requests_mock: Mocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Refresh a four-hour token only once near expiry and use the rotated token."""
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    coordinator = config_entry.runtime_data.notifications_coordinator
-    # PyFlume calls read_token_file on every water usage poll.
-    await hass.async_add_executor_job(config_entry.runtime_data.auth.read_token_file)
-    freezer.tick(timedelta(hours=3, minutes=57))
-    await coordinator.async_refresh()
-    assert (
-        len([req for req in requests_mock.request_history if req.url == TOKEN_URL]) == 1
+    """Overlapping usage and notification polls share a single token refresh."""
+    values = {
+        key: [{"value": 1}]
+        for key in (
+            "current_interval",
+            "today",
+            "month_to_date",
+            "week_to_date",
+            "last_60_min",
+            "last_24_hrs",
+            "last_30_days",
+        )
+    }
+    usage = requests_mock.post(
+        f"https://api.flumetech.com/users/{USER_ID}/devices/{SENSOR_DEVICE['id']}/query",
+        json={"data": [values]},
     )
+    with patch(
+        "homeassistant.components.flume.PLATFORMS",
+        [Platform.BINARY_SENSOR, Platform.SENSOR],
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
-    freezer.tick(timedelta(minutes=1))
+    freezer.tick(timedelta(hours=3, minutes=52))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert usage.called
+    assert sum(req.url == TOKEN_URL for req in requests_mock.request_history) == 1
+
+    freezer.tick(timedelta(minutes=6))
     notifications = requests_mock.get(NOTIFICATIONS_URL, json={"data": []})
     access_token = encode_access_token()
     refresh = requests_mock.post(
         TOKEN_URL,
         json={"data": [{"access_token": access_token, "refresh_token": "rotated"}]},
     )
-    await coordinator.async_refresh()
+    auth = config_entry.runtime_data.auth
+    verify_token = auth.verify_token
+    refresh_token = auth.refresh_token
+    polls = Condition()
+
+    def verify() -> None:
+        """Signal that a scheduled poll reached the expiry check."""
+        with polls:
+            polls.notify_all()
+        verify_token()
+
+    def refresh_once() -> None:
+        """Keep the first refresh in progress until the other poll arrives."""
+        with polls:
+            assert polls.wait_for(lambda: check.call_count >= 2, timeout=5)
+        refresh_token()
+
+    with (
+        patch.object(auth, "verify_token", side_effect=verify) as check,
+        patch.object(auth, "refresh_token", side_effect=refresh_once),
+    ):
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
     assert refresh.call_count == 1
     assert refresh.last_request.json()["refresh_token"] == REFRESH_TOKEN
     assert (
         notifications.last_request.headers["Authorization"] == f"Bearer {access_token}"
     )
+    assert usage.last_request.headers["Authorization"] == f"Bearer {access_token}"
 
-    await coordinator.async_refresh()
-    assert refresh.call_count == 1
     freezer.tick(timedelta(hours=4))
     second_refresh = requests_mock.post(
         TOKEN_URL,
@@ -191,5 +233,7 @@ async def test_short_lived_token(
             "data": [{"access_token": encode_access_token(), "refresh_token": "next"}]
         },
     )
-    await hass.async_add_executor_job(config_entry.runtime_data.auth.read_token_file)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert second_refresh.call_count == 1
     assert second_refresh.last_request.json()["refresh_token"] == "rotated"
