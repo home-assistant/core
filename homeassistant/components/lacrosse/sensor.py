@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-import logging
 from typing import Any, override
 
 import probatio
@@ -64,8 +63,6 @@ from .const import (
     TYPES,
     sensor_entity_key,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 SENSOR_SCHEMA = probatio.Schema(
     {
@@ -145,7 +142,6 @@ async def async_setup_platform(
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Set up the LaCrosse sensors through the legacy YAML import flow."""
-    _LOGGER.warning("Importing LaCrosse from YAML is deprecated and will be removed")
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=config
     )
