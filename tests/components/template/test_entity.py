@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -505,8 +506,10 @@ async def test_sensor_incompatible_restored_value(
     apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
     new_config: dict,
     expected_state: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a restored value that does not fit the new configuration is dropped."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.template.sensor")
     assert await async_setup_component(
         hass, DOMAIN, _config("sensor", state="{{ 'offline' }}")
     )
@@ -516,6 +519,7 @@ async def test_sensor_incompatible_restored_value(
     await apply_config(hass, _config("sensor", **new_config))
 
     assert hass.states.get("sensor.test").state == expected_state
+    assert "Not restoring sensor.test: " in caplog.text
 
 
 @pytest.mark.parametrize(
