@@ -417,6 +417,7 @@ FLOWS = {
         "ios",
         "iotawatt",
         "iotty",
+        "iperf3",
         "ipma",
         "ipp",
         "iqvia",
