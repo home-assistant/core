@@ -32,10 +32,9 @@ from homeassistant.components.event import EventEntity
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ALARM_EVENT_NAME, BIZ_EVENT_NAME
-from .coordinator import GrandstreamConfigEntry, GrandstreamCoordinator
+from .coordinator import GrandstreamConfigEntry
 
 EVENT_DOOR_ACCESS = "door_access"
 EVENT_ALARM = "alarm"
@@ -133,26 +132,26 @@ async def async_setup_entry(
     async_add_entities(
         [
             GrandstreamDoorAccessEvent(
-                runtime_data.coordinator,
+                config_entry.entry_id,
                 runtime_data.device_info,
                 runtime_data.unique_id,
                 features,
             ),
             GrandstreamAlarmEvent(
-                runtime_data.coordinator,
+                config_entry.entry_id,
                 runtime_data.device_info,
                 runtime_data.unique_id,
                 features,
             ),
             GrandstreamKeyPressEvent(
-                runtime_data.coordinator,
+                config_entry.entry_id,
                 runtime_data.device_info,
                 runtime_data.unique_id,
                 features,
                 runtime_data.device_model,
             ),
             GrandstreamDigitalInputEvent(
-                runtime_data.coordinator,
+                config_entry.entry_id,
                 runtime_data.device_info,
                 runtime_data.unique_id,
                 features,
@@ -161,14 +160,18 @@ async def async_setup_entry(
     )
 
 
-class GrandstreamEventEntity(CoordinatorEntity[GrandstreamCoordinator], EventEntity):
-    """Base class for the Grandstream event entities."""
+class GrandstreamEventEntity(EventEntity):
+    """Base class for the Grandstream event entities.
+
+    The events are pushed by the device, so the availability of an event entity
+    must not depend on the status polling of the coordinator.
+    """
 
     _attr_has_entity_name = True
 
     def __init__(
         self,
-        coordinator: GrandstreamCoordinator,
+        entry_id: str,
         device_info: DeviceInfo,
         unique_id: str,
         translation_key: str,
@@ -176,13 +179,12 @@ class GrandstreamEventEntity(CoordinatorEntity[GrandstreamCoordinator], EventEnt
         bus_event: str,
     ) -> None:
         """Initialize the event entity."""
-        super().__init__(coordinator)
         self._attr_device_info = device_info
         self._attr_unique_id = f"{unique_id}_{translation_key}"
         self._attr_translation_key = translation_key
         self._attr_event_types = event_types
         self._bus_event = bus_event
-        self._entry_id = coordinator.config_entry.entry_id
+        self._entry_id = entry_id
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -222,7 +224,7 @@ class GrandstreamDoorAccessEvent(GrandstreamEventEntity):
 
     def __init__(
         self,
-        coordinator: GrandstreamCoordinator,
+        entry_id: str,
         device_info: DeviceInfo,
         unique_id: str,
         features: dict[str, bool],
@@ -234,7 +236,7 @@ class GrandstreamDoorAccessEvent(GrandstreamEventEntity):
             )
         )
         super().__init__(
-            coordinator,
+            entry_id,
             device_info,
             unique_id,
             EVENT_DOOR_ACCESS,
@@ -267,7 +269,7 @@ class GrandstreamAlarmEvent(GrandstreamEventEntity):
 
     def __init__(
         self,
-        coordinator: GrandstreamCoordinator,
+        entry_id: str,
         device_info: DeviceInfo,
         unique_id: str,
         features: dict[str, bool],
@@ -279,7 +281,7 @@ class GrandstreamAlarmEvent(GrandstreamEventEntity):
             )
         )
         super().__init__(
-            coordinator,
+            entry_id,
             device_info,
             unique_id,
             EVENT_ALARM,
@@ -310,7 +312,7 @@ class GrandstreamKeyPressEvent(GrandstreamEventEntity):
 
     def __init__(
         self,
-        coordinator: GrandstreamCoordinator,
+        entry_id: str,
         device_info: DeviceInfo,
         unique_id: str,
         features: dict[str, bool],
@@ -335,7 +337,7 @@ class GrandstreamKeyPressEvent(GrandstreamEventEntity):
             else EVENT_TYPE_DOORBELL
         )
         super().__init__(
-            coordinator,
+            entry_id,
             device_info,
             unique_id,
             EVENT_KEY_PRESS,
@@ -370,7 +372,7 @@ class GrandstreamDigitalInputEvent(GrandstreamEventEntity):
 
     def __init__(
         self,
-        coordinator: GrandstreamCoordinator,
+        entry_id: str,
         device_info: DeviceInfo,
         unique_id: str,
         features: dict[str, bool],
@@ -388,7 +390,7 @@ class GrandstreamDigitalInputEvent(GrandstreamEventEntity):
             for state in (DI_STATE_ACTIVE, DI_STATE_INACTIVE)
         ]
         super().__init__(
-            coordinator,
+            entry_id,
             device_info,
             unique_id,
             EVENT_DIGITAL_INPUT,

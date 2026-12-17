@@ -1,14 +1,21 @@
 """Test the Grandstream Home event platform."""
 
 from typing import Any
+from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.grandstream_home.const import (
     ALARM_EVENT_NAME,
     BIZ_EVENT_NAME,
+    COORDINATOR_UPDATE_INTERVAL,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -336,3 +343,29 @@ async def test_event_types_without_a_known_model(
     assert "admin_key" in event_types
     assert "quick_key_1" in event_types
     assert "call_key" not in event_types
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_gds_api")
+async def test_notification_after_a_failed_status_update(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a notification is reported even when the status polling failed."""
+    with patch(
+        "homeassistant.components.grandstream_home.coordinator.fetch_gds_status",
+        side_effect=OSError("Connection refused"),
+    ):
+        freezer.tick(COORDINATOR_UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert init_integration.runtime_data.coordinator.last_update_success is False
+
+    _fire_access(hass, init_integration.entry_id, access_type="0")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(DOOR_ACCESS_ENTITY)
+    assert state is not None
+    assert state.state != "unavailable"
+    assert state.attributes["event_type"] == "rfid"

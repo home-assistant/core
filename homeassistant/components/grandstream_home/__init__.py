@@ -1,5 +1,7 @@
 """The Grandstream Home integration."""
 
+import asyncio
+from enum import StrEnum
 import logging
 
 from grandstream_home_api import GDSPhoneAPI, attempt_login, create_device_api_instance
@@ -15,7 +17,7 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -32,6 +34,14 @@ from .receiver import async_setup_receiver, async_unload_receiver
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.EVENT, Platform.SENSOR]
+
+
+class PushUrlRegistration(StrEnum):
+    """The result of a push URL registration on the device."""
+
+    SUCCESS = "success"
+    UNSUPPORTED = "unsupported"
+    FAILED = "failed"
 
 
 def _create_device_info(
@@ -115,8 +125,13 @@ async def _setup_api(hass: HomeAssistant, entry: GrandstreamConfigEntry) -> GDSP
 
 
 async def _async_set_device_push_urls(
-    hass: HomeAssistant, api: GDSPhoneAPI, status_url: str, ha_instance_id: str | None
-) -> None:
+    hass: HomeAssistant,
+    api: GDSPhoneAPI,
+    status_url: str,
+    ha_instance_id: str | None,
+    *,
+    log_failure: bool = True,
+) -> PushUrlRegistration:
     """Write the event push URLs on the device; an offline device must not block setup."""
     try:
         # The firmware only starts pushing events when the command URL is set too
@@ -124,11 +139,52 @@ async def _async_set_device_push_urls(
             api.register_ha_urls, status_url, status_url, ha_instance_id
         )
     except (OSError, RuntimeError, ValueError) as err:
-        _LOGGER.warning("Failed to update the device push URLs: %s", err)
-        return
+        if log_failure:
+            _LOGGER.warning("Failed to update the device push URLs: %s", err)
+        return PushUrlRegistration.FAILED
 
     if result.get("response") != "success":
-        _LOGGER.warning("Device rejected the push URL update: %s", result)
+        if log_failure:
+            _LOGGER.warning("Device rejected the push URL update: %s", result)
+        return PushUrlRegistration.UNSUPPORTED
+
+    return PushUrlRegistration.SUCCESS
+
+
+def _async_register_push_url_retry(
+    hass: HomeAssistant,
+    entry: GrandstreamConfigEntry,
+    coordinator: GrandstreamCoordinator,
+    api: GDSPhoneAPI,
+    push_url: str,
+) -> None:
+    """Retry the push URL registration when the device is reachable again."""
+    pending = True
+    task: asyncio.Task[None] | None = None
+
+    async def _async_retry_push_urls() -> None:
+        nonlocal pending
+        registration = await _async_set_device_push_urls(
+            hass, api, push_url, entry.entry_id, log_failure=False
+        )
+        if registration is PushUrlRegistration.FAILED:
+            return
+        pending = False
+        if registration is PushUrlRegistration.UNSUPPORTED:
+            _LOGGER.debug("The device does not support event notifications")
+        else:
+            _LOGGER.debug("Registered the device push URLs on the device")
+
+    @callback
+    def _handle_coordinator_update() -> None:
+        nonlocal task
+        if not pending or (task is not None and not task.done()):
+            return
+        task = entry.async_create_background_task(
+            hass, _async_retry_push_urls(), "grandstream_home_push_url_retry"
+        )
+
+    entry.async_on_unload(coordinator.async_add_listener(_handle_coordinator_update))
 
 
 async def _async_get_webhook_id(
@@ -188,6 +244,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) 
 
     entry.async_on_unload(await async_setup_receiver(hass, entry.entry_id, webhook_id))
 
+    # The event entities must listen for the notifications before the device
+    # starts pushing them, otherwise the first notifications are lost
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
     try:
         push_url = webhook.async_generate_url(
             hass,
@@ -202,9 +262,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) 
             err,
         )
     else:
-        await _async_set_device_push_urls(hass, api, push_url, entry.entry_id)
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        registration = await _async_set_device_push_urls(
+            hass, api, push_url, entry.entry_id
+        )
+        if registration is PushUrlRegistration.FAILED:
+            _async_register_push_url_retry(hass, entry, coordinator, api, push_url)
 
     _LOGGER.debug("Integration setup completed for %s", entry.title)
 
